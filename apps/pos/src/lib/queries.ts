@@ -530,6 +530,11 @@ export interface FabricColourRow {
   fabricId: string;
   colourId: string;
   label: string;
+  /** The showroom swatch card's name - the fabric's whole Description in the
+   *  Fabrics table ("HOME-01 Cream" on BROWNIE-01). Houzs sends it for the POS
+   *  picker only; null when the Description is blank or just the code, or
+   *  from a Houzs that does not send it yet. */
+  cardName?: string | null;
   swatchHex: string | null;
   active: boolean;
   sortOrder: number;
@@ -572,6 +577,7 @@ export const useFabricColours = () =>
         .sort((a, b) => a.sortOrder - b.sortOrder)
         .map((r) => ({
           fabricId: r.fabricId, colourId: r.colourId, label: r.label,
+          cardName: r.cardName ?? null,
           swatchHex: r.swatchHex, active: r.active, sortOrder: r.sortOrder,
         }));
     },
