@@ -11,6 +11,14 @@ export interface FabricSeriesName { fabric_code: string; series: string | null }
 export const colourText = (c: { colourId: string; label: string }): string =>
   c.label && c.label !== c.colourId ? `${c.colourId} ${c.label}` : c.colourId;
 
+/** What the salesperson reads under a swatch in the colour picker: the swatch
+ *  card's name ("HOME-01 Cream", owner 2026-12-03), so it matches the printed
+ *  card in the showroom. The fabric code stays on the line as fabricCode; only
+ *  the picker and the colour name saved on the order use this. Falls back to
+ *  colourText while Houzs has no card name for the colour. */
+export const colourCardText = (c: { colourId: string; label: string; cardName?: string | null }): string =>
+  c.cardName?.trim() || colourText(c);
+
 const seriesKey = (name: string): string => name.trim().replace(/[\s-]+/g, '-').toUpperCase();
 const codeKey = (code: string): string => code.trim().toUpperCase();
 

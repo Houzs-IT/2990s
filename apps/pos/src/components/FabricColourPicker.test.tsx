@@ -16,7 +16,9 @@ const LIB: FabricLibraryRow[] = [
 ];
 const COLOURS: FabricColourRow[] = [
   { fabricId: 'fab-cg', colourId: 'CG-001', label: 'Mint', swatchHex: '#9fd6c2', active: true, sortOrder: 1 },
-  { fabricId: 'fab-ez', colourId: 'EZ-003', label: 'Grey', swatchHex: '#b5b5b5', active: true, sortOrder: 1 },
+  // EZ-003 carries a swatch-card name whose prefix is not its code, like
+  // BROWNIE-01 / "HOME-01 Cream" in production.
+  { fabricId: 'fab-ez', colourId: 'EZ-003', label: 'Grey', cardName: 'HOME-03 Grey', swatchHex: '#b5b5b5', active: true, sortOrder: 1 },
   { fabricId: 'fab-ez', colourId: 'EZ-007', label: 'Sand', swatchHex: '#d2b48c', active: true, sortOrder: 2 },
 ];
 
@@ -101,5 +103,22 @@ describe('FabricColourPicker — colour KIV (Loo 2026-06-12)', () => {
     expect(seen.at(-1)).toBeNull();
     // No fabric → the colour-row KIV chip is gone too.
     expect(screen.queryByRole('button', { name: /KIV/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('FabricColourPicker — swatch-card names (owner 2026-12-03)', () => {
+  it('shows the card name, not code + colour, and saves it as the colour name', () => {
+    const seen: Array<FabricSelection | null> = [];
+    render(<Host onSel={(s) => seen.push(s)} />);
+    fireEvent.click(screen.getByRole('button', { name: /EZ/ }));
+    expect(screen.getByText('HOME-03 Grey')).toBeInTheDocument();
+    expect(screen.queryByText('EZ-003 Grey')).not.toBeInTheDocument();
+    expect(seen.at(-1)).toMatchObject({ colourId: 'EZ-003', colourLabel: 'HOME-03 Grey' });
+  });
+
+  it('falls back to code + colour when a colour has no card name', () => {
+    render(<Host />);
+    fireEvent.click(screen.getByRole('button', { name: /EZ/ }));
+    expect(screen.getByText('EZ-007 Sand')).toBeInTheDocument();
   });
 });

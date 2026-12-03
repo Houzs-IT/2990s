@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { fmtRM, fabricTierAddon, type FabricTier, type FabricTierAddonConfig, type FabricTierModelOverride } from '@2990s/shared';
 import { useFabricLibrary, useFabricColours, type ProductFabricRow } from '../lib/queries';
-import { colourText, groupFabricSeries } from '../lib/fabric-series-groups';
+import { colourCardText, groupFabricSeries } from '../lib/fabric-series-groups';
 import { useFabricSeriesNames } from '../lib/fabric-series-queries';
 import styles from './FabricColourPicker.module.css';
 
@@ -112,7 +112,7 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
     const c = availableColours.find((x) => x.fabricId === fId && x.colourId === cId);
     if (!f || !c) return;
     onChange({
-      fabricId: fId, colourId: cId, fabricLabel: seriesLabel, colourLabel: colourText(c),
+      fabricId: fId, colourId: cId, fabricLabel: seriesLabel, colourLabel: colourCardText(c),
       colourHex: c.swatchHex, surcharge: f.surcharge,
       sofaTier: f.sofaTier ?? null, bedframeTier: f.bedframeTier ?? null,
     });
@@ -216,14 +216,14 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
                 <button
                   type="button"
                   aria-pressed={on}
-                  aria-label={colourText(c)}
-                  title={colourText(c)}
+                  aria-label={colourCardText(c)}
+                  title={colourCardText(c)}
                   className={`${styles.swatch} ${on ? styles.swatchOn : ''}`}
                   style={{ background: c.swatchHex ?? '#ccc' }}
                   onClick={() => selectedSeries && pick(c.fabricId, c.colourId, selectedSeries.label)}
                 />
                 <span style={{ fontSize: 'var(--fs-12)', lineHeight: 1.15, textAlign: 'center', color: on ? 'var(--c-ink)' : 'var(--fg-muted)' }}>
-                  {colourText(c)}
+                  {colourCardText(c)}
                 </span>
                 {mixedColourPrices && <span className={styles.fabricMeta}>{deltaLabel(tierDelta(c.fabricId))}</span>}
               </span>
