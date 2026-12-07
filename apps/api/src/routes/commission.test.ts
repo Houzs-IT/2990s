@@ -201,3 +201,30 @@ describe('PATCH /item-kpi/:id', () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe('GET /item-kpi/tile (2990-0075)', () => {
+  const SALES = { id: 11, name: 'Scarlett', permissions: ['scm.sales.read'], capabilities: {} };
+  const get = () => app().request('/commission/item-kpi/tile', { headers: { authorization: 'Bearer tok' } }, env);
+
+  it('lets a salesperson with no HR permission read the active rules, without amounts', async () => {
+    meIs(SALES);
+    state.list = [
+      { flag_type: 'special', ref: 'Latex Seat', refs: [], counts_as_revenue: false, effective_from: null },
+      STORED,
+    ];
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      rules: [
+        { flagType: 'special', refs: ['Latex Seat'], countsAsRevenue: false, effectiveFrom: null },
+        { flagType: 'fabric', refs: ['MONZA-HL', 'MONZA-FL'], countsAsRevenue: false, effectiveFrom: '2026-11-01' },
+      ],
+    });
+    expect(state.selects.at(-1)).not.toMatch(/bonus|tier|label/);
+  });
+
+  it('refuses a caller Houzs does not recognise', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })));
+    expect((await get()).status).toBe(401);
+  });
+});

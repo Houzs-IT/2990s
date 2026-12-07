@@ -321,6 +321,30 @@ commission.get('/item-kpi', async (c) => {
   return c.json({ items: ((data ?? []) as unknown as Record<string, unknown>[]).map(itemKpiToWire) });
 });
 
+/* 2990-0075 (YH 2026-12-07, "B2: Houzs reads 2990"): the POS My orders tile is
+   computed by Houzs /api/pos/sales-stats, which carves "KPI item sales revenue"
+   out of goods. It must use THESE rules, the ones OPEX Commission pays on. Houzs
+   calls this server to server, replaying the salesperson's own bearer, so the
+   gate is "a signed-in Houzs member", not scm.hr.read — a salesperson has no HR
+   permission. It therefore returns only what the carve-out needs: no amounts,
+   no tiers, no labels. */
+commission.get('/item-kpi/tile', async (c) => {
+  const r = await resolveHouzsCaller(bearerOf(c.req), c.env.HOUZS_API_ROOT, c.env.HOUZS_COMPANY_ID);
+  if (!r.ok) return c.json({ error: 'unauthenticated', reason: r.reason }, r.status);
+  const { data, error } = await admin(c)
+    .from('hr_item_kpi').select('flag_type, ref, refs, counts_as_revenue, effective_from')
+    .eq('active', true).order('created_at');
+  if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
+  return c.json({
+    rules: ((data ?? []) as unknown as Record<string, unknown>[]).map((k) => ({
+      flagType: String(k.flag_type),
+      refs: Array.isArray(k.refs) && k.refs.length > 0 ? (k.refs as unknown[]).map(String) : [String(k.ref)],
+      countsAsRevenue: Boolean(k.counts_as_revenue),
+      effectiveFrom: (k.effective_from as string | null) ?? null,
+    })),
+  });
+});
+
 const FLAG_TYPES = ['product', 'category', 'fabric', 'special'] as const;
 
 /* The shape of one step. Whether a LADDER is sound — ascending, each step
