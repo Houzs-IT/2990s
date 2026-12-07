@@ -88,7 +88,7 @@ const str = (v: unknown): string | null => {
   return s || null;
 };
 
-const toLine = (r: Record<string, unknown>): CommissionLine => {
+export const toLine = (r: Record<string, unknown>): CommissionLine => {
   const variants = (r.variants ?? {}) as Record<string, unknown>;
   const specials = Array.isArray(variants.specials) ? variants.specials : [];
   return {
@@ -99,8 +99,11 @@ const toLine = (r: Record<string, unknown>): CommissionLine => {
     itemGroup: str(r.item_group),
     buildKey: str(variants.buildKey),
     fabricId: str(variants.fabricId),
+    /* The handover writes the add-on CODES as plain strings
+       (pos-handover-so.ts: `v.specials = config.specialIds`). The `{ code }`
+       shape is kept in case an older order carries it. */
     specialCodes: specials
-      .map((s) => str((s as { code?: unknown })?.code))
+      .map((s) => str(typeof s === 'string' ? s : (s as { code?: unknown })?.code))
       .filter((s): s is string => !!s),
     /* A persisted split build STRIPS variants.cells, so the compartment comes
        off the module's own SKU suffix — `ANNSA-1A(LHF)` → `1A(LHF)`. That is the
