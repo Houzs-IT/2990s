@@ -2217,6 +2217,9 @@ export interface SalesStatsRow {
   /** The showrooms and roadshow events the period's orders were sold at — the
    *  My-orders picker (lib/sales-place.ts). Absent on an API without the pick. */
   places?: SalesPlaceEntry[];
+  /** The salespeople who report to the caller in Houzs (manager_id tree), whom
+   *  the My-orders picker offers (ticket 2990-0073). Absent on an older API. */
+  reports?: { id: string; name: string }[];
 }
 
 /* `window` = the My-orders toolbar period (MY-local YYYY-MM-DD, `to` inclusive).

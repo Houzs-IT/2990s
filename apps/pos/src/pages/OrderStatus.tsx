@@ -65,6 +65,7 @@ import {
 } from '../lib/so-maintenance/so-dropdown-options-queries';
 import { useStaff, useSalesStaff } from '../lib/staff';
 import { useCanViewAllSales } from '../lib/houzs-perms';
+import { salespersonPicker } from '../lib/salesperson-picker';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { launchHouzsSso, canLaunchHouzs } from '../lib/houzs-sso';
 import { saveProblemMessages } from '../lib/so-problems';
@@ -822,8 +823,7 @@ const OrderToolbar = ({
   search,
   period,
   setPeriod,
-  canSeeAll,
-  salesStaff,
+  picker,
   salesperson,
   setSalesperson,
   places,
@@ -833,8 +833,7 @@ const OrderToolbar = ({
   search?: ReactNode;
   period: Period;
   setPeriod: (p: Period) => void;
-  canSeeAll: boolean;
-  salesStaff: { id: string; name: string }[];
+  picker: ReturnType<typeof salespersonPicker>;
   salesperson: string;
   setSalesperson: (s: string) => void;
   /** Undefined on an API without the pick — the picker then stays hidden. */
@@ -869,7 +868,7 @@ const OrderToolbar = ({
   return (
     <section className={styles.toolbar} aria-label="Order filters">
       {search}
-      {canSeeAll && (
+      {picker && (
         <label className={styles.spPicker}>
           <Users size={16} strokeWidth={1.75} />
           <select
@@ -878,8 +877,8 @@ const OrderToolbar = ({
             onChange={(e) => setSalesperson(e.target.value)}
             aria-label="Filter by salesperson"
           >
-            <option value="all">All salespeople</option>
-            {salesStaff.map((s) => (
+            <option value="all">{picker.allLabel}</option>
+            {picker.options.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
               </option>
@@ -989,7 +988,9 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
   const staff = useStaff();
   const canSeeAll = useCanViewAllSales();
   const [salesperson, setSalesperson] = useState<string>('all'); // 'all' | staffId
-  const effectiveSalesperson = canSeeAll ? salesperson : null;
+  /* Anyone else may pick a salesperson who reports to them (2990-0073); Houzs
+     checks the pick, and the picker only shows when it lists someone. */
+  const effectiveSalesperson = canSeeAll || salesperson !== 'all' ? salesperson : null;
   const salesStaff = useSalesStaff(canSeeAll);
 
   // Showroom or roadshow event — narrows the cards and the board alike.
@@ -1005,6 +1006,7 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
   /* The cards' own answer — not the previous one, kept while it loads so the
      place picker keeps its list. */
   const statsNow = stats.isPlaceholderData ? undefined : stats.data;
+  const picker = salespersonPicker(canSeeAll, salesStaff.data ?? [], stats.data?.reports);
   /* An API without the pick ignores it: drop the pick rather than label every
      place's figures with one place's name. */
   useEffect(() => {
@@ -1027,7 +1029,7 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
      label is correct on the first paint rather than after the stats round-trip. */
   const selectedStaffName =
     salesperson !== 'all'
-      ? salesStaff.data?.find((s) => s.id === salesperson)?.name
+      ? picker?.options.find((s) => s.id === salesperson)?.name
       : undefined;
   const personalName = selectedStaffName ?? statsNow?.staffName ?? viewerName;
   const periodLabel =
@@ -1105,8 +1107,7 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
         search={isPhone ? undefined : <OrderSearch query={query} setQuery={setQuery} />}
         period={period}
         setPeriod={setPeriod}
-        canSeeAll={canSeeAll}
-        salesStaff={salesStaff.data ?? []}
+        picker={picker}
         salesperson={salesperson}
         setSalesperson={setSalesperson}
         places={stats.data?.places}
