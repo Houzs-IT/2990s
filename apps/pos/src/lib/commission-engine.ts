@@ -39,6 +39,7 @@ import {
 } from '@2990s/shared/hr-commission';
 import { fabricTierAddon, type FabricTier, type FabricTierModelOverride } from '@2990s/shared/fabric-tier-addon';
 import { resolveFabricTierOverride } from '@2990s/shared';
+import { buildSpecialsPoolFromAddons } from '@2990s/shared/mfg-pricing';
 import { authedFetch } from './apiClient';
 import { readMoney } from './houzs-money-keys';
 import {
@@ -53,7 +54,7 @@ import {
 import { useCommissionRevenue, type CommissionOrder } from './commission-revenue-queries';
 import {
   useCompartmentFabricTierOverrides, useFabricLibrary, useFabricTierAddonConfig,
-  useMfgCatalog, useModelFabricTierOverrides,
+  useMfgCatalog, useModelFabricTierOverrides, useSpecialAddons, type SpecialAddonRow,
 } from './queries';
 import { describeKpiRule } from './kpi-rule-targets';
 import { useKpiTargets } from './kpi-rule-targets-queries';
@@ -105,6 +106,8 @@ export const toLine = (r: Record<string, unknown>): CommissionLine => {
     specialCodes: specials
       .map((s) => str(typeof s === 'string' ? s : (s as { code?: unknown })?.code))
       .filter((s): s is string => !!s),
+    specialChoices: (variants.specialChoices && typeof variants.specialChoices === 'object'
+      ? variants.specialChoices : {}) as Record<string, string[]>,
     /* A persisted split build STRIPS variants.cells, so the compartment comes
        off the module's own SKU suffix — `ANNSA-1A(LHF)` → `1A(LHF)`. That is the
        key the per-compartment fabric override (migration 0184) is stored under. */
@@ -171,6 +174,7 @@ export function useCommissionReport(from: string, to: string) {
   const addonCfgQ = useFabricTierAddonConfig();
   const modelOvrQ = useModelFabricTierOverrides();
   const compOvrQ = useCompartmentFabricTierOverrides();
+  const specialsQ = useSpecialAddons();
   /* What to CALL each rule (EMBRACE, not EM) and whether its refs still exist.
      Display only: it never gates the payout, so it is not in isLoading — a
      report waits for money, not for names, and falls back to the stored label. */
@@ -188,19 +192,23 @@ export function useCommissionReport(from: string, to: string) {
   );
   const activeFlags: ItemKpiFlag[] = useMemo(() => activeItems.map(toFlag), [activeItems]);
   const needLines = activeFlags.length > 0 && docNos.length > 0;
+  // A special rule takes off its add-on's price, read from the add-on list.
+  const needSpecials = needLines && activeFlags.some((f) => f.flagType === 'special');
   const lineQs = useSoLines(docNos, needLines);
   const linesLoading = needLines && lineQs.some((q) => q.isLoading || q.isFetching);
   const linesError = lineQs.find((q) => q.error)?.error ?? null;
 
   const isLoading =
     configQ.isLoading || profilesQ.isLoading || kpiQ.isLoading || levelsQ.isLoading
-    || revenueQ.isLoading || closedQ.isLoading || linesLoading;
+    || revenueQ.isLoading || closedQ.isLoading || linesLoading
+    || (needSpecials && specialsQ.isLoading);
 
   /* A failed read of ANY input is an error, never a quiet zero: an empty KPI
      rule list and a failed KPI read must not produce the same payout. */
   const error =
     configQ.error ?? profilesQ.error ?? kpiQ.error ?? levelsQ.error
-    ?? revenueQ.error ?? closedQ.error ?? linesError ?? null;
+    ?? revenueQ.error ?? closedQ.error ?? linesError
+    ?? (needSpecials ? specialsQ.error : null) ?? null;
 
   const report: CommissionReport | null = useMemo(() => {
     if (isLoading || error) return null;
@@ -220,6 +228,7 @@ export function useCommissionReport(from: string, to: string) {
       addonConfig: addonCfgQ.data ?? null,
       modelOverrides: modelOvrQ.data ?? [],
       compartmentOverrides: compOvrQ.data ?? [],
+      specialAddons: specialsQ.data ?? null,
     });
 
     const bonusByStaff = new Map<string, number>();
@@ -387,7 +396,7 @@ export function useCommissionReport(from: string, to: string) {
   }, [
     isLoading, error, configQ.data, profilesQ.data, kpiQ.data, levelsQ.data,
     revenueQ.data, catalogQ.data, fabricsQ.data, addonCfgQ.data, modelOvrQ.data,
-    compOvrQ.data, activeItems, activeFlags, orders, from, to,
+    compOvrQ.data, specialsQ.data, activeItems, activeFlags, orders, from, to,
     targets.options, targets.ready,
   ]);
 
@@ -413,12 +422,13 @@ const toFlag = (k: CommissionKpiItem): ItemKpiFlag => ({
    is what keeps the reported add-on equal to the billed one.
    ⚠️ It reads the CURRENT tier settings, so it is exact unless a tier price
    changed between the sale and the payout. */
-function makeUnitContext(src: {
+export function makeUnitContext(src: {
   catalog: Array<{ code: string; category: string; modelId: string | null }>;
   fabrics: Array<{ id: string; sofaTier: string | null; bedframeTier: string | null }>;
   addonConfig: { sofaTier2Delta: number; sofaTier3Delta: number; bedframeTier2Delta: number; bedframeTier3Delta: number } | null;
   modelOverrides: Array<{ modelId: string; tier2Delta: number | null; tier3Delta: number | null }>;
   compartmentOverrides: Array<{ compartmentId: string; tier2Delta: number | null; tier3Delta: number | null }>;
+  specialAddons: SpecialAddonRow[] | null;
 }): UnitContext {
   const product = new Map(src.catalog.map((p) => [p.code, p]));
   const fabric = new Map(src.fabrics.map((f) => [f.id, f]));
@@ -432,6 +442,15 @@ function makeUnitContext(src: {
        to null and a CATEGORY rule simply does not fire on it. Deliberate: paying
        a category bonus on a guess is worse than not paying it. */
     categoryOf: (code) => product.get(code)?.category ?? null,
+
+    /* Sen and centi are the same unit. Same pricing the sale used: base or a
+       matched compartment price, plus the picked choices' extras. */
+    specialPricesCenti: ({ codes, choices, compartments }) => src.specialAddons
+      ? Object.fromEntries(
+        buildSpecialsPoolFromAddons(src.specialAddons, codes, choices, compartments)
+          .map((p) => [p.value, p.sellingPriceSen ?? 0]),
+      )
+      : null,
 
     fabricAddonMyr: ({ itemCodes, category, fabricId, compartments }) => {
       // No config loaded is "cannot resolve", NOT "no add-on".

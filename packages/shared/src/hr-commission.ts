@@ -419,6 +419,11 @@ export interface KpiUnit {
   fabricAddonUnitCenti: number;
   /** Per-ITEM special-order surcharge on this unit (centi); 0 when none. */
   specialSurchargeUnitCenti: number;
+  /** Per-ITEM price of EACH add-on on the unit (code -> centi). When present, a
+   *  special rule excludes only the add-ons it names; the line's
+   *  `specialSurchargeUnitCenti` is the SUM of every add-on on it, so a "Latex
+   *  Seat" rule would otherwise also drop "Sofa Full Fabric" (2990-0075). */
+  specialPriceUnitCenti?: Record<string, number>;
 }
 
 const flagMatchesUnit = (
@@ -578,6 +583,14 @@ export const qtyTiersError = (
   return null;
 };
 
+/** The per-item add-on amount one special rule takes off this unit. */
+const specialPartCenti = (u: KpiUnit, f: ItemKpiFlag): number => {
+  const prices = u.specialPriceUnitCenti;
+  if (!prices) return u.specialSurchargeUnitCenti;
+  const refs = kpiRefsOf(f);
+  return u.specialCodes.filter((c) => refs.includes(c)).reduce((s, c) => s + (prices[c] ?? 0), 0);
+};
+
 /** Goods centi to EXCLUDE from this unit because it earns the fixed item-KPI
  *  bonus instead of percentage commission.
  *
@@ -600,7 +613,7 @@ export const unitKpiExcludedCenti = (u: KpiUnit, flags: ItemKpiFlag[]): number =
     // double-count.
     if (f.flagType === 'product' || f.flagType === 'category') wholeUnit = true;
     else if (f.flagType === 'fabric') excluded += u.qty * u.fabricAddonUnitCenti;
-    else if (f.flagType === 'special') excluded += u.qty * u.specialSurchargeUnitCenti;
+    else if (f.flagType === 'special') excluded += u.qty * specialPartCenti(u, f);
   }
   if (wholeUnit) return Math.max(0, u.lineTotalCenti);
   return Math.min(Math.max(0, excluded), Math.max(0, u.lineTotalCenti));
