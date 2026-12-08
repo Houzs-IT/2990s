@@ -60,6 +60,8 @@ export interface CommissionLine {
   fabricId: string | null;
   /** Special-order add-on codes carried on the line. */
   specialCodes: string[];
+  /** The follow-up choices picked per add-on code (`variants.specialChoices`). */
+  specialChoices: Record<string, string[]>;
   /** The compartment code this module occupies, for the per-compartment
    *  fabric-tier override. Null on non-sofa lines. */
   compartmentCode: string | null;
@@ -88,6 +90,14 @@ export interface UnitContext {
     fabricId: string;
     compartments: string[];
   }) => number | null;
+  /** The per-ITEM selling price of each add-on on a unit (code -> centi), priced
+   *  from the add-on list as the POS prices it at sale. Null = the list is not
+   *  loaded; the unit then falls back to its stored surcharge. */
+  specialPricesCenti?: (u: {
+    codes: string[];
+    choices: Record<string, string[]>;
+    compartments: string[];
+  }) => Record<string, number> | null;
 }
 
 export interface BuiltUnits {
@@ -159,6 +169,14 @@ export const buildKpiUnits = (
       }
     }
 
+    const specialPriceUnitCenti = specialCodes.length > 0 && ctx.specialPricesCenti
+      ? ctx.specialPricesCenti({
+        codes: specialCodes,
+        choices: Object.assign({}, ...group.map((l) => l.specialChoices)),
+        compartments: group.map((l) => norm(l.compartmentCode)).filter(Boolean),
+      }) ?? undefined
+      : undefined;
+
     units.push({
       itemCodes,
       qty,
@@ -168,6 +186,7 @@ export const buildKpiUnits = (
       lineTotalCenti,
       fabricAddonUnitCenti,
       specialSurchargeUnitCenti,
+      ...(specialPriceUnitCenti ? { specialPriceUnitCenti } : {}),
     });
   }
 

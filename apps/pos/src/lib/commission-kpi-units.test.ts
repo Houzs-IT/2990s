@@ -11,6 +11,7 @@ const line = (over: Partial<CommissionLine> = {}): CommissionLine => ({
   buildKey: null,
   fabricId: null,
   specialCodes: [],
+  specialChoices: {},
   compartmentCode: null,
   ...over,
 });
