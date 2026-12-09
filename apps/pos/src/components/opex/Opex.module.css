@@ -317,3 +317,9 @@
    same way. Same specificity, so these win on source order. */
 .table th.num { text-align: right; }
 .table th.groupHead { text-align: center; }
+
+/* A checkbox with its label on one line, inside a table cell. */
+.inlineCheck { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-13); }
+
+/* A table cell that keeps an order number or a short label on one line. */
+.nowrapCell { white-space: nowrap; }

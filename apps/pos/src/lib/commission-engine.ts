@@ -29,26 +29,32 @@
 import { useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import {
+  EXCLUDED_EARN_GROUP_BONUS,
   computeChainCommission,
-  computeShowroomCommission,
-  unitKpiExcludedCenti,
+  computeShowroomGroup,
+  groupGoodsCenti,
+  kpiFlagKey,
+  showroomTargetCenti,
   type CommissionConfig,
   type CommissionRow,
   type ItemKpiFlag,
-  type SalespersonInput,
 } from '@2990s/shared/hr-commission';
+import {
+  carriedBaselines, carriedByStaff, carriedChanges,
+  type CarriedChange, type CarriedTotals, type OrderBaseline,
+} from '@2990s/shared/hr-commission-carry';
 import { fabricTierAddon, type FabricTier, type FabricTierModelOverride } from '@2990s/shared/fabric-tier-addon';
 import { resolveFabricTierOverride } from '@2990s/shared';
 import { buildSpecialsPoolFromAddons } from '@2990s/shared/mfg-pricing';
 import { authedFetch } from './apiClient';
 import { readMoney } from './houzs-money-keys';
 import {
-  buildKpiUnits, flagsInForce, settleKpiTallies, tallyKpiUnits,
+  addCarriedUnits, addOrderUnits, flagsInForce, negativeTallies, orderFigures, settleKpiTallies,
   type CommissionKpiDetail, type CommissionLine, type KpiTallies, type UnitContext,
 } from './commission-kpi-units';
 import {
   useCommissionConfig, useCommissionKpiItems, useCommissionOverrideLevels,
-  useCommissionProfiles, usePayoutPeriod,
+  useCommissionProfiles, useLockedState, usePayoutPeriod, useShowroomTargets,
   type CommissionKpiItem, type CommissionProfile,
 } from './commission-api';
 import { useCommissionRevenue, type CommissionOrder } from './commission-revenue-queries';
@@ -131,14 +137,28 @@ export type { CommissionKpiDetail };
 export interface CommissionReportRow extends CommissionRow {
   staffName: string;
   kpiDetail: CommissionKpiDetail[];
+  /** v5 — false = this person's sales are not in the group total. */
+  countsTowardGroup: boolean;
+  /** v5 — changes to locked periods' orders paid in this period; null = none. */
+  carried: CarriedTotals | null;
 }
 
 export interface CommissionReportShowroom {
   showroomId: string;
   showroomName: string;
+  /** The GROUP total: the members who count toward it (v5). */
   showroomGoodsCenti: number;
+  /** v5 — the target this showroom is judged on: its own, else the scheme's. */
+  targetCenti: number;
   showroomKpiHit: boolean;
   rows: CommissionReportRow[];
+}
+
+/** v5 — later changes to locked periods' orders, paid in this period. */
+export interface CommissionCarry {
+  /** The day after the latest lock: the first day of the period that pays them. */
+  landsOn: string;
+  changes: CarriedChange[];
 }
 
 export interface CommissionReport {
@@ -151,6 +171,11 @@ export interface CommissionReport {
   warnings: string[];
   /** Total payout across every showroom — what a period close freezes. */
   totalCenti: number;
+  /** v5 — null unless this is the period the changes land in. */
+  carry: CommissionCarry | null;
+  /** v5 — what a lock of this period records, per order: this period's own
+   *  orders, and the older ones whose change it pays. */
+  baselines: OrderBaseline[];
 }
 
 /**
@@ -164,8 +189,10 @@ export function useCommissionReport(from: string, to: string) {
   const profilesQ = useCommissionProfiles();
   const kpiQ = useCommissionKpiItems();
   const levelsQ = useCommissionOverrideLevels();
+  const targetsQ = useShowroomTargets();
   const revenueQ = useCommissionRevenue(from, to);
   const closedQ = usePayoutPeriod(from, to);
+  const lockedQ = useLockedState();
 
   // Catalogue + fabric-tier inputs. Only the fabric ones are conditional; the
   // catalogue is already cached by the rest of the POS.
@@ -181,7 +208,33 @@ export function useCommissionReport(from: string, to: string) {
   const targets = useKpiTargets();
 
   const orders: CommissionOrder[] = useMemo(() => revenueQ.data?.orders ?? [], [revenueQ.data]);
-  const docNos = useMemo(() => [...new Set(orders.map((o) => o.docNo))], [orders]);
+
+  /* ── v5 carry: later changes to locked periods' orders ──────────────────────
+     Only the period that starts the day after the latest lock pays them (his
+     pick A, 2026-12-09), so only that range re-reads the locked orders. */
+  const locked = lockedQ.data ?? null;
+  const carryApplies = !!locked && locked.landsOn === from && locked.readFrom !== null && locked.readTo !== null;
+  const lockedRevenueQ = useCommissionRevenue(carryApplies ? locked.readFrom ?? '' : '', carryApplies ? locked.readTo ?? '' : '');
+  const baselineOf = useMemo(
+    () => new Map((carryApplies ? locked.baselines : []).map((b) => [b.docNo, b])),
+    [carryApplies, locked],
+  );
+  const lockedOrders: CommissionOrder[] = useMemo(
+    () => (carryApplies ? lockedRevenueQ.data?.orders ?? [] : []),
+    [carryApplies, lockedRevenueQ.data],
+  );
+  /* An order whose goods and salesperson match its record is taken as
+     unchanged and its lines are not re-read: re-reading every locked order on
+     every open would be hundreds of requests a month. The cost: a swap that
+     keeps the goods to the cent (one fabric for another at the same price)
+     keeps the KPI units it was locked with. */
+  const changedLocked = useMemo(
+    () => lockedOrders.filter((o) => {
+      const b = baselineOf.get(o.docNo);
+      return !b || b.staffId !== o.salespersonId || b.goodsCenti !== o.goodsCenti;
+    }),
+    [lockedOrders, baselineOf],
+  );
 
   /* The line pass is only worth its requests when a KPI rule could actually
      fire. With no active rule the bonus is 0 and the exclusion is 0 for every
@@ -191,6 +244,11 @@ export function useCommissionReport(from: string, to: string) {
     [kpiQ.data],
   );
   const activeFlags: ItemKpiFlag[] = useMemo(() => activeItems.map(toFlag), [activeItems]);
+  // This period's orders and the changed locked ones: disjoint, by SO date.
+  const docNos = useMemo(
+    () => [...new Set([...orders, ...changedLocked].map((o) => o.docNo))],
+    [orders, changedLocked],
+  );
   const needLines = activeFlags.length > 0 && docNos.length > 0;
   // A special rule takes off its add-on's price, read from the add-on list.
   const needSpecials = needLines && activeFlags.some((f) => f.flagType === 'special');
@@ -200,14 +258,17 @@ export function useCommissionReport(from: string, to: string) {
 
   const isLoading =
     configQ.isLoading || profilesQ.isLoading || kpiQ.isLoading || levelsQ.isLoading
-    || revenueQ.isLoading || closedQ.isLoading || linesLoading
+    || targetsQ.isLoading || revenueQ.isLoading || closedQ.isLoading || lockedQ.isLoading
+    || (carryApplies && lockedRevenueQ.isLoading) || linesLoading
     || (needSpecials && specialsQ.isLoading);
 
   /* A failed read of ANY input is an error, never a quiet zero: an empty KPI
-     rule list and a failed KPI read must not produce the same payout. */
+     rule list and a failed KPI read must not produce the same payout. The lock
+     record is an input too: without it the changes since the lock are unknown. */
   const error =
-    configQ.error ?? profilesQ.error ?? kpiQ.error ?? levelsQ.error
-    ?? revenueQ.error ?? closedQ.error ?? linesError
+    configQ.error ?? profilesQ.error ?? kpiQ.error ?? levelsQ.error ?? targetsQ.error
+    ?? revenueQ.error ?? closedQ.error ?? lockedQ.error
+    ?? (carryApplies ? lockedRevenueQ.error : null) ?? linesError
     ?? (needSpecials ? specialsQ.error : null) ?? null;
 
   const report: CommissionReport | null = useMemo(() => {
@@ -239,6 +300,9 @@ export function useCommissionReport(from: string, to: string) {
     const tallies: KpiTallies = new Map();
     const detailByStaff = new Map<string, CommissionKpiDetail[]>();
     const unresolved = new Set<string>();
+    const flagByKey = new Map(activeFlags.map((f) => [kpiFlagKey(f), f]));
+    const linesOf = new Map<string, CommissionLine[]>();
+    for (const q of lineQs) if (q.data) linesOf.set(q.data.docNo, q.data.lines);
 
     /* What each rule is called today — its series, not the code it was saved
        under — falling back to the stored label while the sources load. */
@@ -250,36 +314,62 @@ export function useCommissionReport(from: string, to: string) {
       return k ? nameOf(k) : f.ref;
     };
 
+    /** One order as a lock records it, under the rules in force on its SO date. */
+    const figuresOf = (o: CommissionOrder): OrderBaseline => {
+      const lines = linesOf.get(o.docNo);
+      const flags = flagsInForce(activeItems, o.soDate).map(toFlag);
+      if (!lines || flags.length === 0) {
+        return { docNo: o.docNo, staffId: o.salespersonId, goodsCenti: o.goodsCenti, excludedCenti: 0, kpiUnits: {} };
+      }
+      const { figures, unresolvedFabric } = orderFigures(o, lines, flags, ctx);
+      unresolvedFabric.forEach((c) => unresolved.add(c));
+      return figures;
+    };
+
+    // This period's own orders: what a lock of it records for each.
+    const own = orders.map(figuresOf);
+    for (const f of own) {
+      if (f.excludedCenti > 0) excludedByStaff.set(f.staffId, (excludedByStaff.get(f.staffId) ?? 0) + f.excludedCenti);
+      /* firingFlags inside orderFigures: a category rule suppressed by a product
+         rule counts nothing, so it can neither pay nor reach a tier. */
+      addOrderUnits(tallies, f.staffId, f.docNo, f.kpiUnits, flagByKey);
+    }
+
+    /* ── v5 carry ─────────────────────────────────────────────────────────── */
+    let carry: CommissionCarry | null = null;
+    let carriedRecord: OrderBaseline[] = [];
+    const carriedOf = new Map<string, CarriedTotals>();
+    if (carryApplies && locked) {
+      if (lockedRevenueQ.data?.truncated) {
+        warnings.push('The locked periods hold more orders than one read can cover, so some changes made after a lock may be missing from this period.');
+      }
+      /* Today's figures for every order of the locked periods; an unchanged one
+         is its record (see changedLocked). */
+      const changedDocs = new Set(changedLocked.map((o) => o.docNo));
+      const today = new Map<string, OrderBaseline>();
+      for (const o of lockedOrders) {
+        today.set(o.docNo, changedDocs.has(o.docNo) ? figuresOf(o) : baselineOf.get(o.docNo) as OrderBaseline);
+      }
+      const changes = carriedChanges(baselineOf, today);
+      carry = { landsOn: from, changes };
+      carriedRecord = carriedBaselines(changes, today);
+      for (const [sp, t] of carriedByStaff(changes)) carriedOf.set(sp, t);
+      for (const [sp, t] of carriedOf) {
+        if (t.excludedCenti !== 0) excludedByStaff.set(sp, (excludedByStaff.get(sp) ?? 0) + t.excludedCenti);
+      }
+      const unplaced = addCarriedUnits(tallies, changes, flagByKey);
+      if (unplaced > 0) {
+        warnings.push(`${unplaced} KPI unit(s) changed after a lock belong to a rule that is no longer active, so they are neither paid nor taken back here.`);
+      }
+    }
+
+    for (const [sp, byRule] of tallies) {
+      const { bonusCenti, detail } = settleKpiTallies(byRule, labelOfFlag);
+      if (bonusCenti > 0) bonusByStaff.set(sp, bonusCenti);
+      detailByStaff.set(sp, detail);
+    }
+
     if (activeFlags.length > 0) {
-      const salespersonOf = new Map(orders.map((o) => [o.docNo, o.salespersonId]));
-      const soDateOf = new Map(orders.map((o) => [o.docNo, o.soDate]));
-
-      for (const q of lineQs) {
-        const payload = q.data;
-        if (!payload) continue;
-        const sp = salespersonOf.get(payload.docNo);
-        if (!sp) continue;
-        const flags = flagsInForce(activeItems, soDateOf.get(payload.docNo) ?? null).map(toFlag);
-        if (flags.length === 0) continue;
-        const { units, unresolvedFabric } = buildKpiUnits(payload.lines, ctx);
-        unresolvedFabric.forEach((c) => unresolved.add(c));
-
-        // The exclusion is per unit and never depends on a tier.
-        for (const u of units) {
-          const excluded = unitKpiExcludedCenti(u, flags);
-          if (excluded > 0) excludedByStaff.set(sp, (excludedByStaff.get(sp) ?? 0) + excluded);
-        }
-        /* firingFlags inside: a category rule suppressed by a product rule
-           counts nothing, so it can neither pay nor reach a tier. */
-        tallyKpiUnits(tallies, sp, payload.docNo, units, flags);
-      }
-
-      for (const [sp, byRule] of tallies) {
-        const { bonusCenti, detail } = settleKpiTallies(byRule, labelOfFlag);
-        if (bonusCenti > 0) bonusByStaff.set(sp, bonusCenti);
-        detailByStaff.set(sp, detail);
-      }
-
       /* A rule naming codes that no longer exist ANYWHERE in the catalogue or
          fabric library, which also matched nothing in the period, paid RM 0 —
          and looked exactly like a rule nobody happened to sell. That is how the
@@ -304,13 +394,22 @@ export function useCommissionReport(from: string, to: string) {
     for (const o of orders) {
       goodsByStaff.set(o.salespersonId, (goodsByStaff.get(o.salespersonId) ?? 0) + o.goodsCenti);
     }
+    for (const [sp, t] of carriedOf) {
+      if (t.goodsCenti !== 0) goodsByStaff.set(sp, (goodsByStaff.get(sp) ?? 0) + t.goodsCenti);
+    }
     const commissionable = new Map<string, number>();
     for (const p of profiles) {
       if (!p.active) continue;
-      commissionable.set(
-        p.staffId,
-        Math.max(0, (goodsByStaff.get(p.staffId) ?? 0) - (excludedByStaff.get(p.staffId) ?? 0)),
-      );
+      const net = (goodsByStaff.get(p.staffId) ?? 0) - (excludedByStaff.get(p.staffId) ?? 0);
+      commissionable.set(p.staffId, Math.max(0, net));
+      /* A deduction carried from a lock can exceed what this period earns. The
+         period pays nothing below zero; the rest is reported, not carried on. */
+      if (net < 0 && carriedOf.has(p.staffId)) {
+        warnings.push(`Changes made after the last lock take ${fmtCenti(-net)} of product sales more off ${p.staffName || p.staffCode} than this period has, so that part is not deducted here.`);
+      }
+      for (const t of negativeTallies(tallies.get(p.staffId))) {
+        warnings.push(`${p.staffName || p.staffCode}: ${-t.qty} unit(s) of ${labelOfFlag(t.flag)} taken back after the last lock exceed this period's units, so they are not deducted here.`);
+      }
     }
 
     /* ── group by showroom and compute ────────────────────────────────────── */
@@ -339,33 +438,44 @@ export function useCommissionReport(from: string, to: string) {
       overrideBaseBps: config.overrideBaseBps,
       overrideKpiBonusBps: config.overrideKpiBonusBps,
     };
+    const showroomTargets = targetsQ.data ?? [];
 
     const showrooms: CommissionReportShowroom[] = [...byShowroom.entries()].map(([sid, people]) => {
-      const inputs: SalespersonInput[] = people.map((p) => ({
+      const members = people.map((p) => ({
         staffId: p.staffId,
         tier: p.tier,
         personalGoodsCenti: commissionable.get(p.staffId) ?? 0,
         itemKpiCenti: bonusByStaff.get(p.staffId) ?? 0,
+        countsTowardGroup: p.countsTowardGroup,
       }));
-      /* The showroom total is the sum of its REGISTERED members' goods — the
-         rule signed off 2026-06-14 ("algorithm A"). An unregistered seller's
-         orders are not in it, which is why the Setup screen warns that a missing
-         registration can hold a whole room under its target. */
-      const showroomGoodsCenti = inputs.reduce((s, p) => s + p.personalGoodsCenti, 0);
+      /* Each showroom is judged on its own target (v5, 「A 每间自己设」), else the
+         scheme's. The group total is the members who count toward it: the
+         registered ones (algorithm A, 2026-06-14) not switched out. */
+      const targetCenti = showroomTargetCenti(engineConfig, showroomTargets, sid);
+      const roomConfig: CommissionConfig = { ...engineConfig, showroomKpiThresholdCenti: targetCenti };
 
-      const computed = config.overrideMode === 'chain'
+      let groupGoods: number;
+      let computed: CommissionRow[];
+      if (config.overrideMode === 'chain') {
         // Chain mode needs a reporting tree, which only Houzs holds
         // (users.manager_id). Until that is bridged, every downline is empty —
-        // stated as a warning above rather than paid as a confident RM 0.
-        ? computeChainCommission(engineConfig, showroomGoodsCenti, levels,
-            inputs.map((p) => ({ ...p, goodsByLevel: new Map<number, number>() })))
-        : computeShowroomCommission(engineConfig, showroomGoodsCenti, inputs);
+        // stated as a warning below rather than paid as a confident RM 0.
+        groupGoods = groupGoodsCenti(members);
+        computed = computeChainCommission(roomConfig, groupGoods, levels,
+          members.map((p) => ({ ...p, goodsByLevel: new Map<number, number>() })));
+      } else {
+        const r = computeShowroomGroup(roomConfig, members, EXCLUDED_EARN_GROUP_BONUS);
+        groupGoods = r.groupGoodsCenti;
+        computed = r.rows;
+      }
 
-      const staffNameOf = new Map(people.map((p) => [p.staffId, p.staffName]));
+      const profileOf = new Map(people.map((p) => [p.staffId, p]));
       const rows: CommissionReportRow[] = computed.map((r) => ({
         ...r,
-        staffName: staffNameOf.get(r.staffId) ?? '',
+        staffName: profileOf.get(r.staffId)?.staffName ?? '',
         kpiDetail: detailByStaff.get(r.staffId) ?? [],
+        countsTowardGroup: profileOf.get(r.staffId)?.countsTowardGroup ?? true,
+        carried: carriedOf.get(r.staffId) ?? null,
       }));
       // managers first, then sales; stable within tier.
       rows.sort((a, b) => (a.tier === 'manager' ? 0 : 1) - (b.tier === 'manager' ? 0 : 1));
@@ -373,8 +483,9 @@ export function useCommissionReport(from: string, to: string) {
       return {
         showroomId: sid,
         showroomName: people[0]?.showroomName || sid,
-        showroomGoodsCenti,
-        showroomKpiHit: showroomGoodsCenti >= config.showroomKpiThresholdCenti,
+        showroomGoodsCenti: groupGoods,
+        targetCenti,
+        showroomKpiHit: groupGoods >= targetCenti,
         rows,
       };
     });
@@ -383,25 +494,39 @@ export function useCommissionReport(from: string, to: string) {
       warnings.push('Reporting-chain overrides are configured but the reporting tree lives in HouzsERP and is not read here yet, so every chain override is RM 0. Switch to showroom mode for a payout you can pay.');
     }
 
+    /* What a lock of this period records. Its own orders win over a carried
+       record of the same order: an order whose SO date moved into this period
+       is recorded here at its full figures. */
+    const record = new Map<string, OrderBaseline>();
+    for (const b of carriedRecord) record.set(b.docNo, b);
+    for (const b of own) record.set(b.docNo, b);
+
     return {
       from, to,
       config: { ...engineConfig, overrideMode: config.overrideMode },
       showrooms,
       warnings,
       totalCenti: showrooms.reduce((s, sr) => s + sr.rows.reduce((t, r) => t + r.totalCenti, 0), 0),
+      carry,
+      baselines: [...record.values()].sort((a, b) => a.docNo.localeCompare(b.docNo)),
     };
     // lineQs is a new array identity each render; its DATA is what matters, and
     // that changes only when a query resolves — which also flips linesLoading.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    isLoading, error, configQ.data, profilesQ.data, kpiQ.data, levelsQ.data,
+    isLoading, error, configQ.data, profilesQ.data, kpiQ.data, levelsQ.data, targetsQ.data,
     revenueQ.data, catalogQ.data, fabricsQ.data, addonCfgQ.data, modelOvrQ.data,
     compOvrQ.data, specialsQ.data, activeItems, activeFlags, orders, from, to,
-    targets.options, targets.ready,
+    targets.options, targets.ready, carryApplies, locked, lockedRevenueQ.data,
+    lockedOrders, changedLocked, baselineOf,
   ]);
 
-  return { report, closed: closedQ.data ?? null, isLoading, error };
+  return { report, closed: closedQ.data ?? null, locked, isLoading, error };
 }
+
+/** RM with two decimals, for a warning sentence. */
+const fmtCenti = (centi: number): string =>
+  `RM ${(centi / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /* `id` keys the period count a quantity tier is judged on; `refs` is the whole
    series a rule covers. Dropping either here would pay a v4 rule as if it were

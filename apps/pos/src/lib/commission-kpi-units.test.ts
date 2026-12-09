@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { unitKpiCenti, unitKpiExcludedCenti, type ItemKpiFlag } from '@2990s/shared/hr-commission';
-import { buildKpiUnits, flagsInForce, myrToCenti, type CommissionLine, type UnitContext } from './commission-kpi-units';
+import {
+  addCarriedUnits, addOrderUnits, buildKpiUnits, flagsInForce, myrToCenti, negativeTallies, orderFigures,
+  settleKpiTallies, type CommissionLine, type KpiTallies, type UnitContext,
+} from './commission-kpi-units';
 
 const line = (over: Partial<CommissionLine> = {}): CommissionLine => ({
   itemCode: 'ANNSA-3S',
@@ -191,5 +194,62 @@ describe('flagsInForce', () => {
   it('always applies a rule with no start date', () => {
     expect(flagsInForce([d], '2026-08-01')).toEqual([d]);
     expect(flagsInForce([d], null)).toEqual([d]);
+  });
+});
+
+/* ── v5: one order's figures, and carried units (owner 2026-12-09) ─────────── */
+
+describe('orderFigures — what a lock records for one order', () => {
+  const fabricD: ItemKpiFlag = { id: 'r-d', flagType: 'fabric', ref: 'fab-D', bonusCenti: 5_000 };
+
+  it('records the goods, the upgrade amount taken off, and the units per rule', () => {
+    const { figures } = orderFigures(
+      { docNo: '2990-SO-2611-001', salespersonId: 's1', goodsCenti: 612_500 },
+      [line({ fabricId: 'fab-D' }), line({ itemCode: 'BLATT-1S', fabricId: 'fab-D' }), line({ itemCode: 'X', fabricId: 'fab-Z' })],
+      [fabricD],
+      ctx(),
+    );
+    expect(figures).toEqual({
+      docNo: '2990-SO-2611-001', staffId: 's1', goodsCenti: 612_500,
+      excludedCenti: 25_000, // two flagged units × the RM 125 add-on
+      kpiUnits: { 'r-d': 2 },
+    });
+  });
+
+  it('an order no rule fires on records its goods only', () => {
+    const { figures } = orderFigures({ docNo: 'D', salespersonId: 's1', goodsCenti: 300_000 }, [line()], [fabricD], ctx());
+    expect(figures).toMatchObject({ excludedCenti: 0, kpiUnits: {} });
+  });
+});
+
+describe('carried units in the period count', () => {
+  const latex: ItemKpiFlag = {
+    id: 'r-latex', flagType: 'special', ref: 'Latex Seat', bonusCenti: 5_000,
+    qtyTiers: [{ aboveQty: 4, bonusCenti: 7_000 }, { aboveQty: 9, bonusCenti: 10_000 }],
+  };
+  const flagByKey = new Map([['r-latex', latex]]);
+
+  it('a unit added after a lock counts toward this period\'s tier', () => {
+    const t: KpiTallies = new Map();
+    addOrderUnits(t, 's1', 'NEW-1', { 'r-latex': 4 }, flagByKey);
+    addCarriedUnits(t, [{ docNo: 'OLD-1', staffId: 's1', kind: 'changed', goodsCenti: 0, excludedCenti: 0, kpiUnits: { 'r-latex': 1 } }], flagByKey);
+    const { bonusCenti, detail } = settleKpiTallies(t.get('s1'), () => 'Latex Seat');
+    expect(bonusCenti, '5 units reach the RM 70 step').toBe(5 * 7_000);
+    expect(detail[0]?.orders.map((o) => [o.docNo, o.qty])).toEqual([['OLD-1', 1], ['NEW-1', 4]]);
+  });
+
+  it('units taken back reduce the count, and below zero are reported, not paid', () => {
+    const t: KpiTallies = new Map();
+    addOrderUnits(t, 's1', 'NEW-1', { 'r-latex': 1 }, flagByKey);
+    addCarriedUnits(t, [{ docNo: 'OLD-1', staffId: 's1', kind: 'removed', goodsCenti: 0, excludedCenti: 0, kpiUnits: { 'r-latex': -3 } }], flagByKey);
+    expect(settleKpiTallies(t.get('s1'), () => 'x').bonusCenti).toBe(0);
+    expect(negativeTallies(t.get('s1')).map((r) => r.qty)).toEqual([-2]);
+  });
+
+  it('a unit of a rule no longer active is counted as unplaced', () => {
+    const t: KpiTallies = new Map();
+    const unplaced = addCarriedUnits(t, [{ docNo: 'OLD-1', staffId: 's1', kind: 'removed', goodsCenti: 0, excludedCenti: 0, kpiUnits: { gone: -2 } }], flagByKey);
+    expect(unplaced).toBe(2);
+    expect(t.size).toBe(0);
   });
 });

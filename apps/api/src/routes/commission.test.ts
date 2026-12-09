@@ -26,6 +26,7 @@ vi.mock('@supabase/supabase-js', () => ({
       for (const m of ['order', 'eq', 'limit', 'delete']) obj[m] = () => obj;
       obj.insert = (p: Record<string, unknown>) => { state.inserted = p; return obj; };
       obj.update = (p: Record<string, unknown>) => { state.updated = p; return obj; };
+      obj.upsert = (p: Record<string, unknown>) => { state.inserted = p; return obj; };
       obj.single = async () => ({ data: state.single, error: state.error });
       obj.maybeSingle = async () => ({ data: state.maybe, error: state.error });
       obj.then = (resolve: any) => resolve({ data: state.list, error: state.error });
@@ -226,5 +227,130 @@ describe('GET /item-kpi/tile (2990-0075)', () => {
   it('refuses a caller Houzs does not recognise', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })));
     expect((await get()).status).toBe(401);
+  });
+});
+
+/* ── v5 (owner 2026-12-09) ────────────────────────────────────────────────── */
+
+const lock = (from: string, to: string, extra: Record<string, unknown> = {}) => ({
+  period_from: from, period_to: to, revision: 1, status: 'CLOSED', engine_version: 'v5', orders_json: [], ...extra,
+});
+const baseline = (docNo: string, staffId: string, goodsCenti: number) =>
+  ({ docNo, staffId, goodsCenti, excludedCenti: 0, kpiUnits: {} });
+const CLOSED_ROW = {
+  id: 'p1', period_from: '2026-11-16', period_to: '2026-12-15', revision: 1, status: 'CLOSED',
+  engine_version: 'v5', total_centi: 0, row_count: 0, rows_json: [],
+};
+
+describe('PATCH /profiles/:id — counts toward group sales', () => {
+  it('switches a person out of the group total', async () => {
+    state.maybe = { id: 'p', staff_id: 's', tier: 'sales', showroom_id: '107', active: true, counts_toward_group: false };
+    const res = await send('PATCH', '/profiles/p', { countsTowardGroup: false });
+    expect(res.status).toBe(200);
+    expect(state.updated).toMatchObject({ counts_toward_group: false });
+    expect(((await res.json()) as { profile: { countsTowardGroup: boolean } }).profile.countsTowardGroup).toBe(false);
+  });
+});
+
+describe('PUT /showroom-targets/:showroomId', () => {
+  it('stores a showroom its own target', async () => {
+    state.single = { showroom_id: '107', showroom_name: 'PJ', threshold_centi: 30_000_000, updated_by_name: 'Owner' };
+    const res = await send('PUT', '/showroom-targets/107', { showroomName: 'PJ', thresholdCenti: 30_000_000 });
+    expect(res.status).toBe(200);
+    expect(state.inserted).toMatchObject({ showroom_id: '107', threshold_centi: 30_000_000 });
+  });
+
+  it('refuses a negative or fractional target', async () => {
+    expect((await send('PUT', '/showroom-targets/107', { thresholdCenti: -1 })).status).toBe(400);
+    expect((await send('PUT', '/showroom-targets/107', { thresholdCenti: 1.5 })).status).toBe(400);
+    expect(state.inserted).toBeNull();
+  });
+
+  it('is a manager-only write', async () => {
+    meIs(READER);
+    expect((await send('PUT', '/showroom-targets/107', { thresholdCenti: 1 })).status).toBe(403);
+  });
+});
+
+describe('GET /payout/locked', () => {
+  it('gives each order its latest recorded figures and the day the changes land', async () => {
+    state.list = [
+      lock('2026-10-16', '2026-11-15', { orders_json: [baseline('A', 's1', 100_000), baseline('B', 's1', 50_000)] }),
+      lock('2026-11-16', '2026-12-15', { orders_json: [baseline('A', 's1', 120_000)] }),
+    ];
+    const body = await (await app().request('/commission/payout/locked', { headers: { authorization: 'Bearer tok' } }, env)).json() as {
+      landsOn: string; readFrom: string; readTo: string; baselines: { docNo: string; goodsCenti: number }[];
+    };
+    expect(body.landsOn).toBe('2026-12-16');
+    expect([body.readFrom, body.readTo]).toEqual(['2026-10-16', '2026-12-15']);
+    expect(body.baselines.map((b) => [b.docNo, b.goodsCenti])).toEqual([['A', 120_000], ['B', 50_000]]);
+  });
+
+  it('a lock from before v5 fixes the order but carries nothing', async () => {
+    state.list = [lock('2026-10-16', '2026-11-15', { engine_version: 'v4' })];
+    const body = await (await app().request('/commission/payout/locked', { headers: { authorization: 'Bearer tok' } }, env)).json() as {
+      landsOn: string; readFrom: string | null; baselines: unknown[];
+    };
+    expect(body.landsOn).toBe('2026-11-16');
+    expect(body.readFrom).toBeNull();
+    expect(body.baselines).toEqual([]);
+  });
+
+  it('a record it cannot read is an error, not "no orders"', async () => {
+    state.list = [lock('2026-10-16', '2026-11-15', { orders_json: [{ docNo: 'A' }] })];
+    const res = await app().request('/commission/payout/locked', { headers: { authorization: 'Bearer tok' } }, env);
+    expect(res.status).toBe(500);
+  });
+});
+
+describe('POST /payout/close — v5', () => {
+  const body = (from: string, to: string, orders: unknown[] = [baseline('A', 's1', 100_000)]) =>
+    ({ from, to, totalCenti: 1_000, rows: [], orders });
+
+  it('records what each order put into the payout', async () => {
+    state.list = [];
+    state.single = CLOSED_ROW;
+    const res = await send('POST', '/payout/close', body('2026-10-16', '2026-11-15'));
+    expect(res.status).toBe(201);
+    expect(state.inserted).toMatchObject({ engine_version: 'v5', revision: 1, orders_json: [baseline('A', 's1', 100_000)] });
+  });
+
+  it('locks in order: the next lock starts the day after the last', async () => {
+    state.list = [lock('2026-10-16', '2026-11-15')];
+    const res = await send('POST', '/payout/close', body('2026-11-20', '2026-12-15'));
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { reason: string }).reason).toMatch(/2026-11-16/);
+    expect(state.inserted).toBeNull();
+  });
+
+  it('a re-lock after an unlock is the next revision', async () => {
+    state.list = [lock('2026-10-16', '2026-11-15', { status: 'REOPENED', revision: 2 })];
+    state.single = CLOSED_ROW;
+    expect((await send('POST', '/payout/close', body('2026-10-16', '2026-11-15'))).status).toBe(201);
+    expect(state.inserted).toMatchObject({ revision: 3 });
+  });
+
+  it('refuses a lock without its order record, or with an order twice', async () => {
+    state.list = [];
+    expect((await send('POST', '/payout/close', { from: '2026-10-16', to: '2026-11-15', totalCenti: 0, rows: [] })).status).toBe(400);
+    expect((await send('POST', '/payout/close', body('2026-10-16', '2026-11-15', [baseline('A', 's1', 1), baseline('A', 's2', 1)]))).status).toBe(400);
+    expect(state.inserted).toBeNull();
+  });
+});
+
+describe('POST /payout/reopen — v5', () => {
+  it('only the latest lock can be undone', async () => {
+    state.list = [lock('2026-10-16', '2026-11-15'), lock('2026-11-16', '2026-12-15')];
+    const res = await send('POST', '/payout/reopen', { from: '2026-10-16', to: '2026-11-15', reason: 'fix' });
+    expect(res.status).toBe(409);
+    expect(state.updated).toBeNull();
+  });
+
+  it('the latest one can', async () => {
+    state.list = [lock('2026-10-16', '2026-11-15'), lock('2026-11-16', '2026-12-15')];
+    state.maybe = { ...CLOSED_ROW, status: 'REOPENED' };
+    const res = await send('POST', '/payout/reopen', { from: '2026-11-16', to: '2026-12-15', reason: 'fix' });
+    expect(res.status).toBe(200);
+    expect(state.updated).toMatchObject({ status: 'REOPENED', reopen_reason: 'fix' });
   });
 });

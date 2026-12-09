@@ -39,6 +39,10 @@ import {
   COMMISSION_ENGINE_VERSION, MAX_KPI_QTY_TIERS, qtyTiersError, sortedQtyTiers, type KpiQtyTier,
 } from '@2990s/shared/hr-commission';
 import {
+  baselinesOf, carryLandsOn, lockRangeError, unlockRangeError,
+  type LockedPeriod, type OrderBaseline,
+} from '@2990s/shared/hr-commission-carry';
+import {
   HR_MANAGE, HR_READ, bearerOf, callerHas, resolveHouzsCaller, type HouzsCaller,
 } from '../lib/houzs-identity';
 import type { Env, Variables } from '../env';
@@ -185,7 +189,7 @@ commission.patch('/config', async (c) => {
    what it said when it was approved. */
 
 const PROFILE_SELECT =
-  'id, staff_id, staff_name, staff_code, tier, showroom_id, showroom_name, active';
+  'id, staff_id, staff_name, staff_code, tier, showroom_id, showroom_name, active, counts_toward_group';
 
 const profileToWire = (r: Record<string, unknown>) => ({
   id: String(r.id),
@@ -196,6 +200,8 @@ const profileToWire = (r: Record<string, unknown>) => ({
   showroomId: String(r.showroom_id),
   showroomName: String(r.showroom_name ?? ''),
   active: Boolean(r.active),
+  // 0228. NOT NULL DEFAULT true; only an explicit false switches a person out.
+  countsTowardGroup: r.counts_toward_group !== false,
 });
 
 commission.get('/profiles', async (c) => {
@@ -215,6 +221,7 @@ const profileCreateSchema = z.object({
   showroomId: z.string().min(1),
   showroomName: z.string().default(''),
   active: z.boolean().default(true),
+  countsTowardGroup: z.boolean().default(true),
 });
 
 commission.post('/profiles', async (c) => {
@@ -230,7 +237,7 @@ commission.post('/profiles', async (c) => {
     .insert({
       staff_id: d.staffId, staff_name: d.staffName, staff_code: d.staffCode,
       tier: d.tier, showroom_id: d.showroomId, showroom_name: d.showroomName,
-      active: d.active,
+      active: d.active, counts_toward_group: d.countsTowardGroup,
     })
     .select(PROFILE_SELECT).single();
   if (error) {
@@ -247,6 +254,7 @@ const profilePatchSchema = z.object({
   showroomId: z.string().min(1).optional(),
   showroomName: z.string().optional(),
   active: z.boolean().optional(),
+  countsTowardGroup: z.boolean().optional(),
 });
 
 commission.patch('/profiles/:id', async (c) => {
@@ -262,6 +270,7 @@ commission.patch('/profiles/:id', async (c) => {
   if (d.showroomId !== undefined) patch.showroom_id = d.showroomId;
   if (d.showroomName !== undefined) patch.showroom_name = d.showroomName;
   if (d.active !== undefined) patch.active = d.active;
+  if (d.countsTowardGroup !== undefined) patch.counts_toward_group = d.countsTowardGroup;
   const { data, error } = await admin(c)
     .from('hr_salesperson_profiles').update(patch).eq('id', c.req.param('id'))
     .select(PROFILE_SELECT).maybeSingle();
@@ -275,6 +284,65 @@ commission.delete('/profiles/:id', async (c) => {
   if (!g.ok) return g.res;
   const { error } = await admin(c)
     .from('hr_salesperson_profiles').delete().eq('id', c.req.param('id'));
+  if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
+  return c.json({ ok: true });
+});
+
+/* ── group target per showroom (0228, owner 2026-12-09 「A 每间自己设」) ──────
+   A showroom with no row here is judged on the scheme target in the config. */
+
+const TARGET_SELECT = 'showroom_id, showroom_name, threshold_centi, updated_by_name, updated_at';
+
+const targetToWire = (r: Record<string, unknown>) => ({
+  showroomId: String(r.showroom_id),
+  showroomName: String(r.showroom_name ?? ''),
+  thresholdCenti: Number(r.threshold_centi),
+  updatedByName: r.updated_by_name ? String(r.updated_by_name) : null,
+  updatedAt: r.updated_at ? String(r.updated_at) : null,
+});
+
+commission.get('/showroom-targets', async (c) => {
+  const g = await gate(c, HR_READ);
+  if (!g.ok) return g.res;
+  const { data, error } = await admin(c)
+    .from('hr_showroom_targets').select(TARGET_SELECT).order('showroom_name');
+  if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
+  return c.json({ targets: ((data ?? []) as unknown as Record<string, unknown>[]).map(targetToWire) });
+});
+
+const targetPutSchema = z.object({
+  showroomName: z.string().default(''),
+  thresholdCenti: z.number().int().nonnegative(),
+});
+
+commission.put('/showroom-targets/:showroomId', async (c) => {
+  const g = await gate(c, HR_MANAGE);
+  if (!g.ok) return g.res;
+  const b = await readBody(c);
+  if (!b.ok) return b.res;
+  const parsed = targetPutSchema.safeParse(b.body);
+  if (!parsed.success) return c.json({ error: 'validation_failed', issues: issues(parsed.error) }, 400);
+  const d = parsed.data;
+  const { data, error } = await admin(c)
+    .from('hr_showroom_targets')
+    .upsert({
+      showroom_id: c.req.param('showroomId'),
+      showroom_name: d.showroomName,
+      threshold_centi: d.thresholdCenti,
+      updated_by_name: g.caller.name || g.caller.email,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'showroom_id' })
+    .select(TARGET_SELECT).single();
+  if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
+  return c.json({ target: targetToWire(data as unknown as Record<string, unknown>) });
+});
+
+/** Back to the scheme target. */
+commission.delete('/showroom-targets/:showroomId', async (c) => {
+  const g = await gate(c, HR_MANAGE);
+  if (!g.ok) return g.res;
+  const { error } = await admin(c)
+    .from('hr_showroom_targets').delete().eq('showroom_id', c.req.param('showroomId'));
   if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
   return c.json({ ok: true });
 });
@@ -593,11 +661,82 @@ commission.get('/payout/periods', async (c) => {
   return c.json({ periods: ((data ?? []) as unknown as Record<string, unknown>[]).map(periodToWire) });
 });
 
+/* ── locks and what they recorded (v5, owner 2026-12-09) ────────────────────
+   「当我确定完并锁定后，他们后续的改动只能 catch 在下个月」, his pick A: a change
+   made after a lock counts as sales of the next open period. A lock records
+   what each order put into the payout (orders_json); the next period pays the
+   difference between that and the order today (@2990s/shared/hr-commission-carry).
+   So locks go in order, and only the latest one can be undone. */
+
+const baselineSchema = z.object({
+  docNo: z.string().min(1),
+  staffId: z.string().min(1),
+  goodsCenti: z.number().int(),
+  excludedCenti: z.number().int().nonnegative(),
+  kpiUnits: z.record(z.string(), z.number().int()),
+}).strict();
+
+/** Locks taken before v5 recorded no orders. They still fix the lock order, but
+ *  nothing is carried from them: a change to one of their orders would look like
+ *  an order never paid, and be paid twice. */
+const RECORDS_ORDERS = (engineVersion: unknown): boolean =>
+  !['', 'v1', 'v2', 'v3', 'v4'].includes(String(engineVersion ?? ''));
+
+type LockRow = { period_from: string; period_to: string; revision: number; status: string; engine_version: string };
+
+/** Every lock that holds today, oldest first. */
+const liveLocks = (rows: LockRow[]): LockRow[] =>
+  rows.filter((r) => r.status === 'CLOSED')
+    .sort((a, b) => String(a.period_to).localeCompare(String(b.period_to)));
+
+const rangeOf = (r: Pick<LockRow, 'period_from' | 'period_to'>) =>
+  ({ from: String(r.period_from), to: String(r.period_to) });
+
+/** What the next open period compares orders with: each order's latest recorded
+ *  figures, the period they land in, and the dates whose orders to re-read. */
+commission.get('/payout/locked', async (c) => {
+  const g = await gate(c, HR_READ);
+  if (!g.ok) return g.res;
+  const { data, error } = await admin(c)
+    .from('hr_payout_periods')
+    .select('period_from, period_to, revision, status, engine_version, orders_json')
+    .eq('status', 'CLOSED')
+    .order('period_to', { ascending: true });
+  if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
+  const rows = liveLocks((data ?? []) as unknown as (LockRow & { orders_json: unknown })[]) as (LockRow & { orders_json: unknown })[];
+
+  const recorded: LockedPeriod[] = [];
+  for (const r of rows) {
+    if (!RECORDS_ORDERS(r.engine_version)) continue;
+    const parsed = z.array(baselineSchema).safeParse(r.orders_json);
+    /* A record that cannot be read is an error, never "no orders": with no
+       record every order of that period would be carried, and paid again. */
+    if (!parsed.success) {
+      return c.json({ error: 'lock_unreadable', reason: `the lock of ${r.period_from} to ${r.period_to} cannot be read` }, 500);
+    }
+    recorded.push({ ...rangeOf(r), orders: parsed.data as OrderBaseline[] });
+  }
+
+  return c.json({
+    landsOn: carryLandsOn(rows.map(rangeOf)),
+    locks: rows.map(rangeOf),
+    /* The orders to re-read: every date the recording locks cover. They are
+       consecutive (lockRangeError), so this is one range. */
+    readFrom: recorded[0]?.from ?? null,
+    readTo: recorded[recorded.length - 1]?.to ?? null,
+    baselines: [...baselinesOf(recorded).values()],
+  });
+});
+
 const closeSchema = z.object({
   from: z.string().regex(ISO_DATE),
   to: z.string().regex(ISO_DATE),
   totalCenti: z.number().int(),
   rows: z.array(z.unknown()),
+  /* What each order put into this payout — this period's own orders and the
+     older ones whose change it carried. Required: a v5 lock without it would
+     make the next period pay every one of these orders again. */
+  orders: z.array(baselineSchema),
 });
 
 commission.post('/payout/close', async (c) => {
@@ -609,16 +748,30 @@ commission.post('/payout/close', async (c) => {
   if (!parsed.success) return c.json({ error: 'validation_failed', issues: issues(parsed.error) }, 400);
   const d = parsed.data;
   if (d.to < d.from) return c.json({ error: 'invalid_range', reason: 'the To date is before the From date' }, 400);
+  const docNos = new Set(d.orders.map((o) => o.docNo));
+  if (docNos.size !== d.orders.length) {
+    return c.json({ error: 'duplicate_order', reason: 'an order is listed twice in the lock' }, 400);
+  }
 
   const sb = admin(c);
+  const all = await sb.from('hr_payout_periods')
+    .select('period_from, period_to, revision, status, engine_version')
+    .order('period_to', { ascending: false });
+  if (all.error) return c.json({ error: 'fetch_failed', reason: all.error.message }, 500);
+  const periods = (all.data ?? []) as unknown as LockRow[];
+  const locks = liveLocks(periods);
+  if (locks.some((r) => r.period_from === d.from && r.period_to === d.to)) {
+    return c.json({ error: 'already_closed', reason: 'this period is already closed — reopen it first' }, 409);
+  }
+  const outOfOrder = lockRangeError(locks.map(rangeOf), d.from, d.to);
+  if (outOfOrder) return c.json({ error: 'out_of_order', reason: outOfOrder }, 409);
+
   /* Revision counts every closure this range has ever had, INCLUDING reopened
      ones, so a re-close after a reopen is visibly the second version rather
      than looking like the first. */
-  const prior = await sb.from('hr_payout_periods').select('revision')
-    .eq('period_from', d.from).eq('period_to', d.to)
-    .order('revision', { ascending: false }).limit(1);
-  if (prior.error) return c.json({ error: 'fetch_failed', reason: prior.error.message }, 500);
-  const revision = Number((prior.data?.[0] as { revision?: number } | undefined)?.revision ?? 0) + 1;
+  const revision = periods
+    .filter((r) => r.period_from === d.from && r.period_to === d.to)
+    .reduce((m, r) => Math.max(m, Number(r.revision ?? 0)), 0) + 1;
 
   const { data, error } = await sb
     .from('hr_payout_periods')
@@ -626,6 +779,7 @@ commission.post('/payout/close', async (c) => {
       period_from: d.from, period_to: d.to, revision, status: 'CLOSED',
       engine_version: COMMISSION_ENGINE_VERSION,
       total_centi: d.totalCenti, row_count: d.rows.length, rows_json: d.rows,
+      orders_json: d.orders,
       closed_by_name: g.caller.name || g.caller.email,
       closed_at: new Date().toISOString(),
     })
@@ -660,10 +814,20 @@ commission.post('/payout/reopen', async (c) => {
     }, 400);
   }
   const d = parsed.data;
+  const sb = admin(c);
+  const live = await sb.from('hr_payout_periods')
+    .select('period_from, period_to, revision, status, engine_version')
+    .eq('status', 'CLOSED');
+  if (live.error) return c.json({ error: 'fetch_failed', reason: live.error.message }, 500);
+  /* Only the latest: the lock after it compared its orders with this one's
+     record, so undoing this one under it would pay those changes twice. */
+  const blocked = unlockRangeError(liveLocks((live.data ?? []) as unknown as LockRow[]).map(rangeOf), d.from, d.to);
+  if (blocked) return c.json({ error: 'cannot_reopen', reason: blocked }, 409);
+
   /* The row is KEPT, flipped to REOPENED rather than deleted: it is the record
      that this range was once approved at these figures, and deleting it would
      erase the only evidence of the approval being undone. */
-  const { data, error } = await admin(c)
+  const { data, error } = await sb
     .from('hr_payout_periods')
     .update({
       status: 'REOPENED',

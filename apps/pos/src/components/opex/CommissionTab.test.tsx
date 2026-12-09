@@ -8,7 +8,8 @@ import '@testing-library/jest-dom/vitest';
 afterEach(cleanup);
 
 import type { CommissionReport } from '../../lib/commission-engine';
-import type { PayoutPeriod } from '../../lib/commission-api';
+import type { LockedState, PayoutPeriod } from '../../lib/commission-api';
+import { snapshotRows } from '../../lib/commission-snapshot';
 import type { SalespersonRevenue } from '../../lib/commission-revenue';
 
 /* The data layer is mocked; the RULES it feeds (splitForRow) run for real. This
@@ -37,8 +38,8 @@ vi.mock('../../lib/commission-revenue-queries', () => ({
 import { CommissionTab } from './CommissionTab';
 
 const report = (over: Partial<CommissionReport> = {}): CommissionReport => ({
-  from: '2026-08-01',
-  to: '2026-08-31',
+  from: '2026-08-16',
+  to: '2026-09-15',
   config: {
     baseBps: 100,
     personalKpiThresholdCenti: 10_000_000,
@@ -51,11 +52,14 @@ const report = (over: Partial<CommissionReport> = {}): CommissionReport => ({
   },
   warnings: [],
   totalCenti: 565_000,
+  carry: null,
+  baselines: [],
   showrooms: [
     {
       showroomId: 'kl',
       showroomName: 'Showroom KL',
       showroomGoodsCenti: 30_000_000,
+      targetCenti: 40_000_000,
       showroomKpiHit: false,
       rows: [
         {
@@ -73,6 +77,7 @@ const report = (over: Partial<CommissionReport> = {}): CommissionReport => ({
             ],
           }],
           totalCenti: 315_000,
+          countsTowardGroup: true, carried: null,
         },
         {
           staffId: 's2', staffName: 'Aiman', tier: 'manager',
@@ -82,6 +87,7 @@ const report = (over: Partial<CommissionReport> = {}): CommissionReport => ({
           overrideRateBps: 50, overrideCommissionCenti: 150_000,
           itemKpiCenti: 0, kpiDetail: [],
           totalCenti: 250_000,
+          countsTowardGroup: true, carried: null,
         },
       ],
     },
@@ -91,10 +97,10 @@ const report = (over: Partial<CommissionReport> = {}): CommissionReport => ({
 
 const mockReport = (
   data: CommissionReport | null,
-  extra: { closed?: PayoutPeriod | null; isLoading?: boolean; error?: unknown } = {},
+  extra: { closed?: PayoutPeriod | null; locked?: LockedState | null; isLoading?: boolean; error?: unknown } = {},
 ) => {
   useCommissionReport.mockReturnValue({
-    report: data, closed: null, isLoading: false, error: null, ...extra,
+    report: data, closed: null, locked: null, isLoading: false, error: null, ...extra,
   });
 };
 
@@ -117,16 +123,16 @@ const mockRevenue = (
   });
 };
 
-/* The tab defaults its period to the CURRENT Malaysian month (currentMonthRange
-   → Date.now()), while every fixture in this file is AUGUST 2026 data. Left on
-   the real clock, "freezes the computed rows when a period is closed" passed
-   only while it really was August 2026 and failed from 1 September onward — it
-   blocked the deploy on 2026-09-01 (Actions run 33483816568) with
-   `from: '2026-09-01'` where the fixture says '2026-08-01'. Pin the clock to the
-   month the fixtures describe. Date only — RTL needs the real timers. */
+/* The tab defaults its period to the CURRENT payout period, 16th to 15th
+   (currentPayoutPeriod → Date.now()), while every fixture in this file is the
+   16 August – 15 September 2026 period. Left on the real clock, "freezes the
+   computed rows when a period is closed" passes only while it really is that
+   period — the month version blocked the deploy on 2026-09-01 (Actions run
+   33483816568). Pin the clock to the period the fixtures describe. Date only —
+   RTL needs the real timers. */
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date('2026-08-15T00:00:00Z'));
+  vi.setSystemTime(new Date('2026-08-20T00:00:00Z'));
   mockRevenue();
   closeMutate.mockReset();
 });
@@ -140,12 +146,13 @@ describe('CommissionTab', () => {
         ...report().showrooms,
         {
           showroomId: 'pj', showroomName: 'Showroom PJ',
-          showroomGoodsCenti: 5_000_000, showroomKpiHit: false,
+          showroomGoodsCenti: 5_000_000, targetCenti: 40_000_000, showroomKpiHit: false,
           rows: [{
             staffId: 's3', staffName: 'Wei', tier: 'sales',
             personalGoodsCenti: 5_000_000, personalRateBps: 100,
             personalCommissionCenti: 50_000, overrideRateBps: 0, overrideCommissionCenti: 0,
             itemKpiCenti: 5_000, kpiDetail: [], totalCenti: 55_000,
+            countsTowardGroup: true, carried: null,
           }],
         },
       ],
@@ -174,7 +181,7 @@ describe('CommissionTab', () => {
     render(<CommissionTab canManage />);
     fireEvent.click(screen.getByRole('button', { name: /Close period/ }));
     expect(closeMutate).toHaveBeenCalledWith(expect.objectContaining({
-      from: '2026-08-01', to: '2026-08-31', totalCenti: 565_000,
+      from: '2026-08-16', to: '2026-09-15', totalCenti: 565_000,
     }));
     expect((closeMutate.mock.calls[0]![0] as { rows: unknown[] }).rows).toHaveLength(2);
   });
@@ -182,7 +189,7 @@ describe('CommissionTab', () => {
   it('shows a closed period as frozen, and offers to reopen it', () => {
     mockReport(report(), {
       closed: {
-        id: 'p1', from: '2026-08-01', to: '2026-08-31', revision: 2, status: 'CLOSED',
+        id: 'p1', from: '2026-08-16', to: '2026-09-15', revision: 2, status: 'CLOSED',
         engineVersion: 'v3', totalCenti: 565_000, rowCount: 2, rows: [],
         closedByName: 'Loo', closedAt: '2026-09-01T02:00:00Z',
         reopenedByName: null, reopenedAt: null, reopenReason: null,
@@ -273,6 +280,123 @@ describe('CommissionTab', () => {
     fireEvent.click(within(screen.getByText('Scarlett').closest('tr')!).getByRole('button'));
     expect(screen.getByText('12 × RM 60.00', { selector: 'div > span' })).toBeInTheDocument();
     expect(screen.getByText('more than 10 sold · base RM 40.00')).toBeInTheDocument();
+  });
+
+  it('shows a closed period as it was approved, not as it is today', () => {
+    /* After the close a change to its orders is paid in the next period, so the
+       closed one must not move as well. Live, Scarlett now earns RM 3,000; the
+       approved figure was RM 2,500. */
+    const approved = report();
+    approved.showrooms[0]!.rows[0]!.personalCommissionCenti = 250_000;
+    mockReport(report(), {
+      closed: {
+        id: 'p1', from: '2026-08-16', to: '2026-09-15', revision: 1, status: 'CLOSED',
+        engineVersion: 'v5', totalCenti: 515_000, rowCount: 2, rows: snapshotRows(approved, new Map()),
+        closedByName: 'Loo', closedAt: '2026-09-16T02:00:00Z',
+        reopenedByName: null, reopenedAt: null, reopenReason: null,
+      },
+    });
+    render(<CommissionTab canManage />);
+    expect(screen.getAllByText('RM 2,500.00').length).toBeGreaterThan(0);
+    expect(screen.queryByText('RM 3,000.00')).not.toBeInTheDocument();
+  });
+
+  it('names the changes a closed period paid as coming from earlier periods', () => {
+    const approved = report();
+    const change = { docNo: '2990-SO-2608-001', staffId: approved.showrooms[0]!.rows[0]!.staffId, kind: 'removed' as const, goodsCenti: -500_000, excludedCenti: 0, kpiUnits: {} };
+    approved.showrooms[0]!.rows[0]!.carried = { goodsCenti: -500_000, excludedCenti: 0, kpiUnits: {}, changes: [change] };
+    mockReport(report(), {
+      closed: {
+        id: 'p1', from: '2026-08-16', to: '2026-09-15', revision: 1, status: 'CLOSED',
+        engineVersion: 'v5', totalCenti: 515_000, rowCount: 2, rows: snapshotRows(approved, new Map()),
+        closedByName: 'Loo', closedAt: '2026-09-16T02:00:00Z',
+        reopenedByName: null, reopenedAt: null, reopenReason: null,
+      },
+    });
+    render(<CommissionTab canManage />);
+    expect(screen.getByRole('heading', { name: 'Changes paid from earlier closed periods' })).toBeInTheDocument();
+    expect(screen.queryByText('Changes since the last close')).not.toBeInTheDocument();
+    expect(screen.getByText('2990-SO-2608-001')).toBeInTheDocument();
+  });
+
+  it('sends what each order put into the payout with the close', () => {
+    const orders = [{ docNo: '2990-SO-2608-070', staffId: 's1', goodsCenti: 1_000_000, excludedCenti: 0, kpiUnits: { k: 2 } }];
+    mockReport(report({ baselines: orders }));
+    render(<CommissionTab canManage />);
+    fireEvent.click(screen.getByRole('button', { name: /Close period/ }));
+    expect(closeMutate).toHaveBeenCalledWith(expect.objectContaining({
+      orders,
+      rows: expect.arrayContaining([expect.objectContaining({
+        staffId: 's1', split: { serviceCenti: 50_000, kpiCenti: 0, totalCenti: 20_050_000, mismatch: false },
+      })]),
+    }));
+  });
+
+  it('shows a closed period\'s revenue split as closed, not folded from today\'s orders', () => {
+    /* After the close s1 sold more and s2's orders changed; the close stored
+       s1's split only (s2 stands for a row closed before splits were kept). */
+    mockRevenue({
+      s1: { totalCenti: 30_050_000, goodsCenti: 30_000_000, goodsKnown: true, orders: 6 },
+      s2: { totalCenti: 10_010_000, goodsCenti: 10_000_000, goodsKnown: true, orders: 2 },
+    });
+    const stored = snapshotRows(report(), new Map([['s1', { productsCenti: 20_000_000, serviceCenti: 50_000, kpiCenti: 0, totalCenti: 20_050_000, mismatch: false }]]));
+    useCommissionReport.mockReturnValue({
+      report: report(), locked: null, isLoading: false, error: null,
+      closed: {
+        id: 'p1', from: '2026-08-16', to: '2026-09-15', revision: 1, status: 'CLOSED',
+        engineVersion: 'v5', totalCenti: 515_000, rowCount: 2, rows: stored,
+        closedByName: 'Loo', closedAt: '2026-09-16T02:00:00Z',
+        reopenedByName: null, reopenedAt: null, reopenReason: null,
+      },
+    });
+    render(<CommissionTab canManage />);
+    const s1 = screen.getAllByText('Scarlett')[0]!.closest('tr')!;
+    expect(within(s1).getByText('RM 200,500.00')).toBeInTheDocument();
+    expect(screen.queryByText('RM 300,500.00')).not.toBeInTheDocument();
+    const s2 = screen.getByText('Aiman').closest('tr')!;
+    expect(within(s2).queryByText('RM 100,100.00')).not.toBeInTheDocument();
+  });
+
+  it('closes periods in order, and says which one is next', () => {
+    mockReport(report(), {
+      locked: { landsOn: '2026-07-16', locks: [{ from: '2026-06-16', to: '2026-07-15' }], readFrom: '2026-06-16', readTo: '2026-07-15', baselines: [] },
+    });
+    render(<CommissionTab canManage />);
+    expect(screen.getByRole('button', { name: /Close period/ })).toBeDisabled();
+    expect(screen.getByText(/the next one starts on 2026-07-16/)).toBeInTheDocument();
+  });
+
+  it('lists the orders of closed periods that changed after the close', () => {
+    mockReport(report({
+      carry: {
+        landsOn: '2026-08-16',
+        changes: [{ docNo: '2990-SO-2608-001', staffId: 's1', kind: 'removed', goodsCenti: -500_000, excludedCenti: 0, kpiUnits: {} }],
+      },
+    }));
+    render(<CommissionTab canManage />);
+    const line = screen.getByText('2990-SO-2608-001').closest('tr')!;
+    expect(within(line).getByText('Taken back')).toBeInTheDocument();
+    expect(within(line).getByText('-RM 5,000.00')).toBeInTheDocument();
+  });
+
+  it('says so when no order of a closed period changed', () => {
+    mockReport(report({ carry: { landsOn: '2026-08-16', changes: [] } }));
+    render(<CommissionTab canManage />);
+    expect(screen.getByText(/No order of a closed period has changed/)).toBeInTheDocument();
+  });
+
+  it('shows the group total against the showroom target, and who is left out of it', () => {
+    const base = report();
+    mockReport(report({
+      showrooms: [{
+        ...base.showrooms[0]!,
+        targetCenti: 30_000_000,
+        rows: [{ ...base.showrooms[0]!.rows[0]!, countsTowardGroup: false }, base.showrooms[0]!.rows[1]!],
+      }],
+    }));
+    render(<CommissionTab canManage />);
+    expect(screen.getByText(/of target RM 300,000.00/)).toBeInTheDocument();
+    expect(within(screen.getByText('Scarlett').closest('tr')!).getByText('not in group sales')).toBeInTheDocument();
   });
 
   it('refuses to calculate an inverted date range', () => {

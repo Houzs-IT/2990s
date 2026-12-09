@@ -23,6 +23,7 @@ import {
   type CommissionConfigWire, type HrOverrideMode,
 } from '../../lib/commission-api';
 import { hrErrorMessage } from '../../lib/hr-wire';
+import { SetupShowroomTargets } from './SetupShowroomTargets';
 import {
   bpsToPct, configToTiers, effectiveRateBps, fmtBps, fmtSen, pctToBps, rmToSen, senToRm,
   tiersError, tiersToConfigPatch, type CommissionTiers,
@@ -146,11 +147,11 @@ export const SetupRates = ({ canManage }: { canManage: boolean }) => {
 
         <div className={styles.fieldGrid}>
           <RmField
-            label="Showroom target (whole showroom)"
+            label="Group target (a showroom without its own)"
             value={draft.showroomThresholdRm} onChange={set('showroomThresholdRm')} disabled={!canManage}
           />
           <PctField
-            label="Showroom bonus (added on top)"
+            label="Group bonus (added on top)"
             value={draft.showroomBonusPct} onChange={set('showroomBonusPct')} disabled={!canManage}
           />
         </div>
@@ -165,7 +166,7 @@ export const SetupRates = ({ canManage }: { canManage: boolean }) => {
           <strong>{fmtBps(effectiveRateBps(tiers, { personalHit: true, showroomHit: false }))}</strong>.
           {tiers.showroomBonusBps > 0 && (
             <>
-              {' '}When the showroom passes {fmtSen(tiers.showroomThresholdCenti)}, everyone in it gets
+              {' '}When a showroom&rsquo;s group sales reach its target ({fmtSen(tiers.showroomThresholdCenti)} unless it has its own), everyone in it gets
               {' '}{fmtBps(tiers.showroomBonusBps)} more — so{' '}
               <strong>{fmtBps(effectiveRateBps(tiers, { personalHit: false, showroomHit: true }))}</strong>
               {' '}and{' '}
@@ -195,6 +196,8 @@ export const SetupRates = ({ canManage }: { canManage: boolean }) => {
           </div>
         )}
       </div>
+
+      <SetupShowroomTargets canManage={canManage} />
 
       {/* ── manager override ─────────────────────────────────────────────── */}
       <div className={styles.card}>

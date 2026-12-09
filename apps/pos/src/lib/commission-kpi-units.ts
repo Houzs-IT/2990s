@@ -31,8 +31,9 @@
 // ----------------------------------------------------------------------------
 
 import {
-  firingFlags, kpiFlagKey, kpiTierAt, type ItemKpiFlag, type KpiUnit,
+  firingFlags, kpiFlagKey, kpiTierAt, unitKpiExcludedCenti, type ItemKpiFlag, type KpiUnit,
 } from '@2990s/shared/hr-commission';
+import type { CarriedChange, OrderBaseline } from '@2990s/shared/hr-commission-carry';
 
 /** Whole ringgit → integer centi. The ONE place the fabric-tier add-on crosses
  *  from the sell-time vocabulary into the payroll one. */
@@ -285,3 +286,73 @@ export const settleKpiTallies = (
   }
   return { bonusCenti, detail };
 };
+
+/* ── one order's figures, as a lock records them (v5) ─────────────────────────
+   A lock stores what each order put into the payout; the next open period
+   compares an order today with it (@2990s/shared/hr-commission-carry). The
+   period's own pass and that comparison both use orderFigures, so an order is
+   figured one way whichever side of a lock it is on. */
+
+/** One order's goods, KPI exclusion and units per rule (kpiFlagKey), under the
+ *  rules in force for it. */
+export const orderFigures = (
+  order: { docNo: string; salespersonId: string; goodsCenti: number },
+  lines: CommissionLine[],
+  flags: ItemKpiFlag[],
+  ctx: UnitContext,
+): { figures: OrderBaseline; unresolvedFabric: string[] } => {
+  const { units, unresolvedFabric } = buildKpiUnits(lines, ctx);
+  let excludedCenti = 0;
+  for (const u of units) excludedCenti += unitKpiExcludedCenti(u, flags);
+  const tallies: KpiTallies = new Map();
+  tallyKpiUnits(tallies, order.salespersonId, order.docNo, units, flags);
+  const kpiUnits: Record<string, number> = {};
+  for (const [key, t] of tallies.get(order.salespersonId) ?? []) kpiUnits[key] = t.qty;
+  return {
+    figures: {
+      docNo: order.docNo, staffId: order.salespersonId, goodsCenti: order.goodsCenti,
+      excludedCenti, kpiUnits,
+    },
+    unresolvedFabric,
+  };
+};
+
+/** Add one order's units (or a carried change's, which may be negative) to the
+ *  period's tallies, so a tier is judged on the period's whole count. Returns
+ *  the units it could not place because their rule is no longer active. */
+export const addOrderUnits = (
+  tallies: KpiTallies,
+  staffId: string,
+  docNo: string,
+  kpiUnits: Readonly<Record<string, number>>,
+  flagByKey: ReadonlyMap<string, ItemKpiFlag>,
+): number => {
+  let unplaced = 0;
+  for (const [key, qty] of Object.entries(kpiUnits)) {
+    if (qty === 0) continue;
+    const flag = flagByKey.get(key);
+    if (!flag) { unplaced += Math.abs(qty); continue; }
+    const byRule = tallies.get(staffId) ?? new Map<string, KpiRuleTally>();
+    const t = byRule.get(key) ?? { flag, qty: 0, orders: new Map<string, number>() };
+    t.qty += qty;
+    t.orders.set(docNo, (t.orders.get(docNo) ?? 0) + qty);
+    byRule.set(key, t);
+    tallies.set(staffId, byRule);
+  }
+  return unplaced;
+};
+
+/** Add every carried change's units. Returns the units left unplaced. */
+export const addCarriedUnits = (
+  tallies: KpiTallies,
+  changes: readonly CarriedChange[],
+  flagByKey: ReadonlyMap<string, ItemKpiFlag>,
+): number =>
+  changes.reduce((n, c) => n + addOrderUnits(tallies, c.staffId, c.docNo, c.kpiUnits, flagByKey), 0);
+
+/** Rules whose period count went below zero once the carried units were in:
+ *  the units taken back exceed the units sold this period. settleKpiTallies
+ *  pays such a rule nothing; the rest is not taken back, so it is reported. */
+export const negativeTallies = (
+  byRule: ReadonlyMap<string, KpiRuleTally> | undefined,
+): KpiRuleTally[] => [...(byRule?.values() ?? [])].filter((t) => t.qty < 0);
