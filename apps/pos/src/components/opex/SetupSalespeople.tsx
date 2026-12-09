@@ -60,6 +60,17 @@ export const SetupSalespeople = ({ canManage }: { canManage: boolean }) => {
   const [tier, setTier] = useState<HrTier>('sales');
   const [showroomId, setShowroomId] = useState('');
   const [addError, setAddError] = useState<string | null>(null);
+  const [rowError, setRowError] = useState<Record<string, string | null>>({});
+
+  /** A row's save, with its failure shown on that row. */
+  const run = async (id: string, act: () => Promise<unknown>) => {
+    setRowError((e) => ({ ...e, [id]: null }));
+    try {
+      await act();
+    } catch (e) {
+      setRowError((r) => ({ ...r, [id]: hrErrorMessage(e) }));
+    }
+  };
 
   const showroomName = useMemo(() => {
     const m = new Map<string, string>();
@@ -132,6 +143,7 @@ export const SetupSalespeople = ({ canManage }: { canManage: boolean }) => {
               <th>Salesperson</th>
               <th>Level</th>
               <th>Branch (venue)</th>
+              <th>Group sales</th>
               <th>Status</th>
               {canManage && <th />}
             </tr>
@@ -184,6 +196,23 @@ export const SetupSalespeople = ({ canManage }: { canManage: boolean }) => {
                   )}
                 </td>
                 <td>
+                  {/* v5, owner 2026-12-09: 「list 里面的人那些不算 group sales」. */}
+                  {canManage ? (
+                    <label className={styles.inlineCheck}>
+                      <input
+                        type="checkbox"
+                        checked={p.countsTowardGroup}
+                        disabled={update.isPending}
+                        onChange={(e) => void run(p.id, () => update.mutateAsync({ id: p.id, countsTowardGroup: e.target.checked }))}
+                      />
+                      {p.countsTowardGroup ? 'Counts' : 'Left out'}
+                    </label>
+                  ) : (
+                    p.countsTowardGroup ? 'Counts' : 'Left out'
+                  )}
+                  {rowError[p.id] && <p className={styles.error}>{rowError[p.id]}</p>}
+                </td>
+                <td>
                   <span className={`${styles.chip} ${p.active ? styles.chipHit : styles.chipOff}`}>
                     {p.active ? 'Active' : 'Off'}
                   </span>
@@ -217,7 +246,7 @@ export const SetupSalespeople = ({ canManage }: { canManage: boolean }) => {
             ))}
             {rows.length === 0 && (
               <tr className={styles.rowMuted}>
-                <td colSpan={canManage ? 5 : 4}>
+                <td colSpan={canManage ? 6 : 5}>
                   — Nobody is on the scheme, so the Commission tab will be empty.
                 </td>
               </tr>

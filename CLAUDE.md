@@ -596,7 +596,7 @@ roadshow, "difficult to manage" — pick a showroom, or a roadshow and which eve
 
 Commission is computed in the POS (`lib/commission-engine.ts`) from rules in
 **2990's** `public.hr_item_kpi` (`apps/api/src/routes/commission.ts`) and orders
-read from Houzs. The arithmetic is `@2990s/shared/hr-commission`, engine **v4**.
+read from Houzs. The arithmetic is `@2990s/shared/hr-commission`, engine **v5**.
 
 - **Quantity tiers** (`qty_tiers`, migration `0227`, owner 2026-11-15): RM 40 a
   unit, more than 5 → RM 50, more than 10 → RM 60. **All-units** (ruled that day):
@@ -616,6 +616,28 @@ read from Houzs. The arithmetic is `@2990s/shared/hr-commission`, engine **v4**.
   2026-11-15. Since then Setup flags such a rule "Not in the fabric library" and the
   Commission report warns when one paid nothing. After any Houzs code rename, check
   this table.
+
+## OPEX › Commission v5 — group targets, the group switch, and locks (2026-12-09)
+
+Owner 2026-12-09. Migration `0228` must be applied (Supabase MCP) BEFORE the API
+that selects its columns deploys — the Commission tab fails until it exists.
+
+- **Payout period is the 16th to the 15th** (`payoutPeriodContaining`); the tab opens on
+  the current one.
+- **Group target per showroom** (`hr_showroom_targets`, Setup ▸ rates): a showroom with
+  no row is judged on `hr_commission_config.showroom_kpi_threshold_centi`.
+- **Counts toward group sales** (`hr_salesperson_profiles.counts_toward_group`): false
+  leaves the person's sales out of their showroom's total. Whether such a person still
+  gets the group bonus is `EXCLUDED_EARN_GROUP_BONUS` in `hr-commission.ts`.
+- **A close is a lock with a cut-off.** It stores what each order put into the payout
+  (`hr_payout_periods.orders_json`). A later change to one of those orders is paid in
+  the period that starts the day after the latest close (`@2990s/shared/hr-commission-carry`):
+  added, taken back (cancelled, held, moved to another salesperson) or changed, at that
+  period's rates. So closes go in order with no gap, only the latest can be reopened,
+  and a closed period is shown from its stored rows, never recalculated — its Service /
+  KPI item / Total split too (`rows_json[].split`): today's orders would not match it.
+- An order whose goods and salesperson match its record is not re-read, so a swap that
+  keeps the goods to the cent keeps the KPI units it was locked with.
 
 ## Modular › "Show in POS" — the SKUs' shelf flag, not the Model (2026-10-24)
 

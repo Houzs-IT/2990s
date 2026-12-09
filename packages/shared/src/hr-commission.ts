@@ -28,8 +28,13 @@ export type HrTier = 'sales' | 'manager';
  *      the period, and the reached amount pays EVERY unit — and rules that
  *      cover several refs (a named fabric series spans several library ids).
  *      A rule with no tiers and one ref pays exactly what v3 paid.
+ * v5 = v4 plus a GROUP TARGET PER SHOWROOM and a per-person "counts toward
+ *      group sales" switch (owner 2026-12-09), and later changes to a locked
+ *      period's orders carried into the next open period
+ *      (hr-commission-carry.ts). A showroom with no target of its own, where
+ *      everyone counts and nothing is locked, pays exactly what v4 paid.
  */
-export const COMMISSION_ENGINE_VERSION = 'v4';
+export const COMMISSION_ENGINE_VERSION = 'v5';
 
 /**
  * SO statuses that earn NO commission (owner 2026-07-17: "draft肯定不算").
@@ -115,6 +120,74 @@ export interface CommissionRow {
 }
 
 const applyBps = (centi: number, bps: number): number => Math.round((centi * bps) / 10_000);
+
+// ── group sales per showroom (v5, owner 2026-12-09) ─────────────────────────
+// 「每个 showroom 都会有固定的 sales person … 当作是那个 showroom 的 group
+// sales」, and 「A 每间自己设」: each showroom is judged on its own target, and
+// 「list 里面的人那些不算 group sales」 — a person can be switched out of the
+// group total.
+
+/** One showroom's own group target. A showroom without one is judged on the
+ *  scheme's `showroomKpiThresholdCenti`. */
+export interface ShowroomTarget {
+  showroomId: string;
+  thresholdCenti: number;
+}
+
+/** The group target `showroomId` is judged on: its own when set, else the
+ *  scheme's. The caller passes the result as the showroom's
+ *  `showroomKpiThresholdCenti`, so the rate ladder itself stays one copy. */
+export const showroomTargetCenti = (
+  config: Pick<CommissionConfig, 'showroomKpiThresholdCenti'>,
+  targets: readonly ShowroomTarget[],
+  showroomId: string,
+): number =>
+  targets.find((t) => t.showroomId === showroomId)?.thresholdCenti ?? config.showroomKpiThresholdCenti;
+
+/** A showroom's group sales: the commissionable goods of the members who count
+ *  toward it. Switching a person out takes their sales out of the total. */
+export const groupGoodsCenti = (
+  members: ReadonlyArray<{ personalGoodsCenti: number; countsTowardGroup: boolean }>,
+): number => members.reduce((s, m) => s + (m.countsTowardGroup ? m.personalGoodsCenti : 0), 0);
+
+/** Does a member switched out of group sales still earn the group bonus when
+ *  the group reaches its target? No, the owner's call 2026-12-09: their sales
+ *  are not in the group total. Both programs read it from here. */
+export const EXCLUDED_EARN_GROUP_BONUS = false;
+
+/** A showroom member with the v5 switch. */
+export interface GroupMember extends SalespersonInput {
+  countsTowardGroup: boolean;
+}
+
+/**
+ * SHOWROOM mode for one showroom, v5: the group total is the members who count
+ * toward it, judged on `config.showroomKpiThresholdCenti` — pass the showroom's
+ * own target there (showroomTargetCenti).
+ *
+ * `excludedEarnGroupBonus` decides whether a member switched out of group sales
+ * still earns the group bonus when the group reaches its target. Their own
+ * sales, personal bonus and item KPI are paid the same either way, and a
+ * manager's override is never touched by it.
+ */
+export const computeShowroomGroup = (
+  config: CommissionConfig,
+  members: GroupMember[],
+  excludedEarnGroupBonus: boolean,
+): { groupGoodsCenti: number; groupHit: boolean; rows: CommissionRow[] } => {
+  const group = groupGoodsCenti(members);
+  const counted = computeShowroomCommission(config, group, members);
+  /* computeShowroomCommission maps one row per input, in order, so the two runs
+     line up by index. The second differs only in the group bonus. */
+  const withoutBonus = excludedEarnGroupBonus
+    ? counted
+    : computeShowroomCommission({ ...config, showroomKpiBonusBps: 0 }, group, members);
+  return {
+    groupGoodsCenti: group,
+    groupHit: group >= config.showroomKpiThresholdCenti,
+    rows: members.map((m, i) => (m.countsTowardGroup ? counted[i] : withoutBonus[i]) as CommissionRow),
+  };
+};
 
 /* The PERSONAL half of a row — identical in both override modes, so both entry
    points below call this rather than each carrying a copy of the rate ladder. A

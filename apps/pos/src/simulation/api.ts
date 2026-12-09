@@ -11,7 +11,7 @@ import { NO_VENUE, type SalesPlaceEntry } from '../lib/sales-place';
 import { monthBoundsMy, rangeBoundsMy } from '../../../api/src/lib/my-time';
 import * as fixtures from './fixtures';
 import { marketingDispatch, resetMarketingSimulation, simulationPersona } from './marketing';
-import { commissionDispatch, resetCommissionSimulation } from './commission';
+import { commissionDispatch, commissionOrdersDispatch, resetCommissionSimulation } from './commission';
 
 // This module never calls fetch. Every response, including failures, is local.
 // The bootstrap intercepts API traffic before importing the actual POS app.
@@ -226,8 +226,10 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
   }
   const marketing = marketingDispatch(path, method, body);
   if (marketing) return marketing;
-  const commission = commissionDispatch(path, method, body);
+  const commission = commissionDispatch(path, method, body, params);
   if (commission) return commission;
+  const commissionOrders = commissionOrdersDispatch(path, method, params);
+  if (commissionOrders) return commissionOrders;
   // GET /sales-analysis/lines is never asked of the simulation: the POS shows
   // the design's sample data there instead (lib/sales-lines-queries.ts).
   if (path === '/pos/verify-pin' || path === '/pos/set-pin' || path === '/pos/my-pin') return json({ ok: true, valid: true });

@@ -27,6 +27,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { KpiQtyTier } from '@2990s/shared/hr-commission';
+import type { OrderBaseline } from '@2990s/shared/hr-commission-carry';
 import { bearerToken } from './apiClient';
 
 export type { KpiQtyTier };
@@ -58,6 +59,28 @@ export interface CommissionProfile {
   showroomId: string;
   showroomName: string;
   active: boolean;
+  /** 0228 — false = this person's sales stay out of their showroom's group total. */
+  countsTowardGroup: boolean;
+}
+
+/** 0228 — a showroom's own group target. No row = the scheme target. */
+export interface ShowroomTargetWire {
+  showroomId: string;
+  showroomName: string;
+  thresholdCenti: number;
+  updatedByName: string | null;
+  updatedAt: string | null;
+}
+
+/** What the next open period compares orders with (GET /payout/locked). */
+export interface LockedState {
+  /** First day of the period that pays the changes; null while nothing is locked. */
+  landsOn: string | null;
+  locks: { from: string; to: string }[];
+  /** The dates whose orders are re-read; null when no lock recorded orders. */
+  readFrom: string | null;
+  readTo: string | null;
+  baselines: OrderBaseline[];
 }
 
 export interface CommissionKpiItem {
@@ -190,6 +213,7 @@ export function useUpdateCommissionProfile() {
   return useMutation({
     mutationFn: ({ id, ...body }: {
       id: string; tier?: HrTier; showroomId?: string; showroomName?: string; active?: boolean;
+      countsTowardGroup?: boolean;
     }) => send(`/profiles/${id}`, 'PATCH', body),
     onSuccess: invalidate(qc),
   });
@@ -204,6 +228,32 @@ export function useDeleteCommissionProfile() {
 }
 
 /* ── KPI rules ────────────────────────────────────────────────────────────── */
+
+export function useShowroomTargets() {
+  return useQuery({
+    queryKey: ['commission', 'showroom-targets'],
+    staleTime: 60_000,
+    queryFn: () => call<{ targets: ShowroomTargetWire[] }>('/showroom-targets').then((r) => r.targets),
+  });
+}
+
+export function useSaveShowroomTarget() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ showroomId, ...body }: { showroomId: string; showroomName: string; thresholdCenti: number }) =>
+      send(`/showroom-targets/${encodeURIComponent(showroomId)}`, 'PUT', body),
+    onSuccess: invalidate(qc),
+  });
+}
+
+/** Back to the scheme target. */
+export function useClearShowroomTarget() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (showroomId: string) => send(`/showroom-targets/${encodeURIComponent(showroomId)}`, 'DELETE'),
+    onSuccess: invalidate(qc),
+  });
+}
 
 export function useCommissionKpiItems() {
   return useQuery({
@@ -311,10 +361,18 @@ export function usePayoutPeriod(from: string, to: string) {
   });
 }
 
+export function useLockedState() {
+  return useQuery({
+    queryKey: ['commission', 'payout', 'locked'],
+    staleTime: 30_000,
+    queryFn: () => call<LockedState>('/payout/locked'),
+  });
+}
+
 export function useClosePayout() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { from: string; to: string; totalCenti: number; rows: unknown[] }) =>
+    mutationFn: (body: { from: string; to: string; totalCenti: number; rows: unknown[]; orders: OrderBaseline[] }) =>
       send('/payout/close', 'POST', body),
     onSuccess: invalidate(qc),
   });

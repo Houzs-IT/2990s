@@ -28,8 +28,8 @@ const ladder: ItemKpiFlag = {
 };
 
 describe('engine version', () => {
-  it('is v4 — tiers change the arithmetic, so the stamp moves', () => {
-    expect(COMMISSION_ENGINE_VERSION).toBe('v4');
+  it('moved past v3 with the tiers (v5 since the showroom targets, hr-commission.v5.test.ts)', () => {
+    expect(COMMISSION_ENGINE_VERSION).not.toBe('v3');
   });
 });
 
