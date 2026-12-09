@@ -495,7 +495,8 @@ export const CommissionTab = ({ canManage }: { canManage: boolean }) => {
             both. <strong>Service</strong> is delivery plus every service line, and earns no
             commission. <strong>KPI item</strong> is the revenue those flags removed; the fixed
             amounts it earns are in the <strong>KPI earned</strong> column. The three add up to
-            <strong> Total revenue</strong>.
+            <strong> Total revenue</strong>, except where Products says <em>after a close</em>: that
+            part is a change to an order of a closed period, paid on here but not sold this period.
             <br />
             Products, rate, commission, override and KPI earned come from the commission engine.
             Service, KPI item and Total are folded here in the POS from the same orders, and are
