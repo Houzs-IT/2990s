@@ -63,7 +63,7 @@ const report = (over: Partial<CommissionReport> = {}): CommissionReport => ({
       showroomKpiHit: false,
       rows: [
         {
-          staffId: 's1', staffName: 'Scarlett', tier: 'sales',
+          staffId: 's1', staffName: 'Seller A', tier: 'sales',
           personalGoodsCenti: 20_000_000,       // RM 200,000
           personalRateBps: 150,
           personalCommissionCenti: 300_000,     // RM 3,000
@@ -104,7 +104,7 @@ const mockReport = (
   });
 };
 
-/* Scarlett: RM 200,000 goods (nothing excluded) + RM 500 service.
+/* Seller A: RM 200,000 goods (nothing excluded) + RM 500 service.
    Aiman: RM 100,000 goods + RM 100 service. */
 const REVENUE: Record<string, SalespersonRevenue> = {
   s1: { totalCenti: 20_050_000, goodsCenti: 20_000_000, goodsKnown: true, orders: 4 },
@@ -204,7 +204,7 @@ describe('CommissionTab', () => {
     mockReport(report());
     render(<CommissionTab canManage={false} />);
     // The figures still render — read-only means read, not blank.
-    expect(screen.getByText('Scarlett')).toBeInTheDocument();
+    expect(screen.getByText('Seller A')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Close period/ })).not.toBeInTheDocument();
   });
 
@@ -227,7 +227,7 @@ describe('CommissionTab', () => {
     render(<CommissionTab canManage />);
     expect(screen.queryByText('BF — Bloom fabric')).not.toBeInTheDocument();
 
-    const row = screen.getByText('Scarlett').closest('tr')!;
+    const row = screen.getByText('Seller A').closest('tr')!;
     fireEvent.click(within(row).getByRole('button'));
 
     expect(screen.getByText('BF — Bloom fabric')).toBeInTheDocument();
@@ -240,7 +240,7 @@ describe('CommissionTab', () => {
        per-order subtotals. */
     mockReport(report());
     render(<CommissionTab canManage />);
-    const row = screen.getByText('Scarlett').closest('tr')!;
+    const row = screen.getByText('Seller A').closest('tr')!;
     fireEvent.click(within(row).getByRole('button'));
 
     /* Scoped to each order's own line: RM 100 and RM 50 both appear elsewhere on
@@ -277,14 +277,14 @@ describe('CommissionTab', () => {
       }],
     }));
     render(<CommissionTab canManage />);
-    fireEvent.click(within(screen.getByText('Scarlett').closest('tr')!).getByRole('button'));
+    fireEvent.click(within(screen.getByText('Seller A').closest('tr')!).getByRole('button'));
     expect(screen.getByText('12 × RM 60.00', { selector: 'div > span' })).toBeInTheDocument();
     expect(screen.getByText('more than 10 sold · base RM 40.00')).toBeInTheDocument();
   });
 
   it('shows a closed period as it was approved, not as it is today', () => {
     /* After the close a change to its orders is paid in the next period, so the
-       closed one must not move as well. Live, Scarlett now earns RM 3,000; the
+       closed one must not move as well. Live, Seller A now earns RM 3,000; the
        approved figure was RM 2,500. */
     const approved = report();
     approved.showrooms[0]!.rows[0]!.personalCommissionCenti = 250_000;
@@ -350,7 +350,7 @@ describe('CommissionTab', () => {
       },
     });
     render(<CommissionTab canManage />);
-    const s1 = screen.getAllByText('Scarlett')[0]!.closest('tr')!;
+    const s1 = screen.getAllByText('Seller A')[0]!.closest('tr')!;
     expect(within(s1).getByText('RM 200,500.00')).toBeInTheDocument();
     expect(screen.queryByText('RM 300,500.00')).not.toBeInTheDocument();
     const s2 = screen.getByText('Aiman').closest('tr')!;
@@ -396,7 +396,7 @@ describe('CommissionTab', () => {
     }));
     render(<CommissionTab canManage />);
     expect(screen.getByText(/of target RM 300,000.00/)).toBeInTheDocument();
-    expect(within(screen.getByText('Scarlett').closest('tr')!).getByText('not in group sales')).toBeInTheDocument();
+    expect(within(screen.getByText('Seller A').closest('tr')!).getByText('not in group sales')).toBeInTheDocument();
   });
 
   it('refuses to calculate an inverted date range', () => {
@@ -430,7 +430,7 @@ describe('CommissionTab — the revenue split', () => {
   });
 
   it('reports KPI item REVENUE separately from the KPI amount EARNED', () => {
-    /* Scarlett sold RM 200,175 of goods but the engine paid on RM 200,000 — the
+    /* Seller A sold RM 200,175 of goods but the engine paid on RM 200,000 — the
        RM 175 add-on was excluded because it earned a fixed amount instead. That
        RM 175 is the KPI item REVENUE; the RM 150 she was paid for it is a
        different column, and deliberately a different number here. */
