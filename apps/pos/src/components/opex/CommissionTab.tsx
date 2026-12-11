@@ -321,8 +321,8 @@ export const CommissionTab = ({ canManage }: { canManage: boolean }) => {
 
           {/* Everything the engine could not read, said out loud. It reports a
               reason rather than shading a figure, so each of these is a
-              sentence a person can act on — an unresolved fabric add-on, a
-              range too wide to read, a chain mode with no ladder. */}
+              sentence a person can act on — an unresolved fabric add-on or a
+              chain mode with no ladder. */}
           {data.warnings.map((w) => (
             <p key={w} className={styles.error}>{w}</p>
           ))}

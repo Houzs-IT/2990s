@@ -216,7 +216,7 @@ describe('CommissionTab', () => {
 
   it('surfaces every warning the engine reported', () => {
     /* The engine says WHY a figure may be off rather than shading it — an
-       unresolved fabric add-on, a truncated range, a chain mode with no ladder. */
+       unresolved fabric add-on or a chain mode with no ladder. */
     mockReport(report({ warnings: ['The fabric add-on could not be resolved for 2 item(s)'] }));
     render(<CommissionTab canManage />);
     expect(screen.getByText(/could not be resolved for 2 item/)).toBeInTheDocument();
