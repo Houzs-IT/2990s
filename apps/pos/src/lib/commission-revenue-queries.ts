@@ -44,7 +44,8 @@ export interface CommissionRevenue {
    *  and the engine needs goods per salesperson. Same filter as the fold, from
    *  the same rows, so the two can never describe different order sets. */
   orders: CommissionOrder[];
-  /** True when the walk stopped at MAX_PAGES — the fold is incomplete. */
+  /** True when the rows read are fewer than the server's count, or it gave none —
+   *  the fold is incomplete. */
   truncated: boolean;
 }
 
@@ -55,7 +56,7 @@ export function useCommissionRevenue(from: string, to: string) {
     staleTime: 30_000,
     queryFn: async () => {
       const rows: SoHeader[] = [];
-      let truncated = false;
+      let total: number | null = null;
       for (let page = 0; page < MAX_PAGES; page += 1) {
         const params = new URLSearchParams({
           page: String(page),
@@ -73,10 +74,13 @@ export function useCommissionRevenue(from: string, to: string) {
         );
         const batch = body.salesOrders ?? [];
         rows.push(...batch);
-        const total = typeof body.total === 'number' ? body.total : rows.length;
-        if (batch.length === 0 || rows.length >= total) break;
-        if (page === MAX_PAGES - 1) truncated = true;
+        total = typeof body.total === 'number' ? body.total : null;
+        if (batch.length === 0 || total === null || rows.length >= total) break;
       }
+      /* Complete only when the server's count says every row was read. No count
+         (2990's legacy list: the newest 500 whatever the range) or a stop at
+         MAX_PAGES is a short read. */
+      const truncated = total === null || rows.length < total;
       /* Built from the SAME rows and the SAME predicate as the fold above — a
          second filter here is how the report and the KPI pass would end up
          describing different orders. */
