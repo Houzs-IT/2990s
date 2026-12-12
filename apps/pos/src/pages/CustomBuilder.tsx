@@ -71,6 +71,7 @@ import {
   type PlacedAccessory,
   type SofaAccessoryOption,
 } from '../lib/sofa-accessories';
+import { completeWithoutArms } from '../lib/sofa-arms-optional';
 import styles from './CustomBuilder.module.css';
 
 const ROOM_W_CM = 600;   // 6 m wide
@@ -917,18 +918,26 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
   const groups = useMemo(() => groupSofas(cells, depth), [cells, depth]);
   // An extra arm (Sofa Accessory) on an armless end closes that end.
   const extraArms = useMemo(() => extraArmsOf(accessories, cells, accessoryById), [accessories, cells, accessoryById]);
+  // Modular › Complete without arms (owner 2026-12-12): this Model's sofas
+  // stand without an arm at each end (Uborr), so an armless end doesn't stop
+  // the order. Arms that collide still do. lib/sofa-arms-optional.ts.
+  const armsOptional = modelCustomizer?.armsOptional === true;
   const analyses = useMemo(
     () => groups.map((g) => {
-      const a = { group: g, ...analyzeSofa(g, depth, { extraArms }) };
+      const a = { group: g, ...analyzeSofa(g, depth, { extraArms }), armsWaived: false };
       // An attached headrest (renders as a band on a sofa back) counts as
       // closed — it no longer needs its own "needs a sofa" prompt.
       if (!a.closed && g.length === 1 && g[0]!.moduleId === 'HEADREST'
           && headrestBackTarget(g[0]!, cells, depth)) {
         return { ...a, closed: true, reason: null };
       }
+      // `armsWaived` marks a sofa that is complete only by this setting.
+      if (!a.closed && armsOptional && completeWithoutArms(a)) {
+        return { ...a, closed: true, reason: null, armsWaived: true };
+      }
       return a;
     }),
-    [groups, depth, cells, extraArms],
+    [groups, depth, cells, extraArms, armsOptional],
   );
   // PWP Code Voucher (Phase 2) — the redeem control + voucher state now live in
   // the parent Configurator's shared top bar (2026-06-02). `pricing` arrives
@@ -1057,7 +1066,9 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     const ops: ConvertOp[] = [];
     priceResult.groups.forEach((g, i) => {
       const analysis = analyses[i];
-      if (!analysis?.closed) return;
+      // A sofa complete only because its Model's arms are optional is built as
+      // the salesperson laid it out — never swapped for a bundle's breakdown.
+      if (!analysis?.closed || analysis.armsWaived) return;
       const groupCells = analysis.group;
       if (groupCells.length === 0) return;
       // Auto-convert applies to any recognised bundle SHAPE, priced or not. mfg

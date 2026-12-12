@@ -13,6 +13,7 @@ import {
   readSofaAccessoryIds,
   type SofaAccessoryOption,
 } from './sofa-accessories';
+import { readArmsOptional } from './sofa-arms-optional';
 
 /* ─── Houzs seam helpers (P4.3) ───────────────────────────────────────────
  * The configurator resolves a SKU (mfg_products.id) → its Model's
@@ -1251,6 +1252,10 @@ export interface SofaCustomizerData {
    *  every piece of `accessories` of a kind ticked in allowed_options.
    *  sofa_accessories_needed — alternatives within a kind; empty = nothing. */
   accessoriesNeeded: SofaAccessoryOption[];
+  /** Modular › Complete without arms (allowed_options.arms_optional): a sofa
+   *  of this Model needs no arm at each end before it can be ordered —
+   *  lib/sofa-arms-optional.ts. Absent = it does. */
+  armsOptional?: boolean;
   /** The Model row that resolved (so caller can show Model name / branding). */
   modelId:      string;
   modelName:    string;
@@ -1439,6 +1444,7 @@ export const useSofaCustomizerData = (leadSkuId: string | undefined) => {
         fabricIds:  (allowed as { fabrics?: string[] }).fabrics ?? [],
         accessories,
         accessoriesNeeded: accessories.filter((a) => neededKinds.includes(a.role)),
+        armsOptional: readArmsOptional(model.allowed_options),
         modelId:    model.id,
         modelName:  model.name,
         modelCode:  model.model_code,
