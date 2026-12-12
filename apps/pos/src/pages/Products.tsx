@@ -65,6 +65,7 @@ import {
   EyeOff,
   ArrowLeft,
   Sofa,
+  Check,
 } from 'lucide-react';
 import { Link } from 'react-router';
 import { Button, IconButton } from '@2990s/design-system';
@@ -152,6 +153,7 @@ import {
   type SofaAccessoryPlacement,
   type SofaAccessoryRole,
 } from '../lib/sofa-accessories';
+import { readArmsOptional, writeArmsOptional } from '../lib/sofa-arms-optional';
 import { readMoney } from '../lib/houzs-money-keys';
 import { useStaff } from '../lib/staff';
 import { useMaintainAccess } from '../lib/houzs-perms';
@@ -1450,6 +1452,21 @@ const ModelAllowedOptionsDrawer = ({
               onToggle={(v) => toggle('compartments', v)}
             />
           )}
+          {/* Owner 2026-12-12: some sofas stand without an arm at each end
+              (Uborr) — lib/sofa-arms-optional.ts. */}
+          {isSofa && (
+            <DrawerSwitch
+              title="Complete without arms"
+              detail={readArmsOptional(d)
+                ? 'On — a sofa can be ordered without an arm at each end.'
+                : 'Off — each sofa needs an arm, or a chaise end, at each end.'}
+              on={readArmsOptional(d)}
+              onToggle={() => setDraft((prev) => writeArmsOptional(prev ?? {}, !readArmsOptional(prev)))}
+              onIcon={<Check size={14} strokeWidth={1.75} />}
+              offIcon={<X size={14} strokeWidth={1.75} />}
+              style={{ marginTop: 0, marginBottom: 'var(--space-4)' }}
+            />
+          )}
           {gapPool.length > 0 && (
             <AllowedOptionsSection
               label="Mattress gaps"
@@ -1589,7 +1606,8 @@ const AllowedOptionsSection = ({
   </div>
 );
 
-/** An on/off row in the Model drawer — "Show in POS", "On the sofa". */
+/** An on/off row in the Model drawer — "Show in POS", "On the sofa",
+ *  "Complete without arms". `style` adjusts its spacing between sections. */
 const DrawerSwitch = ({
   title,
   detail,
@@ -1597,6 +1615,7 @@ const DrawerSwitch = ({
   onToggle,
   onIcon,
   offIcon,
+  style,
 }: {
   title: string;
   detail: string;
@@ -1604,12 +1623,14 @@ const DrawerSwitch = ({
   onToggle: () => void;
   onIcon: ReactNode;
   offIcon: ReactNode;
+  style?: CSSProperties;
 }) => (
   <div style={{
     display: 'flex', alignItems: 'center', justifyContent: 'space-between',
     gap: 'var(--space-3)', marginTop: 'var(--space-4)', padding: 'var(--space-3)',
     border: '1px solid var(--line-strong)', borderRadius: 'var(--radius-md, 10px)',
     background: 'var(--c-paper)',
+    ...style,
   }}>
     <div>
       <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-13)', fontWeight: 600, color: 'var(--c-ink)' }}>

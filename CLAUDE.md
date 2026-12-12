@@ -686,6 +686,30 @@ its own colours. Its placement (Where it goes, arm width) stays on each card.
   reopens on the old options and its Save puts them back. Invalidating is not enough: no
   observer, no refetch.
 
+## Modular › "Complete without arms" — a sofa needs no arm at each end (2026-12-12)
+
+Owner 2026-12-12: some sofas are made without arms. Uborr is armless seats and a chaise
+(`1NA + 1NA + L`), and the Custom build refused it ("Resolve · Left end has no arm").
+Modular › a sofa Model › **Complete without arms**, under Compartments, lets such a sofa
+be ordered as built.
+
+- Stored as `allowed_options.arms_optional = true`; absent = each end needs an arm. Houzs
+  stores `allowed_options` as sent (`z.record(z.unknown())`) and never checks arms on an
+  order — `analyzeSofa` runs over there only inside its pricing copy.
+- 🔑 **It lets the sofa be ordered; it changes no price.** CustomBuilder marks the group
+  complete (`completeWithoutArms`, `lib/sofa-arms-optional.ts`; `armsWaived` on the
+  analysis), but `analyzeSofa` is untouched, so `groupPrice`'s bundle gate — a preset
+  bundle prices only on a properly closed sofa — reads the same as Houzs's re-price, and
+  the canonical auto-convert skips these groups. Don't move the waiver into
+  `analyzeSofa`: `groupPrice` reads its `closed` on the tablet and in Houzs's re-price,
+  and only ours would know the switch.
+- Arms that collide still block, a console alone still needs a sofa, and Needed to order ›
+  Arm rest still asks for an arm at each end.
+- Not the TANNAH (8210) rule: its 7FT…4FT are complete without arms by MODULE (`bare` in
+  `SOFA_MODULES`, #817), whatever the Model's switch says — which is why there was no
+  switch to find for another sofa.
+- On a Model's own card only; ⋯ › Edit several models keeps it as each Model has it.
+
 ## Sofa Accessories — pieces on the Custom build (2026-10-16)
 
 **2026-10-30 — inclusive POS combos and saved Quick Picks.** A Combo may now

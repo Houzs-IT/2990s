@@ -57,6 +57,10 @@ export type AllowedOptions = {
    *  ('full_set' / 'arms' / 'back_cushions'); both still read
    *  (lib/sofa-accessories.ts). */
   sofa_accessories_needed?: string[] | string;
+  /** SOFA only — true: a sofa of this Model is complete without an arm at each
+   *  end, so the Custom build lets it be ordered as built (owner 2026-12-12,
+   *  lib/sofa-arms-optional.ts). Absent = each end needs an arm. */
+  arms_optional?:         boolean;
   /** FABRIC_ACCESSORY only — where the piece goes on the sofa. */
   placement?:             SofaAccessoryPlacement;
   /** FABRIC_ACCESSORY only — false: not on the sofa, sold on its own from the
