@@ -14,7 +14,9 @@
     "studio": "drizzle-kit studio",
     "seed": "tsx ./scripts/seed.ts",
     "backfill:so-line-cost": "tsx ./scripts/backfill-so-line-cost.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test scripts/migration-security.test.mjs",
+    "verify:security": "node scripts/verify-security-migrations.mjs"
   },
   "dependencies": {
     "drizzle-orm": "^0.36.4",

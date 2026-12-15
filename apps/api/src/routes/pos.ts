@@ -106,7 +106,10 @@ pos.post('/pin-login', async (c) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const limit = await activeLimiter.check(adminClient, staffId);
+  // Spend the attempt BEFORE verifying (atomic in pin_attempt_consume), so
+  // parallel guesses cannot all slip past a check that has not counted them
+  // yet. A correct PIN refunds it below via reset(). (S2990-02)
+  const limit = await activeLimiter.consume(adminClient, staffId);
   if (!limit.allowed) {
     return c.json({ error: 'too_many_attempts', retryAfter: limit.retryAfter }, 429);
   }
@@ -129,12 +132,8 @@ pos.post('/pin-login', async (c) => {
 
   const ok = await verifyPin(pin, staff.pin_hash as string);
   if (!ok) {
-    await activeLimiter.recordFailure(adminClient, staffId);
-    const after = await activeLimiter.check(adminClient, staffId);
-    return c.json({
-      error: 'invalid_pin',
-      remainingAttempts: after.allowed ? after.remainingAttempts : 0,
-    }, 401);
+    // Already counted by consume() above.
+    return c.json({ error: 'invalid_pin', remainingAttempts: limit.remainingAttempts }, 401);
   }
 
   // Success — issue a magic-link OTP for the sales user.
@@ -206,7 +205,7 @@ pos.post('/verify-pin', supabaseAuth, async (c) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const limit = await activeLimiter.check(adminClient, user.id);
+  const limit = await activeLimiter.consume(adminClient, user.id);
   if (!limit.allowed) {
     return c.json({ error: 'too_many_attempts', retryAfter: limit.retryAfter }, 429);
   }
@@ -234,12 +233,8 @@ pos.post('/verify-pin', supabaseAuth, async (c) => {
 
   const ok = await verifyPin(parsed.data.pin, staff.pin_hash as string);
   if (!ok) {
-    await activeLimiter.recordFailure(adminClient, user.id);
-    const after = await activeLimiter.check(adminClient, user.id);
-    return c.json({
-      valid: false,
-      remainingAttempts: after.allowed ? after.remainingAttempts : 0,
-    }, 401);
+    // Already counted by consume() above.
+    return c.json({ valid: false, remainingAttempts: limit.remainingAttempts }, 401);
   }
 
   await activeLimiter.reset(adminClient, user.id);

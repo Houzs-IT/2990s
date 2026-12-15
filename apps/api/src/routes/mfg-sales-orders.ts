@@ -112,9 +112,12 @@ import { nextMonthlyDocNo } from '../lib/doc-no';
 import { soDeliverableRemaining, soLineDeliveries, computeSoLifecycle, soCurrentDocNo, soLineShippedSourcePos } from './delivery-orders-mfg';
 import { computeMrp, mrpLineCoverage } from './mrp';
 import type { Env, Variables } from '../env';
+import { redactCostForSellers } from '../lib/staff-gate';
 
 export const mfgSalesOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
 mfgSalesOrders.use('*', supabaseAuth);
+// S2990-05: cost and margin never reach a POS selling role (lib/staff-gate.ts).
+mfgSalesOrders.use('*', redactCostForSellers());
 
 /* ── SO child-lock guard (Tier 2 — downstream lock) ─────────────────────────
    An SO locks (read-only — no line edit / no CANCELLED transition) once it has

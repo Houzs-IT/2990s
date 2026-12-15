@@ -19,11 +19,14 @@
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { staffRoleGate, FINANCE_ROLES, isBackOffice } from '../lib/staff-gate';
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import { normalizeCurrency, masterRateForCurrency } from '../lib/fx';
 
 export const paymentVouchers = new Hono<{ Bindings: Env; Variables: Variables }>();
 paymentVouchers.use('*', supabaseAuth);
+// S2990-04: payment vouchers move money and post to the GL — finance only to write, back office to read.
+paymentVouchers.use('*', staffRoleGate(isBackOffice, FINANCE_ROLES, 'finance_only'));
 
 const HEADER =
   'id, pv_number, voucher_date, payee_name, supplier_id, credit_account_code, currency, exchange_rate, purpose, notes, total_centi, status, posted_at, created_at, created_by, updated_at';

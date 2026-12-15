@@ -34,6 +34,7 @@ import { paginateAll, chunkIn } from '../lib/paginate-all';
 import { recomputeSoStockAllocation } from '../lib/so-stock-allocation';
 import { reconcileLedger } from '../lib/reconcile-ledger';
 import type { Env, Variables } from '../env';
+import { requireStaffRole, STOCK_ADJUST_ROLES } from '../lib/staff-gate';
 
 export const inventory = new Hono<{ Bindings: Env; Variables: Variables }>();
 inventory.use('*', supabaseAuth);
@@ -660,6 +661,10 @@ inventory.get('/reconcile', async (c) => {
 
 /* ── Manual adjustment ───────────────────────────────────────────────── */
 inventory.post('/adjustments', async (c) => {
+  // S2990-04: a manual stock adjustment rewrites the stock ledger and its
+  // valuation — warehouse/finance only, never any signed-in user.
+  const g = await requireStaffRole(c, STOCK_ADJUST_ROLES, 'stock_adjust_only');
+  if (!g.ok) return g.res;
   const sb = c.get('supabase'); const user = c.get('user');
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }

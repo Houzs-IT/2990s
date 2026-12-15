@@ -17,6 +17,7 @@ import { normalizePhone } from '@2990s/shared/phone';
 import { buildVariantSummary } from '@2990s/shared';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { staffRoleGate, isBackOffice, redactCostForSellers } from '../lib/staff-gate';
 import { writeMovements, defaultWarehouseId } from '../lib/inventory-movements';
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import { computeVariantKey, type VariantAttrs } from '@2990s/shared';
@@ -27,6 +28,10 @@ import { findServiceLineCodes, serviceLinesNotReturnableResponse } from '../lib/
 
 export const deliveryReturns = new Hono<{ Bindings: Env; Variables: Variables }>();
 deliveryReturns.use('*', supabaseAuth);
+// S2990-05: cost and margin never reach a POS selling role (lib/staff-gate.ts).
+deliveryReturns.use('*', redactCostForSellers());
+// Mirrors RLS 0230/0231: DRs write stock movements; answer 403 instead of a silent 0-row RLS update.
+deliveryReturns.use('*', staffRoleGate(null, isBackOffice, 'back_office_only'));
 
 /* Full DR header — mirrors the editable DO header shape. The pre-rebuild
    columns (delivery_order_id / sales_invoice_id / reason / received-inspected-

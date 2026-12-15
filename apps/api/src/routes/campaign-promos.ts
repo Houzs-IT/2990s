@@ -1,61 +1,68 @@
 // ----------------------------------------------------------------------------
 // /campaign-promos — fixed-value marketing vouchers (migration 0212).
 //
-// ⚠️ THIS ROUTE IS ORIGIN-GATED, NOT AUTHENTICATED. Read this before extending it.
+// ── AUTHORIZATION (security audit 2026-12-15, S2990-01) ─────────────────────
+// This route used to be gated on the `Origin` header alone, and the old header
+// here said so plainly: "anyone who can forge a header can create campaigns and
+// drain voucher stock". That was confirmed live — a forged Origin read every
+// campaign and the redemption ledger. A campaign's `valueCenti` becomes a real
+// discount on a Houzs order, so this is financially load-bearing.
 //
-// Every other route in this API runs `supabaseAuth`, which validates the bearer
-// against 2990's own Supabase GoTrue. This one cannot. Since the 2026-07-21
-// cutover the POS builds against HouzsERP and holds ONLY a Houzs-minted token
-// (apps/pos/src/lib/auth.tsx) — 2990 and Houzs do not share an identity space
-// (2990 keys on auth.users.id, Houzs on scm.staff.id), so a Houzs bearer sent
-// here gets a flat 401. There is no token exchange and no shared secret.
+// `Origin` is NOT an authorization signal and is no longer consulted here. The
+// gate is the one commission.ts and marketing.ts already use: the caller's own
+// HOUZS bearer is replayed to Houzs `/auth/me` (lib/houzs-identity.ts), and
+// every handler answers only to a session Houzs recognises:
 //
-// So the gate is the same one on GET /pos/sales-staff: require an allow-listed
-// `Origin`, and run everything on the service-role client.
+//   · any verified Houzs session — list campaigns, read the (masked) ledger,
+//     claim / confirm a voucher, release a still-RESERVED claim (the cart's
+//     own rollback when the Houzs order fails);
+//   · a campaign ADMIN (see canAdministerCampaigns) — create or edit a
+//     campaign, and release an APPLIED redemption (the ledger's Release
+//     button, which returns stock that was really spent).
 //
-// BE HONEST ABOUT WHAT THAT BUYS. `Origin` is browser-set and unforgeable by
-// page JavaScript, so this blocks internet-wide scanning and casual scripted
-// access. It does NOT stop anyone with curl. Which means: **anyone who can
-// forge a header can create campaigns and drain voucher stock.**
+// No Houzs → 503, never a pass (houzs-identity.ts: failing open on an identity
+// check is how a gate stops being a gate).
 //
-// Judged proportionate because no money moves through here. The actual
-// discount is applied as mfg_sales_order_items.discount_centi on the HOUZS
-// order, which any POS-tablet user can already author within
-// `0 <= discount <= qty * unit` — this table is the definition and the ledger,
-// not the till. Worst case is nuisance: fake campaigns, or stock burned to
-// zero. Both are visible in campaign_promo_redemptions and reversible.
-// The ledger also holds customer names and phones, so GET /redemptions masks
-// them: a curl caller gets "Tan A. K." and "•••6789", never the real ones.
-//
-// If a real auth path ever exists (a Houzs token-verify endpoint, or the POS
-// re-pointed at 2990), swap the gate for `supabaseAuth` + a role check and
-// delete this comment. Do not build anything financially load-bearing on top
-// of it in the meantime.
+// Everything still runs on the SERVICE-ROLE client, because no RLS policy can
+// see a Houzs identity — so `toWire` and the zod schemas remain the only things
+// between these tables and the caller. Whitelist columns; never spread a row.
 // ----------------------------------------------------------------------------
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import { SALES_VIEW_ALL_CAP } from '@2990s/shared/marketing-access';
+import { bearerOf, resolveHouzsCaller, type HouzsCaller } from '../lib/houzs-identity';
 import type { Env, Variables } from '../env';
 
 export const campaignPromos = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-const originAllowed = (c: {
-  req: { header: (k: string) => string | undefined };
-  env: { ALLOWED_ORIGINS: string };
-}): boolean => {
-  const origin = c.req.header('origin');
-  if (!origin) return false;
-  return c.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).includes(origin);
-};
+type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
 
-campaignPromos.use('*', async (c, next) => {
-  if (!originAllowed(c)) {
-    return c.json({ error: 'forbidden', reason: 'origin_not_allowed' }, 403);
+/** May this caller create / edit campaigns and release SPENT vouchers?
+ *
+ *  The same people the POS shows the editable Campaign Promos tab to
+ *  (Products.tsx useProductsMode → 'full'): Owner / IT Admin (`*`), anyone Houzs
+ *  resolves as an SCM config writer, or a director (the `scm.sales.viewAll`
+ *  capability — the server-side fact behind the POS's sales_director role,
+ *  which the server cannot see directly). */
+export const canAdministerCampaigns = (caller: HouzsCaller): boolean =>
+  caller.permissions.includes('*')
+  || caller.scmConfigWriter
+  || caller.capabilities[SALES_VIEW_ALL_CAP] === true;
+
+type Gate = { ok: true; caller: HouzsCaller } | { ok: false; res: Response };
+
+/** Resolve the Houzs caller; optionally require campaign-admin rights. */
+async function gate(c: Ctx, need: 'member' | 'admin'): Promise<Gate> {
+  const r = await resolveHouzsCaller(bearerOf(c.req), c.env.HOUZS_API_ROOT, c.env.HOUZS_COMPANY_ID);
+  if (!r.ok) return { ok: false, res: c.json({ error: 'unauthenticated', reason: r.reason }, r.status) };
+  if (need === 'admin' && !canAdministerCampaigns(r.caller)) {
+    return { ok: false, res: c.json({ error: 'forbidden', reason: 'campaign_admin_only' }, 403) };
   }
-  await next();
-});
+  return { ok: true, caller: r.caller };
+}
 
-const admin = (c: { env: Env }): SupabaseClient =>
+const admin = (c: Ctx): SupabaseClient =>
   createClient(c.env.SUPABASE_URL, c.env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
@@ -91,6 +98,8 @@ const upsertSchema = z.object({
 
 // ── GET / — list campaigns. ?activeOnly=1 for the cart; admin tab omits it. ──
 campaignPromos.get('/', async (c) => {
+  const g = await gate(c, 'member');
+  if (!g.ok) return g.res;
   const sb = admin(c);
   let q = sb.from('campaign_promos').select('*').order('created_at', { ascending: false });
   if (c.req.query('activeOnly') === '1') q = q.eq('active', true);
@@ -100,6 +109,8 @@ campaignPromos.get('/', async (c) => {
 });
 
 campaignPromos.post('/', async (c) => {
+  const g = await gate(c, 'admin');
+  if (!g.ok) return g.res;
   let body: unknown;
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
   const parsed = upsertSchema.safeParse(body);
@@ -124,6 +135,8 @@ campaignPromos.post('/', async (c) => {
    only thing allowed to move it, so a stray edit can't silently un-spend
    vouchers that were really issued. Replenish by RAISING stockTotal. */
 campaignPromos.patch('/:id', async (c) => {
+  const g = await gate(c, 'admin');
+  if (!g.ok) return g.res;
   let body: unknown;
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
   const parsed = upsertSchema.partial().safeParse(body);
@@ -164,6 +177,8 @@ campaignPromos.patch('/:id', async (c) => {
    success or /release on failure. A row left RESERVED is a claim whose order
    never landed — sweep those, don't assume they were spent. */
 campaignPromos.post('/:id/claim', async (c) => {
+  const g = await gate(c, 'member');
+  if (!g.ok) return g.res;
   let body: Record<string, unknown> = {};
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { /* body optional */ }
 
@@ -171,7 +186,11 @@ campaignPromos.post('/:id/claim', async (c) => {
     p_campaign_id:      c.req.param('id'),
     p_applied_centi:    Math.max(0, Math.trunc(Number(body.appliedCenti ?? 0))),
     p_redeemed_by:      body.redeemedBy ? String(body.redeemedBy) : null,
-    p_redeemed_by_name: body.redeemedByName ? String(body.redeemedByName) : null,
+    /* The verified Houzs name wins over whatever the client sent, so the
+       ledger records who really claimed (S2990-01: "none of this leaves an
+       identity in any record"). redeemed_by stays the POS staff id the client
+       sends — Houzs /auth/me answers users.id, a different id space. */
+    p_redeemed_by_name: g.caller.name || (body.redeemedByName ? String(body.redeemedByName) : null),
   });
   if (error) {
     if (/campaign_unavailable/.test(error.message)) {
@@ -193,6 +212,8 @@ campaignPromos.post('/:id/claim', async (c) => {
    than referenced because that record lives in Houzs; there is nothing here to
    join to, and copying is what removes the sales team's manual matching. */
 campaignPromos.post('/redemptions/:id/confirm', async (c) => {
+  const g = await gate(c, 'member');
+  if (!g.ok) return g.res;
   let body: Record<string, unknown> = {};
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { /* optional */ }
   const soDocNo = String(body.soDocNo ?? '').trim();
@@ -240,8 +261,23 @@ campaignPromos.post('/redemptions/:id/confirm', async (c) => {
    admin ledger says so on screen; don't "fix" it with a client-side hook that
    only fires when the POS happens to be the thing doing the cancelling. */
 campaignPromos.post('/redemptions/:id/release', async (c) => {
+  const g = await gate(c, 'member');
+  if (!g.ok) return g.res;
   let body: Record<string, unknown> = {};
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { /* optional */ }
+  /* A RESERVED claim may be released by any signed-in member — that is the
+     cart rolling back its own failed order (voucher-submit.ts), and it must not
+     depend on who is holding the tablet. An APPLIED one is stock that was
+     really spent on a real order; returning it is the admin ledger's call. */
+  if (!canAdministerCampaigns(g.caller)) {
+    const { data: row, error: readErr } = await admin(c)
+      .from('campaign_promo_redemptions').select('status').eq('id', c.req.param('id')).maybeSingle();
+    if (readErr) return c.json({ error: 'release_failed' }, 500);
+    const status = (row as { status?: string } | null)?.status;
+    if (status && status !== 'RESERVED') {
+      return c.json({ error: 'forbidden', reason: 'campaign_admin_only' }, 403);
+    }
+  }
   const { data, error } = await admin(c).rpc('release_campaign_promo', {
     p_redemption_id: c.req.param('id'),
     p_reason: body.reason ? String(body.reason) : null,
@@ -252,6 +288,8 @@ campaignPromos.post('/redemptions/:id/release', async (c) => {
 
 // ── GET /redemptions — the ledger. ?campaignId= to scope, ?docNo= to look up. ──
 campaignPromos.get('/redemptions', async (c) => {
+  const g = await gate(c, 'member');
+  if (!g.ok) return g.res;
   const sb = admin(c);
   let q = sb
     .from('campaign_promo_redemptions')
@@ -264,8 +302,8 @@ campaignPromos.get('/redemptions', async (c) => {
   if (docNo) q = q.eq('so_doc_no', docNo);
   const { data, error } = await q;
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  // Anyone with curl passes the Origin gate (header above), so the ledger never
-  // sends a whole name or phone: enough to tell two rows apart, not to call anyone.
+  // Every signed-in member may read the ledger, so it still never sends a whole
+  // name or phone: enough to tell two rows apart, not to call anyone.
   const redemptions = (data ?? []).map((r) => ({
     ...r,
     customer_name: maskName(r.customer_name),

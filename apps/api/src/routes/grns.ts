@@ -4,6 +4,7 @@
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { staffRoleGate, PROCUREMENT_ROLES, isBackOffice } from '../lib/staff-gate';
 import { writeMovements, defaultWarehouseId, reconcileDropshipBatches } from '../lib/inventory-movements';
 import { buildVariantSummary, computeVariantKey, effectiveDelivery, isServiceLine, type VariantAttrs } from '@2990s/shared';
 import {
@@ -17,6 +18,8 @@ import { allocateLandedCharges, normalizeAllocationMethod } from '../lib/landed-
 
 export const grns = new Hono<{ Bindings: Env; Variables: Variables }>();
 grns.use('*', supabaseAuth);
+// S2990-05: supplier cost never reaches POS selling roles; writes are procurement only (mirrors RLS 0230).
+grns.use('*', staffRoleGate(isBackOffice, PROCUREMENT_ROLES, 'procurement_only'));
 
 /* ── Migration 0120 — resolve the production batch (source PO number) for each
    GRN line, keyed by purchase_order_item_id. A GRN can aggregate lines from

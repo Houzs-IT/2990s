@@ -24,9 +24,12 @@
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { redactCostForSellers } from '../lib/staff-gate';
 
 export const reports = new Hono<{ Bindings: Env; Variables: Variables }>();
 reports.use('*', supabaseAuth);
+// S2990-05: cost and margin never reach a POS selling role (lib/staff-gate.ts).
+reports.use('*', redactCostForSellers());
 
 reports.get('/sales-order-detail-listing', async (c) => {
   const sb = c.get('supabase');

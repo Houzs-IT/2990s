@@ -50,9 +50,12 @@ import { findIncompleteVariantLines } from '../lib/so-variant-check';
 import { validateItemCodes, unknownItemCodeResponse } from '../lib/validate-item-codes';
 import { chunkIn } from '../lib/paginate-all';
 import type { Env, Variables } from '../env';
+import { redactCostForSellers } from '../lib/staff-gate';
 
 export const consignmentOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
 consignmentOrders.use('*', supabaseAuth);
+// S2990-05: cost and margin never reach a POS selling role (lib/staff-gate.ts).
+consignmentOrders.use('*', redactCostForSellers());
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 

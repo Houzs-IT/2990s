@@ -28,6 +28,7 @@ import { normalizePhone } from '@2990s/shared/phone';
 import { buildVariantSummary } from '@2990s/shared';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { redactCostForSellers } from '../lib/staff-gate';
 import { defaultWarehouseId, writeMovements, resolveWarehouseLotBatches } from '../lib/inventory-movements';
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import { computeVariantKey, type VariantAttrs } from '@2990s/shared';
@@ -36,6 +37,8 @@ import { paginateAll, chunkIn } from '../lib/paginate-all';
 
 export const consignmentNotes = new Hono<{ Bindings: Env; Variables: Variables }>();
 consignmentNotes.use('*', supabaseAuth);
+// S2990-05: cost and margin never reach a POS selling role (lib/staff-gate.ts).
+consignmentNotes.use('*', redactCostForSellers());
 
 /* ── Child-lock guard (downstream lock) ──────────────────────────────────────
    A Consignment Note locks (no line edit / no CANCELLED transition) once it has

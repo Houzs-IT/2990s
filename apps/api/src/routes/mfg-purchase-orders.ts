@@ -38,6 +38,7 @@ import { normalizeCurrency } from '../lib/fx';
 import { supabaseAuth } from '../middleware/auth';
 import { computeMrp } from './mrp';
 import type { Env, Variables } from '../env';
+import { staffRoleGate, PROCUREMENT_ROLES, isBackOffice } from '../lib/staff-gate';
 
 /* ── Supplier sofa-combo auto-pricing (Commander 2026-05-29) ─────────────────
    The supplier prices a sofa SET (a colour-matched bundle of modules) as a
@@ -83,6 +84,8 @@ async function loadSupplierSofaCombos(
 export const mfgPurchaseOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 mfgPurchaseOrders.use('*', supabaseAuth);
+// S2990-05: supplier cost never reaches POS selling roles; writes are procurement only (mirrors RLS 0230).
+mfgPurchaseOrders.use('*', staffRoleGate(isBackOffice, PROCUREMENT_ROLES, 'procurement_only'));
 
 /* ── PO child-lock guard (Tier 2 — downstream lock) ─────────────────────────
    A PO locks (read-only — no header edit / no line edit / no cancel) once it

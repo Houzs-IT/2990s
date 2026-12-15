@@ -427,8 +427,8 @@ not litter — don't "tidy" it, and don't add a delete button to make it possibl
   `APPLIED` and the stock stays spent until a human clicks **Release** in the
   admin ledger. This is structural; don't "fix" it with a POS-side hook that only
   fires when the POS happens to be doing the cancelling.
-- 🔑 **`apps/api/src/routes/campaign-promos.ts` is Origin-gated, NOT authenticated.** In houzs mode the POS holds only a Houzs token, and 2990's `supabaseAuth` validates against 2990's own GoTrue — a Houzs bearer gets a flat 401. The route runs on the **service-role client**, so `toWire()` is the only thing between that table and the internet. Read the file header before extending it.
-- 🔑 **`campaign-promo-queries.ts` must NOT use `authedFetch`.** It resolves to the Houzs base, and it stamps `X-Company-Id`, which is not in 2990's CORS `allowHeaders` — the **preflight** fails and the browser reports a generic network error. It uses a bare `fetch` at `VITE_API_URL` on purpose.
+- 🔑 **`apps/api/src/routes/campaign-promos.ts` is authenticated by HOUZS, not by `Origin`** (changed 2026-12-15, security audit S2990-01 — the old Origin gate was forged live). In houzs mode the POS holds only a Houzs token, so 2990's `supabaseAuth` cannot be used; instead the bearer is replayed to Houzs `/auth/me` (`lib/houzs-identity.ts`, same as `/commission` and `/marketing`). Any verified session may list, claim, confirm and release a RESERVED claim; create / edit / releasing an APPLIED voucher needs a campaign admin (`*`, `scm_config_writer`, or `scm.sales.viewAll`). The route still runs on the **service-role client**, so `toWire()` is the only thing between that table and the caller. Never use `Origin` as an authorization signal.
+- 🔑 **`campaign-promo-queries.ts` must NOT use `authedFetch`.** It resolves to the Houzs base, and it stamps `X-Company-Id`, which is not in 2990's CORS `allowHeaders` — the **preflight** fails and the browser reports a generic network error. It uses a bare `fetch` at `VITE_API_URL` on purpose, carrying only `authorization: Bearer <houzs token>`.
 - 🔑 **`VITE_API_URL` is no longer unused on the houzs path.** It was a placeholder (`https://unused-on-houzs.invalid`) until this landed. Local dev points it at `http://localhost:8787`; production needs the real base or the tab ships broken.
 
 **Cross-database consequences, all deliberate:** `so_doc_no` has **no FK** (that row is in Houzs), `redeemed_by` is **text not a uuid FK** (Houzs `scm.staff` ids don't exist in 2990's `auth.users`), and customer/staff names are **snapshotted** because there is nothing to join to. `claim_campaign_promo()` is atomic *within Postgres* — two salespeople can't both take the last voucher — but that atomicity cannot span the Houzs order insert, which is why claims go `RESERVED → APPLIED → RELEASED`. **A row stuck at `RESERVED` is a claim whose order never landed; sweep those, don't assume they were spent.**
@@ -511,7 +511,7 @@ venue each Houzs order was placed at.
   The photo is **inline on the request row** (`photo_b64`, like a floor plan):
   `/state` must never select it — `GET /marketing/requests/:id/photo` reads it,
   and a display reads its request's photo through `source_request_id`.
-- 🔑 **`/marketing` is authenticated, not Origin-gated** — unlike campaign-promos.
+- 🔑 **`/marketing` is authenticated, not Origin-gated** — the same gate campaign-promos now uses.
   The Houzs bearer is replayed to Houzs `/auth/me` (`lib/houzs-identity.ts`, the
   `/commission` pattern) and Houzs's answer decides. It runs on the service-role
   client, so the zod schemas + `*ToWire` mappers are the only boundary.
