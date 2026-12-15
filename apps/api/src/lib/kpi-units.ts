@@ -136,6 +136,17 @@ export async function loadKpiUnitsByDoc(sb: any, docNos: string[]): Promise<KpiU
     }
   }
 
+  // SOFA or BEDFRAME, the two categories a fabric-tier Δ exists for, else null:
+  // the product's category, or the line's item group when the product was not
+  // loaded. It is also the unit's category, and a fabric rule pays on sofas only
+  // (owner 2026-12-15), so a pillow in a flagged fabric earns nothing.
+  const fabricCategoryOf = (l: LineRow): FabricAddonCategory | null => {
+    const cat = norm(productByCode.get(norm(l.item_code))?.category).toUpperCase();
+    if (cat === 'SOFA' || cat === 'BEDFRAME') return cat;
+    const g = norm(l.item_group).toLowerCase(); // product-lookup miss → fall back to the line group
+    return g.includes('sofa') ? 'SOFA' : g.includes('bedframe') ? 'BEDFRAME' : null;
+  };
+
   // The flat fabric-tier Δ a single built item charged (centi). SOFA / BEDFRAME
   // only (the shared fn returns 0 elsewhere); for a sofa the Δ is per BUILD, so
   // every module line reports the SAME figure and the collapse keeps one.
@@ -144,13 +155,8 @@ export async function loadKpiUnitsByDoc(sb: any, docNos: string[]): Promise<KpiU
     const fid = fabricIdOf(l.variants);
     if (!fid || !fabricFlagRefs.has(fid)) return 0; // unflagged fabric → its Δ stays goods
     const product = productByCode.get(norm(l.item_code));
-    let cat = norm(product?.category).toUpperCase();
-    if (cat !== 'SOFA' && cat !== 'BEDFRAME') {
-      const g = norm(l.item_group).toLowerCase(); // product-lookup miss → fall back to the line group
-      cat = g.includes('sofa') ? 'SOFA' : g.includes('bedframe') ? 'BEDFRAME' : '';
-    }
-    if (cat !== 'SOFA' && cat !== 'BEDFRAME') return 0;
-    const category: FabricAddonCategory = cat;
+    const category = fabricCategoryOf(l);
+    if (!category) return 0;
     const tiers = tiersByFabricId.get(fid);
     const tier = category === 'SOFA' ? tiers?.sofaTier : tiers?.bedframeTier;
     const baseOverride = product?.model_id ? (modelOverrides.get(product.model_id) ?? null) : null;
@@ -173,6 +179,7 @@ export async function loadKpiUnitsByDoc(sb: any, docNos: string[]): Promise<KpiU
     const unit: KpiUnit = {
       itemCodes: [norm(l.item_code)],
       qty: Number(l.qty) || 0,
+      category: fabricCategoryOf(l),
       fabricId: fabricIdOf(l.variants),
       specialCodes: specialsOf(l.variants),
       lineTotalCenti: Number(l.total_centi) || 0,
