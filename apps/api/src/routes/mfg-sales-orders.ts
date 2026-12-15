@@ -3878,10 +3878,10 @@ mfgSalesOrders.post('/:docNo/items/:itemId/override', async (c) => {
 
   const { data: item } = await sb.from('mfg_sales_order_items')
     .select('id, doc_no, item_code, unit_price_centi, qty, discount_centi')
-    .eq('id', itemId).maybeSingle();
+    .eq('id', itemId).eq('doc_no', docNo).maybeSingle();
   if (!item) return c.json({ error: 'item_not_found' }, 404);
   const i = item as { id: string; doc_no: string; item_code: string; unit_price_centi: number; qty: number; discount_centi: number };
-  if (i.doc_no !== docNo) return c.json({ error: 'item_doc_mismatch' }, 400);
+  if (i.doc_no !== docNo) return c.json({ error: 'item_not_found' }, 404);
   /* Audit 2026-06-11 C-2 — the override recomputes total as qty × newPrice −
      stored discount; reject an override price that would push the line total
      negative (discount invariant: 0 ≤ discount ≤ qty × unit). */
@@ -3913,7 +3913,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/override', async (c) => {
      which silently broke margin tracking on every override. */
   const { data: costRow } = await sb.from('mfg_sales_order_items')
     .select('line_cost_centi')
-    .eq('id', itemId)
+    .eq('id', itemId).eq('doc_no', docNo)
     .maybeSingle();
   const currentLineCost = Number((costRow as { line_cost_centi?: number } | null)?.line_cost_centi ?? 0);
   const { error } = await sb.from('mfg_sales_order_items').update({
@@ -3922,7 +3922,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/override', async (c) => {
     total_inc_centi: newLineTotal,
     balance_centi: newLineTotal,
     line_margin_centi: newLineTotal - currentLineCost,
-  }).eq('id', itemId);
+  }).eq('id', itemId).eq('doc_no', docNo);
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
   /* Task #114 — also refresh the header totals after the override so
      total_cost_centi / total_margin_centi / category cost columns stay
@@ -5360,7 +5360,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
   // human-facing columns (item_code, description, uom) for the audit diff.
   const { data: prev } = await sb.from('mfg_sales_order_items')
     .select('qty, unit_price_centi, discount_centi, unit_cost_centi, item_code, item_group, description, description2, uom, variants, remark, cancelled')
-    .eq('id', itemId).maybeSingle();
+    .eq('id', itemId).eq('doc_no', docNo).maybeSingle();
   if (!prev) return c.json({ error: 'not_found' }, 404);
   /* POS line quantity (Loo 2026-06-12) — same 422 gate as POST /. */
   const badQty = invalidQtyResponse(it.qty, prev.item_code);
@@ -5643,7 +5643,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
     updates['warehouse_id'] = it.warehouseId as string | null;
   }
 
-  const { error } = await sb.from('mfg_sales_order_items').update(updates).eq('id', itemId);
+  const { error } = await sb.from('mfg_sales_order_items').update(updates).eq('id', itemId).eq('doc_no', docNo);
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
   // Default Free Gift (0170) — editing a line (code/qty) may add or drop a
   // trigger; reconcile auto-syncs the gift lines, then recomputes totals.
@@ -5982,7 +5982,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/tbc-update', async (c) => {
     leg_price_sen: after.breakdown.legSurchargeSen,
     special_order_price_sen: after.breakdown.specialsSurchargeSen,
     custom_specials: after.custom_specials ?? null,
-  }).eq('id', itemId);
+  }).eq('id', itemId).eq('doc_no', docNo);
   if (upErr) return c.json({ error: 'update_failed', reason: upErr.message }, 500);
 
   /* Mirror the SHARED picks onto the rest of the sofa build — variants only;
@@ -6288,7 +6288,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/tbc-swap', async (c) => {
     leg_price_sen: 0,
     special_order_price_sen: 0,
     custom_specials: null,
-  }).eq('id', itemId);
+  }).eq('id', itemId).eq('doc_no', docNo);
   if (upErr) return c.json({ error: 'update_failed', reason: upErr.message }, 500);
 
   /* Re-stamp the voucher audit columns so the codes keep pointing at the
@@ -6626,7 +6626,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/tbc-swap-sofa', async (c) => {
   }
   if (oldLines.length === 0) {
     const { data: solo } = await sb.from('mfg_sales_order_items')
-      .select('id, item_code, total_centi, variants, photo_urls, line_no').eq('id', itemId).maybeSingle();
+      .select('id, item_code, total_centi, variants, photo_urls, line_no').eq('id', itemId).eq('doc_no', docNo).maybeSingle();
     if (solo) oldLines = [solo as (typeof oldLines)[number]];
   }
   /* PWP REWARD build (Loo 2026-06-12) — exchangeable: the new build
@@ -7235,12 +7235,12 @@ mfgSalesOrders.post('/:docNo/items/:itemId/photos', async (c) => {
   const { data: item, error: itemErr } = await sb
     .from('mfg_sales_order_items')
     .select('id, doc_no, item_code, photo_urls')
-    .eq('id', itemId)
+    .eq('id', itemId).eq('doc_no', docNo)
     .maybeSingle();
   if (itemErr) return c.json({ error: 'item_lookup_failed', reason: itemErr.message }, 500);
   if (!item) return c.json({ error: 'item_not_found' }, 404);
   const i = item as { id: string; doc_no: string; item_code: string; photo_urls: string[] | null };
-  if (i.doc_no !== docNo) return c.json({ error: 'item_doc_mismatch' }, 400);
+  if (i.doc_no !== docNo) return c.json({ error: 'item_not_found' }, 404);
 
   // Parse multipart body via Hono's c.req.parseBody(). The slip route
   // uses presigned URLs (out-of-band PUT) — this route is the
@@ -7288,7 +7288,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/photos', async (c) => {
   const { error: updErr } = await sb
     .from('mfg_sales_order_items')
     .update({ photo_urls: nextKeys })
-    .eq('id', itemId);
+    .eq('id', itemId).eq('doc_no', docNo);
   if (updErr) {
     // Rollback the R2 object so we don't leak a dangling blob.
     await c.env.SO_ITEM_PHOTOS.delete(photoKey).catch(() => {});
@@ -7343,11 +7343,11 @@ mfgSalesOrders.get('/:docNo/items/:itemId/photos/:photoKey/signed', async (c) =>
   const { data: item } = await sb
     .from('mfg_sales_order_items')
     .select('doc_no, photo_urls')
-    .eq('id', itemId)
+    .eq('id', itemId).eq('doc_no', docNo)
     .maybeSingle();
   if (!item) return c.json({ error: 'item_not_found' }, 404);
   const i = item as { doc_no: string; photo_urls: string[] | null };
-  if (i.doc_no !== docNo) return c.json({ error: 'item_doc_mismatch' }, 400);
+  if (i.doc_no !== docNo) return c.json({ error: 'item_not_found' }, 404);
   if (!(i.photo_urls ?? []).includes(photoKey)) {
     return c.json({ error: 'photo_not_in_item' }, 404);
   }
@@ -7385,11 +7385,11 @@ mfgSalesOrders.get('/:docNo/items/:itemId/photos/:photoKey', async (c) => {
   const { data: item } = await sb
     .from('mfg_sales_order_items')
     .select('doc_no, photo_urls')
-    .eq('id', itemId)
+    .eq('id', itemId).eq('doc_no', docNo)
     .maybeSingle();
   if (!item) return c.json({ error: 'item_not_found' }, 404);
   const i = item as { doc_no: string; photo_urls: string[] | null };
-  if (i.doc_no !== docNo) return c.json({ error: 'item_doc_mismatch' }, 400);
+  if (i.doc_no !== docNo) return c.json({ error: 'item_not_found' }, 404);
   if (!(i.photo_urls ?? []).includes(photoKey)) {
     return c.json({ error: 'photo_not_in_item' }, 404);
   }
@@ -7425,11 +7425,11 @@ mfgSalesOrders.delete('/:docNo/items/:itemId/photos/:photoKey', async (c) => {
   const { data: item } = await sb
     .from('mfg_sales_order_items')
     .select('doc_no, item_code, photo_urls')
-    .eq('id', itemId)
+    .eq('id', itemId).eq('doc_no', docNo)
     .maybeSingle();
   if (!item) return c.json({ error: 'item_not_found' }, 404);
   const i = item as { doc_no: string; item_code: string; photo_urls: string[] | null };
-  if (i.doc_no !== docNo) return c.json({ error: 'item_doc_mismatch' }, 400);
+  if (i.doc_no !== docNo) return c.json({ error: 'item_not_found' }, 404);
   const existing = i.photo_urls ?? [];
   if (!existing.includes(photoKey)) {
     return c.json({ error: 'photo_not_in_item' }, 404);
@@ -7439,7 +7439,7 @@ mfgSalesOrders.delete('/:docNo/items/:itemId/photos/:photoKey', async (c) => {
   const { error: updErr } = await sb
     .from('mfg_sales_order_items')
     .update({ photo_urls: nextKeys })
-    .eq('id', itemId);
+    .eq('id', itemId).eq('doc_no', docNo);
   if (updErr) return c.json({ error: 'db_update_failed', reason: updErr.message }, 500);
 
   // R2 delete best-effort — if it fails we've already removed the key
@@ -7695,10 +7695,10 @@ mfgSalesOrders.delete('/:docNo/payments/:id', async (c) => {
 
   // Guard: only delete if the row belongs to this docNo. Prevents a
   // mis-routed call from nuking another SO's payment.
-  const { data: row } = await sb.from('mfg_sales_order_payments').select('*').eq('id', id).maybeSingle();
+  const { data: row } = await sb.from('mfg_sales_order_payments').select('*').eq('id', id).eq('so_doc_no', docNo).maybeSingle();
   if (!row) return c.json({ error: 'not_found' }, 404);
   const rowTyped = row as { so_doc_no: string; paid_at: string; method: string; amount_centi: number; approval_code: string | null };
-  if (rowTyped.so_doc_no !== docNo) return c.json({ error: 'payment_doc_mismatch' }, 400);
+  if (rowTyped.so_doc_no !== docNo) return c.json({ error: 'not_found' }, 404);
 
   // Payment deletes are back office only under RLS (0231); the owner and
   // doc-match checks above are this route's authorisation.
@@ -7730,7 +7730,7 @@ mfgSalesOrders.get('/:docNo/payments/:id/slip-url', async (c) => {
   const { data: row, error } = await sb
     .from('mfg_sales_order_payments')
     .select('so_doc_no, slip_key')
-    .eq('id', id)
+    .eq('id', id).eq('so_doc_no', docNo)
     .maybeSingle();
   if (error) return c.json({ error: 'db_fetch_failed', detail: error.message }, 500);
   const r = row as { so_doc_no: string; slip_key: string | null } | null;
@@ -7823,7 +7823,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId/stock-status', async (c) => {
   const { error: updErr } = await sb
     .from('mfg_sales_order_items')
     .update({ stock_status: nextStatus })
-    .eq('id', itemId);
+    .eq('id', itemId).eq('doc_no', docNo);
   if (updErr) return c.json({ error: 'update_failed', reason: updErr.message }, 500);
 
   await recordSoAudit(sb, {

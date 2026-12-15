@@ -268,8 +268,12 @@ try {
   ok(!rel.some((a) => !/p_only_reserved/.test(a)), 'release_campaign_promo: only the 3-argument form remains');
   const anonDefaults = (await db.query(
     `SELECT d.defaclobjtype AS t FROM pg_default_acl d JOIN pg_namespace n ON n.oid = d.defaclnamespace
-      WHERE n.nspname = 'public' AND d.defaclacl::text ~ '(^|[{,])anon='`)).rows.map((r) => r.t);
-  ok(anonDefaults.length === 0, `no default grants to anon in public (found: ${anonDefaults.join(',') || 'none'})`);
+      WHERE n.nspname = 'public' AND d.defaclacl::text ~ '(^|[{,])anon='
+        -- Only the migration role's (postgres) defaults: 0233 runs as it and
+        -- can change nothing else. Hosted Supabase also has supabase_admin's,
+        -- which a migration cannot alter.
+        AND d.defaclrole = 'postgres'::regrole`)).rows.map((r) => r.t);
+  ok(anonDefaults.length === 0, `no default grants to anon in public for postgres (found: ${anonDefaults.join(',') || 'none'})`);
 
   // ── S2990-06: pin_hash hidden ─────────────────────────────────────────────
   console.log('S2990-06  staff.pin_hash (0232)');

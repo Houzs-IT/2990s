@@ -356,3 +356,61 @@ describe('Re-review of #890 — DELETE /mfg-sales-orders/:docNo/items/:itemId', 
     expect(state.writes).toEqual([]);
   });
 });
+
+describe('Re-review #3 of #890 — every SO line route is pinned to the URL docNo', () => {
+  // A line on SO-B, addressed through SO-A (which the caller owns / which is unlocked).
+  const seed = () => {
+    state.rows.mfg_sales_orders = [
+      { doc_no: 'SO-A', salesperson_id: '11111111-1111-1111-1111-111111111111', internal_expected_dd: null, processing_date: null },
+      { doc_no: 'SO-B', salesperson_id: 'someone-else', internal_expected_dd: null, processing_date: null },
+    ];
+    state.rows.mfg_sales_order_items = [{
+      id: 'line-b', doc_no: 'SO-B', item_code: 'SOFA-1', item_group: 'sofa', qty: 1, unit_price_centi: 99_000,
+      discount_centi: 0, unit_cost_centi: 0, line_cost_centi: 0, total_centi: 99_000, photo_urls: ['so-items/SO-B/line-b/p.jpg'],
+      cancelled: false, variants: {}, description: null, description2: null, uom: 'UNIT', remark: null,
+    }];
+  };
+  const itemWrites = () => state.writes.filter((w) => w.table === 'mfg_sales_order_items' || w.table === 'mfg_so_price_overrides');
+  const bucket = { put: async () => undefined, delete: async () => undefined, get: async () => null };
+  const envWithPhotos = { ...env, SO_ITEM_PHOTOS: bucket } as unknown as Env;
+
+  it.each(['sales', 'admin'])('PATCH a line of another SO through %s\'s own docNo → 404, nothing written', async (role) => {
+    seed(); state.role = role;
+    const res = await send('PATCH', '/mfg-sales-orders/SO-A/items/line-b', { qty: 2, remark: 'x' });
+    expect(res.status).toBe(404);
+    expect(itemWrites()).toEqual([]);
+  });
+
+  it('admin price override of a line on another SO → 404, no audit row or update', async () => {
+    seed(); state.role = 'admin';
+    const res = await send('POST', '/mfg-sales-orders/SO-A/items/line-b/override', { overridePriceSen: 1, reason: 'x' });
+    expect(res.status).toBe(404);
+    expect(itemWrites()).toEqual([]);
+  });
+
+  it('photo upload onto a line of another SO → 404', async () => {
+    seed(); state.role = 'sales';
+    const fd = new FormData();
+    fd.append('file', new File([new Uint8Array([1])], 'p.jpg', { type: 'image/jpeg' }));
+    const res = await app().request('/mfg-sales-orders/SO-A/items/line-b/photos', { method: 'POST', body: fd }, envWithPhotos);
+    expect(res.status).toBe(404);
+    expect(itemWrites()).toEqual([]);
+  });
+
+  it('photo delete on a line of another SO → 404', async () => {
+    seed(); state.role = 'sales';
+    const key = encodeURIComponent('so-items/SO-B/line-b/p.jpg');
+    const res = await app().request(`/mfg-sales-orders/SO-A/items/line-b/photos/${key}`, { method: 'DELETE' }, envWithPhotos);
+    expect(res.status).toBe(404);
+    expect(itemWrites()).toEqual([]);
+  });
+
+  it('a PATCH on the right SO still writes, filtered by id AND doc_no', async () => {
+    seed(); state.role = 'admin';
+    state.rows.mfg_sales_order_items = state.rows.mfg_sales_order_items!.map((r) => ({ ...r, doc_no: 'SO-A', id: 'line-a' }));
+    await send('PATCH', '/mfg-sales-orders/SO-A/items/line-a', { remark: 'x' });
+    const upd = state.writes.find((w) => w.table === 'mfg_sales_order_items' && w.op === 'update');
+    expect(upd).toBeDefined();
+    expect(upd!.filters).toEqual(expect.arrayContaining([['id', 'line-a'], ['doc_no', 'SO-A']]));
+  });
+});
