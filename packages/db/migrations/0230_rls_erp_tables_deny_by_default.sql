@@ -109,7 +109,7 @@ $$;
 
 CREATE OR REPLACE FUNCTION public.sec_is_finance() RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
-  SELECT COALESCE(public.sec_active_staff_role() IN ('finance', 'admin', 'super_admin', 'super_admin'), FALSE);
+  SELECT COALESCE(public.sec_active_staff_role() IN ('finance', 'admin', 'super_admin'), FALSE);
 $$;
 
 -- Policies run with the caller's privileges, so `authenticated` must be able to

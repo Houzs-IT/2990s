@@ -224,6 +224,10 @@ export const LockScreen = () => {
         const after = result.retryAfter ?? 60;
         setRetryAfter(after);
         setErrorMessage(`Too many attempts — try again in ${after}s`);
+      } else if (result.error === 'pin_locked') {
+        // 0229 daily cap reached: the API refuses this PIN until an admin
+        // unlocks it (Staff → PIN unlock, or a PIN reset).
+        setErrorMessage('PIN locked — ask an admin to unlock it');
       } else if (result.error === 'invalid_pin') {
         const remaining = result.remainingAttempts ?? 0;
         setErrorMessage(

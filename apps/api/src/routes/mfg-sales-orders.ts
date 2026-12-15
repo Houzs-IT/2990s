@@ -112,12 +112,19 @@ import { nextMonthlyDocNo } from '../lib/doc-no';
 import { soDeliverableRemaining, soLineDeliveries, computeSoLifecycle, soCurrentDocNo, soLineShippedSourcePos } from './delivery-orders-mfg';
 import { computeMrp, mrpLineCoverage } from './mrp';
 import type { Env, Variables } from '../env';
-import { redactCostForSellers, systemClient, ledgerClient } from '../lib/staff-gate';
+import { redactCostForSellers, systemClient, ledgerClient, staffRoleGate } from '../lib/staff-gate';
 
 export const mfgSalesOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
 mfgSalesOrders.use('*', supabaseAuth);
 // S2990-05: cost and margin never reach a POS selling role (lib/staff-gate.ts).
 mfgSalesOrders.use('*', redactCostForSellers());
+/* Re-review of #890 (MUST-FIX): every write here needs an ACTIVE staff row.
+   Several handlers finish on the service-role client (systemClient /
+   ledgerClient), and their per-route checks treat an unknown role as "not a
+   self-scoped seller" — so without this, a deactivated account (whose own
+   staff row RLS hides, i.e. role = null) passed straight through to a
+   service-role delete. */
+mfgSalesOrders.use('*', staffRoleGate(null, () => true, 'no_active_staff'));
 
 /* ── SO child-lock guard (Tier 2 — downstream lock) ─────────────────────────
    An SO locks (read-only — no line edit / no CANCELLED transition) once it has
@@ -254,8 +261,11 @@ async function isPriceOverrideCaller(sb: any, userId: string | null | undefined)
    Mirrors the detail GET's 404 (not 403) so another salesperson's doc_no is
    indistinguishable from a nonexistent one. Backend-native roles pass. */
 async function selfScopedSalesBlocked(sb: any, userId: string, docNo: string): Promise<boolean> {
-  const { data: caller } = await sb.from('staff').select('role').eq('id', userId).maybeSingle();
-  if (!isSelfScopedSales((caller as { role?: string } | null)?.role)) return false;
+  const { data: caller } = await sb.from('staff').select('role, active').eq('id', userId).maybeSingle();
+  const row = caller as { role?: string; active?: boolean } | null;
+  // No readable, active staff row → blocked (fail closed; re-review of #890).
+  if (!row || row.active === false || !row.role) return true;
+  if (!isSelfScopedSales(row.role)) return false;
   const { data: so } = await sb.from('mfg_sales_orders').select('salesperson_id').eq('doc_no', docNo).maybeSingle();
   return !so || (so as { salesperson_id?: string | null }).salesperson_id !== userId;
 }
@@ -5704,12 +5714,15 @@ mfgSalesOrders.delete('/:docNo/items/:itemId', async (c) => {
   // Task #93 — also fetch photo_urls so we can clean up R2 orphans
   // after the DB row is gone. We grab them BEFORE the delete because
   // the row is the source of truth for which keys belong to this line.
+  // Scoped to THIS docNo: every check above (owner, DO/SI lock, processing
+  // lock) was made against the URL's docNo, so the line must belong to it.
   const { data: prev } = await sb.from('mfg_sales_order_items')
     .select('item_code, qty, unit_price_centi, total_centi, photo_urls, cancelled')
-    .eq('id', itemId).maybeSingle();
+    .eq('id', itemId).eq('doc_no', docNo).maybeSingle();
   const prevTyped = prev as
     | { item_code: string; qty: number; unit_price_centi: number; total_centi: number; photo_urls: string[] | null; cancelled?: boolean }
     | null;
+  if (!prevTyped) return c.json({ error: 'not_found' }, 404);
 
   /* Total floor (Loo 2026-06-11) — removing a priced line lowers the bill
      below the original sales order total, so POS sales callers may not
@@ -5725,7 +5738,7 @@ mfgSalesOrders.delete('/:docNo/items/:itemId', async (c) => {
 
   // SO-line deletes are back office only under RLS (0230); this route has
   // already applied its own owner / total-floor checks above.
-  const { error } = await systemClient(c).from('mfg_sales_order_items').delete().eq('id', itemId);
+  const { error } = await systemClient(c).from('mfg_sales_order_items').delete().eq('id', itemId).eq('doc_no', docNo);
   if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
   // Default Free Gift (0170) — removing a trigger line (e.g. a mattress) must
   // auto-delete its free gift; reconcile drops orphaned gifts, then recomputes.
@@ -6986,10 +6999,10 @@ mfgSalesOrders.post('/:docNo/items/:itemId/tbc-swap-sofa', async (c) => {
   const { data: inserted, error: insErr } = await sb.from('mfg_sales_order_items').insert(rows).select('id');
   if (insErr) return c.json({ error: 'insert_failed', reason: insErr.message }, 500);
   const oldIds = oldLines.map((l) => l.id);
-  const { error: delErr } = await systemClient(c).from('mfg_sales_order_items').delete().in('id', oldIds);
+  const { error: delErr } = await systemClient(c).from('mfg_sales_order_items').delete().in('id', oldIds).eq('doc_no', docNo);
   if (delErr) {
     const newIds = ((inserted ?? []) as Array<{ id: string }>).map((r) => r.id);
-    if (newIds.length > 0) await systemClient(c).from('mfg_sales_order_items').delete().in('id', newIds);
+    if (newIds.length > 0) await systemClient(c).from('mfg_sales_order_items').delete().in('id', newIds).eq('doc_no', docNo);
     return c.json({ error: 'swap_failed', reason: delErr.message }, 500);
   }
 
@@ -7689,7 +7702,7 @@ mfgSalesOrders.delete('/:docNo/payments/:id', async (c) => {
 
   // Payment deletes are back office only under RLS (0231); the owner and
   // doc-match checks above are this route's authorisation.
-  const { error } = await systemClient(c).from('mfg_sales_order_payments').delete().eq('id', id);
+  const { error } = await systemClient(c).from('mfg_sales_order_payments').delete().eq('id', id).eq('so_doc_no', docNo);
   if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
 
   /* Post-merge stitch — DELETE_PAYMENT audit row. */

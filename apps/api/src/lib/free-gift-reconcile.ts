@@ -122,7 +122,7 @@ export async function reconcileFreeGiftLinesForSo(sb: any, docNo: string, delete
 
     // 7. Delete gift lines the triggers no longer grant.
     if (toDeleteIds.length > 0) {
-      await deleter.from('mfg_sales_order_items').delete().in('id', toDeleteIds);
+      await deleter.from('mfg_sales_order_items').delete().in('id', toDeleteIds).eq('doc_no', docNo);
     }
 
     // 8. Insert the missing gift lines. giftProductId is an mfg_products.id; load

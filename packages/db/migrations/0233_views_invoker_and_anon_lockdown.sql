@@ -107,6 +107,16 @@ END $$;
 -- function must still say `REVOKE ALL ON FUNCTION … FROM PUBLIC, anon`;
 -- packages/db/scripts/migration-security.test.mjs fails CI if one does not.)
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM anon;
+-- Same for tables and sequences created later (re-review of #890): a new
+-- table no longer starts out granted to anon. Existing grants are untouched;
+-- every table still needs RLS (enforced by migration-security.test.mjs).
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES    FROM anon;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon;
+
+-- The 2-argument release_campaign_promo (0212) releases APPLIED redemptions
+-- too. The API calls the 3-argument form since this PR; the old one is
+-- dropped here, not in 0229, because 0229 lands before the new API does.
+DROP FUNCTION IF EXISTS public.release_campaign_promo(uuid, text);
 
 -- ── S4: campaign promos are service-role only ────────────────────────────────
 DROP POLICY IF EXISTS cp_select_staff  ON public.campaign_promos;

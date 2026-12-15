@@ -263,6 +263,14 @@ try {
     ok(denied(await as('authenticated', staff.admin, `SELECT * FROM public.${t} LIMIT 1`)), `${t}: no signed-in user reads it directly`);
   }
 
+  const rel = (await db.query(
+    `SELECT pg_get_function_identity_arguments(oid) AS a FROM pg_proc WHERE proname = 'release_campaign_promo'`)).rows.map((r) => r.a);
+  ok(!rel.some((a) => !/p_only_reserved/.test(a)), 'release_campaign_promo: only the 3-argument form remains');
+  const anonDefaults = (await db.query(
+    `SELECT d.defaclobjtype AS t FROM pg_default_acl d JOIN pg_namespace n ON n.oid = d.defaclnamespace
+      WHERE n.nspname = 'public' AND d.defaclacl::text ~ '(^|[{,])anon='`)).rows.map((r) => r.t);
+  ok(anonDefaults.length === 0, `no default grants to anon in public (found: ${anonDefaults.join(',') || 'none'})`);
+
   // ── S2990-06: pin_hash hidden ─────────────────────────────────────────────
   console.log('S2990-06  staff.pin_hash (0232)');
   ok(denied(await as('authenticated', staff.sales, 'SELECT pin_hash FROM staff')), 'a salesperson cannot select pin_hash');
