@@ -608,6 +608,9 @@ read from Houzs. The arithmetic is `@2990s/shared/hr-commission`, engine **v5**.
   colour and not a series name. A named series (EMBRACE, MONZA …) can span several
   ids, so a rule carries them all in `refs` (`0227`; `[]` = just `ref`). The screen
   names rules by the Fabric Converter's series (`lib/kpi-rule-targets.ts`).
+- **A fabric rule pays on sofas only** (owner 2026-12-15, `FABRIC_KPI_CATEGORY`): a
+  pillow or bed frame in the fabric earns nothing and keeps its price in goods. A sofa
+  switched off the tablet is read as a sofa from its line's item group.
 - 🔑 **A Houzs fabric code rename kills 2990's fabric rules silently.** Houzs's
   `rename-fabric-codes.mjs` rewrites their own `scm.hr_item_kpi` AND every order
   line's `variants.fabricId` — not this database. On 2026-11-13 EMBRACE went from
