@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
-import { useFabricLibrary, useFabricColours, useUpdateFabricLibraryTier, type FabricLibraryRow } from '../../lib/queries';
+import { useFabricLibrary, useFabricColours, useScheduleUpgradePrices, useUpdateFabricLibraryTier, type FabricLibraryRow } from '../../lib/queries';
 import { useFabricSeriesNames } from '../../lib/fabric-series-queries';
 import { groupFabricPricingSeries } from '../../lib/fabric-series-groups';
+import type { DatedUpgradePrices } from '../../lib/upgrade-prices';
 
 type TierField = 'sofaTier' | 'bedframeTier';
 type Tier = 'PRICE_1' | 'PRICE_2' | 'PRICE_3';
@@ -9,11 +10,18 @@ const NEXT: Record<string, Tier> = { PRICE_1: 'PRICE_2', PRICE_2: 'PRICE_3', PRI
 
 // Display groups keep every original selling-library ID. Grouping never changes
 // a price; an explicit tier click updates all members through the existing API.
-export function FabricSeriesTierTable({ canEdit }: { canEdit: boolean }) {
+export function FabricSeriesTierTable({ canEdit, later }: {
+  canEdit: boolean;
+  /** The later day a click is for, with the tiers of that day; null = at once. */
+  later: { startsOn: string; fabrics: DatedUpgradePrices['fabrics'] } | null;
+}) {
   const fabrics = useFabricLibrary();
   const colours = useFabricColours();
   const names = useFabricSeriesNames();
   const updateTier = useUpdateFabricLibraryTier();
+  const schedule = useScheduleUpgradePrices();
+  const saving = later ? schedule : updateTier;
+  const tierOnDay = new Map(later?.fabrics.map((f) => [f.id, f]));
   const groups = useMemo(
     () => groupFabricPricingSeries(fabrics.data ?? [], colours.data ?? [], names.data ?? []),
     [fabrics.data, colours.data, names.data],
@@ -22,7 +30,7 @@ export function FabricSeriesTierTable({ canEdit }: { canEdit: boolean }) {
   const loadError = fabrics.error || colours.error || names.error;
 
   const tierButton = (group: { label: string; fabrics: FabricLibraryRow[] }, field: TierField) => {
-    const tiers = new Set(group.fabrics.map((f) => f[field] ?? 'PRICE_1'));
+    const tiers = new Set(group.fabrics.map((f) => (tierOnDay.get(f.id) ?? f)[field] ?? 'PRICE_1'));
     const tier = tiers.size === 1 ? [...tiers][0]! : null;
     const label = tier ? `Price ${tier.replace('PRICE_', '')}` : 'Mixed';
     const next = tier ? NEXT[tier] ?? 'PRICE_1' : 'PRICE_1';
@@ -30,10 +38,12 @@ export function FabricSeriesTierTable({ canEdit }: { canEdit: boolean }) {
     return (
       <button
         type="button"
-        disabled={!canEdit || updateTier.isPending || !!loadError}
+        disabled={!canEdit || saving.isPending || !!loadError}
         aria-label={`${group.label} ${context.toLowerCase()} tier: ${label}`}
         title={canEdit ? `Set all fabrics in this series to Price ${next.replace('PRICE_', '')}` : undefined}
-        onClick={() => updateTier.mutate({ ids: group.fabrics.map((f) => f.id), field, tier: next })}
+        onClick={() => (later
+          ? schedule.mutate(group.fabrics.map((f) => ({ kind: 'series', ref: f.id, startsOn: later.startsOn, changes: { [field]: next } })))
+          : updateTier.mutate({ ids: group.fabrics.map((f) => f.id), field, tier: next }))}
         style={{
           padding: '4px 10px', fontSize: 'var(--fs-13)', borderRadius: 'var(--radius-md)',
           border: '1px solid var(--line)', cursor: canEdit ? 'pointer' : 'default',
@@ -52,11 +62,11 @@ export function FabricSeriesTierTable({ canEdit }: { canEdit: boolean }) {
           ? 'Click a tier to cycle Price 1 → 2 → 3 for the whole series. Sofa and bedframe are independent. Mixed means the fabrics have different tiers; click to set Price 1.'
           : 'Read-only — only Master Admin can change fabric tiers.'}
       </p>
-      {(loadError || updateTier.isError) && (
+      {(loadError || saving.isError) && (
         <div role="alert" style={{ color: 'var(--c-burnt, #A6471E)', fontSize: 'var(--fs-13)', marginBottom: 'var(--space-3)' }}>
           {loadError
             ? `Could not load fabric series: ${String((loadError as Error).message ?? loadError)}`
-            : `Tier change failed: ${String((updateTier.error as Error)?.message ?? updateTier.error)}`}
+            : `Tier change failed: ${String(saving.error?.message)}`}
         </div>
       )}
       {loading ? (
