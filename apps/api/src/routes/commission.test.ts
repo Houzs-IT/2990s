@@ -312,7 +312,7 @@ describe('POST /payout/close — v5', () => {
     state.single = CLOSED_ROW;
     const res = await send('POST', '/payout/close', body('2026-10-16', '2026-11-15'));
     expect(res.status).toBe(201);
-    expect(state.inserted).toMatchObject({ engine_version: 'v5', revision: 1, orders_json: [baseline('A', 's1', 100_000)] });
+    expect(state.inserted).toMatchObject({ engine_version: 'v6', revision: 1, orders_json: [baseline('A', 's1', 100_000)] });
   });
 
   it('locks in order: the next lock starts the day after the last', async () => {
