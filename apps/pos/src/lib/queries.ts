@@ -15,6 +15,7 @@ import {
   type SofaAccessoryOption,
 } from './sofa-accessories';
 import { readArmsOptional } from './sofa-arms-optional';
+import type { DatedUpgradePrices } from './upgrade-prices';
 
 /* ─── Houzs seam helpers (P4.3) ───────────────────────────────────────────
  * The configurator resolves a SKU (mfg_products.id) → its Model's
@@ -1780,6 +1781,50 @@ export const useCrossCategoryAutoMatch = () =>
     },
   });
 
+/* ─── Upgrade prices on a later day (lib/upgrade-prices.ts) ───────────
+ * The hooks below save a price that starts now. Houzs records each of those as
+ * of today; a later day is handed to it here and waits. */
+
+/** Reads a saved upgrade price again: the live list it is in, and the record by day. */
+const reloadUpgradePrices = (qc: QueryClient, liveKey: string) =>
+  Promise.all([liveKey, 'upgrade-prices'].map((key) => qc.invalidateQueries({ queryKey: [key] })));
+
+export type UpgradePriceSchedule = { startsOn: string } & (
+  | { kind: 'amounts'; ref: ''; changes: FabricTierAddonConfigRow }
+  | { kind: 'series'; ref: string; changes: Partial<Omit<DatedUpgradePrices['fabrics'][number], 'id'>> }
+  | { kind: 'model' | 'compartment'; ref: string; changes: { tier2Delta: number | null; tier3Delta: number | null } }
+  | { kind: 'special'; ref: string; changes: Omit<DatedUpgradePrices['specialAddons'][number], 'code'> }
+);
+
+const upgradePriceWrite = async (path: string, init: RequestInit) => {
+  const res = await authedFetchRaw(path, init);
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string; reason?: string };
+    throw new Error(body.reason ?? body.error ?? `${init.method} ${path} failed (${res.status})`);
+  }
+};
+
+/** One after the other: a series can span several fabrics, and a failure stops
+ *  there. Saving the same again is harmless. */
+export const useScheduleUpgradePrices = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (list: UpgradePriceSchedule[]) => {
+      for (const change of list) await upgradePriceWrite('/upgrade-prices', { method: 'POST', body: JSON.stringify(change) });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ['upgrade-prices'] }),
+  });
+};
+
+/** Cancels a change that has not started. */
+export const useCancelUpgradePrice = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => upgradePriceWrite(`/upgrade-prices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['upgrade-prices'] }),
+  });
+};
+
 /** Master Admin — writes the 4 fabric-tier Δ amounts (PATCH /fabric-tier-addon).
  *  Gated by the fabric_tier_addon_config UPDATE RLS + API WRITE_ROLES (0124). */
 export const useUpdateFabricTierAddonConfig = () => {
@@ -1795,7 +1840,7 @@ export const useUpdateFabricTierAddonConfig = () => {
         throw new Error(body.reason ?? body.error ?? `PATCH /fabric-tier-addon failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['fabric-tier-addon-config'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'fabric-tier-addon-config'),
   });
 };
 
@@ -1827,7 +1872,7 @@ export const useUpdateFabricLibraryTier = () => {
     },
     // A partial failure must also reload: the table will show Mixed rather
     // than pretending the group was all saved or all rolled back.
-    onSettled: () => qc.invalidateQueries({ queryKey: ['fabric-library'] }),
+    onSettled: () => reloadUpgradePrices(qc, 'fabric-library'),
   });
 };
 
@@ -1867,7 +1912,7 @@ export const useUpsertModelFabricTierOverride = () => {
         throw new Error(body.reason ?? body.error ?? `PUT /fabric-tier-addon/special failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['model-fabric-tier-overrides'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'model-fabric-tier-overrides'),
   });
 };
 
@@ -1883,7 +1928,7 @@ export const useDeleteModelFabricTierOverride = () => {
         throw new Error(body.reason ?? body.error ?? `DELETE /fabric-tier-addon/special failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['model-fabric-tier-overrides'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'model-fabric-tier-overrides'),
   });
 };
 
@@ -1920,7 +1965,7 @@ export const useUpsertCompartmentFabricTierOverride = () => {
         throw new Error(body.reason ?? body.error ?? `PUT /fabric-tier-addon/compartment-special failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['compartment-fabric-tier-overrides'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'compartment-fabric-tier-overrides'),
   });
 };
 
@@ -1936,7 +1981,7 @@ export const useDeleteCompartmentFabricTierOverride = () => {
         throw new Error(body.reason ?? body.error ?? `DELETE /fabric-tier-addon/compartment-special failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['compartment-fabric-tier-overrides'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'compartment-fabric-tier-overrides'),
   });
 };
 
@@ -2120,7 +2165,7 @@ export const useCreateSpecialAddon = () => {
         throw new Error(body.reason ?? body.error ?? `POST /special-addons failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['special-addons'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'special-addons'),
   });
 };
 
@@ -2137,7 +2182,7 @@ export const useUpdateSpecialAddon = () => {
         throw new Error(body.reason ?? body.error ?? `PATCH /special-addons failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['special-addons'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'special-addons'),
   });
 };
 
@@ -2153,7 +2198,7 @@ export const useDeleteSpecialAddon = () => {
         throw new Error(body.reason ?? body.error ?? `DELETE /special-addons failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['special-addons'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'special-addons'),
   });
 };
 
