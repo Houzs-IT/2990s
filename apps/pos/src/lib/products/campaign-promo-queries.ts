@@ -12,10 +12,12 @@
 //      the browser reports it as a generic network error, which is a miserable
 //      thing to debug.
 //
-// So: a bare fetch at VITE_API_URL, no auth header, no Houzs headers. The API
-// side is Origin-gated instead of authenticated because the POS holds only a
-// Houzs token since the cutover and cannot pass 2990's supabaseAuth — see the
-// header of apps/api/src/routes/campaign-promos.ts for what that costs.
+// So: a bare fetch at VITE_API_URL, bearer only, no Houzs headers — the same
+// shape as marketing-api.ts and commission-api.ts. The bearer is the caller's
+// HOUZS session; 2990's route checks it with Houzs /auth/me
+// (apps/api/src/lib/houzs-identity.ts). It used to be Origin-gated with no
+// auth at all, which anyone with curl could forge (security audit 2026-12-15,
+// S2990-01).
 // ----------------------------------------------------------------------------
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -66,15 +68,26 @@ export interface CampaignRedemption {
  *  routes return actionable ones (campaign_unavailable, stock_below_used). */
 const call = async <T>(path: string, init?: RequestInit): Promise<T> => {
   if (!API) throw new Error('VITE_API_URL is not set');
+  // Imported lazily: apiClient builds the Supabase client at module load, and
+  // this module is pulled into pure units (voucher-submit) that must not need it.
+  const { bearerToken } = await import('../apiClient');
+  const token = await bearerToken();
+  if (!token) throw new Error('not_authenticated');
   const res = await fetch(`${API}${path}`, {
     ...init,
-    headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+    headers: {
+      'content-type': 'application/json',
+      ...(init?.headers ?? {}),
+      authorization: `Bearer ${token}`,
+    },
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
     const err = String(body.error ?? `http_${res.status}`);
     const reason = body.reason ? ` — ${String(body.reason)}` : '';
-    throw new Error(`${err}${reason}`);
+    // A 401 keeps its "401 " lead so main.tsx sends the caller back to sign in
+    // (same convention as marketing-api.ts refusalMessage).
+    throw new Error(res.status === 401 ? `401 ${err}${reason}` : `${err}${reason}`);
   }
   return body as T;
 };

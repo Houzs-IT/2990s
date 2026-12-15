@@ -28,11 +28,14 @@
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { staffRoleGate, PROCUREMENT_ROLES, isBackOffice } from '../lib/staff-gate';
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import { paginateAll, chunkIn } from '../lib/paginate-all';
 
 export const stockTakes = new Hono<{ Bindings: Env; Variables: Variables }>();
 stockTakes.use('*', supabaseAuth);
+// Mirrors RLS 0230/0231: posting a stock take writes ADJUSTMENT movements.
+stockTakes.use('*', staffRoleGate(isBackOffice, PROCUREMENT_ROLES, 'procurement_only'));
 
 const HEADER =
   'id, take_no, status, warehouse_id, scope_type, scope_value, take_date, ' +

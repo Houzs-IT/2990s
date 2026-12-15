@@ -7,6 +7,7 @@
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { redactCostForSellers } from '../lib/staff-gate';
 import {
   summarizeOverview, monthlyTrend, collapseToPurchases,
   foldProductUnits, buildProductsSection, classifySofaBuild, isFabricUpgrade, splitSofaCode,
@@ -23,6 +24,8 @@ const CURATOR_ROLES = new Set(['sales_director', 'admin', 'super_admin']);
 
 export const salesAnalysis = new Hono<{ Bindings: Env; Variables: Variables }>();
 salesAnalysis.use('*', supabaseAuth);
+// S2990-05: cost and margin never reach a POS selling role (lib/staff-gate.ts).
+salesAnalysis.use('*', redactCostForSellers());
 
 salesAnalysis.get('/', async (c) => {
   const sb = c.get('supabase');

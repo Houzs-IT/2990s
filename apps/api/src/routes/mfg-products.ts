@@ -23,6 +23,7 @@ import { findSkuUsage, SkuUsageUndetermined } from '../lib/sku-usage';
 import { productToBindingPatch } from '../lib/cost-anchor-sync';
 import { moduleCodeFromSku, normalizeSofaTier, parseDefaultFreeGifts } from '@2990s/shared';
 import type { Env, Variables } from '../env';
+import { callerRole, canSeeCost, omitKeys, requireStaffRole, isBackOffice } from '../lib/staff-gate';
 
 export const mfgProducts = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -51,6 +52,13 @@ async function requireRole(c: AppContext, allowed: Set<string>): Promise<{ ok: t
   if (!allowed.has(staffRes.data.role)) return { ok: false, res: c.json({ error: 'forbidden', reason: 'product_editor_only' }, 403) };
   return { ok: true };
 }
+
+/* S2990-05 (security audit 2026-12-15) — COST never leaves the server for a
+   POS selling role. Since the cost/sell split (COST-SELL-SPLIT-PLAN.md),
+   base_price_sen / price1_sen / seat_height_prices mean COST only and
+   cost_price_sen is the landed cost; the selling price is sell_price_sen. The
+   POS UI already hid them; the API did not. */
+const MFG_COST_FIELDS = ['cost_price_sen', 'base_price_sen', 'price1_sen', 'seat_height_prices'] as const;
 
 // Allowed values for the `field` column on master_price_history.
 const PRICE_FIELDS = new Set(['base_price_sen', 'price1_sen', 'cost_price_sen', 'sell_price_sen', 'pwp_price_sen']);
@@ -137,12 +145,14 @@ mfgProducts.get('/', async (c) => {
 
   const { data, error } = await q;
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+  const showCost = canSeeCost(await callerRole(c));
   // Flatten the joined model → a plain allowed_options field on each product.
   const products = ((data ?? []) as unknown as Array<Record<string, unknown> & { model?: { name?: string; allowed_options: unknown } | Array<{ name?: string; allowed_options: unknown }> | null }>)
     .map(({ model, ...p }) => {
       const m = Array.isArray(model) ? model[0] : model;
       // base_model is the model CODE and never follows a rename; model_name is the live name.
-      return { ...p, allowed_options: m?.allowed_options ?? null, model_name: m?.name ?? null };
+      const row = { ...p, allowed_options: m?.allowed_options ?? null, model_name: m?.name ?? null };
+      return showCost ? row : omitKeys(row, MFG_COST_FIELDS);
     });
   return c.json({ products });
 });
@@ -425,7 +435,11 @@ mfgProducts.get('/:id', async (c) => {
     .eq('product_code', data.code)
     .maybeSingle();
 
-  return c.json({ product: data, deptConfig: cfg ?? null });
+  const showCost = canSeeCost(await callerRole(c));
+  return c.json({
+    product: showCost ? data : omitKeys(data as Record<string, unknown>, MFG_COST_FIELDS),
+    deptConfig: cfg ?? null,
+  });
 });
 
 // ── PATCH /:id ─────────────────────────────────────────────────────────
@@ -790,6 +804,9 @@ mfgProducts.post('/:id/activate-one-shot', async (c) => {
 
 // ── GET /:id/price-history ────────────────────────────────────────────
 mfgProducts.get('/:id/price-history', async (c) => {
+  // S2990-05: price history and supplier prices are cost — back office only.
+  const costGate = await requireStaffRole(c, isBackOffice, 'cost_hidden');
+  if (!costGate.ok) return costGate.res;
   const id = c.req.param('id');
   const supabase = c.get('supabase');
 
@@ -816,6 +833,9 @@ mfgProducts.get('/:id/price-history', async (c) => {
 // supplier_material_bindings), with their supplier-side SKU + price +
 // lead time + is_main flag. Used by the Products page double-click drawer.
 mfgProducts.get('/:id/suppliers', async (c) => {
+  // S2990-05: price history and supplier prices are cost — back office only.
+  const costGate = await requireStaffRole(c, isBackOffice, 'cost_hidden');
+  if (!costGate.ok) return costGate.res;
   const id = c.req.param('id');
   const supabase = c.get('supabase');
 

@@ -43,12 +43,16 @@ import {
   sortSoLinesByGroupRank,
 } from '@2990s/shared/so-line-display';
 import { supabaseAuth } from '../middleware/auth';
+import { staffRoleGate, isBackOffice, PROCUREMENT_ROLES } from '../lib/staff-gate';
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import type { Env, Variables } from '../env';
 
 export const purchaseConsignmentOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 purchaseConsignmentOrders.use('*', supabaseAuth);
+// Review of #890 (S1/M2): purchase consignment carries supplier cost — back
+// office reads, procurement writes (same tiers as RLS in 0231).
+purchaseConsignmentOrders.use('*', staffRoleGate(isBackOffice, PROCUREMENT_ROLES, 'procurement_only'));
 
 /* ── PC Order child-lock guard (Tier 2 — downstream lock) ────────────────────
    A PC Order locks (read-only — no header edit / no line edit / no cancel) once

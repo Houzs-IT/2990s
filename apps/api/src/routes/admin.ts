@@ -5,6 +5,7 @@ import { normalizePhone } from '@2990s/shared/phone';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
 import { hashPin } from '../lib/bcrypt';
+import { currentPinLimiter } from './pos';
 import { nextStaffCode, extractInitials } from '../lib/staff-code';
 
 /* 2026-05-31 (WS2) — role-based registration. The Master Admin sets the
@@ -564,5 +565,27 @@ admin.patch('/staff/:id/pin', async (c) => {
   if (updateErr || !updated) {
     return c.json({ error: 'staff_update_failed', detail: updateErr?.message }, 422);
   }
+  // A new PIN also lifts any PIN lockout, including a 24-hour hard lock (0229).
+  // Best effort: the PIN itself is already saved.
+  try { await currentPinLimiter().unlock(adminClient, id); } catch { /* logged by the limiter */ }
   return c.json({ staff: updated }, 200);
+});
+
+/* POST /admin/staff/:id/pin-unlock — lift a PIN hard lock (security review of
+   #890, M3). After DAILY_MAX wrong PINs in 24 h, pin_attempt_consume locks the
+   staff member until an admin calls this (or resets the PIN). Same role gate as
+   the PIN reset above. */
+admin.post('/staff/:id/pin-unlock', async (c) => {
+  const callerRole = await loadStaffRole(c);
+  if (!callerRole || !STAFF_WRITE_ROLES.has(callerRole)) {
+    return c.json({ error: 'not_authorized_role' }, 403);
+  }
+  const idParse = z.string().uuid().safeParse(c.req.param('id'));
+  if (!idParse.success) return c.json({ error: 'invalid_request' }, 400);
+  const adminClient = createClient(c.env.SUPABASE_URL, c.env.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const ok = await currentPinLimiter().unlock(adminClient, idParse.data);
+  if (!ok) return c.json({ error: 'unlock_failed' }, 500);
+  return c.json({ ok: true }, 200);
 });

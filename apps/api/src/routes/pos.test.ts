@@ -3,8 +3,26 @@ import { Hono } from 'hono';
 import type { Env, Variables } from '../env';
 import { hashPin } from '../lib/bcrypt';
 
+/* supabaseAuth stand-in: when a test sets `authState.user`, behave like a
+   valid session (user + user-scoped client that answers the staff-role read);
+   otherwise refuse like the real middleware does for a missing bearer. */
+const authState = vi.hoisted(() => ({
+  user: null as { id: string } | null,
+  staffRow: null as { role: string; active: boolean } | null,
+  enforce: false,
+}));
 vi.mock('../middleware/auth', () => ({
-  supabaseAuth: async (_c: any, next: any) => { await next(); },
+  supabaseAuth: async (c: any, next: any) => {
+    if (authState.enforce && !authState.user) return c.json({ error: 'unauthorized', reason: 'missing_token' }, 401);
+    if (authState.user) {
+      c.set('user', authState.user);
+      const q: any = {};
+      q.select = () => q; q.eq = () => q;
+      q.maybeSingle = async () => ({ data: authState.staffRow, error: null });
+      c.set('supabase', { from: () => q });
+    }
+    await next();
+  },
 }));
 
 const createUserMock = vi.fn();
@@ -39,6 +57,9 @@ beforeEach(() => {
   generateLinkMock.mockReset();
   adminFromMock.mockReset();
   __resetRateLimiter();
+  authState.enforce = false;
+  authState.user = null;
+  authState.staffRow = null;
 });
 
 // Chainable mock — each builder method returns the same object so the route's
@@ -53,15 +74,26 @@ function chainable(rows: any[], error: any = null) {
   return obj;
 }
 
-/* The staff picker is pre-auth by necessity but gated to browsers on an
-   allow-listed Origin (2026-08-04) — see the comment above the handler in
-   pos.ts. These env/headers model a real POS request. */
+/* The staff picker is AUTHENTICATED since the review of #890 (M3): it used to
+   be pre-auth behind an `Origin` allow-list, which anyone can forge, and it
+   hands out the staff ids that are the first half of /pos/pin-login. */
 const POS_ORIGIN = 'https://pos.2990shome.com';
 const originEnv = { ...baseEnv, ALLOWED_ORIGINS: `${POS_ORIGIN},https://erp.2990shome.com` } as unknown as Env;
 const fromPos = { headers: { origin: POS_ORIGIN } };
+const signedIn = (role = 'sales', active = true) => {
+  authState.user = { id: 'caller-1' };
+  authState.staffRow = { role, active };
+};
 
 describe('GET /pos/sales-staff', () => {
-  it('returns active sales staff, no PII fields', async () => {
+  beforeEach(() => {
+    authState.enforce = true;
+    authState.user = null;
+    authState.staffRow = null;
+  });
+
+  it('returns active sales staff, no PII fields, to a signed-in staff member', async () => {
+    signedIn();
     adminFromMock.mockImplementation(() => chainable([
       { id: 'u1', staff_code: 'AW', name: 'Aisha', initials: 'AW', color: '#E86B3A' },
       { id: 'u2', staff_code: 'JM', name: 'Jaime',  initials: 'JM', color: '#A6471E' },
@@ -78,6 +110,7 @@ describe('GET /pos/sales-staff', () => {
   });
 
   it('returns 200 [] when no staff', async () => {
+    signedIn();
     adminFromMock.mockImplementation(() => chainable([]));
     const app = buildApp();
     const res = await app.request('/pos/sales-staff', fromPos, originEnv);
@@ -85,24 +118,27 @@ describe('GET /pos/sales-staff', () => {
     expect(await res.json()).toEqual([]);
   });
 
-  /* ── Origin gate ────────────────────────────────────────────────────────
-     Regression cover for the exposure verified live on 2026-08-03: an
-     unauthenticated request from an arbitrary host returned the full active
-     staff roster, including the ids that are the first half of pin-login. */
-
-  it('rejects a request with NO Origin header (curl / script)', async () => {
+  it('refuses an allow-listed Origin with no session (Origin is not a credential)', async () => {
     adminFromMock.mockImplementation(() => chainable([{ id: 'u1', staff_code: 'AW', name: 'Aisha' }]));
     const app = buildApp();
-    const res = await app.request('/pos/sales-staff', {}, originEnv);
-    expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'forbidden', reason: 'origin_not_allowed' });
+    const res = await app.request('/pos/sales-staff', fromPos, originEnv);
+    expect(res.status).toBe(401);
+    expect(adminFromMock).not.toHaveBeenCalled();
   });
 
-  it('rejects a request from an origin not on the allow-list', async () => {
+  it('refuses a request with no Origin and no session (curl / script)', async () => {
+    const app = buildApp();
+    const res = await app.request('/pos/sales-staff', {}, originEnv);
+    expect(res.status).toBe(401);
+  });
+
+  it('refuses a deactivated staff member even with a valid session', async () => {
+    signedIn('admin', false);
     adminFromMock.mockImplementation(() => chainable([{ id: 'u1', staff_code: 'AW', name: 'Aisha' }]));
     const app = buildApp();
-    const res = await app.request('/pos/sales-staff', { headers: { origin: 'https://evil.example' } }, originEnv);
+    const res = await app.request('/pos/sales-staff', fromPos, originEnv);
     expect(res.status).toBe(403);
+    expect(adminFromMock).not.toHaveBeenCalled();
   });
 
   it('leaks no staff data in the rejection body', async () => {
@@ -110,21 +146,10 @@ describe('GET /pos/sales-staff', () => {
       { id: 'u1', staff_code: 'AW', name: 'Aisha', initials: 'AW', color: '#E86B3A' },
     ]));
     const app = buildApp();
-    const res = await app.request('/pos/sales-staff', {}, originEnv);
+    const res = await app.request('/pos/sales-staff', fromPos, originEnv);
     const text = await res.text();
     expect(text).not.toContain('Aisha');
     expect(text).not.toContain('u1');
-  });
-
-  it('still allows the Backend origin (shared allow-list)', async () => {
-    adminFromMock.mockImplementation(() => chainable([]));
-    const app = buildApp();
-    const res = await app.request(
-      '/pos/sales-staff',
-      { headers: { origin: 'https://erp.2990shome.com' } },
-      originEnv,
-    );
-    expect(res.status).toBe(200);
   });
 });
 

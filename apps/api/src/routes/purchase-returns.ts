@@ -16,6 +16,7 @@
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { staffRoleGate, PROCUREMENT_ROLES, isBackOffice } from '../lib/staff-gate';
 import { writeMovements, reverseMovements, defaultWarehouseId } from '../lib/inventory-movements';
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import { buildVariantSummary, computeVariantKey, type VariantAttrs } from '@2990s/shared';
@@ -27,6 +28,8 @@ import { recomputePoReceived, resolvePoBatchByItem } from './grns';
 
 export const purchaseReturns = new Hono<{ Bindings: Env; Variables: Variables }>();
 purchaseReturns.use('*', supabaseAuth);
+// Mirrors RLS 0230 on grn_items, which purchase returns write.
+purchaseReturns.use('*', staffRoleGate(isBackOffice, PROCUREMENT_ROLES, 'procurement_only'));
 
 const HEADER =
   'id, return_number, purchase_order_id, grn_id, supplier_id, return_date, ' +

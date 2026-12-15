@@ -12,12 +12,15 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { redactCostForSellers } from '../lib/staff-gate';
 
 type AppCtx = Context<{ Bindings: Env; Variables: Variables }>;
 
 export const specialAddons = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 specialAddons.use('*', supabaseAuth);
+// Review of #890 (S1): costPriceSen never reaches a POS selling role.
+specialAddons.use('*', redactCostForSellers());
 
 const WRITE_ROLES = new Set(['admin', 'super_admin', 'coordinator', 'sales_director']);
 

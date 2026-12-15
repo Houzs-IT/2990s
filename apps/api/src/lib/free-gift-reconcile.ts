@@ -49,7 +49,10 @@ interface SoItemRow {
  * Reconcile a placed SO's accessory free-gift lines against its current
  * triggers. ALWAYS finishes by recomputing the header totals — even on error.
  */
-export async function reconcileFreeGiftLinesForSo(sb: any, docNo: string): Promise<void> {
+/** `deleter` removes stale gift lines. SO-line deletes are back office only
+ *  under RLS (0230), so routes pass a service-role client here after their own
+ *  checks; it defaults to `sb` for callers that already run as the system. */
+export async function reconcileFreeGiftLinesForSo(sb: any, docNo: string, deleter: any = sb): Promise<void> {
   try {
     // 1. Load the SO's non-cancelled lines.
     const { data: itemsRaw } = await sb
@@ -119,7 +122,7 @@ export async function reconcileFreeGiftLinesForSo(sb: any, docNo: string): Promi
 
     // 7. Delete gift lines the triggers no longer grant.
     if (toDeleteIds.length > 0) {
-      await sb.from('mfg_sales_order_items').delete().in('id', toDeleteIds);
+      await deleter.from('mfg_sales_order_items').delete().in('id', toDeleteIds).eq('doc_no', docNo);
     }
 
     // 8. Insert the missing gift lines. giftProductId is an mfg_products.id; load

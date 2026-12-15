@@ -28,6 +28,7 @@
 
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
+import { staffRoleGate, isBackOffice, PROCUREMENT_ROLES } from '../lib/staff-gate';
 import type { Env, Variables } from '../env';
 import { buildVariantSummary, computeVariantKey, type VariantAttrs } from '@2990s/shared';
 import {
@@ -40,6 +41,9 @@ import { recomputePcoReceived } from './purchase-consignment-receives';
 
 export const purchaseConsignmentReturns = new Hono<{ Bindings: Env; Variables: Variables }>();
 purchaseConsignmentReturns.use('*', supabaseAuth);
+// Review of #890 (S1/M2): purchase consignment carries supplier cost — back
+// office reads, procurement writes (same tiers as RLS in 0231).
+purchaseConsignmentReturns.use('*', staffRoleGate(isBackOffice, PROCUREMENT_ROLES, 'procurement_only'));
 
 /* ── resyncPcReturnInventory — self-healing OUT ledger for a PC Return ─────────
    ONE function for the whole lifecycle (post / add-line / edit-qty / delete-line

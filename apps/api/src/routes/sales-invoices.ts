@@ -22,6 +22,7 @@ import { normalizePhone } from '@2990s/shared/phone';
 import { buildVariantSummary, isServiceLine } from '@2990s/shared';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { ledgerClient, staffRoleGate, isBackOffice, redactCostForSellers } from '../lib/staff-gate';
 import { postSiRevenue, reverseSiRevenue, resyncSiRevenue } from '../lib/post-si-revenue';
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import { doLineRemaining, doRemainingByItemId, resolveCandidateDoIds, custKeyOf, type DoRemainingLine } from '../lib/do-line-remaining';
@@ -30,6 +31,10 @@ import { applyCustomerCreditToSi, creditFromCancelledSi, reverseCancelledSiCredi
 
 export const salesInvoices = new Hono<{ Bindings: Env; Variables: Variables }>();
 salesInvoices.use('*', supabaseAuth);
+// S2990-05: cost and margin never reach a POS selling role (lib/staff-gate.ts).
+salesInvoices.use('*', redactCostForSellers());
+// S2990-04: SI writes post revenue to the GL (through ledgerClient), so a POS selling role may not write them — mirrors RLS 0230.
+salesInvoices.use('*', staffRoleGate(null, isBackOffice, 'back_office_only'));
 
 /* Full SI header — mirrors the editable DO header shape. The pre-rebuild
    columns (subtotal / discount / tax / total / paid / due_date / sent_at /
@@ -351,7 +356,7 @@ salesInvoices.post('/', async (c) => {
      never rolls back the invoice — the SI exists and can be re-posted from
      /accounting/post/si/:invoiceNumber. */
   let revenue: { posted: boolean; jeNo?: string; status: string } = { posted: false, status: 'skipped' };
-  const post = await postSiRevenue(sb, h.invoice_number);
+  const post = await postSiRevenue(ledgerClient(c), h.invoice_number);
   if (post.ok) {
     revenue = { posted: post.status === 'posted', jeNo: post.jeNo, status: post.status };
   } else {
@@ -372,7 +377,7 @@ salesInvoices.post('/', async (c) => {
       const total = Number((latest as { total_centi: number } | null)?.total_centi ?? 0);
       const paid  = Number((latest as { paid_centi: number } | null)?.paid_centi ?? 0);
       const due   = Math.max(0, total - paid);
-      const res = await applyCustomerCreditToSi(sb, {
+      const res = await applyCustomerCreditToSi(ledgerClient(c), {
         debtorCode: h.debtor_code,
         debtorName: h.debtor_name,
         siId: h.id,
@@ -606,7 +611,7 @@ salesInvoices.post('/from-dos', async (c) => {
   }
 
   let revenue: { posted: boolean; jeNo?: string; status: string } = { posted: false, status: 'skipped' };
-  const post = await postSiRevenue(sb, h.invoice_number);
+  const post = await postSiRevenue(ledgerClient(c), h.invoice_number);
   if (post.ok) {
     revenue = { posted: post.status === 'posted', jeNo: post.jeNo, status: post.status };
   } else {
@@ -624,7 +629,7 @@ salesInvoices.post('/from-dos', async (c) => {
     const l = latest as { total_centi: number | null; paid_centi: number | null; debtor_code: string | null; debtor_name: string | null } | null;
     if (l?.debtor_code) {
       const due = Math.max(0, Number(l.total_centi ?? 0) - Number(l.paid_centi ?? 0));
-      const res = await applyCustomerCreditToSi(sb, {
+      const res = await applyCustomerCreditToSi(ledgerClient(c), {
         debtorCode: l.debtor_code,
         debtorName: l.debtor_name,
         siId: h.id,
@@ -725,7 +730,7 @@ salesInvoices.post('/:id/items/from-do/:doId', async (c) => {
   /* LEAK GUARD (DRAFT) — appending DO lines to a DRAFT invoice must NOT post
      AR/GL revenue. Posting happens once, on confirm (PATCH /:id/status). */
   if ((si as { status: string }).status !== 'DRAFT') {
-    await postSiRevenue(sb, (si as { invoice_number: string }).invoice_number);
+    await postSiRevenue(ledgerClient(c), (si as { invoice_number: string }).invoice_number);
   }
   return c.json({ ok: true, added: rows.length }, 201);
 });
@@ -821,7 +826,7 @@ salesInvoices.post('/:id/items', async (c) => {
   // stale entry + re-posts at the higher total (a bare postSiRevenue would no-op
   // and leave the GL under-stated). Best-effort.
   try {
-    await resyncSiRevenue(sb, (header as { invoice_number: string }).invoice_number);
+    await resyncSiRevenue(ledgerClient(c), (header as { invoice_number: string }).invoice_number);
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[si-revenue] post-add-line resync failed:', e); }
   return c.json({ item: data }, 201);
 });
@@ -896,7 +901,7 @@ salesInvoices.patch('/:id/items/:itemId', async (c) => {
      hiccup never blocks the edit. */
   try {
     const { data: h } = await sb.from('sales_invoices').select('invoice_number').eq('id', id).maybeSingle();
-    if (h) await resyncSiRevenue(sb, (h as { invoice_number: string }).invoice_number);
+    if (h) await resyncSiRevenue(ledgerClient(c), (h as { invoice_number: string }).invoice_number);
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[si-revenue] post-line-edit resync failed:', e); }
   return c.json({ ok: true });
 });
@@ -926,7 +931,7 @@ salesInvoices.delete('/:id/items/:itemId', async (c) => {
      stale + re-post, or void to nothing if it was the last line). Best-effort. */
   try {
     const { data: h } = await sb.from('sales_invoices').select('invoice_number').eq('id', id).maybeSingle();
-    if (h) await resyncSiRevenue(sb, (h as { invoice_number: string }).invoice_number);
+    if (h) await resyncSiRevenue(ledgerClient(c), (h as { invoice_number: string }).invoice_number);
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[si-revenue] post-line-delete resync failed:', e); }
   return c.json({ ok: true });
 });
@@ -1037,7 +1042,7 @@ salesInvoices.post('/:id/payments', async (c) => {
   /* Edge #A — if cumulative paid now exceeds the invoice total, the excess
      becomes a customer credit. Idempotent + handles operator removing a
      payment later (writes a negative correction). */
-  try { await reconcileSiOverpay(sb, id); }
+  try { await reconcileSiOverpay(ledgerClient(c), id); }
   catch (e) { /* eslint-disable-next-line no-console */ console.error('[customer-credit] overpay reconcile failed (post):', e); }
   return c.json({ payment: data }, 201);
 });
@@ -1057,7 +1062,7 @@ salesInvoices.delete('/:id/payments/:paymentId', async (c) => {
   await recomputePaid(sb, id);
   /* Edge #A — payment removal may shrink paid_centi back below total →
      reconcile balances the previously-booked OVERPAY credit. */
-  try { await reconcileSiOverpay(sb, id); }
+  try { await reconcileSiOverpay(ledgerClient(c), id); }
   catch (e) { /* eslint-disable-next-line no-console */ console.error('[customer-credit] overpay reconcile failed (delete):', e); }
   return c.json({ ok: true });
 });
@@ -1135,7 +1140,7 @@ salesInvoices.patch('/:id/status', async (c) => {
     /* POST revenue now (was skipped on draft create). Idempotent + best-effort —
        a posting failure never un-confirms the invoice; it can be re-posted from
        /accounting/post/si/:invoiceNumber. zero_total is expected for a blank draft. */
-    const post = await postSiRevenue(sb, d.invoice_number);
+    const post = await postSiRevenue(ledgerClient(c), d.invoice_number);
     if (!post.ok && post.status !== 'zero_total' && post.status !== 'invoice_not_found') {
       // eslint-disable-next-line no-console
       console.error(`[si-revenue] confirm post failed for ${d.invoice_number}:`, post.status, (post as { reason?: string }).reason);
@@ -1148,7 +1153,7 @@ salesInvoices.patch('/:id/status', async (c) => {
         const { data: latest } = await sb.from('sales_invoices').select('total_centi, paid_centi').eq('id', id).maybeSingle();
         const total = Number((latest as { total_centi: number } | null)?.total_centi ?? 0);
         const paid  = Number((latest as { paid_centi: number } | null)?.paid_centi ?? 0);
-        const res = await applyCustomerCreditToSi(sb, {
+        const res = await applyCustomerCreditToSi(ledgerClient(c), {
           debtorCode: d.debtor_code,
           debtorName: d.debtor_name,
           siId: id,
@@ -1250,7 +1255,7 @@ salesInvoices.patch('/:id/status', async (c) => {
      failure never un-cancels the invoice; it can be retried (idempotent). */
   if (status === 'CANCELLED') {
     const d = data as { invoice_number: string; paid_centi: number | null; debtor_code: string | null; debtor_name: string | null };
-    const rev = await reverseSiRevenue(sb, d.invoice_number);
+    const rev = await reverseSiRevenue(ledgerClient(c), d.invoice_number);
     if (!rev.ok) {
       // eslint-disable-next-line no-console
       console.error(`[si-revenue] reversal failed for ${d.invoice_number}:`, rev.status, rev.reason);
@@ -1260,7 +1265,7 @@ salesInvoices.patch('/:id/status', async (c) => {
     if (Number(d.paid_centi ?? 0) > 0) {
       try {
         const user = c.get('user');
-        await creditFromCancelledSi(sb, {
+        await creditFromCancelledSi(ledgerClient(c), {
           siId: id,
           siNumber: d.invoice_number,
           debtorCode: d.debtor_code,
@@ -1283,14 +1288,14 @@ salesInvoices.patch('/:id/status', async (c) => {
      twice. Best-effort + idempotent (mirrors the cancel path). (Wei Siang 2026-06-03) */
   if (isReopen) {
     const d = data as { invoice_number: string; debtor_code: string | null; debtor_name: string | null };
-    const post = await postSiRevenue(sb, d.invoice_number);
+    const post = await postSiRevenue(ledgerClient(c), d.invoice_number);
     if (!post.ok) {
       // eslint-disable-next-line no-console
       console.error(`[si-revenue] re-post on reopen failed for ${d.invoice_number}:`, post.status, (post as { reason?: string }).reason);
     }
     try {
       const user = c.get('user');
-      await reverseCancelledSiCredit(sb, {
+      await reverseCancelledSiCredit(ledgerClient(c), {
         siId: id,
         siNumber: d.invoice_number,
         debtorCode: d.debtor_code,
@@ -1344,7 +1349,7 @@ salesInvoices.patch('/:id/payment', async (c) => {
      legacy quick-pay path (the Outstanding page) must also book the excess as a
      customer credit, or the overpayment is silently lost (paid_centi ends above
      total with no credit row the customer can ever spend). */
-  try { await reconcileSiOverpay(sb, id); }
+  try { await reconcileSiOverpay(ledgerClient(c), id); }
   catch (e) { /* eslint-disable-next-line no-console */ console.error('[customer-credit] overpay reconcile failed (legacy pay):', e); }
   const { data } = await sb.from('sales_invoices').select('id, paid_centi, status').eq('id', id).maybeSingle();
   return c.json({ salesInvoice: data });

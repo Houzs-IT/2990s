@@ -17,6 +17,7 @@ import { buildVariantSummary } from '@2990s/shared';
 import { orderSofaModuleRowsWithinBuilds, sortSoLinesByGroupRank } from '@2990s/shared/so-line-display';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { staffRoleGate, isBackOffice, redactCostForSellers } from '../lib/staff-gate';
 import { writeMovements, defaultWarehouseId } from '../lib/inventory-movements';
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import { computeVariantKey, isServiceLine, type VariantAttrs } from '@2990s/shared';
@@ -31,6 +32,10 @@ import { paginateAll } from '../lib/paginate-all';
 
 export const deliveryOrdersMfg = new Hono<{ Bindings: Env; Variables: Variables }>();
 deliveryOrdersMfg.use('*', supabaseAuth);
+// S2990-05: cost and margin never reach a POS selling role (lib/staff-gate.ts).
+deliveryOrdersMfg.use('*', redactCostForSellers());
+// Mirrors RLS 0230/0231: DOs write stock movements; answer 403 instead of a silent 0-row RLS update.
+deliveryOrdersMfg.use('*', staffRoleGate(null, isBackOffice, 'back_office_only'));
 
 /* HC "Remark 4" delivery sub-status — the known values (mirrors the whitelist in
    the Delivery Planning fields route + HC_SUBSTATUS_VALUES on the frontend). Blank

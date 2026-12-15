@@ -3,6 +3,7 @@
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { ledgerClient, staffRoleGate, PROCUREMENT_ROLES, isBackOffice } from '../lib/staff-gate';
 import { buildVariantSummary } from '@2990s/shared';
 import {
   orderSofaModuleRowsWithinBuilds,
@@ -16,6 +17,8 @@ import { allocateLandedCharges, normalizeAllocationMethod } from '../lib/landed-
 
 export const purchaseInvoices = new Hono<{ Bindings: Env; Variables: Variables }>();
 purchaseInvoices.use('*', supabaseAuth);
+// S2990-05: supplier cost never reaches POS selling roles; writes are procurement only (mirrors RLS 0230).
+purchaseInvoices.use('*', staffRoleGate(isBackOffice, PROCUREMENT_ROLES, 'procurement_only'));
 
 const HEADER =
   'id, invoice_number, supplier_invoice_ref, supplier_id, purchase_order_id, grn_id, invoice_date, due_date, currency, exchange_rate, allocation_method, subtotal_centi, tax_centi, total_centi, paid_centi, status, notes, posted_at, created_at, created_by, updated_at';
@@ -624,7 +627,7 @@ purchaseInvoices.patch('/:id/post', async (c) => {
   await recomputeGrnInvoiced(sb, (lines ?? []).map((l: { grn_item_id: string | null }) => l.grn_item_id));
   // Post the AP/GL entry (Dr Inventory 1200 / Cr Payables 2000). Best-effort —
   // idempotent + a post failure never un-confirms the PI (audit-DLQ pattern).
-  const postRes = await postPiAccounting(sb, curRow.invoice_number);
+  const postRes = await postPiAccounting(ledgerClient(c), curRow.invoice_number);
   if (!postRes.ok) {
     // eslint-disable-next-line no-console
     console.error(`[pi-accounting] confirm post failed for ${curRow.invoice_number}:`, postRes.status, postRes.reason);
@@ -729,7 +732,7 @@ purchaseInvoices.patch('/:id/cancel', async (c) => {
   /* Bug #5 — reverse the PI accounting (Dr Inventory / Cr Payables → contra).
      "取消 PI 要追溯回去". Best-effort (audit-DLQ): a reversal failure never
      un-cancels the PI; it's idempotent so a retry / re-cancel converges. */
-  const rev = await reversePiAccounting(sb, cancelled.invoice_number);
+  const rev = await reversePiAccounting(ledgerClient(c), cancelled.invoice_number);
   if (!rev.ok) {
     // eslint-disable-next-line no-console
     console.error(`[pi-accounting] reversal failed for ${cancelled.invoice_number}:`, rev.status, rev.reason);
@@ -1357,7 +1360,7 @@ purchaseInvoices.patch('/:id/items/:itemId', async (c) => {
      posts to the GL only on demand). Best-effort. */
   try {
     const { data: h } = await sb.from('purchase_invoices').select('invoice_number').eq('id', piId).maybeSingle();
-    if (h) await resyncPiAccounting(sb, (h as { invoice_number: string }).invoice_number);
+    if (h) await resyncPiAccounting(ledgerClient(c), (h as { invoice_number: string }).invoice_number);
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[pi-accounting] post-line-edit resync failed:', e); }
   return c.json({ ok: true });
 });
@@ -1398,7 +1401,7 @@ purchaseInvoices.delete('/:id/items/:itemId', async (c) => {
      when never posted. Best-effort. */
   try {
     const { data: h } = await sb.from('purchase_invoices').select('invoice_number').eq('id', piId).maybeSingle();
-    if (h) await resyncPiAccounting(sb, (h as { invoice_number: string }).invoice_number);
+    if (h) await resyncPiAccounting(ledgerClient(c), (h as { invoice_number: string }).invoice_number);
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[pi-accounting] post-line-delete resync failed:', e); }
   return c.body(null, 204);
 });

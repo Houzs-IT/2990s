@@ -135,3 +135,14 @@ describe('LockScreen staff picker', () => {
     expect(within(listbox()).getAllByRole('option')).toHaveLength(5);
   });
 });
+
+describe('LockScreen PIN hard lock (0229 daily cap)', () => {
+  it('tells the user to ask an admin when the API answers pin_locked', async () => {
+    pinLogin.mockImplementationOnce(async () => ({ error: 'pin_locked' }) as never);
+    render(<LockScreen />);
+    fireEvent.click(trigger());
+    fireEvent.click(within(listbox()).getByRole('option', { name: /kris/i }));
+    for (const d of ['1', '2', '3', '4', '5', '6']) fireEvent.click(screen.getByRole('button', { name: d }));
+    expect(await screen.findByText(/PIN locked — ask an admin/i)).toBeInTheDocument();
+  });
+});

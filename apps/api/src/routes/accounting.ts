@@ -21,11 +21,14 @@
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { staffRoleGate, FINANCE_ROLES, isBackOffice } from '../lib/staff-gate';
 import { postSiRevenue } from '../lib/post-si-revenue';
 import { paginateAll } from '../lib/paginate-all';
 
 export const accounting = new Hono<{ Bindings: Env; Variables: Variables }>();
 accounting.use('*', supabaseAuth);
+// S2990-04: reads are back-office only (no GL to POS selling roles); every write — manual JE, JE post, manual SI/PI post — is finance only.
+accounting.use('*', staffRoleGate(isBackOffice, FINANCE_ROLES, 'finance_only'));
 
 /* ════════════════════════════════════════════════════════════════════════
    Helpers

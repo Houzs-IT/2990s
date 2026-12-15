@@ -23,12 +23,15 @@
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { staffRoleGate, PROCUREMENT_ROLES, isBackOffice } from '../lib/staff-gate';
 import { writeMovements, reverseMovements } from '../lib/inventory-movements';
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import { allocateLandedCharges, normalizeAllocationMethod } from '../lib/landed-allocation';
 
 export const stockTransfers = new Hono<{ Bindings: Env; Variables: Variables }>();
 stockTransfers.use('*', supabaseAuth);
+// Mirrors RLS 0230/0231: stock transfers write stock movements.
+stockTransfers.use('*', staffRoleGate(isBackOffice, PROCUREMENT_ROLES, 'procurement_only'));
 
 const HEADER =
   'id, transfer_no, status, from_warehouse_id, to_warehouse_id, transfer_date, ' +
