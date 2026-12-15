@@ -6,7 +6,9 @@
 // The KPI rules are checked with the SAME qtyTiersError the API uses, so a
 // ladder the simulation accepts is one production would accept.
 
-import { MAX_KPI_QTY_TIERS, qtyTiersError, sortedQtyTiers, type KpiQtyTier } from '@2990s/shared/hr-commission';
+import {
+  COMMISSION_ENGINE_VERSION, MAX_KPI_QTY_TIERS, qtyTiersError, sortedQtyTiers, type KpiQtyTier,
+} from '@2990s/shared/hr-commission';
 import {
   baselinesOf, carryLandsOn, lockRangeError, unlockRangeError, type LockedPeriod, type OrderBaseline,
 } from '@2990s/shared/hr-commission-carry';
@@ -179,7 +181,7 @@ export function commissionOrdersDispatch(path: string, method: string, params: U
 }
 
 const periodWire = (p: SimPeriod) => ({
-  id: p.id, from: p.from, to: p.to, revision: p.revision, status: p.status, engineVersion: 'v5',
+  id: p.id, from: p.from, to: p.to, revision: p.revision, status: p.status, engineVersion: COMMISSION_ENGINE_VERSION,
   totalCenti: p.totalCenti, rowCount: p.rows.length, rows: p.rows,
   closedByName: 'Director', closedAt: p.closedAt,
   reopenedByName: p.status === 'REOPENED' ? 'Director' : null, reopenedAt: null, reopenReason: p.reopenReason,
