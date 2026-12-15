@@ -4,6 +4,7 @@ import { comboChargedPrices, maintActiveValues, type MfgSeatHeightPrice, type De
 import { authedFetch, authedFetchRaw, API_URL, IS_HOUZS, HOUZS_COMPANY_ID, houzsApiRoot, posApiBase } from './apiClient';
 import { useMaintenanceConfig, type MaintenanceResolved } from './products/mfg-products-queries';
 import { placeParams, type SalesPlaceEntry } from './sales-place';
+import { fetchPairedPos, isPosDeviceRequiredError } from './pos-device';
 import {
   DEFAULT_ARM_WIDTH_CM,
   guessAccessoryRole,
@@ -2577,7 +2578,10 @@ export const useShowroomSalesStaff = () =>
         // has_pin is NOT filtered, matching 2990's "list all showroom staff".
         const root = houzsApiRoot();
         if (!root) throw new Error('VITE_HOUZS_API_URL is not set');
-        const res = await fetch(`${root}/pos/sales-staff${qs}`, { headers: { 'X-Company-Id': HOUZS_COMPANY_ID } });
+        // X-POS-Device rides along once paired; Houzs ERP #6549 answers an
+        // unpaired tablet 401 device_token_required, which fetchPairedPos turns
+        // into PosDeviceRequiredError → the LockScreen shows the pairing screen.
+        const res = await fetchPairedPos(`${root}/pos/sales-staff${qs}`, HOUZS_COMPANY_ID);
         if (!res.ok) throw new Error(`GET /pos/sales-staff failed (${res.status})`);
         const { staff } = (await res.json()) as {
           staff: Array<{ id: string; staff_code: string; name: string; has_pin: boolean }>;
@@ -2599,6 +2603,8 @@ export const useShowroomSalesStaff = () =>
       return rows;
     },
     staleTime: 5 * 60_000,
+    // Retrying cannot pair the tablet; show the pairing screen at once.
+    retry: (failures, error) => !isPosDeviceRequiredError(error) && failures < 3,
     placeholderData: () => {
       try {
         const cached = localStorage.getItem(SALES_STAFF_CACHE_KEY);

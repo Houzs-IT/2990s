@@ -1,0 +1,116 @@
+/* Pairing + 2FA panels. They take the place of the staff picker and PIN pad
+   on the LockScreen (and of the form on /login), so they share its width. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 360px;
+}
+
+.heading {
+  margin: 0;
+  font-family: var(--font-title);
+  font-weight: 800;
+  font-size: 22px;
+  color: var(--c-ink);
+}
+
+.text {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--fg-muted);
+}
+
+.steps {
+  margin: 0;
+  padding-left: 20px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+
+.field input {
+  font-family: var(--font-sans);
+  font-size: 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--c-paper);
+  color: var(--fg);
+  min-height: 48px;
+  outline: none;
+}
+
+.field input:focus { border-color: var(--c-orange); }
+
+.code {
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.primary,
+.secondary {
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-family: var(--font-button);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.primary {
+  border: none;
+  background: var(--c-ink);
+  color: var(--c-paper);
+}
+
+.secondary {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--c-ink);
+}
+
+.primary:disabled,
+.secondary:disabled { opacity: 0.5; cursor: default; }
+
+.error {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--c-burnt);
+}
+
+.ok {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--c-ink);
+}
+
+.divider {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 0;
+}

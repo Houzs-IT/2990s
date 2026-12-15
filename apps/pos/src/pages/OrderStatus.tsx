@@ -68,6 +68,7 @@ import { useCanViewAllSales } from '../lib/houzs-perms';
 import { salespersonPicker } from '../lib/salesperson-picker';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { launchHouzsSso, canLaunchHouzs } from '../lib/houzs-sso';
+import { loginFailureMessage } from '../lib/houzs-login';
 import { saveProblemMessages } from '../lib/so-problems';
 import styles from './OrderStatus.module.css';
 
@@ -559,6 +560,12 @@ const PinGate = ({ onUnlock }: { onUnlock: () => void }) => {
         } else if (body.valid === false) {
           const remaining = body.remainingAttempts ?? 0;
           setErrorMsg(remaining > 0 ? `Wrong PIN — ${remaining} left` : 'Wrong PIN');
+        } else if (res.status === 429 || res.status === 423 || res.status === 503) {
+          // Houzs ERP #6549: verify-pin counts wrong PINs (429 past the cap,
+          // fail-closed 503). Same sentences as the sign-in screen.
+          setErrorMsg(loginFailureMessage(
+            res.status === 429 ? { kind: 'too_many', retryAfter: null } : res.status === 423 ? { kind: 'locked' } : { kind: 'unavailable' },
+          ));
         } else {
           setErrorMsg(body.error ?? 'Verification failed');
         }
