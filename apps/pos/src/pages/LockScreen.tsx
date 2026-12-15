@@ -3,6 +3,11 @@ import { Link } from 'react-router';
 import { ChevronDown, Delete, Search } from 'lucide-react';
 import { useShowroomSalesStaff, type SalesStaffRow } from '../lib/queries';
 import { useAuth } from '../lib/auth';
+import { IS_HOUZS } from '../lib/apiClient';
+import { isPosDeviceRequiredError, readStoredDevice, type PairingReason } from '../lib/pos-device';
+import { tooManyMessage, type LockScope } from '../lib/houzs-login';
+import { DevicePairing } from '../components/DevicePairing';
+import { TotpPrompt } from '../components/TotpPrompt';
 import styles from './LockScreen.module.css';
 
 const PIN_LENGTH = 6;
@@ -194,15 +199,48 @@ const StaffPicker = ({ staff, selected, onSelect, disabled }: StaffPickerProps) 
   );
 };
 
+/** A `?pair=CODE` link from POS Admin › Terminals (Copy link). Pure: the
+ *  effect in LockScreen drops it from the address bar afterwards. */
+function pairCodeFromUrl(): string | null {
+  try {
+    return new URL(window.location.href).searchParams.get('pair');
+  } catch {
+    return null;
+  }
+}
+
+/* Pairing view: 'required' when the ERP refused this tablet (Houzs ERP #6549),
+   'manual' when an admin opened it to pair ahead of the backend rollout. */
+type PairingView = { mode: 'required'; reason: PairingReason } | { mode: 'manual'; initialCode?: string };
+
 export const LockScreen = () => {
   const staff = useShowroomSalesStaff();
-  const { pinLogin } = useAuth();
+  const { pinLogin, completeTotp } = useAuth();
+  const [pairing, setPairing] = useState<PairingView | null>(() => {
+    if (!IS_HOUZS) return null;
+    const code = pairCodeFromUrl();
+    return code ? { mode: 'manual', initialCode: code } : null;
+  });
+  const [paired, setPaired] = useState(() => (IS_HOUZS ? readStoredDevice() : null));
+  // The code is one-time; do not leave it in the address bar or history.
+  useEffect(() => {
+    if (!IS_HOUZS || !pairCodeFromUrl()) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('pair');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  }, []);
+  const [totp, setTotp] = useState<{ challenge: string; name: string } | null>(null);
   const [selected, setSelected] = useState<SalesStaffRow | null>(null);
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
   const [showErr, setShowErr] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retryAfter, setRetryAfter] = useState<number | null>(null);
+  const [lockScope, setLockScope] = useState<LockScope | undefined>(undefined);
+
+  // The staff list itself is refused to an unpaired tablet under #6549.
+  const listNeedsPairing = IS_HOUZS && isPosDeviceRequiredError(staff.error) ? staff.error.code : null;
+  const view: PairingView | null = pairing ?? (listNeedsPairing ? { mode: 'required', reason: listNeedsPairing } : null);
 
   useEffect(() => {
     if (pin.length !== PIN_LENGTH || !selected || busy) return;
@@ -213,6 +251,18 @@ export const LockScreen = () => {
       if (!result.error) {
         setErrorMessage(null);
         setPin('');
+        // Member uses 2FA (#6549): the PIN was right; ask for the code.
+        if (result.totpChallenge) setTotp({ challenge: result.totpChallenge, name: selected.name });
+        return;
+      }
+      if (result.failure?.kind === 'device_required') {
+        setPin('');
+        setPairing({ mode: 'required', reason: result.failure.code });
+        return;
+      }
+      if (result.failure?.kind === 'company_mismatch') {
+        setPin('');
+        setPairing({ mode: 'required', reason: 'device_company_mismatch' });
         return;
       }
       // Clear PIN immediately so the useEffect's `pin.length === PIN_LENGTH`
@@ -220,10 +270,13 @@ export const LockScreen = () => {
       // stay visibly red via showErr, which doesn't read pin.length.
       setPin('');
       setShowErr(true);
-      if (result.error === 'too_many_attempts') {
+      if (result.error === 'too_many_attempts' || result.failure?.kind === 'too_many') {
         const after = result.retryAfter ?? 60;
         setRetryAfter(after);
-        setErrorMessage(`Too many attempts — try again in ${after}s`);
+        setLockScope(result.failure?.kind === 'too_many' ? result.failure.scope : undefined);
+        setErrorMessage(null);
+      } else if (result.message) {
+        setErrorMessage(result.message);
       } else if (result.error === 'invalid_pin') {
         const remaining = result.remainingAttempts ?? 0;
         setErrorMessage(
@@ -277,6 +330,28 @@ export const LockScreen = () => {
     setPin('');
     setShowErr(false);
     setErrorMessage(null);
+    // A lock is per salesperson (or per tablet, which the server still
+    // enforces without counting); a colleague may try their own PIN.
+    setRetryAfter(null);
+  };
+
+  const onPaired = () => {
+    setPairing(null);
+    setPaired(readStoredDevice());
+    setErrorMessage(null);
+    void staff.refetch();
+  };
+
+  const finishTotp = async (code: string): Promise<string | null> => {
+    if (!totp) return null;
+    const result = await completeTotp(totp.challenge, code);
+    if (!result.error) { setTotp(null); return null; }
+    if (result.failure?.kind === 'challenge_expired') {
+      setTotp(null);
+      setErrorMessage(result.message ?? 'The sign-in timed out. Start again.');
+      return null;
+    }
+    return result.message ?? result.error;
   };
 
   // `data` may be the localStorage placeholder rather than a fresh read — see
@@ -284,6 +359,7 @@ export const LockScreen = () => {
   const rows = staff.data ?? [];
 
   const hint =
+    (locked ? tooManyMessage(retryAfter, lockScope) : null) ??
     errorMessage ??
     (selected ? `${PIN_LENGTH}-digit PIN` : 'Select your name first');
 
@@ -313,6 +389,17 @@ export const LockScreen = () => {
             error box would lock the floor out over a flaky minute of wifi. The
             banner sits ABOVE the picker instead, so the staleness is visible
             and the list is still usable. */}
+        {view ? (
+          <DevicePairing
+            reason={view.mode === 'required' ? view.reason : null}
+            initialCode={view.mode === 'manual' ? view.initialCode : undefined}
+            onPaired={onPaired}
+            onCancel={view.mode === 'manual' ? () => setPairing(null) : undefined}
+          />
+        ) : totp ? (
+          <TotpPrompt name={totp.name} onSubmit={finishTotp} onCancel={() => setTotp(null)} />
+        ) : (
+        <>
         <div className={styles.staffSlot}>
           {staff.error && (
             <div className={`${styles.empty} ${rows.length > 0 ? styles.emptyBanner : ''}`}>
@@ -394,10 +481,21 @@ export const LockScreen = () => {
             <Delete size={18} strokeWidth={1.75} />
           </button>
         </div>
+        </>
+        )}
 
         <div className={styles.footer}>
           <span className={styles.footerDot} aria-hidden="true" />
           <span>Showroom KL · synced</span>
+          {IS_HOUZS && !view && (
+            <button
+              type="button"
+              className={styles.footerLink}
+              onClick={() => { setTotp(null); setPairing({ mode: 'manual' }); }}
+            >
+              {paired ? `Paired${paired.terminalCode ? ` as ${paired.terminalCode}` : ''} · re-pair` : 'Pair this tablet'}
+            </button>
+          )}
           <Link to="/login" className={styles.footerLink}>
             Email sign-in
           </Link>

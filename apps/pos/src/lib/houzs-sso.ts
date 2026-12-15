@@ -13,7 +13,23 @@
 // Shared by the topbar Houzs menu and the OrderStatus drawer's "Open in Houzs"
 // button, so the exchange + URL composition lives in exactly one place.
 
-import { authedFetch, HOUZS_COMPANY_ID, IS_HOUZS, houzsApiRoot, posApiBase } from './apiClient';
+import { authedFetchRaw, HOUZS_COMPANY_ID, IS_HOUZS, houzsApiRoot, posApiBase } from './apiClient';
+
+/** What a salesperson sees when the ERP refuses the handoff with 403.
+ *  Houzs ERP #6549 (ERP-01): a PIN-signed-in session is POS-only and is never
+ *  exchanged (403 `pos_session_not_exchangeable`); an impersonation session is
+ *  refused too. The way in is the ERP's own email + password sign-in. */
+export const SSO_EMAIL_LOGIN_MESSAGE = 'Please sign in to the ERP with your email';
+
+/** Thrown by launchHouzsSso on 403; its message is SSO_EMAIL_LOGIN_MESSAGE. */
+export class HouzsSsoRefusedError extends Error {
+  readonly code: string | null;
+  constructor(code: string | null) {
+    super(SSO_EMAIL_LOGIN_MESSAGE);
+    this.name = 'HouzsSsoRefusedError';
+    this.code = code;
+  }
+}
 
 /** Houzs web app origin derived from the API URL (drops the /api/scm suffix).
  *  Returns undefined when we're not on the Houzs build or the API URL is not
@@ -37,17 +53,20 @@ export function canLaunchHouzs(): boolean {
 }
 
 /** Exchange a fresh Houzs desktop session and open `path` on the Houzs web
- *  app in a new tab. Throws on exchange failure; the caller shows an inline
- *  error. `path` must start with `/` — it's passed through to Houzs's SSO
- *  handoff router unchanged. */
+ *  app in a new tab. Throws on exchange failure; the caller shows the error's
+ *  message inline (HouzsSsoRefusedError on 403 says to use email sign-in).
+ *  `path` must start with `/` — it's passed through to Houzs's SSO handoff
+ *  router unchanged. The production ERP without #6549 still exchanges a PIN
+ *  session, so there nothing changes. */
 export async function launchHouzsSso(path: string): Promise<void> {
   const origin = houzsWebOrigin();
   if (!origin) throw new Error('houzs_target_not_configured');
-  const { token } = await authedFetch<{ token: string }>(
-    '/pos/exchange-web-session',
-    { method: 'POST' },
-    posApiBase(),
-  );
+  const res = await authedFetchRaw('/pos/exchange-web-session', { method: 'POST' }, posApiBase());
+  const body = (await res.json().catch(() => ({}))) as { token?: unknown; error?: unknown };
+  if (res.status === 403) throw new HouzsSsoRefusedError(typeof body.error === 'string' ? body.error : null);
+  if (!res.ok) throw new Error(`Could not open the ERP (${res.status}). Try again.`);
+  const token = typeof body.token === 'string' ? body.token : '';
+  if (!token) throw new Error('Could not open the ERP. Try again.');
   /* `?company=` pins the new tab to 2990 before Houzs boots. A new Houzs tab
      otherwise takes the user's last company pick, so a login holding both
      companies (the owner's) opened a 2990 SO under Houzs Century and got

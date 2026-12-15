@@ -4,10 +4,11 @@ import { Button } from '@2990s/design-system';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
 import { IS_HOUZS, houzsApiRoot } from '../lib/apiClient';
+import { TotpPrompt } from '../components/TotpPrompt';
 import styles from './Login.module.css';
 
 export const Login = () => {
-  const { user, signIn, loading, recovery } = useAuth();
+  const { user, signIn, completeTotp, loading, recovery } = useAuth();
   const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -15,6 +16,8 @@ export const Login = () => {
   const [error, setError] = useState<string | null>(null);
   // Inline "forgot password" affordance — same pattern as Backend Login.
   const [resetState, setResetState] = useState<'idle' | 'sending' | 'sent'>('idle');
+  // Houzs: an account with 2FA answers totp_required; finish with the code.
+  const [totpChallenge, setTotpChallenge] = useState<string | null>(null);
 
   if (loading) return <div className={styles.shell}>Loading…</div>;
 
@@ -36,7 +39,30 @@ export const Login = () => {
     const result = await signIn(email.trim(), password);
     setSubmitting(false);
     if (result.error) setError(result.error);
+    else if (result.totpChallenge) setTotpChallenge(result.totpChallenge);
   };
+
+  const finishTotp = async (code: string): Promise<string | null> => {
+    if (!totpChallenge) return null;
+    const result = await completeTotp(totpChallenge, code);
+    if (!result.error) return null;
+    if (result.failure?.kind === 'challenge_expired') {
+      setTotpChallenge(null);
+      setError(result.message ?? 'The sign-in timed out. Start again.');
+      return null;
+    }
+    return result.message ?? result.error;
+  };
+
+  if (totpChallenge) {
+    return (
+      <main className={styles.shell}>
+        <div className={styles.card}>
+          <TotpPrompt onSubmit={finishTotp} onCancel={() => { setTotpChallenge(null); setPassword(''); }} />
+        </div>
+      </main>
+    );
+  }
 
   const onForgot = async () => {
     const target = email.trim();

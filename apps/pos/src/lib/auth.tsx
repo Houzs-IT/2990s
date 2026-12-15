@@ -9,6 +9,14 @@ import {
   getHouzsStaffId,
   setHouzsStaffId,
 } from './houzsSession';
+import {
+  loginFailureMessage,
+  requestPasswordLogin,
+  requestPinLogin,
+  requestTotpLogin,
+  type LoginFailure,
+  type LoginOutcome,
+} from './houzs-login';
 
 const ENV = import.meta.env as Record<string, string | undefined>;
 
@@ -52,6 +60,18 @@ export interface PinLoginResult {
   error: string | null;
   remainingAttempts?: number;
   retryAfter?: number;
+  /** Staff-facing sentence for a refusal (Houzs path). */
+  message?: string;
+  /** What the refusal was (Houzs path): pairing needed, locked, … */
+  failure?: LoginFailure;
+  /** Set when the member uses 2FA: finish with completeTotp(challenge, code). */
+  totpChallenge?: string;
+}
+
+export interface SignInResult {
+  error: string | null;
+  /** Set when the account uses 2FA: finish with completeTotp(challenge, code). */
+  totpChallenge?: string;
 }
 
 interface AuthState {
@@ -65,8 +85,11 @@ interface AuthState {
    *  PIN-primary there and there is no Supabase-metadata onboarding. */
   needsPasswordSetup: boolean;
   clearRecovery: () => void;
-  signIn: (email: string, password: string) => Promise<{ error: string | null }>;
+  signIn: (email: string, password: string) => Promise<SignInResult>;
   pinLogin: (staffId: string, pin: string) => Promise<PinLoginResult>;
+  /** Houzs only: the 2FA step after pin-login or email login answered
+   *  `totp_required` (POST /api/auth/totp/login). */
+  completeTotp: (challenge: string, code: string) => Promise<PinLoginResult>;
   signOut: () => Promise<void>;
 }
 
@@ -125,21 +148,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     if (TARGET === 'houzs') {
       const root = houzsApiRoot();
       if (!root) return { error: 'VITE_HOUZS_API_URL is not set' };
-      let res: Response;
-      try {
-        res = await fetch(`${root}/auth/login`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'X-Company-Id': HOUZS_COMPANY_ID },
-          body: JSON.stringify({ email, password }),
-        });
-      } catch {
-        return { error: 'network_error' };
-      }
-      const body = (await res.json().catch(() => ({}))) as {
-        error?: string; token?: string; staffId?: string;
-      };
-      if (!res.ok) return { error: body.error ?? `login_failed_${res.status}` };
-      if (!body.token) return { error: 'login_failed' };
+      const out = await requestPasswordLogin(root, HOUZS_COMPANY_ID, email, password);
+      if (out.ok === 'totp') return { error: null, totpChallenge: out.challenge };
+      if (!out.ok) return { error: loginFailureMessage(out.failure) };
       // Identity: the POS keys everything (staff lookup, cart-sync) on user.id =
       // scm.staff.id. The Houzs login returns it as staffId (Houzs-ERP#1001) —
       // the old FLAGged fallback chain (userId/id) could only ever inject the
@@ -147,9 +158,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // default was a silent half-login: token minted, app unusable, next
       // reload dead-ends on the sales-only PIN LockScreen (the post-flip
       // owner/ops lockout of 2026-07-22). Fail LOUD instead.
-      const id = body.staffId ?? '';
+      const id = out.staffId ?? '';
       if (!id) return { error: 'no_staff_identity' };
-      setHouzsToken(body.token);
+      setHouzsToken(out.token);
       setHouzsStaffId(id);
       setUser({ id, email });
       return { error: null };
@@ -162,35 +173,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     if (TARGET === 'houzs') {
       const root = houzsApiRoot();
       if (!root) return { error: 'VITE_HOUZS_API_URL is not set' };
-      let res: Response;
-      try {
-        res = await fetch(`${root}/pos/pin-login`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'X-Company-Id': HOUZS_COMPANY_ID },
-          body: JSON.stringify({ staffId, pin }),
-        });
-      } catch {
-        return { error: 'network_error' };
-      }
-      const body = (await res.json().catch(() => ({}))) as {
-        error?: string; remainingAttempts?: number; retryAfter?: number;
-        token?: string; userId?: string; staffId?: string;
-      };
-      if (!res.ok) {
-        return {
-          error: body.error ?? `pin_login_failed_${res.status}`,
-          remainingAttempts: body.remainingAttempts,
-          retryAfter: body.retryAfter,
-        };
-      }
-      if (!body.token) return { error: 'session_issue_failed' };
-      // staffId echoed by the server is authoritative; fall back to the one we
-      // sent (they are the same scm.staff.id space).
-      const id = body.staffId ?? staffId;
-      setHouzsToken(body.token);
-      setHouzsStaffId(id);
-      setUser({ id });
-      return { error: null };
+      // Carries X-POS-Device when this tablet is paired (pos-device.ts). The
+      // backend without #6549 ignores it; with #6549 an unpaired tablet gets
+      // 401 device_token_required and the LockScreen offers pairing.
+      return adoptHouzsOutcome(await requestPinLogin(root, HOUZS_COMPANY_ID, staffId, pin), staffId);
     }
 
     // ── 2990 path (unchanged) ───────────────────────────────────────────────
@@ -225,6 +211,34 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return { error: otpErr?.message ?? null };
   };
 
+  const completeTotp = async (challenge: string, code: string): Promise<PinLoginResult> => {
+    const root = houzsApiRoot();
+    if (TARGET !== 'houzs' || !root) return { error: 'totp_unavailable' };
+    return adoptHouzsOutcome(await requestTotpLogin(root, challenge, code), null);
+  };
+
+  /** Store a Houzs session (staffId echoed by the server is authoritative,
+   *  else the one we sent: same scm.staff.id space) or report the refusal. */
+  const adoptHouzsOutcome = (out: LoginOutcome, sentStaffId: string | null): PinLoginResult => {
+    if (out.ok === 'totp') return { error: null, totpChallenge: out.challenge };
+    if (!out.ok) {
+      const f = out.failure;
+      return {
+        error: f.kind,
+        failure: f,
+        message: loginFailureMessage(f),
+        retryAfter: f.kind === 'too_many' ? f.retryAfter ?? undefined : undefined,
+        remainingAttempts: f.kind === 'wrong_pin' ? f.remainingAttempts : undefined,
+      };
+    }
+    const id = out.staffId ?? sentStaffId;
+    if (!id) return { error: 'no_staff_identity', message: 'This account has no staff record. Ask an admin.' };
+    setHouzsToken(out.token);
+    setHouzsStaffId(id);
+    setUser({ id });
+    return { error: null };
+  };
+
   const signOut = async () => {
     if (TARGET === 'houzs') {
       clearHouzsToken();
@@ -254,6 +268,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         clearRecovery,
         signIn,
         pinLogin,
+        completeTotp,
         signOut,
       }}
     >

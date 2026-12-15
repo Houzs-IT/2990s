@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
 import { authedFetch, IS_HOUZS, houzsApiRoot, HOUZS_COMPANY_ID } from './apiClient';
+import { fetchPairedPos, isPosDeviceRequiredError } from './pos-device';
 
 export interface StaffRecord {
   id: string;
@@ -79,32 +80,44 @@ const API_URL = import.meta.env.VITE_API_URL as string | undefined;
 
 /** Active salespeople (role='sales' with a PIN) for the My-orders salesperson
  *  filter. Reuses the existing GET /pos/sales-staff (service-role, narrow
- *  columns). Only fetched for view-all viewers. */
+ *  columns). Only fetched for view-all viewers (useSalesStaff). */
+export async function fetchSalesStaffOptions(): Promise<StaffOption[]> {
+  // Houzs: /pos/sales-staff is at /api/pos (outside the /api/scm seam) and is
+  // company-scoped by X-Company-Id, returning { staff: [...] }. On 2990 it's
+  // the flat VITE_API_URL base returning a bare array. (Mirrors the login
+  // picker useShowroomSalesStaff — this My-Orders filter hook was left on the
+  // 2990 base by the seam port; cutover audit 2026-07-21.)
+  if (IS_HOUZS) {
+    const root = houzsApiRoot();
+    if (!root) throw new Error('VITE_HOUZS_API_URL is not set');
+    let res: Response;
+    try {
+      res = await fetchPairedPos(`${root}/pos/sales-staff`, HOUZS_COMPANY_ID);
+    } catch (e) {
+      // Houzs ERP #6549 serves this list to paired tablets only. A viewer
+      // on an unpaired device (a director on a laptop) falls back to the
+      // signed-in, company-scoped salesperson list instead.
+      if (!isPosDeviceRequiredError(e)) throw e;
+      const { staff } = await authedFetch<{ staff: Array<{ id: string; name: string; active?: boolean }> }>('/staff/pickable');
+      return (staff ?? []).filter((s) => s.active !== false).map((s) => ({ id: s.id, name: s.name }));
+    }
+    if (!res.ok) throw new Error(`GET /pos/sales-staff failed (${res.status})`);
+    const body = (await res.json()) as { staff: Array<{ id: string; name: string }> };
+    return (body.staff ?? []).map((r) => ({ id: r.id, name: r.name }));
+  }
+  if (!API_URL) throw new Error('VITE_API_URL is not set');
+  const res = await fetch(`${API_URL}/pos/sales-staff`);
+  if (!res.ok) throw new Error(`GET /pos/sales-staff failed (${res.status})`);
+  const rows = (await res.json()) as Array<{ id: string; name: string }>;
+  return rows.map((r) => ({ id: r.id, name: r.name }));
+}
+
 export function useSalesStaff(enabled = true) {
   return useQuery<StaffOption[]>({
     queryKey: ['pos', 'sales-staff'],
     enabled,
     staleTime: 5 * 60_000,
-    queryFn: async () => {
-      // Houzs: /pos/sales-staff is at /api/pos (outside the /api/scm seam) and is
-      // company-scoped by X-Company-Id, returning { staff: [...] }. On 2990 it's
-      // the flat VITE_API_URL base returning a bare array. (Mirrors the login
-      // picker useShowroomSalesStaff — this My-Orders filter hook was left on the
-      // 2990 base by the seam port; cutover audit 2026-07-21.)
-      if (IS_HOUZS) {
-        const root = houzsApiRoot();
-        if (!root) throw new Error('VITE_HOUZS_API_URL is not set');
-        const res = await fetch(`${root}/pos/sales-staff`, { headers: { 'X-Company-Id': HOUZS_COMPANY_ID } });
-        if (!res.ok) throw new Error(`GET /pos/sales-staff failed (${res.status})`);
-        const body = (await res.json()) as { staff: Array<{ id: string; name: string }> };
-        return (body.staff ?? []).map((r) => ({ id: r.id, name: r.name }));
-      }
-      if (!API_URL) throw new Error('VITE_API_URL is not set');
-      const res = await fetch(`${API_URL}/pos/sales-staff`);
-      if (!res.ok) throw new Error(`GET /pos/sales-staff failed (${res.status})`);
-      const rows = (await res.json()) as Array<{ id: string; name: string }>;
-      return rows.map((r) => ({ id: r.id, name: r.name }));
-    },
+    queryFn: fetchSalesStaffOptions,
   });
 }
 
