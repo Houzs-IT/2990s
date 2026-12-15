@@ -17,7 +17,7 @@
 // ----------------------------------------------------------------------------
 
 import { authedFetchRaw, posApiBase } from './apiClient';
-import { ADMIN_UNLOCK_PATH, formatWait } from './houzs-login';
+import { ADMIN_UNLOCK_PATH, lockScopeOf, tooManyMessage } from './houzs-login';
 
 export type PinProof =
   | { mode: 'current_pin'; currentPin: string }
@@ -35,7 +35,7 @@ export function setPinBody(pin: string, proof: PinProof): Record<string, string>
   return body;
 }
 
-type Body = { error?: unknown; message?: unknown; needs_code?: unknown; retryAfter?: unknown };
+type Body = { error?: unknown; message?: unknown; needs_code?: unknown; retryAfter?: unknown; scope?: unknown };
 
 export function interpretSetPin(status: number, body: Body, proof: PinProof): SetPinOutcome {
   if (status >= 200 && status < 300) return { ok: true };
@@ -55,8 +55,8 @@ export function interpretSetPin(status: number, body: Body, proof: PinProof): Se
   if (status === 401 && error === 'bad_pin') return refused('Your current PIN is wrong.');
   if (status === 422) return refused('Your password or 2FA code is not correct.');
   if (status === 429) {
-    const wait = typeof body.retryAfter === 'number' && body.retryAfter > 0 ? formatWait(body.retryAfter) : 'a few minutes';
-    return refused(`Locked after too many tries. Try again in ${wait}. If it stays locked, ask an admin to unlock it (${ADMIN_UNLOCK_PATH}).`);
+    const retryAfter = typeof body.retryAfter === 'number' && body.retryAfter > 0 ? body.retryAfter : null;
+    return refused(tooManyMessage(retryAfter, lockScopeOf(body as Record<string, unknown>)));
   }
   if (status === 423) return refused(`PIN changes are locked for this account. Ask an admin to unlock it (${ADMIN_UNLOCK_PATH}).`);
   if (status === 503) return refused('PIN checks are unavailable right now. Try again in a minute.');

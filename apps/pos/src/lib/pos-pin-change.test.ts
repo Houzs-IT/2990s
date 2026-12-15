@@ -36,7 +36,9 @@ describe('set-pin answers', () => {
     expect(interpretSetPin(401, { error: 'bad_pin' }, PIN_PROOF)).toMatchObject({ kind: 'refused', message: 'Your current PIN is wrong.' });
     expect(interpretSetPin(422, { error: 'step_up_failed' }, PW_PROOF)).toMatchObject({ message: expect.stringMatching(/password or 2FA code is not correct/) });
     const locked = interpretSetPin(429, { error: 'too_many_attempts', retryAfter: 900 }, PIN_PROOF);
-    expect(locked).toMatchObject({ message: expect.stringMatching(/15 min.*ask an admin to unlock/s) });
+    expect(locked).toMatchObject({ message: expect.stringMatching(/wait for the countdown \(15 min\).*if only your own account is locked, an admin can unlock/i) });
+    // step-up 429 has no retryAfter: no invented time.
+    expect(interpretSetPin(429, { error: 'too_many_attempts' }, PW_PROOF)).toMatchObject({ message: expect.stringMatching(/^Too many tries\. Wait for the countdown\. /) });
     expect(interpretSetPin(503, { error: 'pin_check_unavailable' }, PIN_PROOF)).toMatchObject({ message: expect.stringMatching(/try again in a minute/i) });
     expect(interpretSetPin(403, { error: 'impersonation_not_allowed' }, PIN_PROOF)).toMatchObject({ message: expect.stringMatching(/as yourself/) });
   });

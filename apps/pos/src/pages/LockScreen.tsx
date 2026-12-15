@@ -4,8 +4,8 @@ import { ChevronDown, Delete, Search } from 'lucide-react';
 import { useShowroomSalesStaff, type SalesStaffRow } from '../lib/queries';
 import { useAuth } from '../lib/auth';
 import { IS_HOUZS } from '../lib/apiClient';
-import { isPosDeviceRequiredError, readStoredDevice, type DeviceRequiredCode } from '../lib/pos-device';
-import { loginFailureMessage } from '../lib/houzs-login';
+import { isPosDeviceRequiredError, readStoredDevice, type PairingReason } from '../lib/pos-device';
+import { tooManyMessage, type LockScope } from '../lib/houzs-login';
 import { DevicePairing } from '../components/DevicePairing';
 import { TotpPrompt } from '../components/TotpPrompt';
 import styles from './LockScreen.module.css';
@@ -211,7 +211,7 @@ function pairCodeFromUrl(): string | null {
 
 /* Pairing view: 'required' when the ERP refused this tablet (Houzs ERP #6549),
    'manual' when an admin opened it to pair ahead of the backend rollout. */
-type PairingView = { mode: 'required'; reason: DeviceRequiredCode } | { mode: 'manual'; initialCode?: string };
+type PairingView = { mode: 'required'; reason: PairingReason } | { mode: 'manual'; initialCode?: string };
 
 export const LockScreen = () => {
   const staff = useShowroomSalesStaff();
@@ -236,6 +236,7 @@ export const LockScreen = () => {
   const [showErr, setShowErr] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retryAfter, setRetryAfter] = useState<number | null>(null);
+  const [lockScope, setLockScope] = useState<LockScope | undefined>(undefined);
 
   // The staff list itself is refused to an unpaired tablet under #6549.
   const listNeedsPairing = IS_HOUZS && isPosDeviceRequiredError(staff.error) ? staff.error.code : null;
@@ -259,6 +260,11 @@ export const LockScreen = () => {
         setPairing({ mode: 'required', reason: result.failure.code });
         return;
       }
+      if (result.failure?.kind === 'company_mismatch') {
+        setPin('');
+        setPairing({ mode: 'required', reason: 'device_company_mismatch' });
+        return;
+      }
       // Clear PIN immediately so the useEffect's `pin.length === PIN_LENGTH`
       // guard doesn't re-fire submit when busy flips back to false. The dots
       // stay visibly red via showErr, which doesn't read pin.length.
@@ -267,6 +273,7 @@ export const LockScreen = () => {
       if (result.error === 'too_many_attempts' || result.failure?.kind === 'too_many') {
         const after = result.retryAfter ?? 60;
         setRetryAfter(after);
+        setLockScope(result.failure?.kind === 'too_many' ? result.failure.scope : undefined);
         setErrorMessage(null);
       } else if (result.message) {
         setErrorMessage(result.message);
@@ -352,7 +359,7 @@ export const LockScreen = () => {
   const rows = staff.data ?? [];
 
   const hint =
-    (locked ? loginFailureMessage({ kind: 'too_many', retryAfter }) : null) ??
+    (locked ? tooManyMessage(retryAfter, lockScope) : null) ??
     errorMessage ??
     (selected ? `${PIN_LENGTH}-digit PIN` : 'Select your name first');
 

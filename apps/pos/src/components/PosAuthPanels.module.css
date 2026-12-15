@@ -102,6 +102,17 @@
   color: var(--c-burnt);
 }
 
+.warn {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(232, 107, 58, 0.08);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--c-ink);
+}
+
 .ok {
   margin: 0;
   font-family: var(--font-sans);

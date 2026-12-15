@@ -7,7 +7,7 @@ import {
   pairDevice,
   readStoredDevice,
   reconnectDevice,
-  type DeviceRequiredCode,
+  type PairingReason,
 } from '../lib/pos-device';
 import styles from './PosAuthPanels.module.css';
 
@@ -19,7 +19,7 @@ import styles from './PosAuthPanels.module.css';
 
 type Props = {
   /** Why the ERP asked; null when opened by hand. */
-  reason: DeviceRequiredCode | null;
+  reason: PairingReason | null;
   onPaired: (terminalCode: string | null) => void;
   /** Back to the PIN pad (only when pairing is not forced). */
   onCancel?: () => void;
@@ -27,7 +27,11 @@ type Props = {
   initialCode?: string;
 };
 
-type Reconnect = { state: 'idle' } | { state: 'busy' } | { state: 'waiting'; terminal: string | null };
+type Reconnect =
+  | { state: 'idle' }
+  | { state: 'busy' }
+  | { state: 'waiting'; terminal: string | null }
+  | { state: 'expired'; terminal: string | null };
 
 export function DevicePairing({ reason, onPaired, onCancel, initialCode }: Props) {
   const [code, setCode] = useState(() => normalizePairingCode(initialCode ?? ''));
@@ -58,6 +62,7 @@ export function DevicePairing({ reason, onPaired, onCancel, initialCode }: Props
     const out = await reconnectDevice(root, step, HOUZS_COMPANY_ID);
     if (out.state === 'paired') { onPaired(out.terminalCode); return; }
     if (out.state === 'waiting') { setReconnect({ state: 'waiting', terminal: out.terminal }); return; }
+    if (out.state === 'expired') { setReconnect({ state: 'expired', terminal: out.terminal }); return; }
     setReconnect({ state: 'idle' });
     setError(out.message);
   };
@@ -66,7 +71,9 @@ export function DevicePairing({ reason, onPaired, onCancel, initialCode }: Props
     <div className={styles.panel} aria-label="Pair this tablet">
       <h2 className={styles.heading}>Pair this tablet</h2>
       <p className={styles.text}>
-        {reason === 'device_not_registered'
+        {reason === 'device_company_mismatch'
+          ? "This tablet is paired to another company's terminal. Pair it again."
+          : reason === 'device_not_registered'
           ? 'This tablet is no longer paired with a POS terminal, so PIN sign-in is closed here.'
           : reason === 'device_token_required'
             ? 'PIN sign-in only works on a paired tablet. Pair it once; it stays paired after sign-out.'
@@ -77,6 +84,10 @@ export function DevicePairing({ reason, onPaired, onCancel, initialCode }: Props
         <li>They press Pair device on this tablet&apos;s terminal.</li>
         <li>Type the 8-character code here within 15 minutes.</li>
       </ol>
+      <p className={styles.warn} role="note">
+        Use the code made for a 2990 terminal. A code for another company&apos;s terminal will be used up and that
+        terminal disconnected.
+      </p>
 
       <form className={styles.panel} onSubmit={onSubmit}>
         <label className={styles.field}>
@@ -131,6 +142,11 @@ export function DevicePairing({ reason, onPaired, onCancel, initialCode }: Props
           {reconnect.state === 'waiting' && (
             <p className={styles.ok} role="status">
               Waiting for approval{reconnect.terminal ? ` of terminal ${reconnect.terminal}` : ''} in POS Admin › Terminals.
+            </p>
+          )}
+          {reconnect.state === 'expired' && (
+            <p className={styles.error} role="status">
+              The reconnect request{reconnect.terminal ? ` for terminal ${reconnect.terminal}` : ''} expired. Ask again.
             </p>
           )}
           <div className={styles.actions}>

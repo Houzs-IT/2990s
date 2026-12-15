@@ -6,6 +6,7 @@ import {
   requestPasswordLogin,
   requestPinLogin,
   requestTotpLogin,
+  tooManyMessage,
 } from './houzs-login';
 import { storeDevice } from './pos-device';
 
@@ -70,13 +71,34 @@ describe('requestPinLogin', () => {
 });
 
 describe('refusals and their messages', () => {
-  it('429 is a timed lock that tells the person an admin can unlock it', () => {
+  it('429 without a scope (what #6549 sends): wait for the countdown; admin unlock only for your own account', () => {
     const f = classifyFailure(429, { error: 'too_many_attempts', retryAfter: 900 }, 'pin');
     expect(f).toEqual({ kind: 'too_many', retryAfter: 900 });
-    const msg = loginFailureMessage(f);
-    expect(msg).toMatch(/locked/i);
-    expect(msg).toContain('15 min');
-    expect(msg).toMatch(/ask an admin to unlock/i);
+    expect(loginFailureMessage(f)).toBe(
+      'Too many tries. Wait for the countdown (15 min). If only your own account is locked, an admin can unlock it under Team › your name › POS › Unlock PIN sign-in.',
+    );
+    // No retryAfter: no invented time.
+    expect(tooManyMessage(null)).toBe(
+      'Too many tries. Wait for the countdown. If only your own account is locked, an admin can unlock it under Team › your name › POS › Unlock PIN sign-in.',
+    );
+  });
+
+  it('429 with a scope tailors the advice; an admin cannot lift a tablet or showroom lock', () => {
+    const device = classifyFailure(429, { error: 'too_many_attempts', retryAfter: 3600, scope: 'device' }, 'pin');
+    expect(device).toEqual({ kind: 'too_many', retryAfter: 3600, scope: 'device' });
+    expect(loginFailureMessage(device)).toMatch(/this tablet.*1 h.*an admin cannot lift/i);
+    const company = loginFailureMessage(classifyFailure(429, { retryAfter: 60, scope: 'company' }, 'pin'));
+    expect(company).toMatch(/paused for the showroom/i);
+    expect(company).not.toMatch(/unlock/i);
+    expect(loginFailureMessage(classifyFailure(429, { retryAfter: 900, scope: 'staff' }, 'pin'))).toMatch(/your account is locked.*ask an admin to unlock/i);
+    // An unknown scope falls back to the generic text.
+    expect(classifyFailure(429, { retryAfter: 5, scope: 'ip' }, 'pin')).toEqual({ kind: 'too_many', retryAfter: 5 });
+  });
+
+  it('403 device_company_mismatch says to pair again', () => {
+    expect(loginFailureMessage(classifyFailure(403, { error: 'device_company_mismatch' }, 'pin'))).toBe(
+      "This tablet is paired to another company's terminal. Pair it again.",
+    );
   });
 
   it('423 says locked and to ask an admin', () => {

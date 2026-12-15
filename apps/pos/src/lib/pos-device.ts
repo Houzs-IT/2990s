@@ -39,6 +39,9 @@ export const PAIRING_LENGTH = 8;
 /** The two 401 codes the ERP's pairedTerminal() answers with. */
 export const DEVICE_REQUIRED_CODES = ['device_token_required', 'device_not_registered'] as const;
 export type DeviceRequiredCode = (typeof DEVICE_REQUIRED_CODES)[number];
+/** Why the pairing screen is shown: a 401 above, or 403 device_company_mismatch
+ *  (the tablet holds a key for another company's terminal). */
+export type PairingReason = DeviceRequiredCode | 'device_company_mismatch';
 
 export interface StoredDevice {
   token: string;
@@ -140,8 +143,8 @@ export function deviceRequiredCode(status: number, body: unknown): DeviceRequire
  *  The message deliberately does NOT start with "401": session-recovery.ts
  *  treats that as an expired sign-in and would bounce to /login. */
 export class PosDeviceRequiredError extends Error {
-  readonly code: DeviceRequiredCode;
-  constructor(code: DeviceRequiredCode) {
+  readonly code: PairingReason;
+  constructor(code: PairingReason) {
     super('pos_device_required');
     this.name = 'PosDeviceRequiredError';
     this.code = code;
@@ -217,6 +220,8 @@ export async function pairDevice(apiRoot: string, rawCode: string, deviceName: s
 export type ReconnectOutcome =
   | { state: 'waiting'; terminal: string | null }
   | { state: 'paired'; terminalCode: string | null }
+  /** The request lapsed (24 h) or was never recorded: ask again. */
+  | { state: 'expired'; terminal: string | null }
   | { state: 'not_eligible'; message: string }
   | { state: 'error'; message: string };
 
@@ -239,11 +244,16 @@ export async function reconnectDevice(apiRoot: string, step: 'request' | 'claim'
   const body = (await res.json().catch(() => ({}))) as PairBody;
   if (res.status === 404) return { state: 'not_eligible', message: reasonOr(body, 'This tablet cannot ask for its terminal back. Enter a new pairing code.') };
   if (!res.ok) return { state: 'error', message: reasonOr(body, `Reconnect failed (${res.status}).`) };
+  const terminal = typeof body.terminal === 'string' ? body.terminal : null;
   if (body.status === 'approved' && body.token != null) {
     const accepted = acceptToken(apiRoot, body, companyId);
     return accepted.ok ? { state: 'paired', terminalCode: accepted.terminalCode } : { state: 'error', message: accepted.message };
   }
-  return { state: 'waiting', terminal: typeof body.terminal === 'string' ? body.terminal : null };
+  // The ERP's phases are none | waiting | approved (pos-reconnect.ts). Only
+  // `waiting` is waiting; `none` (lapsed after 24 h) or anything else means
+  // the request is gone and must be asked again.
+  if (body.status === 'waiting') return { state: 'waiting', terminal };
+  return { state: 'expired', terminal };
 }
 
 /** A pre-auth GET on /api/pos (the sign-in staff list) with the company and
@@ -251,10 +261,13 @@ export async function reconnectDevice(apiRoot: string, step: 'request' | 'claim'
  *  paired tablet; any other status is returned for the caller to judge. */
 export async function fetchPairedPos(url: string, companyId: string): Promise<Response> {
   const res = await fetch(url, { headers: { 'X-Company-Id': companyId, ...posDeviceHeaders(url) } });
-  if (res.status === 401) {
+  if (res.status === 401 || res.status === 403) {
     const body = (await res.clone().json().catch(() => ({}))) as unknown;
-    const code = deviceRequiredCode(401, body);
+    const code = deviceRequiredCode(res.status, body);
     if (code) throw new PosDeviceRequiredError(code);
+    if (res.status === 403 && (body as { error?: unknown } | null)?.error === 'device_company_mismatch') {
+      throw new PosDeviceRequiredError('device_company_mismatch');
+    }
   }
   return res;
 }

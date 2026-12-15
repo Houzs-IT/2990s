@@ -7,7 +7,7 @@
 //     200 { totp_required: true, challenge, staffId }   member uses 2FA
 //     401 device_token_required | device_not_registered  → pair the tablet
 //     401 bad_pin · 403 account_disabled | not_pos_role | device_company_mismatch
-//     429 { error: 'too_many_attempts', retryAfter }    (seconds)
+//     429 { error: 'too_many_attempts', retryAfter }    (seconds; no `scope` in #6549)
 //     503 pin_login_unavailable                         (fail-closed guard)
 //   POST /api/auth/login { email, password }
 //     200 { token, user_id, staffId } | 200 { totp_required: true, challenge }
@@ -26,7 +26,7 @@ import { deviceRequiredCode, posDeviceHeaders, type DeviceRequiredCode } from '.
 export type LoginFailure =
   | { kind: 'device_required'; code: DeviceRequiredCode }
   | { kind: 'wrong_pin'; remainingAttempts?: number }
-  | { kind: 'too_many'; retryAfter: number | null }
+  | { kind: 'too_many'; retryAfter: number | null; scope?: LockScope }
   | { kind: 'locked' }
   | { kind: 'unavailable' }
   | { kind: 'company_mismatch' }
@@ -36,6 +36,16 @@ export type LoginFailure =
   | { kind: 'wrong_code' }
   | { kind: 'network' }
   | { kind: 'other'; message: string; status: number };
+
+/** Which attempt-guard key locked, IF the 429 says so. #6549 does not send it
+ *  (its 429 is `{ error, retryAfter }`); a later backend may. Only a staff,
+ *  2FA or step-up lock can be lifted by an admin's Unlock PIN sign-in; a
+ *  device lock (up to 1 h) or a company pause (60 s) only runs out. */
+export type LockScope = 'staff' | 'totp' | 'step_up' | 'device' | 'company';
+const LOCK_SCOPES: readonly string[] = ['staff', 'totp', 'step_up', 'device', 'company'];
+
+export const lockScopeOf = (body: Record<string, unknown>): LockScope | undefined =>
+  LOCK_SCOPES.includes(body.scope as string) ? (body.scope as LockScope) : undefined;
 
 export type LoginOutcome =
   | { ok: true; token: string; staffId: string | null }
@@ -54,7 +64,11 @@ export function classifyFailure(status: number, body: Body, door: 'pin' | 'totp'
   if (device) return { kind: 'device_required', code: device };
   const error = str(body.error) ?? '';
   if (status === 423) return { kind: 'locked' };
-  if (status === 429) return { kind: 'too_many', retryAfter: num(body.retryAfter) ?? num(body.retryAfterSec) };
+  if (status === 429) {
+    const scope = lockScopeOf(body);
+    const retryAfter = num(body.retryAfter) ?? num(body.retryAfterSec);
+    return scope ? { kind: 'too_many', retryAfter, scope } : { kind: 'too_many', retryAfter };
+  }
   if (status === 503) return { kind: 'unavailable' };
   if (status === 403 && error === 'device_company_mismatch') return { kind: 'company_mismatch' };
   if (status === 403 && error === 'account_disabled') return { kind: 'disabled' };
@@ -81,7 +95,20 @@ export function formatWait(seconds: number): string {
 }
 
 /** Where an admin lifts a PIN lock (#6549: POS card › Unlock PIN sign-in). */
-export const ADMIN_UNLOCK_PATH = 'Houzs ERP › Team › your name › POS › Unlock PIN sign-in';
+export const ADMIN_UNLOCK_PATH = 'Team › your name › POS › Unlock PIN sign-in';
+
+/** The 429 sentence. Generic unless the server names the locked key: an
+ *  admin's Unlock PIN sign-in clears only the person's own keys, so the
+ *  generic text must not promise it lifts a tablet or showroom lock. */
+export function tooManyMessage(retryAfter: number | null, scope?: LockScope): string {
+  const wait = retryAfter != null && retryAfter > 0 ? ` (${formatWait(retryAfter)})` : '';
+  if (scope === 'device') return `Too many tries on this tablet. Wait for the countdown${wait}; an admin cannot lift a tablet lock.`;
+  if (scope === 'company') return `PIN sign-in is paused for the showroom for a moment. Wait for the countdown${wait}.`;
+  if (scope === 'staff' || scope === 'totp' || scope === 'step_up') {
+    return `Your account is locked after too many tries. Wait for the countdown${wait}, or ask an admin to unlock it under ${ADMIN_UNLOCK_PATH}.`;
+  }
+  return `Too many tries. Wait for the countdown${wait}. If only your own account is locked, an admin can unlock it under ${ADMIN_UNLOCK_PATH}.`;
+}
 
 /** The sentence a salesperson sees for a refusal. */
 export function loginFailureMessage(f: LoginFailure): string {
@@ -93,13 +120,13 @@ export function loginFailureMessage(f: LoginFailure): string {
     case 'wrong_pin':
       return f.remainingAttempts ? `Wrong PIN — ${f.remainingAttempts} left` : 'Wrong PIN';
     case 'too_many':
-      return `Locked after too many tries. Try again in ${formatWait(f.retryAfter ?? 60)}. If it stays locked, ask an admin to unlock it (${ADMIN_UNLOCK_PATH}).`;
+      return tooManyMessage(f.retryAfter, f.scope);
     case 'locked':
       return `PIN sign-in is locked for this account. Ask an admin to unlock it (${ADMIN_UNLOCK_PATH}).`;
     case 'unavailable':
       return 'Sign-in is unavailable right now. Try again in a minute.';
     case 'company_mismatch':
-      return "This tablet is paired to another company's terminal. Ask an admin for a 2990 pairing code.";
+      return "This tablet is paired to another company's terminal. Pair it again.";
     case 'disabled':
       return 'This account is disabled. Ask an admin.';
     case 'not_pos_role':

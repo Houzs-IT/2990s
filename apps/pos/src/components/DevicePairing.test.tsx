@@ -27,6 +27,26 @@ describe('DevicePairing', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('This code is not valid any more.');
   });
 
+  it("warns that a code for another company's terminal is used up and that terminal disconnected", () => {
+    render(<DevicePairing reason={null} onPaired={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByRole('note')).toHaveTextContent(
+      "Use the code made for a 2990 terminal. A code for another company's terminal will be used up and that terminal disconnected.",
+    );
+  });
+
+  it('reconnect: an expired request says so and offers to ask again, never "Waiting"', async () => {
+    storeDevice('https://erp.example.test/api', OLD, 'T-02');
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(json({ status: 'waiting', terminal: 'T-02' }))
+      .mockResolvedValueOnce(json({ status: 'none', terminal: 'T-02' })));
+    render(<DevicePairing reason="device_not_registered" onPaired={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask to reconnect' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+    expect(await screen.findByText(/reconnect request for terminal T-02 expired\. Ask again\./i)).toBeInTheDocument();
+    expect(screen.queryByText(/waiting for approval/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask to reconnect' })).toBeInTheDocument();
+  });
+
   it('prefills a code from a ?pair= link', () => {
     render(<DevicePairing reason={null} initialCode="h7k29qpd" onPaired={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.getByLabelText('Pairing code')).toHaveValue('H7K2-9QPD');

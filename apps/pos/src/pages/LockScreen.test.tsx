@@ -222,12 +222,34 @@ describe('LockScreen with Houzs ERP #6549', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("That code didn't match.");
   });
 
-  it('429: locks the pad and says to wait or ask an admin to unlock', async () => {
+  it('429: locks the pad, counts down, and only offers admin unlock for your own account', async () => {
     pinLogin.mockResolvedValueOnce({ error: 'too_many', retryAfter: 900, failure: { kind: 'too_many', retryAfter: 900 } });
     render(<LockScreen />);
     pickAndType();
-    expect(await screen.findByText(/locked after too many tries.*15 min.*ask an admin to unlock/i)).toBeInTheDocument();
+    expect(await screen.findByText(/too many tries\. wait for the countdown \(15 min\)\. if only your own account is locked/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '1' })).toBeDisabled();
+  });
+
+  it('429 with scope device: says an admin cannot lift it', async () => {
+    pinLogin.mockResolvedValueOnce({ error: 'too_many', retryAfter: 3600, failure: { kind: 'too_many', retryAfter: 3600, scope: 'device' } });
+    render(<LockScreen />);
+    pickAndType();
+    expect(await screen.findByText(/an admin cannot lift a tablet lock/i)).toBeInTheDocument();
+  });
+
+  it('sales-staff 403 device_company_mismatch shows the pairing screen with "Pair it again"', () => {
+    staffResult.data = undefined;
+    staffResult.error = new PosDeviceRequiredError('device_company_mismatch');
+    render(<LockScreen />);
+    expect(screen.getByText("This tablet is paired to another company's terminal. Pair it again.")).toBeInTheDocument();
+    expect(screen.getByLabelText('Pairing code')).toBeInTheDocument();
+  });
+
+  it('pin-login 403 device_company_mismatch also goes to pairing', async () => {
+    pinLogin.mockResolvedValueOnce({ error: 'company_mismatch', failure: { kind: 'company_mismatch' } });
+    render(<LockScreen />);
+    pickAndType();
+    expect(await screen.findByText(/another company's terminal\. Pair it again/)).toBeInTheDocument();
   });
 
   it('503 shows the server-mapped try-later sentence', async () => {

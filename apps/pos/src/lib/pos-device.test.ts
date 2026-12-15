@@ -135,6 +135,18 @@ describe('reconnectDevice', () => {
     expect(readStoredDevice()?.token).toBe(TOKEN_B);
   });
 
+  it('a lapsed request (status none, or anything but waiting/approved) is expired, not waiting', async () => {
+    storeDevice(ROOT, TOKEN_A, 'T-03');
+    fetchMock.mockResolvedValueOnce(json({ status: 'none', terminal: 'T-03' }));
+    expect(await reconnectDevice(ROOT, 'claim', '2')).toEqual({ state: 'expired', terminal: 'T-03' });
+    fetchMock.mockResolvedValueOnce(json({ status: 'expired' }));
+    expect(await reconnectDevice(ROOT, 'claim', '2')).toEqual({ state: 'expired', terminal: null });
+    // approved without a token is not a pairing either
+    fetchMock.mockResolvedValueOnce(json({ status: 'approved' }));
+    expect((await reconnectDevice(ROOT, 'claim', '2')).state).toBe('expired');
+    expect(readStoredDevice()?.token).toBe(TOKEN_A);
+  });
+
   it('says to use a pairing code when the ERP does not know this tablet', async () => {
     storeDevice(ROOT, TOKEN_A, null);
     fetchMock.mockResolvedValueOnce(json({ error: 'not_eligible', reason: 'Ask for a pairing link.' }, 404));
@@ -170,6 +182,13 @@ describe('fetchPairedPos (sign-in staff list)', () => {
     expect((err as { code: string }).code).toBe('device_token_required');
     // session-recovery would otherwise clear the session and bounce to /login.
     expect(isSessionExpiredError(err)).toBe(false);
+  });
+
+  it("turns 403 device_company_mismatch into a pairing error too", async () => {
+    fetchMock.mockResolvedValueOnce(json({ error: 'device_company_mismatch' }, 403));
+    const err = await fetchPairedPos(`${ROOT}/pos/sales-staff`, '2').catch((e: unknown) => e);
+    expect(isPosDeviceRequiredError(err)).toBe(true);
+    expect((err as { code: string }).code).toBe('device_company_mismatch');
   });
 
   it('passes any other refusal back to the caller', async () => {
