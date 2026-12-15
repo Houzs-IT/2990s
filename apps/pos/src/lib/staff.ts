@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
-import { authedFetch, IS_HOUZS, houzsApiRoot, HOUZS_COMPANY_ID } from './apiClient';
+import { authedFetch, IS_HOUZS, houzsApiRoot, HOUZS_COMPANY_ID, bearerToken } from './apiClient';
 
 export interface StaffRecord {
   id: string;
@@ -100,7 +100,9 @@ export function useSalesStaff(enabled = true) {
         return (body.staff ?? []).map((r) => ({ id: r.id, name: r.name }));
       }
       if (!API_URL) throw new Error('VITE_API_URL is not set');
-      const res = await fetch(`${API_URL}/pos/sales-staff`);
+      // 2990's /pos/sales-staff needs a session since the review of #890 (M3).
+      const token = await bearerToken();
+      const res = await fetch(`${API_URL}/pos/sales-staff`, token ? { headers: { authorization: `Bearer ${token}` } } : undefined);
       if (!res.ok) throw new Error(`GET /pos/sales-staff failed (${res.status})`);
       const rows = (await res.json()) as Array<{ id: string; name: string }>;
       return rows.map((r) => ({ id: r.id, name: r.name }));

@@ -112,7 +112,7 @@ import { nextMonthlyDocNo } from '../lib/doc-no';
 import { soDeliverableRemaining, soLineDeliveries, computeSoLifecycle, soCurrentDocNo, soLineShippedSourcePos } from './delivery-orders-mfg';
 import { computeMrp, mrpLineCoverage } from './mrp';
 import type { Env, Variables } from '../env';
-import { redactCostForSellers } from '../lib/staff-gate';
+import { redactCostForSellers, systemClient, ledgerClient } from '../lib/staff-gate';
 
 export const mfgSalesOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
 mfgSalesOrders.use('*', supabaseAuth);
@@ -3553,7 +3553,7 @@ mfgSalesOrders.post('/', async (c) => {
        so it can never recover this order on read). */
     const rowsWithDoc = itemRows.map((r, lineNo) => ({ ...r, doc_no: docNo, line_no: lineNo }));
     const { error: iErr } = await sb.from('mfg_sales_order_items').insert(rowsWithDoc);
-    if (iErr) { await rollbackPwpClaims(); await sb.from('mfg_sales_orders').delete().eq('doc_no', docNo); return c.json({ error: 'items_insert_failed', reason: iErr.message }, 500); }
+    if (iErr) { await rollbackPwpClaims(); await systemClient(c).from('mfg_sales_orders').delete().eq('doc_no', docNo); return c.json({ error: 'items_insert_failed', reason: iErr.message }, 500); }
     /* Commander 2026-05-29 — re-roll the header through recomputeTotals so a
        matched sofa SET picks up its MASTER combo cost (spread across the lines).
        The inline rollup above set per-module costs; this corrects them + the
@@ -3774,7 +3774,9 @@ mfgSalesOrders.patch('/:docNo/status', async (c) => {
       const { data: so } = await sb.from('mfg_sales_orders').select('debtor_code, debtor_name').eq('doc_no', docNo).maybeSingle();
       const s = so as { debtor_code: string | null; debtor_name: string | null } | null;
       if (s?.debtor_code) {
-        await creditFromCancelledSo(sb, {
+        // Customer credit is finance-tier under RLS (0231); this is the
+        // system booking it for an authorised cancel.
+        await creditFromCancelledSo(ledgerClient(c), {
           docNo,
           debtorCode: s.debtor_code,
           debtorName: s.debtor_name,
@@ -5234,7 +5236,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
       const firstRow = (moduleData ?? [])[0] ?? moduleRows[0];
 
       // Default Free Gift — adding a sofa trigger may grant a gift.
-      await reconcileFreeGiftLinesForSo(sb, docNo);
+      await reconcileFreeGiftLinesForSo(sb, docNo, systemClient(c));
       // Re-derive the delivery fee — a new sofa can introduce a cross-category
       // mix or a special-delivery trigger. Stored cross-category source kept.
       await rederiveDeliveryFee(sb, docNo);
@@ -5274,7 +5276,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
   }
   // Default Free Gift (0170) — adding a trigger line may grant a new accessory
   // gift; reconcile auto-inserts/deletes gift lines, then recomputes totals.
-  await reconcileFreeGiftLinesForSo(sb, docNo);
+  await reconcileFreeGiftLinesForSo(sb, docNo, systemClient(c));
   // Re-derive the delivery fee — a new goods line can introduce a cross-category
   // mix or a special-delivery trigger. Stored cross-category source kept.
   await rederiveDeliveryFee(sb, docNo);
@@ -5635,7 +5637,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
   // Default Free Gift (0170) — editing a line (code/qty) may add or drop a
   // trigger; reconcile auto-syncs the gift lines, then recomputes totals.
-  await reconcileFreeGiftLinesForSo(sb, docNo);
+  await reconcileFreeGiftLinesForSo(sb, docNo, systemClient(c));
   // Re-derive the delivery fee — a line code/qty change can flip a cross-category
   // mix or a special-delivery trigger. Stored cross-category source kept.
   await rederiveDeliveryFee(sb, docNo);
@@ -5721,11 +5723,13 @@ mfgSalesOrders.delete('/:docNo/items/:itemId', async (c) => {
     }, 422);
   }
 
-  const { error } = await sb.from('mfg_sales_order_items').delete().eq('id', itemId);
+  // SO-line deletes are back office only under RLS (0230); this route has
+  // already applied its own owner / total-floor checks above.
+  const { error } = await systemClient(c).from('mfg_sales_order_items').delete().eq('id', itemId);
   if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
   // Default Free Gift (0170) — removing a trigger line (e.g. a mattress) must
   // auto-delete its free gift; reconcile drops orphaned gifts, then recomputes.
-  await reconcileFreeGiftLinesForSo(sb, docNo);
+  await reconcileFreeGiftLinesForSo(sb, docNo, systemClient(c));
   // Re-derive the delivery fee — removing a goods line can drop a cross-category
   // mix or a special-delivery trigger. Stored cross-category source kept.
   await rederiveDeliveryFee(sb, docNo);
@@ -5993,7 +5997,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/tbc-update', async (c) => {
 
   // Default Free Gift (0170) — a sofa/variant build change may newly match (or
   // stop matching) a gifting combo; reconcile syncs the gift lines, then totals.
-  await reconcileFreeGiftLinesForSo(sb, docNo);
+  await reconcileFreeGiftLinesForSo(sb, docNo, systemClient(c));
   // Re-derive the delivery fee — a TBC variant fill-in can resolve a special-
   // delivery trigger (model/variant/combo). Stored cross-category source kept.
   await rederiveDeliveryFee(sb, docNo);
@@ -6397,7 +6401,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/tbc-swap', async (c) => {
   // Default Free Gift (0170) — runs AFTER the PWP re-evaluation above, in place
   // of the final recomputeTotals: a product swap can add/drop a trigger, so
   // reconcile syncs the accessory gift lines and then recomputes header totals.
-  await reconcileFreeGiftLinesForSo(sb, docNo);
+  await reconcileFreeGiftLinesForSo(sb, docNo, systemClient(c));
   // Re-derive the delivery fee — a product swap can flip a cross-category mix or
   // a special-delivery trigger. Stored cross-category source kept.
   await rederiveDeliveryFee(sb, docNo);
@@ -6982,10 +6986,10 @@ mfgSalesOrders.post('/:docNo/items/:itemId/tbc-swap-sofa', async (c) => {
   const { data: inserted, error: insErr } = await sb.from('mfg_sales_order_items').insert(rows).select('id');
   if (insErr) return c.json({ error: 'insert_failed', reason: insErr.message }, 500);
   const oldIds = oldLines.map((l) => l.id);
-  const { error: delErr } = await sb.from('mfg_sales_order_items').delete().in('id', oldIds);
+  const { error: delErr } = await systemClient(c).from('mfg_sales_order_items').delete().in('id', oldIds);
   if (delErr) {
     const newIds = ((inserted ?? []) as Array<{ id: string }>).map((r) => r.id);
-    if (newIds.length > 0) await sb.from('mfg_sales_order_items').delete().in('id', newIds);
+    if (newIds.length > 0) await systemClient(c).from('mfg_sales_order_items').delete().in('id', newIds);
     return c.json({ error: 'swap_failed', reason: delErr.message }, 500);
   }
 
@@ -7123,7 +7127,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/tbc-swap-sofa', async (c) => {
   // place of the final recomputeTotals: a sofa build swap can newly match (or
   // stop matching) a gifting combo, so reconcile syncs the accessory gift lines
   // and then recomputes header totals.
-  await reconcileFreeGiftLinesForSo(sb, docNo);
+  await reconcileFreeGiftLinesForSo(sb, docNo, systemClient(c));
   // Re-derive the delivery fee — a sofa build swap can flip a cross-category mix
   // or a special-delivery trigger (model/combo/compartment). Source kept.
   await rederiveDeliveryFee(sb, docNo);
@@ -7683,7 +7687,9 @@ mfgSalesOrders.delete('/:docNo/payments/:id', async (c) => {
   const rowTyped = row as { so_doc_no: string; paid_at: string; method: string; amount_centi: number; approval_code: string | null };
   if (rowTyped.so_doc_no !== docNo) return c.json({ error: 'payment_doc_mismatch' }, 400);
 
-  const { error } = await sb.from('mfg_sales_order_payments').delete().eq('id', id);
+  // Payment deletes are back office only under RLS (0231); the owner and
+  // doc-match checks above are this route's authorisation.
+  const { error } = await systemClient(c).from('mfg_sales_order_payments').delete().eq('id', id);
   if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
 
   /* Post-merge stitch — DELETE_PAYMENT audit row. */
@@ -7980,7 +7986,7 @@ mfgSalesOrders.post('/:docNo/amendments', async (c) => {
     if (lineErr) {
       // Roll back the header so a half-written amendment can't wedge the one-open
       // gate (the FK cascade would also drop the lines, but there are none yet).
-      await sb.from('so_amendments').delete().eq('id', amendment.id);
+      await systemClient(c).from('so_amendments').delete().eq('id', amendment.id);
       return c.json({ error: 'create_failed', reason: lineErr.message }, 500);
     }
   }

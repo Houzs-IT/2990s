@@ -377,7 +377,7 @@ salesInvoices.post('/', async (c) => {
       const total = Number((latest as { total_centi: number } | null)?.total_centi ?? 0);
       const paid  = Number((latest as { paid_centi: number } | null)?.paid_centi ?? 0);
       const due   = Math.max(0, total - paid);
-      const res = await applyCustomerCreditToSi(sb, {
+      const res = await applyCustomerCreditToSi(ledgerClient(c), {
         debtorCode: h.debtor_code,
         debtorName: h.debtor_name,
         siId: h.id,
@@ -629,7 +629,7 @@ salesInvoices.post('/from-dos', async (c) => {
     const l = latest as { total_centi: number | null; paid_centi: number | null; debtor_code: string | null; debtor_name: string | null } | null;
     if (l?.debtor_code) {
       const due = Math.max(0, Number(l.total_centi ?? 0) - Number(l.paid_centi ?? 0));
-      const res = await applyCustomerCreditToSi(sb, {
+      const res = await applyCustomerCreditToSi(ledgerClient(c), {
         debtorCode: l.debtor_code,
         debtorName: l.debtor_name,
         siId: h.id,
@@ -1042,7 +1042,7 @@ salesInvoices.post('/:id/payments', async (c) => {
   /* Edge #A — if cumulative paid now exceeds the invoice total, the excess
      becomes a customer credit. Idempotent + handles operator removing a
      payment later (writes a negative correction). */
-  try { await reconcileSiOverpay(sb, id); }
+  try { await reconcileSiOverpay(ledgerClient(c), id); }
   catch (e) { /* eslint-disable-next-line no-console */ console.error('[customer-credit] overpay reconcile failed (post):', e); }
   return c.json({ payment: data }, 201);
 });
@@ -1062,7 +1062,7 @@ salesInvoices.delete('/:id/payments/:paymentId', async (c) => {
   await recomputePaid(sb, id);
   /* Edge #A — payment removal may shrink paid_centi back below total →
      reconcile balances the previously-booked OVERPAY credit. */
-  try { await reconcileSiOverpay(sb, id); }
+  try { await reconcileSiOverpay(ledgerClient(c), id); }
   catch (e) { /* eslint-disable-next-line no-console */ console.error('[customer-credit] overpay reconcile failed (delete):', e); }
   return c.json({ ok: true });
 });
@@ -1153,7 +1153,7 @@ salesInvoices.patch('/:id/status', async (c) => {
         const { data: latest } = await sb.from('sales_invoices').select('total_centi, paid_centi').eq('id', id).maybeSingle();
         const total = Number((latest as { total_centi: number } | null)?.total_centi ?? 0);
         const paid  = Number((latest as { paid_centi: number } | null)?.paid_centi ?? 0);
-        const res = await applyCustomerCreditToSi(sb, {
+        const res = await applyCustomerCreditToSi(ledgerClient(c), {
           debtorCode: d.debtor_code,
           debtorName: d.debtor_name,
           siId: id,
@@ -1265,7 +1265,7 @@ salesInvoices.patch('/:id/status', async (c) => {
     if (Number(d.paid_centi ?? 0) > 0) {
       try {
         const user = c.get('user');
-        await creditFromCancelledSi(sb, {
+        await creditFromCancelledSi(ledgerClient(c), {
           siId: id,
           siNumber: d.invoice_number,
           debtorCode: d.debtor_code,
@@ -1295,7 +1295,7 @@ salesInvoices.patch('/:id/status', async (c) => {
     }
     try {
       const user = c.get('user');
-      await reverseCancelledSiCredit(sb, {
+      await reverseCancelledSiCredit(ledgerClient(c), {
         siId: id,
         siNumber: d.invoice_number,
         debtorCode: d.debtor_code,
@@ -1349,7 +1349,7 @@ salesInvoices.patch('/:id/payment', async (c) => {
      legacy quick-pay path (the Outstanding page) must also book the excess as a
      customer credit, or the overpayment is silently lost (paid_centi ends above
      total with no credit row the customer can ever spend). */
-  try { await reconcileSiOverpay(sb, id); }
+  try { await reconcileSiOverpay(ledgerClient(c), id); }
   catch (e) { /* eslint-disable-next-line no-console */ console.error('[customer-credit] overpay reconcile failed (legacy pay):', e); }
   const { data } = await sb.from('sales_invoices').select('id, paid_centi, status').eq('id', id).maybeSingle();
   return c.json({ salesInvoice: data });

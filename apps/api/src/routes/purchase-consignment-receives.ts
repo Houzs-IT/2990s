@@ -24,6 +24,7 @@
 
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
+import { staffRoleGate, isBackOffice, PROCUREMENT_ROLES } from '../lib/staff-gate';
 import type { Env, Variables } from '../env';
 import { buildVariantSummary, computeVariantKey, type VariantAttrs } from '@2990s/shared';
 import {
@@ -35,6 +36,9 @@ import { nextMonthlyDocNo } from '../lib/doc-no';
 
 export const purchaseConsignmentReceives = new Hono<{ Bindings: Env; Variables: Variables }>();
 purchaseConsignmentReceives.use('*', supabaseAuth);
+// Review of #890 (S1/M2): purchase consignment carries supplier cost — back
+// office reads, procurement writes (same tiers as RLS in 0231).
+purchaseConsignmentReceives.use('*', staffRoleGate(isBackOffice, PROCUREMENT_ROLES, 'procurement_only'));
 
 /* ── Shared helper: post a PC Receive + roll up to PC Order items ──────────
    Counterpart of postGrnAndRollup. Recounts received_qty onto the PC ORDER lines

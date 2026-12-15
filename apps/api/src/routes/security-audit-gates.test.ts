@@ -57,7 +57,10 @@ import { mfgProducts } from './mfg-products';
 import { purchaseInvoices } from './purchase-invoices';
 import { grns } from './grns';
 import { salesInvoices } from './sales-invoices';
-import { redactCostForSellers, stripCostDeep } from '../lib/staff-gate';
+import { consignmentOrders } from './consignment-orders';
+import { purchaseConsignmentOrders } from './purchase-consignment-orders';
+import { specialAddons } from './special-addons';
+import { redactCostForSellers, stripCostDeep, isBackOffice } from '../lib/staff-gate';
 import { supabaseAuth } from '../middleware/auth';
 
 const env = {
@@ -75,6 +78,9 @@ const app = () => {
   a.route('/purchase-invoices', purchaseInvoices);
   a.route('/grns', grns);
   a.route('/sales-invoices', salesInvoices);
+  a.route('/consignment-orders', consignmentOrders);
+  a.route('/purchase-consignment-orders', purchaseConsignmentOrders);
+  a.route('/special-addons', specialAddons);
   return a;
 };
 const send = (method: string, path: string, body: unknown = {}) =>
@@ -228,5 +234,53 @@ describe('S2990-05 — cost and margin never reach a POS selling role', () => {
       expect(stripCostDeep([{ a: 1, unitCostCenti: 2, nested: { marginCenti: 3, b: [4] } }]))
         .toEqual([{ a: 1, nested: { b: [4] } }]);
     });
+  });
+});
+
+describe('Review of #890 — the gaps the independent review found', () => {
+  it.each(['/inventory/value', '/inventory/cogs', '/inventory/lots/SKU-1', '/inventory/batches', '/inventory/movements', '/inventory/analytics'])(
+    'S1: refuses the cost-bearing inventory view %s to a salesperson', async (path) => {
+      const res = await app().request(path, {}, env);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ reason: 'cost_hidden' });
+    },
+  );
+
+  it('S1: still lets a coordinator read stock value', async () => {
+    state.role = 'coordinator';
+    const res = await app().request('/inventory/value', {}, env);
+    expect(res.status).not.toBe(403);
+  });
+
+  it('S1: strips costPriceSen from special add-ons for a salesperson, keeps it for back office', async () => {
+    state.rows.special_addons = [{ id: 'a1', code: 'X', label: 'X', selling_price_sen: 100, cost_price_sen: 40, option_groups: [], active: true, sort_order: 0 }];
+    const sales = await (await app().request('/special-addons', {}, env)).text();
+    expect(sales).not.toMatch(/cost/i);
+    expect(sales).toContain('sellingPriceSen');
+    state.role = 'admin';
+    const office = await (await app().request('/special-addons', {}, env)).text();
+    expect(office).toContain('costPriceSen');
+  });
+
+  it('S1/M2: refuses purchase consignment (supplier cost) to a salesperson, read or write', async () => {
+    expect((await app().request('/purchase-consignment-orders', {}, env)).status).toBe(403);
+    expect((await send('POST', '/purchase-consignment-orders', {})).status).toBe(403);
+    expect(state.writes).toEqual([]);
+  });
+
+  it('M2: refuses a consignment write from a POS selling role', async () => {
+    for (const role of ['sales', 'outlet_manager']) {
+      state.role = role;
+      expect((await send('POST', '/consignment-orders', {})).status, role).toBe(403);
+    }
+    expect(state.writes).toEqual([]);
+  });
+
+  it('NIT: an unknown or future role is NOT back office (fails closed)', () => {
+    expect(isBackOffice('warehouse_temp')).toBe(false);
+    expect(isBackOffice('')).toBe(false);
+    expect(isBackOffice(null)).toBe(false);
+    expect(isBackOffice('coordinator')).toBe(true);
+    expect(isBackOffice('sales')).toBe(false);
   });
 });

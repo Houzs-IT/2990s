@@ -27,19 +27,34 @@
 -- (apps/backend/src/lib/auth.tsx POS_ONLY_ROLES):
 --
 --   active   any ACTIVE staff row (inactive staff are out — S2990-09)
---   office   active and NOT a POS selling role
---            (sales, sales_executive, outlet_manager, master_account)
+--   office   active and a back-office role: sales_director, coordinator,
+--            showroom_lead, finance, admin, super_admin (explicit list — an
+--            unknown role is refused; the POS selling roles sales,
+--            sales_executive, outlet_manager, master_account are never in it)
 --   procure  active and coordinator / showroom_lead / finance / admin /
 --            super_admin
 --
---   table group                         read     write
---   ──────────────────────────────────  ───────  ───────
---   Sales orders, amendments, revisions active   active    (the SO-hatch roles
---                                                           create SOs; stock
---                                                           allocation rewrites
---                                                           other SOs' lines, so
---                                                           owner scoping stays
---                                                           in the API)
+--   table group                         read     write    delete
+--   ──────────────────────────────────  ───────  ───────  ───────
+--   Sales orders, amendments, revisions active   active   office   (the SO-hatch
+--                                                                   roles create
+--                                                                   and edit SOs;
+--                                                                   stock allocation
+--                                                                   rewrites other
+--                                                                   SOs' lines as
+--                                                                   the caller, so
+--                                                                   owner scoping
+--                                                                   stays in the
+--                                                                   API. Deletes
+--                                                                   the API does
+--                                                                   for a seller —
+--                                                                   create rollback,
+--                                                                   line removal —
+--                                                                   run on the
+--                                                                   service role
+--                                                                   after the
+--                                                                   route's checks.)
+--   (every other group deletes at its write tier)
 --   DO / SI / DR / consignment          active   office
 --   Catalogue + pricing config          active   office
 --   SKU cost history, supplier prices   office   office
@@ -61,6 +76,8 @@
 -- ----------------------------------------------------------------------------
 
 BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
 
 -- ── Role helpers ─────────────────────────────────────────────────────────────
 -- SECURITY DEFINER so they can read `staff` regardless of the caller's own
@@ -79,8 +96,9 @@ $$;
 
 CREATE OR REPLACE FUNCTION public.sec_is_back_office() RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  -- An explicit list, so an unknown or future role fails closed.
   SELECT COALESCE(public.sec_active_staff_role()
-    NOT IN ('sales', 'sales_executive', 'outlet_manager', 'master_account'), FALSE);
+    IN ('sales_director', 'coordinator', 'showroom_lead', 'finance', 'admin', 'super_admin'), FALSE);
 $$;
 
 CREATE OR REPLACE FUNCTION public.sec_is_procurement() RETURNS boolean
@@ -91,7 +109,7 @@ $$;
 
 CREATE OR REPLACE FUNCTION public.sec_is_finance() RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
-  SELECT COALESCE(public.sec_active_staff_role() IN ('finance', 'admin', 'super_admin'), FALSE);
+  SELECT COALESCE(public.sec_active_staff_role() IN ('finance', 'admin', 'super_admin', 'super_admin'), FALSE);
 $$;
 
 -- Policies run with the caller's privileges, so `authenticated` must be able to
@@ -113,6 +131,7 @@ DECLARE
   p      record;
   rd     text;
   wr     text;
+  dl     text;
   tier   jsonb := jsonb_build_object(
            'active',  '(SELECT public.sec_is_active_staff())',
            'office',  '(SELECT public.sec_is_back_office())',
@@ -120,46 +139,46 @@ DECLARE
 BEGIN
   FOR r IN SELECT * FROM (VALUES
       -- Sales orders and their change records
-      ('mfg_sales_orders',           'active', 'active'),
-      ('mfg_sales_order_items',      'active', 'active'),
-      ('so_amendments',              'active', 'active'),
-      ('so_amendment_lines',         'active', 'active'),
-      ('so_revisions',               'active', 'active'),
+      ('mfg_sales_orders',           'active', 'active', 'office'),
+      ('mfg_sales_order_items',      'active', 'active', 'office'),
+      ('so_amendments',              'active', 'active', 'office'),
+      ('so_amendment_lines',         'active', 'active', 'office'),
+      ('so_revisions',               'active', 'active', 'office'),
       -- Downstream sales documents
-      ('delivery_orders',            'active', 'office'),
-      ('delivery_order_items',       'active', 'office'),
-      ('sales_invoices',             'active', 'office'),
-      ('sales_invoice_items',        'active', 'office'),
-      ('delivery_returns',           'active', 'office'),
-      ('delivery_return_items',      'active', 'office'),
-      ('consignment_orders',         'active', 'office'),
-      ('consignment_order_items',    'active', 'office'),
-      ('consignment_notes',          'active', 'office'),
-      ('consignment_note_items',     'active', 'office'),
+      ('delivery_orders',            'active', 'office', 'office'),
+      ('delivery_order_items',       'active', 'office', 'office'),
+      ('sales_invoices',             'active', 'office', 'office'),
+      ('sales_invoice_items',        'active', 'office', 'office'),
+      ('delivery_returns',           'active', 'office', 'office'),
+      ('delivery_return_items',      'active', 'office', 'office'),
+      ('consignment_orders',         'active', 'office', 'office'),
+      ('consignment_order_items',    'active', 'office', 'office'),
+      ('consignment_notes',          'active', 'office', 'office'),
+      ('consignment_note_items',     'active', 'office', 'office'),
       -- Catalogue and pricing configuration
-      ('mfg_products',               'active', 'office'),
-      ('product_models',             'active', 'office'),
-      ('product_dept_configs',       'active', 'office'),
-      ('fabrics',                    'active', 'office'),
-      ('fabric_trackings',           'active', 'office'),
-      ('maintenance_config_history', 'active', 'office'),
-      ('sofa_combo_pricing',         'active', 'office'),
-      ('sofa_quick_picks',           'active', 'office'),
+      ('mfg_products',               'active', 'office', 'office'),
+      ('product_models',             'active', 'office', 'office'),
+      ('product_dept_configs',       'active', 'office', 'office'),
+      ('fabrics',                    'active', 'office', 'office'),
+      ('fabric_trackings',           'active', 'office', 'office'),
+      ('maintenance_config_history', 'active', 'office', 'office'),
+      ('sofa_combo_pricing',         'active', 'office', 'office'),
+      ('sofa_quick_picks',           'active', 'office', 'office'),
       -- Cost-bearing catalogue side tables
-      ('master_price_history',       'office', 'office'),
-      ('supplier_material_bindings', 'office', 'office'),
+      ('master_price_history',       'office', 'office', 'office'),
+      ('supplier_material_bindings', 'office', 'office', 'office'),
       -- Procurement and stock documents
-      ('purchase_order_items',       'office', 'procure'),
-      ('po_revisions',               'office', 'procure'),
-      ('grns',                       'office', 'procure'),
-      ('grn_items',                  'office', 'procure'),
-      ('purchase_invoices',          'office', 'procure'),
-      ('purchase_invoice_items',     'office', 'procure'),
-      ('stock_transfers',            'office', 'procure'),
-      ('stock_transfer_lines',       'office', 'procure'),
-      ('stock_takes',                'office', 'procure'),
-      ('stock_take_lines',           'office', 'procure')
-    ) AS v(tbl, rd_tier, wr_tier)
+      ('purchase_order_items',       'office', 'procure', 'procure'),
+      ('po_revisions',               'office', 'procure', 'procure'),
+      ('grns',                       'office', 'procure', 'procure'),
+      ('grn_items',                  'office', 'procure', 'procure'),
+      ('purchase_invoices',          'office', 'procure', 'procure'),
+      ('purchase_invoice_items',     'office', 'procure', 'procure'),
+      ('stock_transfers',            'office', 'procure', 'procure'),
+      ('stock_transfer_lines',       'office', 'procure', 'procure'),
+      ('stock_takes',                'office', 'procure', 'procure'),
+      ('stock_take_lines',           'office', 'procure', 'procure')
+    ) AS v(tbl, rd_tier, wr_tier, del_tier)
   LOOP
     IF to_regclass(format('public.%I', r.tbl)) IS NULL THEN
       RAISE NOTICE '0230: table public.% does not exist here — skipped', r.tbl;
@@ -168,6 +187,7 @@ BEGIN
 
     rd := tier ->> r.rd_tier;
     wr := tier ->> r.wr_tier;
+    dl := tier ->> r.del_tier;
 
     FOR p IN SELECT policyname FROM pg_policies WHERE schemaname = 'public' AND tablename = r.tbl LOOP
       EXECUTE format('DROP POLICY %I ON public.%I', p.policyname, r.tbl);
@@ -179,7 +199,7 @@ BEGIN
     EXECUTE format('CREATE POLICY sec_select ON public.%I FOR SELECT TO authenticated USING (%s)', r.tbl, rd);
     EXECUTE format('CREATE POLICY sec_insert ON public.%I FOR INSERT TO authenticated WITH CHECK (%s)', r.tbl, wr);
     EXECUTE format('CREATE POLICY sec_update ON public.%I FOR UPDATE TO authenticated USING (%s) WITH CHECK (%s)', r.tbl, wr, wr);
-    EXECUTE format('CREATE POLICY sec_delete ON public.%I FOR DELETE TO authenticated USING (%s)', r.tbl, wr);
+    EXECUTE format('CREATE POLICY sec_delete ON public.%I FOR DELETE TO authenticated USING (%s)', r.tbl, dl);
   END LOOP;
 END $$;
 

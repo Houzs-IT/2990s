@@ -12,8 +12,9 @@
 //                      — the Backend already confines them to the SO module
 //                      (apps/backend/src/lib/auth.tsx POS_ONLY_ROLES). They
 //                      never see cost or margin and never touch finance.
-//   Back office        every other active role (coordinator, showroom_lead,
-//                      finance, admin, super_admin, sales_director).
+//   Back office        coordinator, showroom_lead, finance, admin,
+//                      super_admin, sales_director — an explicit list, so an
+//                      unknown role is treated as the most restricted.
 //   Procurement        coordinator, showroom_lead, finance, admin, super_admin
 //                      — writes POs, GRNs, PIs, stock transfers/takes.
 //   Finance            finance, admin, super_admin — journal entries, payment
@@ -41,9 +42,15 @@ export const STOCK_ADJUST_ROLES: ReadonlySet<string> = new Set([
   'coordinator', 'finance', 'admin', 'super_admin',
 ]);
 
-/** Back office = any known role that is not a POS selling role. */
+/** Back office roles, listed explicitly so an unknown or future role fails
+ *  CLOSED (review of #890, NIT) — it must be added here on purpose. */
+export const BACK_OFFICE_ROLES: ReadonlySet<string> = new Set([
+  'sales_director', 'coordinator', 'showroom_lead', 'finance', 'admin', 'super_admin',
+]);
+
+/** Back office = one of BACK_OFFICE_ROLES (never a POS selling role). */
 export const isBackOffice = (role: string | null | undefined): boolean =>
-  !!role && !POS_SELLING_ROLES.has(role);
+  !!role && BACK_OFFICE_ROLES.has(role);
 
 /** May this role see cost price, cost totals and margin? (S2990-05) */
 export const canSeeCost = isBackOffice;
@@ -110,6 +117,12 @@ export const ledgerClient = (c: Ctx): SupabaseClient =>
   createClient(c.env.SUPABASE_URL, c.env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+
+/** Service-role client for a write the route has ALREADY authorised that RLS
+ *  reserves for a higher tier — e.g. removing a sales-order line for a seller
+ *  (RLS: SO deletes are back office only, review of #890 S2). Same client as
+ *  ledgerClient; the separate name says why it is used. */
+export const systemClient = ledgerClient;
 
 /** Return a copy of `row` without the named keys. */
 export const omitKeys = <T extends Record<string, unknown>>(row: T, keys: readonly string[]): T => {

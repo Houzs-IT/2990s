@@ -2591,7 +2591,11 @@ export const useShowroomSalesStaff = () =>
         }));
       } else {
         if (!API_URL) throw new Error('VITE_API_URL is not set');
-        const res = await fetch(`${API_URL}/pos/sales-staff${qs}`);
+        // 2990's /pos/sales-staff needs a session since the review of #890
+        // (M3). Before sign-in this 401s and the picker uses its cached copy.
+        const { bearerToken } = await import('./apiClient');
+        const token = await bearerToken();
+        const res = await fetch(`${API_URL}/pos/sales-staff${qs}`, token ? { headers: { authorization: `Bearer ${token}` } } : undefined);
         if (!res.ok) throw new Error(`GET /pos/sales-staff failed (${res.status})`);
         rows = (await res.json()) as SalesStaffRow[];
       }

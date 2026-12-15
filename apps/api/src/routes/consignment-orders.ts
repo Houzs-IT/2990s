@@ -50,12 +50,14 @@ import { findIncompleteVariantLines } from '../lib/so-variant-check';
 import { validateItemCodes, unknownItemCodeResponse } from '../lib/validate-item-codes';
 import { chunkIn } from '../lib/paginate-all';
 import type { Env, Variables } from '../env';
-import { redactCostForSellers } from '../lib/staff-gate';
+import { redactCostForSellers, staffRoleGate, isBackOffice } from '../lib/staff-gate';
 
 export const consignmentOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
 consignmentOrders.use('*', supabaseAuth);
 // S2990-05: cost and margin never reach a POS selling role (lib/staff-gate.ts).
 consignmentOrders.use('*', redactCostForSellers());
+// Review of #890 (M2): writes are back office only, matching RLS in 0231.
+consignmentOrders.use('*', staffRoleGate(null, isBackOffice, 'back_office_only'));
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 

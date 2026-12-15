@@ -31,7 +31,7 @@ import { Hono, type Context } from 'hono';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { SALES_VIEW_ALL_CAP } from '@2990s/shared/marketing-access';
-import { bearerOf, resolveHouzsCaller, type HouzsCaller } from '../lib/houzs-identity';
+import { bearerOf, resolveHouzsCaller, houzsCompanyMembership, type HouzsCaller } from '../lib/houzs-identity';
 import type { Env, Variables } from '../env';
 
 export const campaignPromos = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -54,8 +54,18 @@ type Gate = { ok: true; caller: HouzsCaller } | { ok: false; res: Response };
 
 /** Resolve the Houzs caller; optionally require campaign-admin rights. */
 async function gate(c: Ctx, need: 'member' | 'admin'): Promise<Gate> {
-  const r = await resolveHouzsCaller(bearerOf(c.req), c.env.HOUZS_API_ROOT, c.env.HOUZS_COMPANY_ID);
+  const token = bearerOf(c.req);
+  const r = await resolveHouzsCaller(token, c.env.HOUZS_API_ROOT, c.env.HOUZS_COMPANY_ID);
   if (!r.ok) return { ok: false, res: c.json({ error: 'unauthenticated', reason: r.reason }, r.status) };
+  /* /auth/me is company-agnostic, so a valid session is not yet a 2990 member
+     (review of #890, S4). Require a grant for HOUZS_COMPANY_ID. */
+  const membership = await houzsCompanyMembership(token as string, c.env.HOUZS_API_ROOT as string, c.env.HOUZS_COMPANY_ID);
+  if (membership === 'unknown') {
+    return { ok: false, res: c.json({ error: 'unavailable', reason: 'could not confirm company membership' }, 503) };
+  }
+  if (membership === 'not_member') {
+    return { ok: false, res: c.json({ error: 'forbidden', reason: 'not_a_2990_member' }, 403) };
+  }
   if (need === 'admin' && !canAdministerCampaigns(r.caller)) {
     return { ok: false, res: c.json({ error: 'forbidden', reason: 'campaign_admin_only' }, 403) };
   }
@@ -185,12 +195,12 @@ campaignPromos.post('/:id/claim', async (c) => {
   const { data, error } = await admin(c).rpc('claim_campaign_promo', {
     p_campaign_id:      c.req.param('id'),
     p_applied_centi:    Math.max(0, Math.trunc(Number(body.appliedCenti ?? 0))),
-    p_redeemed_by:      body.redeemedBy ? String(body.redeemedBy) : null,
-    /* The verified Houzs name wins over whatever the client sent, so the
-       ledger records who really claimed (S2990-01: "none of this leaves an
-       identity in any record"). redeemed_by stays the POS staff id the client
-       sends — Houzs /auth/me answers users.id, a different id space. */
-    p_redeemed_by_name: g.caller.name || (body.redeemedByName ? String(body.redeemedByName) : null),
+    /* Both identity fields come from the verified Houzs session, never the
+       request body (S2990-01; review of #890, S4). redeemed_by is the Houzs
+       users.id, prefixed so it can never be mistaken for a 2990 staff uuid
+       (the column is TEXT for exactly this — see 0212). */
+    p_redeemed_by:      `houzs:${g.caller.userId}`,
+    p_redeemed_by_name: g.caller.name || null,
   });
   if (error) {
     if (/campaign_unavailable/.test(error.message)) {
@@ -269,20 +279,25 @@ campaignPromos.post('/redemptions/:id/release', async (c) => {
      cart rolling back its own failed order (voucher-submit.ts), and it must not
      depend on who is holding the tablet. An APPLIED one is stock that was
      really spent on a real order; returning it is the admin ledger's call. */
-  if (!canAdministerCampaigns(g.caller)) {
-    const { data: row, error: readErr } = await admin(c)
-      .from('campaign_promo_redemptions').select('status').eq('id', c.req.param('id')).maybeSingle();
-    if (readErr) return c.json({ error: 'release_failed' }, 500);
-    const status = (row as { status?: string } | null)?.status;
-    if (status && status !== 'RESERVED') {
-      return c.json({ error: 'forbidden', reason: 'campaign_admin_only' }, 403);
-    }
-  }
+  const isAdmin = canAdministerCampaigns(g.caller);
+  /* The RESERVED-only rule is enforced INSIDE the RPC (p_only_reserved), in
+     the same UPDATE that flips the status — so a claim confirmed to APPLIED
+     between a check here and the release cannot slip through (review of
+     #890, S4: the old read-then-release was a race). */
   const { data, error } = await admin(c).rpc('release_campaign_promo', {
     p_redemption_id: c.req.param('id'),
     p_reason: body.reason ? String(body.reason) : null,
+    p_only_reserved: !isAdmin,
   });
   if (error) return c.json({ error: 'release_failed', reason: error.message }, 500);
+  if (!data && !isAdmin) {
+    // Nothing released. Say why: a spent (APPLIED) voucher is admin-only.
+    const { data: row } = await admin(c)
+      .from('campaign_promo_redemptions').select('status').eq('id', c.req.param('id')).maybeSingle();
+    if ((row as { status?: string } | null)?.status === 'APPLIED') {
+      return c.json({ error: 'forbidden', reason: 'campaign_admin_only' }, 403);
+    }
+  }
   return c.json({ ok: Boolean(data) });
 });
 

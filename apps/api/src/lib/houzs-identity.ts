@@ -171,3 +171,42 @@ export async function resolveHouzsCaller(
     },
   };
 }
+
+/**
+ * Is this Houzs session a member of `companyId` (the 2990 company, id 2)?
+ *
+ * Houzs `/auth/me` is company-agnostic: a Houzs-company user gets a perfectly
+ * valid answer from it. Routes that act on 2990's data on the strength of a
+ * Houzs session (campaign promos — review of #890, S4) must also confirm the
+ * caller holds a grant for 2990. Houzs `GET /api/companies` returns exactly the
+ * companies the caller's own `user_companies` grants allow (companyContext).
+ *
+ * FAILS CLOSED: an unreachable or unreadable answer is `unknown` (→ 503), never
+ * a pass.
+ */
+export async function houzsCompanyMembership(
+  token: string,
+  apiRoot: string,
+  companyId: string | undefined,
+): Promise<'member' | 'not_member' | 'unknown'> {
+  const want = String(companyId ?? '').trim();
+  if (!want) return 'unknown';
+  let res: Response;
+  try {
+    res = await fetch(`${apiRoot.replace(/\/$/, '')}/companies`, {
+      headers: { Authorization: `Bearer ${token}`, 'X-Company-Id': want },
+    });
+  } catch {
+    return 'unknown';
+  }
+  if (res.status === 401 || res.status === 403) return 'not_member';
+  if (!res.ok) return 'unknown';
+  let body: { companies?: unknown };
+  try { body = (await res.json()) as typeof body; } catch { return 'unknown'; }
+  if (!Array.isArray(body.companies)) return 'unknown';
+  const hit = body.companies.some((co) => {
+    const r = co as { id?: unknown; code?: unknown };
+    return String(r?.id) === want || (typeof r?.code === 'string' && r.code.toLowerCase() === want.toLowerCase());
+  });
+  return hit ? 'member' : 'not_member';
+}

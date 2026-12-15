@@ -34,10 +34,24 @@ import { paginateAll, chunkIn } from '../lib/paginate-all';
 import { recomputeSoStockAllocation } from '../lib/so-stock-allocation';
 import { reconcileLedger } from '../lib/reconcile-ledger';
 import type { Env, Variables } from '../env';
-import { requireStaffRole, STOCK_ADJUST_ROLES } from '../lib/staff-gate';
+import { requireStaffRole, STOCK_ADJUST_ROLES, redactCostForSellers, isBackOffice } from '../lib/staff-gate';
 
 export const inventory = new Hono<{ Bindings: Env; Variables: Variables }>();
 inventory.use('*', supabaseAuth);
+// Review of #890 (S1): stock value, lot cost and movement cost never reach a
+// POS selling role (lib/staff-gate.ts).
+inventory.use('*', redactCostForSellers());
+// The valuation, COGS, lot/batch cost and movement-ledger views are back-office
+// screens (the Backend never routes a POS selling role to /inventory). Refuse
+// them outright rather than rely on key-name redaction.
+for (const path of ['/value', '/cogs', '/lots/*', '/batches', '/analytics', '/reconcile', '/movements', '/buckets/*']) {
+  inventory.use(path, async (c, next) => {
+    if (c.req.method !== 'GET') return next();
+    const gate = await requireStaffRole(c, isBackOffice, 'cost_hidden');
+    if (!gate.ok) return gate.res;
+    return next();
+  });
+}
 
 /* ── Warehouses CRUD ─────────────────────────────────────────────────── */
 inventory.get('/warehouses', async (c) => {

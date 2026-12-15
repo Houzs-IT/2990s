@@ -69,8 +69,20 @@ const ADMIN = { id: 1, name: 'Owner', permissions: ['*'], capabilities: {} };
 const CONFIG_WRITER = { id: 2, name: 'Ops', permissions: [], capabilities: {}, scm_config_writer: true };
 const DIRECTOR = { id: 3, name: 'Director', permissions: [], capabilities: { 'scm.sales.viewAll': true } };
 const SALES = { id: 4, name: 'Tan Sales', permissions: ['scm.so.create'], capabilities: { 'scm.sales.viewAll': false } };
-const meIs = (user: Record<string, unknown> | null, status = 200) => {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ user }), { status })));
+/* Houzs stub: /auth/me answers who the bearer is; /companies answers which
+   companies that user holds a grant for (2990 = id 2 unless overridden). */
+const meIs = (
+  user: Record<string, unknown> | null,
+  status = 200,
+  companies: Array<{ id: number; code: string }> | 'down' = [{ id: 2, code: '2990' }],
+) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (String(url).endsWith('/companies')) {
+      if (companies === 'down') throw new Error('down');
+      return new Response(JSON.stringify({ companies }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ user }), { status });
+  }));
 };
 
 const AUTH = { origin: ORIGIN, authorization: 'Bearer houzs-token' };
@@ -137,6 +149,21 @@ describe('authentication — Origin is not a credential', () => {
     expect(res.status).toBe(503);
   });
 
+  it('refuses a valid Houzs session that has no grant for the 2990 company', async () => {
+    meIs(ADMIN, 200, [{ id: 1, code: 'HOUZS' }]);
+    const res = await app().request('/campaign-promos', from, env);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ reason: 'not_a_2990_member' });
+    expect(state.rpcCalls).toBe(0);
+  });
+
+  it('answers 503, never a pass, when company membership cannot be confirmed', async () => {
+    meIs(ADMIN, 200, 'down');
+    const res = await app().request('/campaign-promos/c1/claim', post({ appliedCenti: 1 }), env);
+    expect(res.status).toBe(503);
+    expect(state.rpcCalls).toBe(0);
+  });
+
   it('works with a verified bearer and no Origin at all (Origin is not consulted)', async () => {
     const res = await app().request('/campaign-promos', { headers: { authorization: 'Bearer houzs-token' } }, env);
     expect(res.status).toBe(200);
@@ -181,6 +208,13 @@ describe('authorization — only campaign admins change what a voucher is worth'
     expect(state.lastRpc?.args.p_redeemed_by_name).toBe('Tan Sales');
   });
 
+  it('derives redeemed_by from the verified session, never the request body', async () => {
+    meIs(SALES);
+    state.rpcResult = { id: 'r1', applied_centi: 50_000, terms_snapshot: '' };
+    await app().request('/campaign-promos/c1/claim', post({ appliedCenti: 50_000, redeemedBy: 'someone-elses-id' }), env);
+    expect(state.lastRpc?.args.p_redeemed_by).toBe('houzs:4');
+  });
+
   it('lets a salesperson release a still-RESERVED claim (the cart rollback)', async () => {
     meIs(SALES);
     state.statusRow = { status: 'RESERVED' };
@@ -190,12 +224,23 @@ describe('authorization — only campaign admins change what a voucher is worth'
     expect(state.lastRpc?.fn).toBe('release_campaign_promo');
   });
 
+  it('puts the RESERVED-only rule inside the release RPC for a salesperson (no read-then-act race)', async () => {
+    meIs(SALES);
+    state.rpcResult = true;
+    await app().request('/campaign-promos/redemptions/r1/release', post({ reason: 'order failed' }), env);
+    expect(state.lastRpc?.args.p_only_reserved).toBe(true);
+    meIs(ADMIN);
+    await app().request('/campaign-promos/redemptions/r1/release', post({ reason: 'admin' }), env);
+    expect(state.lastRpc?.args.p_only_reserved).toBe(false);
+  });
+
   it('refuses a salesperson releasing an APPLIED voucher (that returns spent stock)', async () => {
     meIs(SALES);
     state.statusRow = { status: 'APPLIED' };
+    state.rpcResult = false; // the RPC refused: the row is not RESERVED
     const res = await app().request('/campaign-promos/redemptions/r1/release', post({ reason: 'x' }), env);
     expect(res.status).toBe(403);
-    expect(state.rpcCalls).toBe(0);
+    expect(state.lastRpc?.args.p_only_reserved).toBe(true);
   });
 });
 

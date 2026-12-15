@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
 import { pinRateLimiter, createPinRateLimiter } from '../lib/pin-rate-limit';
+import { callerRole } from '../lib/staff-gate';
 import { hashPin, verifyPin } from '../lib/bcrypt';
 import { monthBoundsMy, rangeBoundsMy } from '../lib/my-time';
 import { canViewAllSales, isSelfScopedSales, isPinLoginRole, PIN_LOGIN_ROLES } from '../lib/roles';
@@ -18,36 +19,24 @@ let activeLimiter = pinRateLimiter;
 export const __resetRateLimiter = (): void => {
   activeLimiter = createPinRateLimiter();
 };
+/** The limiter in use (admin unlock calls through the same instance). */
+export const currentPinLimiter = () => activeLimiter;
 
-/* Same-origin gate for the PRE-AUTH staff picker (2026-08-04).
+/* GET /pos/sales-staff — AUTHENTICATED (security review of #890, M3).
  *
- * GET /pos/sales-staff cannot require a session: the POS LockScreen has to
- * render the picker BEFORE anyone has signed in. But leaving it open to the
- * whole internet published the full active staff roster — including the `id`
- * that is the first half of POST /pos/pin-login, whose only other secret is a
- * 6-digit PIN (see lib/pin-rate-limit.ts, which documents this exact chain).
- * Verified 2026-08-03: the endpoint answered an unauthenticated request from
- * an arbitrary host with 5 real staff records.
+ * This used to be a pre-auth endpoint behind an `Origin` allow-list, so the
+ * POS LockScreen could draw its picker before anyone signed in. `Origin` is a
+ * client-supplied header, so in practice anyone could list every staff `id` —
+ * the first half of POST /pos/pin-login. Since the 2026-07-21 cutover the
+ * production POS (VITE_BACKEND_TARGET=houzs) lists staff and signs in through
+ * Houzs /api/pos, not here, so the pre-auth use is gone. The remaining callers
+ * (the legacy 2990 build's My-orders filter) run with a session. The legacy
+ * LockScreen falls back to its cached copy (pos:sales-staff-cache).
  *
- * The only legitimate caller is a browser on one of ALLOWED_ORIGINS, and a
- * browser always sends `Origin` on a cross-origin request — so requiring it
- * costs the real client nothing while blocking casual `curl`/scripted
- * enumeration.
- *
- * LIMITS — be honest about these: `Origin` is a client-supplied header and a
- * determined attacker can forge it. This raises the bar; it is NOT a substitute
- * for rate-limiting POST /pos/pin-login at the edge, which remains the real
- * control (see AUDIT.md §1).
- */
-const originAllowed = (c: { req: { header: (k: string) => string | undefined }; env: { ALLOWED_ORIGINS: string } }): boolean => {
-  const origin = c.req.header('origin');
-  if (!origin) return false;
-  return c.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).includes(origin);
-};
-
-pos.get('/sales-staff', async (c) => {
-  if (!originAllowed(c)) {
-    return c.json({ error: 'forbidden', reason: 'origin_not_allowed' }, 403);
+ * Gate: a valid 2990 session (supabaseAuth) AND an active staff row. */
+pos.get('/sales-staff', supabaseAuth, async (c) => {
+  if (!(await callerRole(c))) {
+    return c.json({ error: 'forbidden', reason: 'no_active_staff' }, 403);
   }
   const showroomId = c.req.query('showroomId') ?? null;
 
@@ -111,6 +100,7 @@ pos.post('/pin-login', async (c) => {
   // yet. A correct PIN refunds it below via reset(). (S2990-02)
   const limit = await activeLimiter.consume(adminClient, staffId);
   if (!limit.allowed) {
+    if (limit.locked) return c.json({ error: 'pin_locked', reason: 'contact_admin_to_unlock' }, 423);
     return c.json({ error: 'too_many_attempts', retryAfter: limit.retryAfter }, 429);
   }
 
@@ -207,6 +197,7 @@ pos.post('/verify-pin', supabaseAuth, async (c) => {
 
   const limit = await activeLimiter.consume(adminClient, user.id);
   if (!limit.allowed) {
+    if (limit.locked) return c.json({ error: 'pin_locked', reason: 'contact_admin_to_unlock' }, 423);
     return c.json({ error: 'too_many_attempts', retryAfter: limit.retryAfter }, 429);
   }
 
