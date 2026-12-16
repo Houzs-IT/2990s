@@ -18,11 +18,11 @@
 // ----------------------------------------------------------------------------
 
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { maintActiveValues } from '@2990s/shared';
 import { normalizeCompartmentCode, representativeArtCode } from '@2990s/shared/sofa-build';
 import {
-  classifyCompartmentCode, fetchMfgCatalog, resolveCompartmentPhoto, resolvePhotoUrl, useFabricColours, useFabricLibrary,
+  classifyCompartmentCode, resolveCompartmentPhoto, resolvePhotoUrl, useFabricColours, useFabricLibrary,
+  useMfgCatalogSnapshot,
   type MfgAllowedOptions, type MfgCatalogApiRow, type SofaCustomizerData,
 } from '../../lib/queries';
 import { useMaintenanceConfig } from '../../lib/products/mfg-products-queries';
@@ -156,11 +156,18 @@ const EMPTY_POOL: Omit<SofaCustomizerData, 'compartments' | 'accessories'> = {
 };
 
 export function useMarketingOptions(): MarketingOptions {
-  const catalog = useQuery({
-    queryKey: ['marketing', 'catalog'],
-    staleTime: 60_000,
-    queryFn: () => fetchMfgCatalog(),
-  });
+  // The same ['mfg-catalog'] list the Catalog page and the cart hold, not a
+  // second copy of the same megabyte under a key of its own. Marketing reads
+  // the Models and their Sofa Accessories off it, and it already skips a
+  // deactivated Model's rows itself — which is the only row the shared list
+  // leaves out.
+  const catalog = useMfgCatalogSnapshot();
+  const rows = useMemo(
+    // `sourceRow` is optional: an optimistic cache write (a Modular save) can
+    // drop a card's raw row, and Marketing reads the raw row's own fields.
+    () => (catalog.data ?? []).flatMap((r) => (r.sourceRow ? [r.sourceRow] : [])),
+    [catalog.data],
+  );
   const fabrics = useFabricLibrary();
   const colours = useFabricColours();
   const maint = useMaintenanceConfig('master');
@@ -189,13 +196,13 @@ export function useMarketingOptions(): MarketingOptions {
       };
     });
     const artByCode = new Map(compartments.map((c) => [c.normalizedCode, c.imageUrl] as const));
-    const accessories = sofaAccessoriesFromCatalog(catalog.data ?? []);
+    const accessories = sofaAccessoriesFromCatalog(rows);
     const moduleArt = (code: string) =>
       artByCode.get(normalizeCompartmentCode(code)) ?? `/sofa-modules/${representativeArtCode(code)}.png`;
 
     return {
       isLoading: catalog.isLoading || fabrics.isLoading || colours.isLoading || maint.isLoading,
-      models: modelsFromCatalog(catalog.data ?? []),
+      models: modelsFromCatalog(rows),
       fabricSeries: (fabrics.data ?? []).map((f) => ({ id: f.id, label: f.label })),
       colours: (colours.data ?? []).map((c) => ({ code: c.colourId, label: c.label || c.colourId, seriesId: c.fabricId })),
       sofaLegs: priced('sofaLegHeights').map(inchOption),
@@ -210,7 +217,7 @@ export function useMarketingOptions(): MarketingOptions {
       sofaPoolState: catalog.isError || maint.isError ? 'error' : catalog.data && maint.data ? 'ready' : 'pending',
       moduleArt,
     };
-  }, [catalog.data, catalog.isLoading, catalog.isError, maint.isError, fabrics.data, fabrics.isLoading, colours.data, colours.isLoading, maint.data, maint.isLoading]);
+  }, [rows, catalog.data, catalog.isLoading, catalog.isError, maint.isError, fabrics.data, fabrics.isLoading, colours.data, colours.isLoading, maint.data, maint.isLoading]);
 }
 
 /* ── per-Model narrowing (the Sales Order line's allowed-options rule) ──── */

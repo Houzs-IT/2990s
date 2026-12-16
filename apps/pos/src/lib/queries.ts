@@ -1137,12 +1137,13 @@ const MFG_CATEGORY_ID: Record<MfgCatalogCategory, string> = {
   SERVICE:   'accessory', // services aren't a catalog category — bucket under accessory tab
 };
 
-export const useMfgCatalog = () =>
-  useQuery({
+/** The whole-catalog read. Every screen that needs the full SKU list shares
+ *  this ONE query — it is the POS's biggest Houzs read (460 calls = 209 MB in
+ *  10h, Cloudflare logs 16 Dec 2026), so a second copy under another key is a
+ *  second download of the same megabyte. */
+const mfgCatalogQuery = {
     queryKey: ['mfg-catalog'],
     staleTime: 30_000,
-    // Houzs has NO realtime — poll in place of the `mfg-catalog` channel.
-    refetchInterval: 30_000,
     queryFn: async (): Promise<MfgCatalogRow[]> => {
       // (P4.3) Ported to GET /pos-pools/mfg-catalog (no params) — the endpoint's
       // default view is pos_active=true regardless of status, matching this read's
@@ -1183,7 +1184,19 @@ export const useMfgCatalog = () =>
         })
         .filter((r): r is MfgCatalogRow => r !== null);
     },
+} as const;
+
+export const useMfgCatalog = () =>
+  useQuery({
+    ...mfgCatalogQuery,
+    // Houzs has NO realtime — poll in place of the `mfg-catalog` channel.
+    refetchInterval: 30_000,
   });
+
+/** The same one download, for a screen that needs the list but must not add a
+ *  30s poll of its own (Marketing, the voucher cap). It reads whatever the
+ *  polling screens have already loaded, and fetches only when nothing has. */
+export const useMfgCatalogSnapshot = () => useQuery(mfgCatalogQuery);
 
 /* ─── Sofa Customizer per-Model data (PR — Commander 2026-05-28) ──────────
  *
