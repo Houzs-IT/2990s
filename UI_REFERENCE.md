@@ -168,6 +168,16 @@ When porting this to React + Vite + RR7:
 
 ## Approved deviations from prototype
 
+### Modular › Complete without arms · 12 December 2026
+
+Owner requested a per-Model switch for sofas made without arms (Uborr: armless seats
+and a chaise), which the Custom build refused for lacking an arm at each end. Modular ›
+a sofa Model has **Complete without arms** under Compartments, in the drawer's existing
+on/off row. When it is on, a sofa of that Model whose only problem is a missing arm at
+an end can be added to the cart; arms that collide still block, and prices, bundle
+detection and the canvas are unchanged. It is off by default, so every other Model
+behaves as before.
+
 ### OPEX › Setup › KPI items · series names, quantity tiers, an editor drawer · 15 November 2026
 
 Owner requested three things on one card: the fabric picker must show fabric

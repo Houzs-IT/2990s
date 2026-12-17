@@ -23,6 +23,7 @@
 
 import { supabase } from './supabase';
 import { clearHouzsSessionPass, getHouzsSessionPass, getHouzsToken, setHouzsSessionPass } from './houzsSession';
+import { posDeviceHeaders } from './pos-device';
 
 const ENV = import.meta.env as Record<string, string | undefined>;
 
@@ -132,6 +133,10 @@ export async function authedFetchRaw(path: string, init?: RequestInit, baseOverr
   // supplies a Headers object or uses different casing for a base override.
   headers.delete('X-Session-Pass');
   for (const [name, value] of Object.entries(targetHeaders())) headers.set(name, value);
+  // The paired tablet's device key rides on every /api/pos + /api/pos-device
+  // call to the ERP origin it was issued by (Houzs ERP #6549). Nothing else
+  // gets it; an unpaired tablet simply sends none (pos-device.ts).
+  if (IS_HOUZS) for (const [name, value] of Object.entries(posDeviceHeaders(url))) headers.set(name, value);
   headers.set('authorization', `Bearer ${token}`);
   if (pass) headers.set('X-Session-Pass', pass);
   if (isStringBody) headers.set('content-type', 'application/json');

@@ -596,18 +596,27 @@ roadshow, "difficult to manage" — pick a showroom, or a roadshow and which eve
 
 Commission is computed in the POS (`lib/commission-engine.ts`) from rules in
 **2990's** `public.hr_item_kpi` (`apps/api/src/routes/commission.ts`) and orders
-read from Houzs. The arithmetic is `@2990s/shared/hr-commission`, engine **v5**.
+read from Houzs. The arithmetic is `@2990s/shared/hr-commission`, engine **v6**.
 
-- **Quantity tiers** (`qty_tiers`, migration `0227`, owner 2026-11-15): RM 40 a
-  unit, more than 5 → RM 50, more than 10 → RM 60. **All-units** (ruled that day):
-  12 sold pays 12 × RM 60. Counted per salesperson, per rule, over the period on
+- **A KPI item counts once per ORDER** (v6, owner 2026-12-15 「kpi是by order的」),
+  however many sofas or lines the order holds; two different KPI items on one order
+  count once each, and an item at RM 0 (a free replacement) counts nothing. The
+  upgrade amount still leaves goods once per SOFA. A sofa keyed in the ERP is loose
+  lines with no `buildKey`: the pieces of one model in one fabric are read as one
+  sofa (`commission-kpi-units.ts`).
+- **Quantity tiers** (`qty_tiers`, migration `0227`, owner 2026-11-15): RM 40 an
+  order, more than 5 → RM 50, more than 10 → RM 60. **All-units** (ruled that day):
+  12 orders pay 12 × RM 60. Counted per salesperson, per rule, over the period on
   the Commission tab, after precedence and the rule's `effective_from` — so the
-  bonus is settled once per period (`settleKpiTallies`), never per unit. A step
+  bonus is settled once per period (`settleKpiTallies`), never per order. A step
   must pay more than the one below (`qtyTiersError`, the API refuses otherwise).
 - **A fabric rule matches `variants.fabricId`** — a `fabric_library` id, not a
   colour and not a series name. A named series (EMBRACE, MONZA …) can span several
   ids, so a rule carries them all in `refs` (`0227`; `[]` = just `ref`). The screen
   names rules by the Fabric Converter's series (`lib/kpi-rule-targets.ts`).
+- **A fabric rule pays on sofas only** (owner 2026-12-15, `FABRIC_KPI_CATEGORY`): a
+  pillow or bed frame in the fabric earns nothing and keeps its price in goods. A sofa
+  switched off the tablet is read as a sofa from its line's item group.
 - 🔑 **A Houzs fabric code rename kills 2990's fabric rules silently.** Houzs's
   `rename-fabric-codes.mjs` rewrites their own `scm.hr_item_kpi` AND every order
   line's `variants.fabricId` — not this database. On 2026-11-13 EMBRACE went from
@@ -685,6 +694,30 @@ its own colours. Its placement (Where it goes, arm width) stays on each card.
   with no card open must drop that Model's cached copy (`forgetProductModels`), or the card
   reopens on the old options and its Save puts them back. Invalidating is not enough: no
   observer, no refetch.
+
+## Modular › "Complete without arms" — a sofa needs no arm at each end (2026-12-12)
+
+Owner 2026-12-12: some sofas are made without arms. Uborr is armless seats and a chaise
+(`1NA + 1NA + L`), and the Custom build refused it ("Resolve · Left end has no arm").
+Modular › a sofa Model › **Complete without arms**, under Compartments, lets such a sofa
+be ordered as built.
+
+- Stored as `allowed_options.arms_optional = true`; absent = each end needs an arm. Houzs
+  stores `allowed_options` as sent (`z.record(z.unknown())`) and never checks arms on an
+  order — `analyzeSofa` runs over there only inside its pricing copy.
+- 🔑 **It lets the sofa be ordered; it changes no price.** CustomBuilder marks the group
+  complete (`completeWithoutArms`, `lib/sofa-arms-optional.ts`; `armsWaived` on the
+  analysis), but `analyzeSofa` is untouched, so `groupPrice`'s bundle gate — a preset
+  bundle prices only on a properly closed sofa — reads the same as Houzs's re-price, and
+  the canonical auto-convert skips these groups. Don't move the waiver into
+  `analyzeSofa`: `groupPrice` reads its `closed` on the tablet and in Houzs's re-price,
+  and only ours would know the switch.
+- Arms that collide still block, a console alone still needs a sofa, and Needed to order ›
+  Arm rest still asks for an arm at each end.
+- Not the TANNAH (8210) rule: its 7FT…4FT are complete without arms by MODULE (`bare` in
+  `SOFA_MODULES`, #817), whatever the Model's switch says — which is why there was no
+  switch to find for another sofa.
+- On a Model's own card only; ⋯ › Edit several models keeps it as each Model has it.
 
 ## Sofa Accessories — pieces on the Custom build (2026-10-16)
 

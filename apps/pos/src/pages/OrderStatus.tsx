@@ -68,6 +68,7 @@ import { useCanViewAllSales } from '../lib/houzs-perms';
 import { salespersonPicker } from '../lib/salesperson-picker';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { launchHouzsSso, canLaunchHouzs } from '../lib/houzs-sso';
+import { lockScopeOf, loginFailureMessage, tooManyMessage } from '../lib/houzs-login';
 import { saveProblemMessages } from '../lib/so-problems';
 import styles from './OrderStatus.module.css';
 
@@ -546,6 +547,7 @@ const PinGate = ({ onUnlock }: { onUnlock: () => void }) => {
           remainingAttempts?: number;
           retryAfter?: number;
           error?: string;
+          scope?: string;
         };
         if (res.ok && body.valid) {
           window.setTimeout(() => onUnlockRef.current(), 180);
@@ -555,10 +557,16 @@ const PinGate = ({ onUnlock }: { onUnlock: () => void }) => {
         setShowErr(true);
         if (res.status === 429 && typeof body.retryAfter === 'number') {
           setRetryAfter(body.retryAfter);
-          setErrorMsg(`Too many attempts — try again in ${body.retryAfter}s`);
+          setErrorMsg(tooManyMessage(body.retryAfter, lockScopeOf(body)));
         } else if (body.valid === false) {
           const remaining = body.remainingAttempts ?? 0;
           setErrorMsg(remaining > 0 ? `Wrong PIN — ${remaining} left` : 'Wrong PIN');
+        } else if (res.status === 429 || res.status === 423 || res.status === 503) {
+          // Houzs ERP #6549: verify-pin counts wrong PINs (429 past the cap,
+          // fail-closed 503). Same sentences as the sign-in screen.
+          setErrorMsg(res.status === 429
+            ? tooManyMessage(null, lockScopeOf(body))
+            : loginFailureMessage(res.status === 423 ? { kind: 'locked' } : { kind: 'unavailable' }));
         } else {
           setErrorMsg(body.error ?? 'Verification failed');
         }

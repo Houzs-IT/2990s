@@ -65,6 +65,7 @@ import {
   EyeOff,
   ArrowLeft,
   Sofa,
+  Check,
 } from 'lucide-react';
 import { Link } from 'react-router';
 import { Button, IconButton } from '@2990s/design-system';
@@ -79,6 +80,8 @@ import {
   resolveSofaQuickPresets,
   type SofaQuickPreset,
   buildComboLabel,
+  fmtDate,
+  todayMY,
   type RuleTarget,
 } from '@2990s/shared';
 import {
@@ -113,7 +116,7 @@ import {
 import { useFabricTrackings } from '../lib/products/fabric-queries';
 import { resolvePhotoUrl } from '../lib/queries';
 import { resolveCompartmentImageSrc, SOFA_COMPARTMENT_API_PREFIX } from '../lib/products/product-photos';
-import { useDeliveryFeeConfig, useUpdateDeliveryFeeConfig, useSpecialDeliveryFees, useUpsertSpecialDeliveryFee, useDeleteSpecialDeliveryFee, useFabricLibrary, useFabricColours, useFabricTierAddonConfig, useUpdateFabricTierAddonConfig, useModelFabricTierOverrides, useUpsertModelFabricTierOverride, useDeleteModelFabricTierOverride, useCompartmentPool, useCompartmentFabricTierOverrides, useUpsertCompartmentFabricTierOverride, useDeleteCompartmentFabricTierOverride, useAddons, type AddonRow, useSpecialAddons, useCreateSpecialAddon, useUpdateSpecialAddon, useDeleteSpecialAddon, type SpecialAddonRow, type SpecialAddonGroup, type SpecialAddonInput, type SpecialAddonCompartmentPrice, useAllAddons, useUpdateAddon, useCreateAddon, useDeleteAddon, type AdminAddonRow } from '../lib/queries';
+import { useDeliveryFeeConfig, useUpdateDeliveryFeeConfig, useSpecialDeliveryFees, useUpsertSpecialDeliveryFee, useDeleteSpecialDeliveryFee, useFabricLibrary, useFabricColours, useFabricTierAddonConfig, useUpdateFabricTierAddonConfig, useModelFabricTierOverrides, useUpsertModelFabricTierOverride, useDeleteModelFabricTierOverride, useCompartmentPool, useCompartmentFabricTierOverrides, useUpsertCompartmentFabricTierOverride, useDeleteCompartmentFabricTierOverride, useScheduleUpgradePrices, type UpgradePriceSchedule, type FabricTierAddonConfigRow, useAddons, type AddonRow, useSpecialAddons, useCreateSpecialAddon, useUpdateSpecialAddon, useDeleteSpecialAddon, type SpecialAddonRow, type SpecialAddonGroup, type SpecialAddonInput, type SpecialAddonCompartmentPrice, useAllAddons, useUpdateAddon, useCreateAddon, useDeleteAddon, type AdminAddonRow } from '../lib/queries';
 import {
   useProductModels,
   useProductModel,
@@ -125,9 +128,11 @@ import { modularChipPools, seedModularOptions } from '../lib/products/modular-op
 import { DrawerShell } from '../components/products/DrawerShell';
 import { ModularBulkDrawer, ModularCategoryMenu } from '../components/products/ModularBulkDrawer';
 import { FabricsTable } from '../components/products/FabricsTable';
-import { groupFabricSeries } from '../lib/fabric-series-groups';
+import { groupFabricPricingSeries, groupFabricSeries } from '../lib/fabric-series-groups';
 import { useFabricSeriesNames } from '../lib/fabric-series-queries';
 import { FabricSeriesTierTable } from '../components/products/FabricSeriesTierTable';
+import { StartsFromField, UpgradePriceChanges } from '../components/products/UpgradePriceDates';
+import { upgradePricesOn, useUpgradePrices, type UpgradePriceChange } from '../lib/upgrade-prices';
 import { FabricAllowedSection } from '../components/products/FabricAllowedSection';
 import { SofaComboTab } from '../components/products/SofaComboTab';
 import { PwpRulesTab } from '../components/products/PwpRulesTab';
@@ -152,6 +157,7 @@ import {
   type SofaAccessoryPlacement,
   type SofaAccessoryRole,
 } from '../lib/sofa-accessories';
+import { readArmsOptional, writeArmsOptional } from '../lib/sofa-arms-optional';
 import { readMoney } from '../lib/houzs-money-keys';
 import { useStaff } from '../lib/staff';
 import { useMaintainAccess } from '../lib/houzs-perms';
@@ -1450,6 +1456,21 @@ const ModelAllowedOptionsDrawer = ({
               onToggle={(v) => toggle('compartments', v)}
             />
           )}
+          {/* Owner 2026-12-12: some sofas stand without an arm at each end
+              (Uborr) — lib/sofa-arms-optional.ts. */}
+          {isSofa && (
+            <DrawerSwitch
+              title="Complete without arms"
+              detail={readArmsOptional(d)
+                ? 'On — a sofa can be ordered without an arm at each end.'
+                : 'Off — each sofa needs an arm, or a chaise end, at each end.'}
+              on={readArmsOptional(d)}
+              onToggle={() => setDraft((prev) => writeArmsOptional(prev ?? {}, !readArmsOptional(prev)))}
+              onIcon={<Check size={14} strokeWidth={1.75} />}
+              offIcon={<X size={14} strokeWidth={1.75} />}
+              style={{ marginTop: 0, marginBottom: 'var(--space-4)' }}
+            />
+          )}
           {gapPool.length > 0 && (
             <AllowedOptionsSection
               label="Mattress gaps"
@@ -1589,7 +1610,8 @@ const AllowedOptionsSection = ({
   </div>
 );
 
-/** An on/off row in the Model drawer — "Show in POS", "On the sofa". */
+/** An on/off row in the Model drawer — "Show in POS", "On the sofa",
+ *  "Complete without arms". `style` adjusts its spacing between sections. */
 const DrawerSwitch = ({
   title,
   detail,
@@ -1597,6 +1619,7 @@ const DrawerSwitch = ({
   onToggle,
   onIcon,
   offIcon,
+  style,
 }: {
   title: string;
   detail: string;
@@ -1604,12 +1627,14 @@ const DrawerSwitch = ({
   onToggle: () => void;
   onIcon: ReactNode;
   offIcon: ReactNode;
+  style?: CSSProperties;
 }) => (
   <div style={{
     display: 'flex', alignItems: 'center', justifyContent: 'space-between',
     gap: 'var(--space-3)', marginTop: 'var(--space-4)', padding: 'var(--space-3)',
     border: '1px solid var(--line-strong)', borderRadius: 'var(--radius-md, 10px)',
     background: 'var(--c-paper)',
+    ...style,
   }}>
     <div>
       <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-13)', fontWeight: 600, color: 'var(--c-ink)' }}>
@@ -4960,10 +4985,27 @@ const CodeFormatPanel = ({
    each fabric's SELLING tier. The Δ is added per item to the order total (like
    the delivery fee); the cost/procurement side (fabric_trackings) is untouched.
    ════════════════════════════════════════════════════════════════════════ */
-const FabricPricingPanel = () => {
+export const FabricPricingPanel = () => {
   const canEdit   = useProductsMode() === 'full';
   const cfg       = useFabricTierAddonConfig();
   const updateCfg = useUpdateFabricTierAddonConfig();
+
+  /* The day the prices saved on this page start. On a later day the page shows
+     the prices as they will be on that day, and a save waits for it. */
+  const dated    = useUpgradePrices();
+  const schedule = useScheduleUpgradePrices();
+  const [startsOn, setStartsOn] = useState(todayMY);
+  const later = startsOn > todayMY();
+  const onDay = later ? upgradePricesOn(dated.data?.prices ?? [], startsOn) : undefined;
+  /** Saves at once, or hands the change to the later day. */
+  const save = async (setProblem: (text: string | null) => void, now: () => Promise<unknown>, change: UpgradePriceSchedule) => {
+    setProblem(null);
+    try {
+      await (later ? schedule.mutateAsync([change]) : now());
+      return true;
+    } catch (err) { setProblem(String((err as Error).message ?? err)); return false; }
+  };
+  const STANDARD = { tier2Delta: null, tier3Delta: null };
 
   // Per-model special prices (migration 0172).
   const overrides      = useModelFabricTierOverrides();
@@ -4980,17 +5022,18 @@ const FabricPricingPanel = () => {
       .sort((a, b) => a.name.localeCompare(b.name)),
     [sofaModels.data, bedframeModels.data],
   );
+  const modelRows = onDay
+    ? onDay.modelOverrides.map((o) => {
+      const model = allModels.find((m) => m.id === o.modelId);
+      return { ...o, modelName: model?.name ?? o.modelId, category: model?.category ?? null };
+    })
+    : overrides.data ?? [];
   const saveOverride = async () => {
-    setOvError(null);
     if (!ovModelId) { setOvError('Pick a model.'); return; }
-    try {
-      await upsertOverride.mutateAsync({
-        modelId:    ovModelId,
-        tier2Delta: ovP2 === '' ? null : (ovP2 as number),
-        tier3Delta: ovP3 === '' ? null : (ovP3 as number),
-      });
+    const changes = { tier2Delta: ovP2 === '' ? null : ovP2, tier3Delta: ovP3 === '' ? null : ovP3 };
+    if (await save(setOvError, () => upsertOverride.mutateAsync({ modelId: ovModelId, ...changes }), { kind: 'model', ref: ovModelId, startsOn, changes })) {
       setOvModelId(''); setOvP2(''); setOvP3('');
-    } catch (err) { setOvError(String((err as Error).message ?? err)); }
+    }
   };
 
   // Per-compartment special prices (migration 0184).
@@ -5002,57 +5045,56 @@ const FabricPricingPanel = () => {
   const [cmpP2, setCmpP2] = useState<number | ''>('');
   const [cmpP3, setCmpP3] = useState<number | ''>('');
   const [cmpError, setCmpError] = useState<string | null>(null);
+  const cmpRows = onDay?.compartmentOverrides ?? cmpOverrides.data ?? [];
   const saveCmpOverride = async () => {
-    setCmpError(null);
     if (!cmpId) { setCmpError('Pick a compartment.'); return; }
-    try {
-      await upsertCmpOverride.mutateAsync({
-        compartmentId: cmpId,
-        tier2Delta:    cmpP2 === '' ? null : (cmpP2 as number),
-        tier3Delta:    cmpP3 === '' ? null : (cmpP3 as number),
-      });
+    const changes = { tier2Delta: cmpP2 === '' ? null : cmpP2, tier3Delta: cmpP3 === '' ? null : cmpP3 };
+    if (await save(setCmpError, () => upsertCmpOverride.mutateAsync({ compartmentId: cmpId, ...changes }), { kind: 'compartment', ref: cmpId, startsOn, changes })) {
       setCmpId(''); setCmpP2(''); setCmpP3('');
-    } catch (err) { setCmpError(String((err as Error).message ?? err)); }
+    }
   };
 
-  const [sofa2, setSofa2] = useState<number | ''>('');
-  const [sofa3, setSofa3] = useState<number | ''>('');
-  const [bed2, setBed2]   = useState<number | ''>('');
-  const [bed3, setBed3]   = useState<number | ''>('');
+  // What was typed and not saved yet; any other box follows the day picked.
+  const [typed, setTyped] = useState<Partial<Record<keyof FabricTierAddonConfigRow, number | ''>>>({});
+  const amount = (field: keyof FabricTierAddonConfigRow) => typed[field] ?? (onDay?.addonConfig ?? cfg.data)?.[field] ?? '';
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
-
-  useEffect(() => {
-    if (cfg.data) {
-      setSofa2(cfg.data.sofaTier2Delta);
-      setSofa3(cfg.data.sofaTier3Delta);
-      setBed2(cfg.data.bedframeTier2Delta);
-      setBed3(cfg.data.bedframeTier3Delta);
-    }
-  }, [cfg.data]);
+  const [success, setSuccess] = useState<string | null>(null);
 
   const onSave = async () => {
-    setError(null); setSuccess(false);
-    if ([sofa2, sofa3, bed2, bed3].some((v) => typeof v !== 'number')) {
+    setSuccess(null);
+    const [sofaTier2Delta, sofaTier3Delta, bedframeTier2Delta, bedframeTier3Delta] =
+      [amount('sofaTier2Delta'), amount('sofaTier3Delta'), amount('bedframeTier2Delta'), amount('bedframeTier3Delta')];
+    if (sofaTier2Delta === '' || sofaTier3Delta === '' || bedframeTier2Delta === '' || bedframeTier3Delta === '') {
       setError('All four amounts must be whole-number RM.'); return;
     }
-    try {
-      await updateCfg.mutateAsync({
-        sofaTier2Delta: sofa2 as number, sofaTier3Delta: sofa3 as number,
-        bedframeTier2Delta: bed2 as number, bedframeTier3Delta: bed3 as number,
-      });
-      setSuccess(true);
-    } catch (err) { setError(String((err as Error).message ?? err)); }
+    const changes = { sofaTier2Delta, sofaTier3Delta, bedframeTier2Delta, bedframeTier3Delta };
+    if (await save(setError, () => updateCfg.mutateAsync(changes), { kind: 'amounts', ref: '', startsOn, changes })) {
+      setTyped({});
+      setSuccess(later ? `Saved. Starts on ${fmtDate(startsOn)}.` : 'Saved.');
+    }
   };
 
-  const numField = (
-    id: string, label: string, hint: string, value: number | '', setValue: (v: number | '') => void,
-  ) => (
+  const fabrics = useFabricLibrary();
+  const colours = useFabricColours();
+  const seriesNames = useFabricSeriesNames();
+  const seriesOf = useMemo(
+    () => new Map(groupFabricPricingSeries(fabrics.data ?? [], colours.data ?? [], seriesNames.data ?? [])
+      .flatMap((g) => g.fabrics.map((f) => [f.id, g.label]))),
+    [fabrics.data, colours.data, seriesNames.data],
+  );
+  const changeName = ({ kind, ref }: UpgradePriceChange): string => {
+    if (kind === 'amounts') return 'Standard amounts';
+    if (kind === 'model') return allModels.find((m) => m.id === ref)?.name ?? ref;
+    const series = kind === 'series' ? seriesOf.get(ref) : undefined;
+    return series && series !== ref ? `${series} (${ref})` : ref;
+  };
+
+  const numField = (id: string, label: string, hint: string, field: keyof FabricTierAddonConfigRow) => (
     <div style={{ marginBottom: 'var(--space-4)', minWidth: 180, flex: '1 1 180px' }}>
       <label htmlFor={id} style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>{label}</label>
       <input
-        id={id} type="number" min={0} step={1} value={value} disabled={!canEdit}
-        onChange={(e) => setValue(e.target.value === '' ? '' : Math.max(0, Math.floor(Number(e.target.value))))}
+        id={id} type="number" min={0} step={1} value={amount(field)} disabled={!canEdit}
+        onChange={(e) => setTyped({ ...typed, [field]: e.target.value === '' ? '' : Math.max(0, Math.floor(Number(e.target.value))) })}
         style={{ width: '100%', padding: '8px 10px', fontSize: 'var(--fs-14)', border: '1px solid var(--line-strong)', borderRadius: 'var(--radius-md)', background: canEdit ? 'var(--c-cream)' : 'rgba(34, 31, 32, 0.04)' }}
       />
       <span style={{ display: 'block', fontSize: 'var(--fs-12)', color: 'var(--fg-muted)', marginTop: 'var(--space-1)' }}>{hint}</span>
@@ -5066,22 +5108,24 @@ const FabricPricingPanel = () => {
         Price 1 = base（加 0）。改这里只动 POS 卖价，不动成本 / 采购。
       </p>
 
+      {canEdit && <StartsFromField startsOn={startsOn} onChange={(day) => { setStartsOn(day); setSuccess(null); }} whenLater="下面是那天的价，在这一页改的都等到那天才变。" />}
+
       <div style={{ display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
-        {numField('ft-s2', 'Sofa · Price 2 (+RM)', 'Added once when a sofa uses a Price-2 fabric.', sofa2, setSofa2)}
-        {numField('ft-s3', 'Sofa · Price 3 (+RM)', 'Added once when a sofa uses a Price-3 fabric.', sofa3, setSofa3)}
-        {numField('ft-b2', 'Bedframe · Price 2 (+RM)', 'Added once when a bedframe uses a Price-2 fabric.', bed2, setBed2)}
-        {numField('ft-b3', 'Bedframe · Price 3 (+RM)', 'Added once when a bedframe uses a Price-3 fabric.', bed3, setBed3)}
+        {numField('ft-s2', 'Sofa · Price 2 (+RM)', 'Added once when a sofa uses a Price-2 fabric.', 'sofaTier2Delta')}
+        {numField('ft-s3', 'Sofa · Price 3 (+RM)', 'Added once when a sofa uses a Price-3 fabric.', 'sofaTier3Delta')}
+        {numField('ft-b2', 'Bedframe · Price 2 (+RM)', 'Added once when a bedframe uses a Price-2 fabric.', 'bedframeTier2Delta')}
+        {numField('ft-b3', 'Bedframe · Price 3 (+RM)', 'Added once when a bedframe uses a Price-3 fabric.', 'bedframeTier3Delta')}
       </div>
 
       {error && <div style={{ color: 'var(--c-burnt, #A6471E)', fontSize: 'var(--fs-13)', marginBottom: 'var(--space-3)' }} role="alert">{error}</div>}
-      {success && <div style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)', marginBottom: 'var(--space-3)' }}>Saved.</div>}
+      {success && <div style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)', marginBottom: 'var(--space-3)' }}>{success}</div>}
       {canEdit && (
-        <Button variant="primary" onClick={() => void onSave()} disabled={updateCfg.isPending}>
-          {updateCfg.isPending ? 'Saving…' : 'Save amounts'}
+        <Button variant="primary" onClick={() => void onSave()} disabled={updateCfg.isPending || schedule.isPending}>
+          {updateCfg.isPending || schedule.isPending ? 'Saving…' : 'Save amounts'}
         </Button>
       )}
 
-      <FabricSeriesTierTable canEdit={canEdit} />
+      <FabricSeriesTierTable canEdit={canEdit} later={later ? { startsOn, fabrics: onDay?.fabrics ?? [] } : null} />
 
       <h3 style={{ fontSize: 'var(--fs-15)', fontWeight: 600, margin: 'var(--space-6) 0 var(--space-1)' }}>Per-model special prices</h3>
       <p style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)', marginBottom: 'var(--space-3)' }}>
@@ -5119,7 +5163,7 @@ const FabricPricingPanel = () => {
                 style={{ width: '100%', height: 38, boxSizing: 'border-box', padding: '8px 10px', fontSize: 'var(--fs-14)', border: '1px solid var(--line-strong)', borderRadius: 'var(--radius-md)', background: 'var(--c-cream)' }}
               />
             </div>
-            <Button variant="primary" onClick={() => void saveOverride()} disabled={upsertOverride.isPending}>
+            <Button variant="primary" onClick={() => void saveOverride()} disabled={upsertOverride.isPending || schedule.isPending}>
               {upsertOverride.isPending ? 'Saving…' : 'Add / Save'}
             </Button>
           </div>
@@ -5130,7 +5174,7 @@ const FabricPricingPanel = () => {
 
       {overrides.isLoading ? (
         <div style={{ color: 'var(--fg-muted)' }}>Loading…</div>
-      ) : (overrides.data ?? []).length === 0 ? (
+      ) : modelRows.length === 0 ? (
         <div style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)' }}>No per-model specials — every model uses the standard above.</div>
       ) : (
         <table style={{ borderCollapse: 'collapse', width: '100%', maxWidth: 640 }}>
@@ -5144,7 +5188,7 @@ const FabricPricingPanel = () => {
             </tr>
           </thead>
           <tbody>
-            {(overrides.data ?? []).map((r) => (
+            {modelRows.map((r) => (
               <tr key={r.modelId} style={{ borderTop: '1px solid var(--line)' }}>
                 <td style={{ padding: '6px 8px', fontSize: 'var(--fs-14)' }}>{r.modelName}</td>
                 <td style={{ padding: '6px 8px', fontSize: 'var(--fs-13)', color: 'var(--fg-muted)' }}>{r.category ? productCategoryLabel(r.category) : '—'}</td>
@@ -5153,7 +5197,8 @@ const FabricPricingPanel = () => {
                 {canEdit && (
                   <td style={{ padding: '6px 8px' }}>
                     <button
-                      type="button" onClick={() => deleteOverride.mutate(r.modelId)} disabled={deleteOverride.isPending}
+                      type="button" disabled={deleteOverride.isPending || schedule.isPending}
+                      onClick={() => void save(setOvError, () => deleteOverride.mutateAsync(r.modelId), { kind: 'model', ref: r.modelId, startsOn, changes: STANDARD })}
                       style={{ padding: '4px 10px', fontSize: 'var(--fs-13)', borderRadius: 'var(--radius-md)', border: '1px solid var(--line)', background: 'transparent', cursor: 'pointer' }}
                     >
                       Clear
@@ -5205,7 +5250,7 @@ const FabricPricingPanel = () => {
                 style={{ width: '100%', height: 38, boxSizing: 'border-box', padding: '8px 10px', fontSize: 'var(--fs-14)', border: '1px solid var(--line-strong)', borderRadius: 'var(--radius-md)', background: 'var(--c-cream)' }}
               />
             </div>
-            <Button variant="primary" onClick={() => void saveCmpOverride()} disabled={upsertCmpOverride.isPending}>
+            <Button variant="primary" onClick={() => void saveCmpOverride()} disabled={upsertCmpOverride.isPending || schedule.isPending}>
               {upsertCmpOverride.isPending ? 'Saving…' : 'Add / Save'}
             </Button>
           </div>
@@ -5216,7 +5261,7 @@ const FabricPricingPanel = () => {
 
       {cmpOverrides.isLoading ? (
         <div style={{ color: 'var(--fg-muted)' }}>Loading…</div>
-      ) : (cmpOverrides.data ?? []).length === 0 ? (
+      ) : cmpRows.length === 0 ? (
         <div style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)' }}>No per-compartment specials — every compartment uses the standard above.</div>
       ) : (
         <table style={{ borderCollapse: 'collapse', width: '100%', maxWidth: 640 }}>
@@ -5229,7 +5274,7 @@ const FabricPricingPanel = () => {
             </tr>
           </thead>
           <tbody>
-            {(cmpOverrides.data ?? []).map((r) => (
+            {cmpRows.map((r) => (
               <tr key={r.compartmentId} style={{ borderTop: '1px solid var(--line)' }}>
                 <td style={{ padding: '6px 8px', fontSize: 'var(--fs-14)' }}>{r.compartmentId}</td>
                 <td style={{ padding: '6px 8px', fontSize: 'var(--fs-14)' }}>{r.tier2Delta === null ? 'standard' : `+RM${r.tier2Delta}`}</td>
@@ -5237,7 +5282,8 @@ const FabricPricingPanel = () => {
                 {canEdit && (
                   <td style={{ padding: '6px 8px' }}>
                     <button
-                      type="button" onClick={() => deleteCmpOverride.mutate(r.compartmentId)} disabled={deleteCmpOverride.isPending}
+                      type="button" disabled={deleteCmpOverride.isPending || schedule.isPending}
+                      onClick={() => void save(setCmpError, () => deleteCmpOverride.mutateAsync(r.compartmentId), { kind: 'compartment', ref: r.compartmentId, startsOn, changes: STANDARD })}
                       style={{ padding: '4px 10px', fontSize: 'var(--fs-13)', borderRadius: 'var(--radius-md)', border: '1px solid var(--line)', background: 'transparent', cursor: 'pointer' }}
                     >
                       Clear
@@ -5249,6 +5295,8 @@ const FabricPricingPanel = () => {
           </tbody>
         </table>
       )}
+
+      <UpgradePriceChanges kinds={['amounts', 'series', 'model', 'compartment']} nameOf={changeName} canEdit={canEdit} />
     </div>
   );
 };
@@ -5268,21 +5316,24 @@ const emptySpecialAddon = (): SpecialAddonInput => ({
   sellingPriceSen: 0, costPriceSen: 0, optionGroups: [], compartmentPrices: [], active: true, sortOrder: 0,
 });
 
-const SpecialAddonsManager = () => {
+export const SpecialAddonsManager = () => {
   const canEdit = useProductsMode() === 'full';
   const list    = useSpecialAddons();
   const create  = useCreateSpecialAddon();
   const update  = useUpdateSpecialAddon();
   const del     = useDeleteSpecialAddon();
   const compartmentPool = useCompartmentPool();
+  const dated    = useUpgradePrices();
+  const schedule = useScheduleUpgradePrices();
 
-  const [editing, setEditing] = useState<{ id: string | null; draft: SpecialAddonInput } | null>(null);
+  /** `startsOn`: the day the PRICES of the draft start; the rest of it saves at once. */
+  const [editing, setEditing] = useState<{ id: string | null; draft: SpecialAddonInput; startsOn: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const startNew = () => { setError(null); setEditing({ id: null, draft: emptySpecialAddon() }); };
+  const startNew = () => { setError(null); setEditing({ id: null, draft: emptySpecialAddon(), startsOn: todayMY() }); };
   const startEdit = (row: SpecialAddonRow) => {
     setError(null);
-    setEditing({ id: row.id, draft: {
+    setEditing({ id: row.id, startsOn: todayMY(), draft: {
       code: row.code, label: row.label, soDescription: row.soDescription,
       categories: [...row.categories], sellingPriceSen: row.sellingPriceSen,
       costPriceSen: row.costPriceSen, optionGroups: JSON.parse(JSON.stringify(row.optionGroups)),
@@ -5293,6 +5344,21 @@ const SpecialAddonsManager = () => {
 
   const patch = (p: Partial<SpecialAddonInput>) =>
     setEditing((e) => (e ? { ...e, draft: { ...e.draft, ...p } } : e));
+
+  /** A price nobody typed over becomes the one of the day picked; a typed one stays. */
+  const setStartsOn = (startsOn: string) => {
+    if (!editing) return;
+    const { draft } = editing;
+    const pricesOn = (day: string) => upgradePricesOn(dated.data?.prices ?? [], day)?.specialAddons.find((a) => a.code === draft.code);
+    const was = pricesOn(editing.startsOn), then = pricesOn(startsOn);
+    const follow = <T,>(typed: T, before: T, after: T): T => (JSON.stringify(typed) === JSON.stringify(before) ? after : typed);
+    setEditing({ ...editing, startsOn, draft: !was || !then ? draft : {
+      ...draft,
+      sellingPriceSen: follow(draft.sellingPriceSen, was.sellingPriceSen, then.sellingPriceSen),
+      optionGroups: follow(draft.optionGroups, was.optionGroups, then.optionGroups),
+      compartmentPrices: follow(draft.compartmentPrices, was.compartmentPrices, then.compartmentPrices),
+    } });
+  };
 
   const toggleCat = (cat: string) => {
     if (!editing) return;
@@ -5347,8 +5413,15 @@ const SpecialAddonsManager = () => {
     }
     const payload: SpecialAddonInput = { ...d, compartmentPrices };
     try {
-      if (editing.id) await update.mutateAsync({ id: editing.id, patch: payload });
-      else await create.mutateAsync(payload);
+      if (!editing.id) await create.mutateAsync(payload);
+      else if (editing.startsOn > todayMY()) {
+        const { sellingPriceSen, optionGroups, compartmentPrices: byCompartment, ...rest } = payload;
+        await schedule.mutateAsync([{
+          kind: 'special', ref: payload.code, startsOn: editing.startsOn,
+          changes: { sellingPriceSen, optionGroups, compartmentPrices: byCompartment },
+        }]);
+        await update.mutateAsync({ id: editing.id, patch: rest });
+      } else await update.mutateAsync({ id: editing.id, patch: payload });
       setEditing(null);
     } catch (err) { setError(String((err as Error).message ?? err)); }
   };
@@ -5398,6 +5471,10 @@ const SpecialAddonsManager = () => {
             <span style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 4 }}>SO description (prints under the product)</span>
             <input style={inputStyle} value={editing.draft.soDescription} onChange={(e) => patch({ soDescription: e.target.value })} placeholder="Right pull-out drawer" />
           </label>
+
+          {editing.id && (
+            <StartsFromField startsOn={editing.startsOn} onChange={setStartsOn} whenLater="等到那天的只有价钱和追问；名字、Category、Active 存了马上变。" />
+          )}
 
           <div style={{ display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap', marginBottom: 'var(--space-3)' }}>
             <div>
@@ -5489,8 +5566,8 @@ const SpecialAddonsManager = () => {
           </div>
 
           <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
-            <Button variant="primary" size="sm" onClick={() => void save()} disabled={create.isPending || update.isPending}>
-              {create.isPending || update.isPending ? 'Saving…' : 'Save'}
+            <Button variant="primary" size="sm" onClick={() => void save()} disabled={create.isPending || update.isPending || schedule.isPending}>
+              {create.isPending || update.isPending || schedule.isPending ? 'Saving…' : 'Save'}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => { setEditing(null); setError(null); }}>Cancel</Button>
           </div>
@@ -5546,6 +5623,8 @@ const SpecialAddonsManager = () => {
           </tbody>
         </table>
       )}
+
+      <UpgradePriceChanges kinds={['special']} nameOf={({ ref }) => (list.data ?? []).find((a) => a.code === ref)?.label ?? ref} canEdit={canEdit} />
     </div>
   );
 };

@@ -4,6 +4,7 @@ import { comboChargedPrices, maintActiveValues, type MfgSeatHeightPrice, type De
 import { authedFetch, authedFetchRaw, API_URL, IS_HOUZS, HOUZS_COMPANY_ID, houzsApiRoot, posApiBase } from './apiClient';
 import { useMaintenanceConfig, type MaintenanceResolved } from './products/mfg-products-queries';
 import { placeParams, type SalesPlaceEntry } from './sales-place';
+import { fetchPairedPos, isPosDeviceRequiredError } from './pos-device';
 import {
   DEFAULT_ARM_WIDTH_CM,
   guessAccessoryRole,
@@ -13,6 +14,8 @@ import {
   readSofaAccessoryIds,
   type SofaAccessoryOption,
 } from './sofa-accessories';
+import { readArmsOptional } from './sofa-arms-optional';
+import type { DatedUpgradePrices } from './upgrade-prices';
 
 /* ─── Houzs seam helpers (P4.3) ───────────────────────────────────────────
  * The configurator resolves a SKU (mfg_products.id) → its Model's
@@ -1134,12 +1137,13 @@ const MFG_CATEGORY_ID: Record<MfgCatalogCategory, string> = {
   SERVICE:   'accessory', // services aren't a catalog category — bucket under accessory tab
 };
 
-export const useMfgCatalog = () =>
-  useQuery({
+/** The whole-catalog read. Every screen that needs the full SKU list shares
+ *  this ONE query — it is the POS's biggest Houzs read (460 calls = 209 MB in
+ *  10h, Cloudflare logs 16 Dec 2026), so a second copy under another key is a
+ *  second download of the same megabyte. */
+const mfgCatalogQuery = {
     queryKey: ['mfg-catalog'],
     staleTime: 30_000,
-    // Houzs has NO realtime — poll in place of the `mfg-catalog` channel.
-    refetchInterval: 30_000,
     queryFn: async (): Promise<MfgCatalogRow[]> => {
       // (P4.3) Ported to GET /pos-pools/mfg-catalog (no params) — the endpoint's
       // default view is pos_active=true regardless of status, matching this read's
@@ -1180,7 +1184,19 @@ export const useMfgCatalog = () =>
         })
         .filter((r): r is MfgCatalogRow => r !== null);
     },
+} as const;
+
+export const useMfgCatalog = () =>
+  useQuery({
+    ...mfgCatalogQuery,
+    // Houzs has NO realtime — poll in place of the `mfg-catalog` channel.
+    refetchInterval: 30_000,
   });
+
+/** The same one download, for a screen that needs the list but must not add a
+ *  30s poll of its own (Marketing, the voucher cap). It reads whatever the
+ *  polling screens have already loaded, and fetches only when nothing has. */
+export const useMfgCatalogSnapshot = () => useQuery(mfgCatalogQuery);
 
 /* ─── Sofa Customizer per-Model data (PR — Commander 2026-05-28) ──────────
  *
@@ -1251,6 +1267,10 @@ export interface SofaCustomizerData {
    *  every piece of `accessories` of a kind ticked in allowed_options.
    *  sofa_accessories_needed — alternatives within a kind; empty = nothing. */
   accessoriesNeeded: SofaAccessoryOption[];
+  /** Modular › Complete without arms (allowed_options.arms_optional): a sofa
+   *  of this Model needs no arm at each end before it can be ordered —
+   *  lib/sofa-arms-optional.ts. Absent = it does. */
+  armsOptional?: boolean;
   /** The Model row that resolved (so caller can show Model name / branding). */
   modelId:      string;
   modelName:    string;
@@ -1439,6 +1459,7 @@ export const useSofaCustomizerData = (leadSkuId: string | undefined) => {
         fabricIds:  (allowed as { fabrics?: string[] }).fabrics ?? [],
         accessories,
         accessoriesNeeded: accessories.filter((a) => neededKinds.includes(a.role)),
+        armsOptional: readArmsOptional(model.allowed_options),
         modelId:    model.id,
         modelName:  model.name,
         modelCode:  model.model_code,
@@ -1773,6 +1794,50 @@ export const useCrossCategoryAutoMatch = () =>
     },
   });
 
+/* ─── Upgrade prices on a later day (lib/upgrade-prices.ts) ───────────
+ * The hooks below save a price that starts now. Houzs records each of those as
+ * of today; a later day is handed to it here and waits. */
+
+/** Reads a saved upgrade price again: the live list it is in, and the record by day. */
+const reloadUpgradePrices = (qc: QueryClient, liveKey: string) =>
+  Promise.all([liveKey, 'upgrade-prices'].map((key) => qc.invalidateQueries({ queryKey: [key] })));
+
+export type UpgradePriceSchedule = { startsOn: string } & (
+  | { kind: 'amounts'; ref: ''; changes: FabricTierAddonConfigRow }
+  | { kind: 'series'; ref: string; changes: Partial<Omit<DatedUpgradePrices['fabrics'][number], 'id'>> }
+  | { kind: 'model' | 'compartment'; ref: string; changes: { tier2Delta: number | null; tier3Delta: number | null } }
+  | { kind: 'special'; ref: string; changes: Omit<DatedUpgradePrices['specialAddons'][number], 'code'> }
+);
+
+const upgradePriceWrite = async (path: string, init: RequestInit) => {
+  const res = await authedFetchRaw(path, init);
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string; reason?: string };
+    throw new Error(body.reason ?? body.error ?? `${init.method} ${path} failed (${res.status})`);
+  }
+};
+
+/** One after the other: a series can span several fabrics, and a failure stops
+ *  there. Saving the same again is harmless. */
+export const useScheduleUpgradePrices = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (list: UpgradePriceSchedule[]) => {
+      for (const change of list) await upgradePriceWrite('/upgrade-prices', { method: 'POST', body: JSON.stringify(change) });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ['upgrade-prices'] }),
+  });
+};
+
+/** Cancels a change that has not started. */
+export const useCancelUpgradePrice = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => upgradePriceWrite(`/upgrade-prices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['upgrade-prices'] }),
+  });
+};
+
 /** Master Admin — writes the 4 fabric-tier Δ amounts (PATCH /fabric-tier-addon).
  *  Gated by the fabric_tier_addon_config UPDATE RLS + API WRITE_ROLES (0124). */
 export const useUpdateFabricTierAddonConfig = () => {
@@ -1788,7 +1853,7 @@ export const useUpdateFabricTierAddonConfig = () => {
         throw new Error(body.reason ?? body.error ?? `PATCH /fabric-tier-addon failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['fabric-tier-addon-config'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'fabric-tier-addon-config'),
   });
 };
 
@@ -1820,7 +1885,7 @@ export const useUpdateFabricLibraryTier = () => {
     },
     // A partial failure must also reload: the table will show Mixed rather
     // than pretending the group was all saved or all rolled back.
-    onSettled: () => qc.invalidateQueries({ queryKey: ['fabric-library'] }),
+    onSettled: () => reloadUpgradePrices(qc, 'fabric-library'),
   });
 };
 
@@ -1860,7 +1925,7 @@ export const useUpsertModelFabricTierOverride = () => {
         throw new Error(body.reason ?? body.error ?? `PUT /fabric-tier-addon/special failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['model-fabric-tier-overrides'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'model-fabric-tier-overrides'),
   });
 };
 
@@ -1876,7 +1941,7 @@ export const useDeleteModelFabricTierOverride = () => {
         throw new Error(body.reason ?? body.error ?? `DELETE /fabric-tier-addon/special failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['model-fabric-tier-overrides'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'model-fabric-tier-overrides'),
   });
 };
 
@@ -1913,7 +1978,7 @@ export const useUpsertCompartmentFabricTierOverride = () => {
         throw new Error(body.reason ?? body.error ?? `PUT /fabric-tier-addon/compartment-special failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['compartment-fabric-tier-overrides'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'compartment-fabric-tier-overrides'),
   });
 };
 
@@ -1929,7 +1994,7 @@ export const useDeleteCompartmentFabricTierOverride = () => {
         throw new Error(body.reason ?? body.error ?? `DELETE /fabric-tier-addon/compartment-special failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['compartment-fabric-tier-overrides'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'compartment-fabric-tier-overrides'),
   });
 };
 
@@ -2113,7 +2178,7 @@ export const useCreateSpecialAddon = () => {
         throw new Error(body.reason ?? body.error ?? `POST /special-addons failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['special-addons'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'special-addons'),
   });
 };
 
@@ -2130,7 +2195,7 @@ export const useUpdateSpecialAddon = () => {
         throw new Error(body.reason ?? body.error ?? `PATCH /special-addons failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['special-addons'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'special-addons'),
   });
 };
 
@@ -2146,7 +2211,7 @@ export const useDeleteSpecialAddon = () => {
         throw new Error(body.reason ?? body.error ?? `DELETE /special-addons failed (${res.status})`);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['special-addons'] }); },
+    onSuccess: () => reloadUpgradePrices(qc, 'special-addons'),
   });
 };
 
@@ -2571,7 +2636,10 @@ export const useShowroomSalesStaff = () =>
         // has_pin is NOT filtered, matching 2990's "list all showroom staff".
         const root = houzsApiRoot();
         if (!root) throw new Error('VITE_HOUZS_API_URL is not set');
-        const res = await fetch(`${root}/pos/sales-staff${qs}`, { headers: { 'X-Company-Id': HOUZS_COMPANY_ID } });
+        // X-POS-Device rides along once paired; Houzs ERP #6549 answers an
+        // unpaired tablet 401 device_token_required, which fetchPairedPos turns
+        // into PosDeviceRequiredError → the LockScreen shows the pairing screen.
+        const res = await fetchPairedPos(`${root}/pos/sales-staff${qs}`, HOUZS_COMPANY_ID);
         if (!res.ok) throw new Error(`GET /pos/sales-staff failed (${res.status})`);
         const { staff } = (await res.json()) as {
           staff: Array<{ id: string; staff_code: string; name: string; has_pin: boolean }>;
@@ -2593,6 +2661,8 @@ export const useShowroomSalesStaff = () =>
       return rows;
     },
     staleTime: 5 * 60_000,
+    // Retrying cannot pair the tablet; show the pairing screen at once.
+    retry: (failures, error) => !isPosDeviceRequiredError(error) && failures < 3,
     placeholderData: () => {
       try {
         const cached = localStorage.getItem(SALES_STAFF_CACHE_KEY);
