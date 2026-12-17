@@ -317,8 +317,15 @@ export function useCommissionReport(from: string, to: string) {
     configQ.error ?? profilesQ.error ?? kpiQ.error ?? levelsQ.error ?? targetsQ.error
     ?? revenueQ.error ?? closedQ.error ?? lockedQ.error
     ?? (carryApplies ? lockedRevenueQ.error : null) ?? linesError
-    ?? (needLines ? pricesQ.error : null) ?? null;
-
+    ?? (needLines ? pricesQ.error : null)
+    /* A short read is an error too, so the period cannot be closed on it: a
+       locked order it missed would be carried as removed and taken back. */
+    ?? (revenueQ.data?.truncated
+      ? new Error('Not every order in this range could be read, so the figures would be incomplete. Narrow the range — a payout period is normally one month.')
+      : null)
+    ?? (carryApplies && lockedRevenueQ.data?.truncated
+      ? new Error('Not every order of the locked periods could be read, so changes made after a lock cannot be worked out and nothing is paid or taken back.')
+      : null);
   const report: CommissionReport | null = useMemo(() => {
     if (isLoading || error) return null;
     const config = configQ.data;
@@ -326,9 +333,6 @@ export function useCommissionReport(from: string, to: string) {
     if (!config || !profiles) return null;
 
     const warnings: string[] = [];
-    if (revenueQ.data?.truncated) {
-      warnings.push('This range holds more orders than one read can cover, so the figures are incomplete. Narrow the range — a payout period is normally one month.');
-    }
 
     /* ── item-KPI pass ─────────────────────────────────────────────────────
        One context per stretch of days between two price changes. */
@@ -385,9 +389,6 @@ export function useCommissionReport(from: string, to: string) {
     let carriedRecord: OrderBaseline[] = [];
     const carriedOf = new Map<string, CarriedTotals>();
     if (carryApplies && locked) {
-      if (lockedRevenueQ.data?.truncated) {
-        warnings.push('The locked periods hold more orders than one read can cover, so some changes made after a lock may be missing from this period.');
-      }
       /* Today's figures for every order of the locked periods; an unchanged one
          is its record (see changedLocked). */
       const changedDocs = new Set(changedLocked.map((o) => o.docNo));
