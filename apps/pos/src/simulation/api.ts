@@ -11,6 +11,7 @@ import { NO_VENUE, type SalesPlaceEntry } from '../lib/sales-place';
 import { monthBoundsMy, rangeBoundsMy } from '../../../api/src/lib/my-time';
 import * as fixtures from './fixtures';
 import { marketingDispatch, resetMarketingSimulation, simulationPersona } from './marketing';
+import { productStoriesDispatch, resetProductStories } from './product-stories';
 import { commissionDispatch, commissionOrdersDispatch, resetCommissionSimulation } from './commission';
 
 // This module never calls fetch. Every response, including failures, is local.
@@ -208,7 +209,7 @@ function catalogPhotos(rows: typeof fixtures.products) {
 async function dispatch(path: string, params: URLSearchParams, method: string, body: Row, headers: Headers, rawBody: string): Promise<Response> {
   const store = getStore();
   if (path === '/simulation/audit') return json(getSimulationAudit());
-  if (path === '/simulation/reset' && method === 'POST') { resetSimulation(); resetMarketingSimulation(); resetCommissionSimulation(); return json({ ok: true }); }
+  if (path === '/simulation/reset' && method === 'POST') { resetSimulation(); resetMarketingSimulation(); resetCommissionSimulation(); resetProductStories(); return json({ ok: true }); }
   const persona = simulationPersona();
   if (path === '/auth/me') {
     return json({ user: persona === 'marketing'
@@ -226,6 +227,8 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
   }
   const marketing = marketingDispatch(path, method, body);
   if (marketing) return marketing;
+  const stories = productStoriesDispatch(path, method, body, persona !== 'sales');
+  if (stories) return stories;
   const commission = commissionDispatch(path, method, body, params);
   if (commission) return commission;
   const commissionOrders = commissionOrdersDispatch(path, method, params);

@@ -1,0 +1,407 @@
+// ----------------------------------------------------------------------------
+// /product-stories — the story behind a Model: what Marketing writes, what every
+// sales person shows, and what a customer opens from a link (migration 0229).
+//
+// ── WHO MAY DO WHAT ─────────────────────────────────────────────────────────
+//   · read a story, make a link   any signed-in Houzs member (owner 2026-12-21:
+//                                 every sales person may share)
+//   · write, upload, remove       the Marketing rule (`canUseMarketing`)
+//   · /public/:token, /open/:token, GET /media/*   anyone. A token is 128 random
+//                                 bits, a media key a random uuid; neither lists.
+//
+// ── WHAT A CUSTOMER IS SENT ─────────────────────────────────────────────────
+// Only `publicStory`'s fields. It drops staff names, consent records, a home
+// photo without consent, the whole homes part when it is switched off, and —
+// on a link made without the price — the price itself, not merely its display.
+//
+// ── UPLOADS ─────────────────────────────────────────────────────────────────
+// Photos and videos go to R2 in parts, so a video may be longer than one request
+// is allowed to be. They share the SO_ITEM_PHOTOS bucket under `product-stories/`.
+// ----------------------------------------------------------------------------
+
+import { Hono, type Context } from 'hono';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { z } from 'zod';
+import { bearerOf, resolveHouzsCaller, type HouzsCaller } from '../lib/houzs-identity';
+import { canUseMarketing } from './marketing';
+import type { Env, Variables } from '../env';
+
+export const productStories = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
+
+const admin = (c: Ctx): SupabaseClient =>
+  createClient(c.env.SUPABASE_URL, c.env.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+type Gate = { ok: true; caller: HouzsCaller } | { ok: false; res: Response };
+
+async function staff(c: Ctx): Promise<Gate> {
+  const r = await resolveHouzsCaller(bearerOf(c.req), c.env.HOUZS_API_ROOT, c.env.HOUZS_COMPANY_ID);
+  if (!r.ok) return { ok: false, res: c.json({ error: 'unauthenticated', reason: r.reason }, r.status) };
+  return { ok: true, caller: r.caller };
+}
+
+async function editor(c: Ctx): Promise<Gate> {
+  const g = await staff(c);
+  if (g.ok && !canUseMarketing(g.caller)) {
+    return { ok: false, res: c.json({ error: 'forbidden', reason: 'Only Marketing can change a product story.' }, 403) };
+  }
+  return g;
+}
+
+/* ── the story ────────────────────────────────────────────────────────────── */
+
+const MEDIA_PREFIX = 'product-stories/';
+const TYPES: Record<string, { ext: string; kind: 'image' | 'video' }> = {
+  'image/jpeg': { ext: 'jpg', kind: 'image' },
+  'image/png': { ext: 'png', kind: 'image' },
+  'image/webp': { ext: 'webp', kind: 'image' },
+  'video/mp4': { ext: 'mp4', kind: 'video' },
+  'video/quicktime': { ext: 'mov', kind: 'video' },
+  'video/webm': { ext: 'webm', kind: 'video' },
+};
+const KEY_RE = /^product-stories\/[0-9a-f-]{36}\.(jpg|png|webp|mp4|mov|webm)$/;
+
+const file = z.object({
+  key: z.string().regex(KEY_RE), kind: z.enum(['image', 'video']),
+  /** A video's length in seconds, for its badge. */
+  dur: z.number().min(0).max(86_400).optional(),
+});
+const media = file.nullable().default(null);
+const id = z.string().min(1).max(64);
+const line = z.string().max(200).default('');
+const text = z.string().max(20_000).default('');
+
+const item = z.object({
+  id, name: line, h: line, t: text, f: text,
+  two: z.boolean().default(false), b1: line, b2: line,
+  /** The photo or video; with two positions, the second one's. */
+  m: media,
+  p1: media,
+});
+const section = z.object({
+  id, own: z.enum(['text', 'pic']).optional(), h: line, t: text, m: media,
+  lay: z.enum(['text', 'wide', 'left', 'right']), tint: z.boolean().default(false), hide: z.boolean().default(false),
+});
+const home = z.object({
+  id, no: z.number().int().min(1), photo: media, area: line, lay: line, say: z.string().max(1000).default(''),
+  ok: z.boolean().default(false),
+  okBy: z.string().max(200).nullable().default(null),
+  okAt: z.string().max(40).nullable().default(null),
+});
+export const contentSchema = z.object({
+  /** Everything uploaded for this product, to choose from. */
+  photos: z.array(file).max(500).default([]),
+  /** The main photo: what shows where an item has none of its own. */
+  hero: media,
+  items: z.array(item).max(100).default([]),
+  sections: z.array(section).max(200).nullable().default(null),
+  homesOn: z.boolean().default(true),
+  homes: z.array(home).max(500).default([]),
+});
+export type StoryContent = z.infer<typeof contentSchema>;
+
+const saveSchema = z.object({
+  modelId: z.string().trim().min(1).max(64),
+  modelName: z.string().trim().min(1).max(200),
+  category: z.string().trim().min(1).max(60),
+  series: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  content: contentSchema,
+  /** The version being replaced; absent on a first save. */
+  baseUpdatedAt: z.string().nullable().optional(),
+});
+
+/** The item names suggested for a category, shared by every product in it. */
+const listSchema = z.object({
+  category: z.string().trim().min(1).max(60),
+  groups: z.array(z.tuple([z.string().max(100), z.array(z.string().max(100)).max(100)])).max(6),
+});
+
+const SELECT = 'id, model_id, model_name, category, series, content, created_at, updated_at, updated_by_name';
+const PRICE: Record<number, number> = { 1: 2990, 2: 3990, 3: 4990 };
+
+/** Read stored content back; anything malformed reads as empty, never as a crash. */
+const contentOf = (raw: unknown): StoryContent => {
+  const p = contentSchema.safeParse(raw ?? {});
+  return p.success ? p.data : contentSchema.parse({});
+};
+
+const toWire = (r: Record<string, unknown>) => ({
+  id: String(r.id),
+  modelId: String(r.model_id),
+  modelName: String(r.model_name),
+  category: String(r.category),
+  series: Number(r.series),
+  content: contentOf(r.content),
+  updatedAt: String(r.updated_at),
+  updatedByName: r.updated_by_name == null ? null : String(r.updated_by_name),
+});
+
+/** What a customer may see. See the header. */
+export const publicStory = (r: Record<string, unknown>, showPrice: boolean) => {
+  const s = toWire(r);
+  const c = s.content;
+  const filled = c.items.filter((x) => x.name.trim() && x.t.trim());
+  const ids = new Set(filled.map((x) => x.id));
+  return {
+    modelName: s.modelName,
+    category: s.category,
+    series: s.series,
+    price: showPrice ? PRICE[s.series] ?? null : null,
+    content: {
+      hero: c.hero,
+      items: filled,
+      sections: c.sections?.filter((x) => !x.hide && (x.own || ids.has(x.id))) ?? null,
+      homesOn: c.homesOn,
+      homes: c.homesOn
+        ? c.homes.filter((h) => h.ok && h.photo).map((h) => ({ ...h, okBy: null, okAt: null }))
+        : [],
+    },
+  };
+};
+
+/** Who agreed and when is the server's to say: stamped when the tick goes on,
+ *  kept while it stays, cleared when it comes off. */
+export const stampConsent = (next: StoryContent, prev: StoryContent | null, by: string, at: string): StoryContent => ({
+  ...next,
+  homes: next.homes.map((h) => {
+    if (!h.ok) return { ...h, okBy: null, okAt: null };
+    const was = prev?.homes.find((x) => x.id === h.id && x.ok && x.photo?.key === h.photo?.key);
+    return { ...h, okBy: was?.okBy ?? by, okAt: was?.okAt ?? at };
+  }),
+});
+
+const json = async (c: Ctx): Promise<unknown> => c.req.json().catch(() => undefined);
+const issues = (e: z.ZodError) => e.issues.map((i) => ({ path: i.path, message: i.message }));
+
+productStories.get('/', async (c) => {
+  const g = await staff(c);
+  if (!g.ok) return g.res;
+  const { data, error } = await admin(c)
+    .from('product_stories').select(SELECT).is('archived_at', null).order('updated_at', { ascending: false });
+  if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
+  const lists = await admin(c).from('product_story_lists').select('category, groups');
+  if (lists.error) return c.json({ error: 'fetch_failed', reason: lists.error.message }, 500);
+  return c.json({
+    stories: (data ?? []).map((r) => toWire(r as Record<string, unknown>)),
+    lists: Object.fromEntries((lists.data ?? []).flatMap((r) => {
+      const l = listSchema.safeParse(r);
+      return l.success ? [[l.data.category, l.data.groups]] : [];
+    })),
+  });
+});
+
+productStories.put('/lists', async (c) => {
+  const g = await editor(c);
+  if (!g.ok) return g.res;
+  const body = listSchema.safeParse(await json(c));
+  if (!body.success) return c.json({ error: 'validation_failed', reason: 'This list could not be read.' }, 400);
+  const { error } = await admin(c).from('product_story_lists').upsert({
+    ...body.data, updated_by: String(g.caller.userId), updated_by_name: g.caller.name || 'Staff', updated_at: new Date().toISOString(),
+  }, { onConflict: 'category' });
+  if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
+  return c.json({ ok: true });
+});
+
+async function save(c: Ctx, storyId: string | null): Promise<Response> {
+  const g = await editor(c);
+  if (!g.ok) return g.res;
+  const parsed = saveSchema.safeParse(await json(c));
+  if (!parsed.success) return c.json({ error: 'validation_failed', reason: 'This story could not be read.', issues: issues(parsed.error) }, 400);
+  const v = parsed.data;
+  const sb = admin(c);
+  const by = { id: String(g.caller.userId), name: g.caller.name || 'Staff' };
+  const at = new Date().toISOString();
+
+  let prev: StoryContent | null = null;
+  if (storyId) {
+    const { data, error } = await sb.from('product_stories').select(SELECT).eq('id', storyId).is('archived_at', null).maybeSingle();
+    if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
+    if (!data) return c.json({ error: 'not_found', reason: 'This story is no longer there.' }, 404);
+    prev = contentOf((data as Record<string, unknown>).content);
+  }
+  const row = {
+    model_id: v.modelId, model_name: v.modelName, category: v.category, series: v.series,
+    content: stampConsent(v.content, prev, by.name, at),
+    updated_by: by.id, updated_by_name: by.name, updated_at: at,
+  };
+  const q = storyId
+    // The version check is in the write itself, so two saves at once cannot both win.
+    ? sb.from('product_stories').update(row).eq('id', storyId).eq('updated_at', v.baseUpdatedAt ?? '').is('archived_at', null).select(SELECT).maybeSingle()
+    : sb.from('product_stories').insert({ ...row, created_by: by.id, created_by_name: by.name }).select(SELECT).maybeSingle();
+  const { data, error } = await q;
+  if (error?.code === '23505') return c.json({ error: 'exists', reason: 'This product already has a story. Open it from the list.' }, 409);
+  if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
+  if (!data) return c.json({ error: 'changed', reason: 'Someone else saved this story after you opened it. Reopen it to see their changes.' }, 409);
+  return c.json({ story: toWire(data as Record<string, unknown>) });
+}
+
+productStories.post('/', (c) => save(c, null));
+productStories.put('/:id{[0-9a-f-]{36}}', (c) => save(c, c.req.param('id')));
+
+productStories.delete('/:id{[0-9a-f-]{36}}', async (c) => {
+  const g = await editor(c);
+  if (!g.ok) return g.res;
+  const sb = admin(c);
+  const at = new Date().toISOString();
+  const { error } = await sb.from('product_stories')
+    .update({ archived_at: at, archived_by: String(g.caller.userId), archived_by_name: g.caller.name || 'Staff' })
+    .eq('id', c.req.param('id'));
+  if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
+  return c.json({ ok: true });
+});
+
+/* ── links ────────────────────────────────────────────────────────────────── */
+
+const newToken = (): string =>
+  [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/** The story's live link with, or without, the price: the one there is, else a new one. */
+productStories.post('/:id{[0-9a-f-]{36}}/shares', async (c) => {
+  const g = await staff(c);
+  if (!g.ok) return g.res;
+  const body = z.object({ showPrice: z.boolean() }).safeParse(await json(c));
+  if (!body.success) return c.json({ error: 'validation_failed', reason: 'Choose whether to show the price.' }, 400);
+  const sb = admin(c);
+  const storyId = c.req.param('id');
+  const story = await sb.from('product_stories').select('id').eq('id', storyId).is('archived_at', null).maybeSingle();
+  if (story.error) return c.json({ error: 'fetch_failed', reason: story.error.message }, 500);
+  if (!story.data) return c.json({ error: 'not_found', reason: 'This story is no longer there.' }, 404);
+  const live = () => sb.from('product_story_shares').select('token')
+    .eq('story_id', storyId).eq('show_price', body.data.showPrice).is('revoked_at', null).maybeSingle();
+  const had = await live();
+  if (had.error) return c.json({ error: 'fetch_failed', reason: had.error.message }, 500);
+  let token = (had.data as { token: string } | null)?.token;
+  if (!token) {
+    token = newToken();
+    const { error } = await sb.from('product_story_shares').insert({
+      token, story_id: storyId, show_price: body.data.showPrice,
+      created_by: String(g.caller.userId), created_by_name: g.caller.name || 'Staff',
+    });
+    // Two people sharing at the same moment: use the link that landed first.
+    if (error?.code === '23505') token = ((await live()).data as { token: string } | null)?.token ?? token;
+    else if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
+  }
+  return c.json({ token, url: `${new URL(c.req.url).origin}/product-stories/open/${token}` });
+});
+
+/** Close every link of a story. */
+productStories.delete('/:id{[0-9a-f-]{36}}/shares', async (c) => {
+  const g = await editor(c);
+  if (!g.ok) return g.res;
+  const { error } = await admin(c).from('product_story_shares')
+    .update({ revoked_at: new Date().toISOString(), revoked_by: String(g.caller.userId) })
+    .eq('story_id', c.req.param('id')).is('revoked_at', null);
+  if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
+  return c.json({ ok: true });
+});
+
+const TOKEN_RE = /^[0-9a-f]{32}$/;
+
+async function shared(c: Ctx, token: string): Promise<ReturnType<typeof publicStory> | null> {
+  if (!TOKEN_RE.test(token)) return null;
+  const sb = admin(c);
+  const share = await sb.from('product_story_shares').select('story_id, show_price').eq('token', token).is('revoked_at', null).maybeSingle();
+  if (share.error || !share.data) return null;
+  const s = share.data as { story_id: string; show_price: boolean };
+  const story = await sb.from('product_stories').select(SELECT).eq('id', s.story_id).is('archived_at', null).maybeSingle();
+  if (story.error || !story.data) return null;
+  return publicStory(story.data as Record<string, unknown>, s.show_price === true);
+}
+
+productStories.get('/public/:token', async (c) => {
+  const story = await shared(c, c.req.param('token'));
+  c.header('Cache-Control', 'no-store');
+  c.header('X-Robots-Tag', 'noindex');
+  if (!story) return c.json({ error: 'not_found', reason: 'This link is no longer open.' }, 404);
+  return c.json({ story });
+});
+
+const esc = (s: string): string =>
+  s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch);
+
+/** The address that is sent. WhatsApp and Facebook read the title and photo
+ *  here (they run no script), and a person goes straight on to the page. */
+productStories.get('/open/:token', async (c) => {
+  const token = c.req.param('token');
+  const story = await shared(c, token);
+  c.header('Cache-Control', 'no-store');
+  c.header('X-Robots-Tag', 'noindex');
+  if (!story) return c.html('<!doctype html><meta name="viewport" content="width=device-width"><title>2990’s</title><p style="font:16px sans-serif;padding:32px">This link is no longer open. Please ask your 2990’s sales person for a new one.</p>', 404);
+  const origin = new URL(c.req.url).origin;
+  const { content } = story;
+  const pic = [content.hero, ...content.items.flatMap((x) => [x.m, x.p1])].find((m) => m?.kind === 'image');
+  const title = `${story.modelName} | 2990’s`;
+  const about = content.items[0]?.h || content.items[0]?.t.slice(0, 160) || 'The story behind the product';
+  const to = `${(c.env.POS_PORTAL_URL || 'https://pos.2990shome.com').replace(/\/+$/, '')}/story/${token}`;
+  return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>
+<meta property="og:type" content="website"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(about)}">
+${pic ? `<meta property="og:image" content="${esc(`${origin}/product-stories/media/${pic.key.slice(MEDIA_PREFIX.length)}`)}"><meta name="twitter:card" content="summary_large_image">` : ''}
+<meta http-equiv="refresh" content="0;url=${esc(to)}"></head><body><a href="${esc(to)}">Open the story</a></body></html>`);
+});
+
+/* ── photos and videos ────────────────────────────────────────────────────── */
+
+const partQuery = z.object({ key: z.string().regex(KEY_RE), uploadId: z.string().min(1).max(2000) });
+
+productStories.post('/media', async (c) => {
+  const g = await editor(c);
+  if (!g.ok) return g.res;
+  const body = z.object({ contentType: z.string() }).safeParse(await json(c));
+  const type = body.success ? TYPES[body.data.contentType] : undefined;
+  if (!body.success || !type) return c.json({ error: 'bad_type', reason: 'Use a JPG, PNG or WebP photo, or an MP4, MOV or WebM video.' }, 400);
+  const key = `${MEDIA_PREFIX}${crypto.randomUUID()}.${type.ext}`;
+  const up = await c.env.SO_ITEM_PHOTOS.createMultipartUpload(key, { httpMetadata: { contentType: body.data.contentType } });
+  return c.json({ key, kind: type.kind, uploadId: up.uploadId });
+});
+
+productStories.put('/media/part', async (c) => {
+  const g = await editor(c);
+  if (!g.ok) return g.res;
+  const q = partQuery.extend({ part: z.coerce.number().int().min(1).max(10_000) }).safeParse(c.req.query());
+  if (!q.success) return c.json({ error: 'validation_failed', reason: 'This upload could not be read.' }, 400);
+  const bytes = await c.req.arrayBuffer();
+  if (!bytes.byteLength) return c.json({ error: 'empty', reason: 'This file is empty.' }, 400);
+  const part = await c.env.SO_ITEM_PHOTOS.resumeMultipartUpload(q.data.key, q.data.uploadId).uploadPart(q.data.part, bytes);
+  return c.json({ partNumber: part.partNumber, etag: part.etag });
+});
+
+productStories.post('/media/done', async (c) => {
+  const g = await editor(c);
+  if (!g.ok) return g.res;
+  const body = partQuery.extend({
+    parts: z.array(z.object({ partNumber: z.number().int().min(1), etag: z.string().min(1).max(200) })).min(1).max(10_000),
+  }).safeParse(await json(c));
+  if (!body.success) return c.json({ error: 'validation_failed', reason: 'This upload could not be read.' }, 400);
+  await c.env.SO_ITEM_PHOTOS.resumeMultipartUpload(body.data.key, body.data.uploadId).complete(body.data.parts);
+  return c.json({ ok: true });
+});
+
+/** Public, and in ranges: a long video plays while it loads. */
+productStories.get('/media/:file', async (c) => {
+  const key = MEDIA_PREFIX + c.req.param('file');
+  if (!KEY_RE.test(key)) return c.json({ error: 'not_found' }, 404);
+  const asked = c.req.header('range');
+  const obj = await c.env.SO_ITEM_PHOTOS.get(key, asked ? { range: c.req.raw.headers } : undefined);
+  if (!obj) return c.json({ error: 'not_found' }, 404);
+  const headers = new Headers({
+    'Content-Type': obj.httpMetadata?.contentType ?? 'application/octet-stream',
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Accept-Ranges': 'bytes',
+    'Access-Control-Allow-Origin': '*',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  const r = obj.range as { offset?: number; length?: number; suffix?: number } | undefined;
+  if (asked && r) {
+    const start = r.suffix != null ? Math.max(0, obj.size - r.suffix) : r.offset ?? 0;
+    const length = r.suffix != null ? obj.size - start : r.length ?? obj.size - start;
+    headers.set('Content-Range', `bytes ${start}-${start + length - 1}/${obj.size}`);
+    headers.set('Content-Length', String(length));
+    return new Response(obj.body, { status: 206, headers });
+  }
+  headers.set('Content-Length', String(obj.size));
+  return new Response(obj.body, { headers });
+});

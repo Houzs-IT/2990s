@@ -29,6 +29,7 @@ vi.mock('../lib/houzs-perms', () => ({
   useMarketingAccess: () => ({ canUseMarketing: false }),
 }));
 vi.mock('../lib/marketing-api', () => ({ useMarketingState: () => ({ data: undefined }) }));
+vi.mock('../lib/product-story-api', () => ({ useStories: () => ({ data: undefined }) }));
 vi.mock('../lib/apiClient', () => ({
   API_URL: 'https://erp.houzscentury.com/api/scm', IS_HOUZS: true, HOUZS_COMPANY_ID: '2',
   authedFetch: mocks.request, authedFetchRaw: mocks.request,
