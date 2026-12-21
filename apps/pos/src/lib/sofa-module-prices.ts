@@ -3,11 +3,15 @@
 //
 // The configurator already loads these per Model (useSofaCustomizerData), but
 // handover needs them for whatever sofas happen to be in the cart, and hooks
-// cannot be called in a loop. So this fetches the catalog ONCE and indexes it.
+// cannot be called in a loop. So this indexes the whole catalog.
 //
-// Uses `authedFetch` — unlike campaign-promo-queries, this really is Houzs data
-// (the catalog moved there at the 2026-07-21 cutover), so the Houzs base and
-// X-Company-Id are exactly what we want.
+// It reads the SAME ['mfg-catalog'] list the cart and the Catalog page already
+// hold (useMfgCatalogSnapshot) instead of downloading its own copy. Both reads
+// asked the same Houzs endpoint with the same (no) params, so the rows are the
+// same megabyte — and the Handover screen, which mounts both, downloaded it
+// twice. One difference remains, in the safe direction: the shared list leaves
+// out SKUs of a DEACTIVATED Model, so such a sofa now has no price map and the
+// cap refuses its voucher money rather than under-spending it.
 //
 // ⚠️ The map is built with `sofaModuleSellingPricesFromSkus`, the same function
 // the server's drift gate uses, at the same `depth`. The one input we cannot
@@ -16,18 +20,8 @@
 // produces (SOFA_LEAD_MODULE_SAFETY in voucher-apply.ts) rather than all of it.
 // ----------------------------------------------------------------------------
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { sofaModuleSellingPricesFromSkus } from '@2990s/shared/sofa-build';
-import { authedFetch } from './apiClient';
-
-interface SofaCatalogRow {
-  id: string;
-  code: string;
-  category: string;
-  base_model: string | null;
-  sell_price_sen: number | null;
-  seat_height_prices: unknown;
-}
+import { useMfgCatalogSnapshot, type MfgCatalogRow } from './queries';
 
 interface SofaPriceIndex {
   /** Catalog product id → that SKU's base_model. */
@@ -42,6 +36,32 @@ interface SofaPriceIndex {
 
 const EMPTY: SofaPriceIndex = { baseModelByProductId: new Map(), rowsByBaseModel: new Map() };
 
+/** Index the catalog's sofa rows by Model. Unfiltered on purpose: the
+ *  ?baseModel scope is case-sensitive against a column that stores mixed case
+ *  ('Uborr', 'PANTTI'), so filtering server-side silently returns nothing for
+ *  half the Models. Indexing 300 rows on the client is cheaper than that class
+ *  of bug. */
+export function buildSofaPriceIndex(catalog: MfgCatalogRow[] | undefined): SofaPriceIndex {
+  const index: SofaPriceIndex = { baseModelByProductId: new Map(), rowsByBaseModel: new Map() };
+  for (const row of catalog ?? []) {
+    // `sourceRow` is optional: an optimistic cache write (a Modular save) can
+    // drop a card's raw row, and a sofa with no raw row carries no price.
+    const p = row.sourceRow;
+    if (!p || p.category !== 'SOFA') continue;
+    const base = (p.base_model ?? '').trim();
+    if (!base) continue;
+    index.baseModelByProductId.set(p.id, base);
+    const rows = index.rowsByBaseModel.get(base) ?? [];
+    rows.push({
+      code: p.code,
+      sellPriceSen: p.sell_price_sen,
+      seatHeightPrices: p.seat_height_prices as never,
+    });
+    index.rowsByBaseModel.set(base, rows);
+  }
+  return index;
+}
+
 /**
  * `pricesFor(productId, depth)` → the normalized module→sen map for that SKU's
  * Model, or null when the Model can't be resolved (unknown product, no sofa
@@ -51,37 +71,8 @@ const EMPTY: SofaPriceIndex = { baseModelByProductId: new Map(), rowsByBaseModel
  * rather than a zero — a sofa with no price map carries no voucher money.
  */
 export const useSofaModulePrices = () => {
-  const { data } = useQuery({
-    queryKey: ['sofa-module-prices'],
-    queryFn: async (): Promise<SofaPriceIndex> => {
-      /* Deliberately unfiltered. The ?baseModel scope is case-sensitive against
-         a column that stores mixed case ('Uborr', 'PANTTI'), so filtering
-         server-side silently returns nothing for half the Models. Indexing 300
-         rows on the client is cheaper than that class of bug. */
-      const { products } = await authedFetch<{ products: SofaCatalogRow[] }>('/pos-pools/mfg-catalog');
-      const index: SofaPriceIndex = { baseModelByProductId: new Map(), rowsByBaseModel: new Map() };
-      for (const p of products ?? []) {
-        if (p.category !== 'SOFA') continue;
-        const base = (p.base_model ?? '').trim();
-        if (!base) continue;
-        index.baseModelByProductId.set(p.id, base);
-        const rows = index.rowsByBaseModel.get(base) ?? [];
-        rows.push({
-          code: p.code,
-          sellPriceSen: p.sell_price_sen,
-          seatHeightPrices: p.seat_height_prices as never,
-        });
-        index.rowsByBaseModel.set(base, rows);
-      }
-      return index;
-    },
-    // Module prices change when an admin edits the SKU Master; there is no
-    // realtime on this path, and a stale map only ever affects a cap we
-    // deliberately under-spend. Five minutes is plenty.
-    staleTime: 5 * 60_000,
-  });
-
-  const index = data ?? EMPTY;
+  const { data } = useMfgCatalogSnapshot();
+  const index = useMemo(() => (data ? buildSofaPriceIndex(data) : EMPTY), [data]);
 
   return useMemo(() => ({
     pricesFor: (productId: string, depth: string | null | undefined): Record<string, number> | null => {
