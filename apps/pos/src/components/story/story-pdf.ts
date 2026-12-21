@@ -103,6 +103,13 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
   };
   const ruler = document.createElement('canvas').getContext('2d')!;
   const lines = (t: string, s: Style, width: number) => { ruler.font = s.font; return wrapLines(t, width, (x) => ruler.measureText(x).width); };
+  /** Even lines, as `text-wrap: balance` breaks a heading on the screen. */
+  const balanced = (t: string, s: Style, width: number) => {
+    const n = lines(t, s, width).length;
+    let low = 0, high = width;
+    while (n > 1 && high - low > 1) { const mid = (low + high) / 2; if (lines(t, s, mid).length > n) low = mid; else high = mid; }
+    return lines(t, s, high);
+  };
   const write = (g: Pen, ls: string[], s: Style, x: number, y: number, align: CanvasTextAlign = 'left') => {
     g.font = s.font; g.fillStyle = s.color; g.textAlign = align;
     ls.forEach((l, i) => g.fillText(l, x, y + i * s.size * s.lead + s.size * (s.lead / 2 + 0.35)));
@@ -168,7 +175,7 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
     g.fillText(seriesName(series), PAD + mark + 26, 56);
     const size = fitTitle(lead, series === 3 ? 140 : 56, series === 1 ? 480 : 1000);
     const name: Style = { font: `${k.weight} ${size}px ${SERIF}`, color: k.fg, lead: series === 3 ? 1 : 1.2, size };
-    const ls = lines(lead, name, series === 1 ? 480 : 1036);
+    const ls = balanced(lead, name, series === 1 ? 480 : 1036);
     if (series === 1) {
       write(g, ls, name, PAD, 120);
       if (lead !== modelName) {
@@ -192,7 +199,7 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
     const inner = W - PAD * 2;
     const textW = side ? (inner - 72) / 2.3 : both ? (inner - 72) / 2.25 : inner;
     const bodyW = side ? textW : both ? inner - 72 - textW : inner;
-    const head = x.heading.trim() ? lines(x.heading, h2, textW) : [];
+    const head = x.heading.trim() ? balanced(x.heading, h2, textW) : [];
     const words = x.text.trim() ? lines(x.text.trim(), body, bodyW) : [];
     const bg = x.tint ? k.tint : k.pageBg;
     const full = side ? tall(head.length, h2) + (both ? 20 : 0) + tall(words.length, body) : Math.max(tall(head.length, h2), tall(words.length, body));
