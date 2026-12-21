@@ -567,6 +567,26 @@ modules the way the repo's bundle detection does (whole-piece 1S/2S/3S, 1B/2B as
 
 ---
 
+## POS Product story — stored here (2026-12)
+
+The story behind a Model, written by Marketing (`/marketing?tab=story` →
+`/marketing/story/:modelId`), shown by sales (`/product-story/:modelId`, with
+`?view=photo|full`) and opened by a customer from a link (`/story/:token`, no
+sign-in). Tables `product_stories`, `product_story_shares`, `product_story_lists`
+(migration `0229`, 2990's Supabase), photos and videos in R2 under
+`product-stories/`, API `apps/api/src/routes/product-stories.ts`.
+
+- **One rules file**: `apps/pos/src/components/story/story-model.ts` — series,
+  prices, colours, what counts as filled in, the long page's order. The sales
+  view, photo view, long page, customer page, editor preview and PDF all read it;
+  change a rule there, never in one screen.
+- Series 1 Signature / 2 Beyond / 3 Atelier fix the price (2,990 / 3,990 / 4,990)
+  shown in a story. It is display only: orders still price from the SKU Master.
+- What a customer is sent is `publicStory`: no staff names, no home photo without
+  consent, and no price at all on a link made without it.
+- `story.module.css` undoes the POS's element styles (`p`, `button`, box-sizing)
+  inside a story, so the approved design stays exact.
+
 ## My orders › showroom or roadshow event (2026-10-30)
 
 Owner 2026-10-30: the My-orders cards and board pooled every showroom and every

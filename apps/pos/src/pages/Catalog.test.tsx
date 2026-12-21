@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   catalog: { data: undefined as MfgCatalogRow[] | undefined, isLoading: true, error: null },
   marketing: vi.fn(() => ({ data: { requests: [{ status: 'pending' }] } })),
   addConfigured: vi.fn(),
+  stories: undefined as unknown,
 }));
 
 vi.mock('../lib/queries', () => ({
@@ -26,6 +27,7 @@ vi.mock('../lib/houzs-perms', () => ({
   useMarketingAccess: () => ({ canUseMarketing: true }),
 }));
 vi.mock('../lib/marketing-api', () => ({ useMarketingState: mocks.marketing }));
+vi.mock('../lib/product-story-api', () => ({ useStories: () => ({ data: mocks.stories }) }));
 vi.mock('../lib/apiClient', () => ({ IS_HOUZS: true, authedFetchRaw: vi.fn() }));
 vi.mock('../lib/configurator-route', () => ({ preloadConfiguratorRoute: vi.fn() }));
 vi.mock('../components/Topbar', () => ({ Topbar: () => null }));
@@ -50,6 +52,7 @@ const renderCatalog = () => render(<MemoryRouter><Catalog /></MemoryRouter>);
 beforeEach(() => {
   mocks.catalog.data = undefined;
   mocks.catalog.isLoading = true;
+  mocks.stories = undefined;
   mocks.marketing.mockClear();
   mocks.addConfigured.mockClear();
 });
@@ -84,6 +87,25 @@ describe('Catalog loading', () => {
       expect(photo).toHaveAttribute('alt', '');
       expect(photo).toHaveStyle({ position: 'absolute', width: '100%', height: '100%', objectFit: 'cover' });
     }
+  });
+
+  it('adds a View story row only to a product whose story is ready, and leaves the ordering card as it was', () => {
+    mocks.catalog.data = [row('ADDA'), row('BELLA')];
+    mocks.catalog.isLoading = false;
+    const card = () => screen.getByText('ADDA').closest('a')!.outerHTML;
+    const first = renderCatalog();
+    const before = card();
+    expect(screen.queryByRole('link', { name: /View story/ })).toBeNull();
+    first.unmount();
+
+    const item = (t: string) => ({ id: 'a', name: 'The name', h: '', t, f: '', two: false, b1: '', b2: '', m: null, p1: null });
+    const story = (modelId: string, t: string) => ({ modelId, content: { photos: [], hero: null, items: [item(t)], sections: null, homesOn: true, homes: [] } });
+    mocks.stories = { stories: [story('ADDA', 'Words'), story('BELLA', '')] };
+    renderCatalog();
+    expect(screen.getAllByRole('link', { name: /View story/ })).toHaveLength(1);
+    expect(screen.getByRole('link', { name: 'View story, ADDA' })).toHaveAttribute('href', '/product-story/ADDA');
+    expect(screen.getByRole('link', { name: 'Edit info, ADDA' })).toHaveAttribute('href', '/marketing/story/ADDA');
+    expect(card()).toBe(before);
   });
 
   it('preserves SKU search, category filtering and direct-add accessories', () => {

@@ -18,6 +18,7 @@ import { freeItemCampaigns } from './routes/free-item-campaigns';
 import { campaignPromos } from './routes/campaign-promos';
 import { commission } from './routes/commission';
 import { marketing } from './routes/marketing';
+import { productStories } from './routes/product-stories';
 import { pwpRules } from './routes/pwp-rules';
 import { pwpCodes } from './routes/pwp-codes';
 import { specialAddons } from './routes/special-addons';
@@ -192,6 +193,10 @@ app.route('/commission', commission);
    displays, floor plans, the new-product launch board. Same Houzs-bearer gate
    as /commission (lib/houzs-identity.ts); see routes/marketing.ts. */
 app.route('/marketing', marketing);
+
+/* /product-stories — POS Marketing › Product story and the public links to it
+   (owner 2026-12-21); see routes/product-stories.ts for who may do what. */
+app.route('/product-stories', productStories);
 app.route('/sales-analysis', salesAnalysis);
 
 // Slip routes need auth; applied at mount because slipRoutes itself has no

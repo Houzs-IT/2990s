@@ -1,9 +1,10 @@
 // Marketing — the POS Marketing section (owner 2026-10-08, design
-// "Marketing 展厅陈列系统"). One page, three tabs, picked by ?tab=:
+// "Marketing 展厅陈列系统"). One page, four tabs, picked by ?tab=:
 //   display — what is on the floor in every showroom
 //   launch  — the Management → Marketing hand-off for new products
 //   sales   — sales analysis (moved here from Maintain, redesigned)
-// plus a fourth behind ⋯ at the end of the tab bar (owner 2026-10-09):
+//   story   — the story behind each product (owner 2026-12-21)
+// plus one more behind ⋯ at the end of the tab bar (owner 2026-10-09):
 //   maintenance — the option lists Marketing keeps itself (sofa Category →
 //                 Function for the New product form)
 // The shell follows the design's recipe: Topbar → ← Catalog + title +
@@ -24,19 +25,23 @@ import { SalesAnalysisTab } from '../components/marketing/SalesAnalysisTab';
 import { MaintenanceTab } from '../components/marketing/MaintenanceTab';
 import { DateRangePicker } from '../components/marketing/DateRangePicker';
 import { Toast, useToast } from '../components/marketing/Toast';
+import { StoryListTab } from '../components/story/StoryListTab';
+import { useStories } from '../lib/product-story-api';
+import { useProductModels } from '../lib/products/product-models-queries';
 import s from '../components/marketing/marketing.module.css';
 
-type TabId = 'display' | 'launch' | 'sales' | 'maintenance';
-const TABS: Array<[TabId, string]> = [['display', 'Showroom display'], ['launch', 'Product launching'], ['sales', 'Sales analysis']];
+type TabId = 'display' | 'launch' | 'sales' | 'story' | 'maintenance';
+const TABS: Array<[TabId, string]> = [['display', 'Showroom display'], ['launch', 'Product launching'], ['sales', 'Sales analysis'], ['story', 'Product story']];
 const SUBTITLE: Record<TabId, string> = {
   display: 'What is on the floor at each showroom',
   launch: 'New products from Management to Marketing',
   sales: 'Product performance and customer profile',
+  story: 'The photos, videos and story that sales show to customers',
   maintenance: 'The option lists Marketing keeps for its forms',
 };
 
 const asTab = (v: string | null): TabId =>
-  (v === 'launch' || v === 'sales' || v === 'maintenance' ? v : 'display');
+  (v === 'launch' || v === 'sales' || v === 'story' || v === 'maintenance' ? v : 'display');
 
 /** How a person is labelled on a request they file: the marketing account is
  *  "Marketing"; anyone else by their POS role, as the Topbar shows it. */
@@ -61,6 +66,10 @@ export const Marketing = () => {
 
   const state = useMarketingState();
   const completed = (state.data?.requests ?? []).filter((r) => r.status === 'completed').length;
+
+  const stories = useStories(tab === 'story');
+  const models = useProductModels({ enabled: tab === 'story' });
+  const storyError = stories.error ?? models.error;
 
   const { toast, show } = useToast();
   const [draft, setDraft] = useState<LaunchRequest | null>(null);
@@ -159,8 +168,8 @@ export const Marketing = () => {
           </div>
         </div>
 
-        {tab !== 'sales' && state.isLoading && <p className={s.loading}>Loading…</p>}
-        {tab !== 'sales' && state.error && (
+        {tab !== 'sales' && tab !== 'story' && state.isLoading && <p className={s.loading}>Loading…</p>}
+        {tab !== 'sales' && tab !== 'story' && state.error && (
           <p className={s.errorNote}>Could not load Marketing: {(state.error as Error).message}</p>
         )}
 
@@ -168,6 +177,11 @@ export const Marketing = () => {
         {tab === 'launch' && state.data && (
           <ProductLaunchTab state={state.data} draft={draft} setDraft={setDraft} toast={show} />
         )}
+        {tab === 'story' && (storyError
+          ? <p className={s.errorNote}>Could not load Product story: {storyError.message}</p>
+          : stories.data && models.data
+            ? <StoryListTab models={models.data} stories={stories.data.stories} />
+            : <p className={s.loading}>Loading…</p>)}
         {tab === 'maintenance' && state.data && <MaintenanceTab state={state.data} toast={show} />}
         {tab === 'sales' && (
           <>

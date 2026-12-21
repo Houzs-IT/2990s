@@ -19,6 +19,7 @@ import {
   ExternalLink,
   Store,
   Rocket,
+  BookOpen,
   type LucideIcon,
 } from 'lucide-react';
 import { fmtRM } from '@2990s/shared';
@@ -28,6 +29,8 @@ import { withCatalogModelPresentation } from '../lib/catalog-model-presentation'
 import { useStaff, isPosSalesRole } from '../lib/staff';
 import { useHrAccess, useMaintainAccess, useMarketingAccess } from '../lib/houzs-perms';
 import { useMarketingState } from '../lib/marketing-api';
+import { useStories } from '../lib/product-story-api';
+import { isReady } from '../components/story/story-model';
 import { authedFetchRaw, IS_HOUZS } from '../lib/apiClient';
 import { useCart, cartHasSofa, cartHasMainNonSofa, type FlatConfigSnapshot } from '../state/cart';
 import { fmtAccessoryPrice } from '../lib/sofa-accessories';
@@ -36,6 +39,7 @@ import { Topbar } from '../components/Topbar';
 import { CustomerOrderFab } from '../components/CustomerOrderFab';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import styles from './Catalog.module.css';
+import storyCss from '../components/story/story.module.css';
 
 /* TEMPORARY (goes with the Backend emergency hatch) — Backend portal origin
    for the sales-side "Create Sales Order" link. Overridable per environment
@@ -240,6 +244,15 @@ export const Catalog = () => {
   // catalog arrive before adding its request to the initial network traffic.
   const marketing = useMarketingState(canUseMarketing && catalog.data !== undefined);
   const pendingLaunches = (marketing.data?.requests ?? []).filter((r) => r.status === 'pending').length;
+  /* PRODUCT STORY (owner 2026-12-21): which cards offer "View story", and how
+     many products still have none. After the selling catalog, like Marketing's;
+     when it cannot load, the catalog simply shows no story rows. */
+  const stories = useStories(catalog.data !== undefined);
+  const storied = useMemo(
+    () => new Set((stories.data?.stories ?? []).filter((s) => isReady(s.content)).map((s) => s.modelId)),
+    [stories.data],
+  );
+  const missingStories = stories.data ? (models.data ?? []).filter((m) => m.active !== false && !storied.has(m.id)).length : 0;
   useMfgCatalogRealtime();
   const allCategories = useCategoriesAll();
 
@@ -491,6 +504,11 @@ export const Catalog = () => {
           <BarChart3 size={16} strokeWidth={1.75} />
           <span className={styles.sideLabel}>Sales analysis</span>
         </Link>
+        <Link to="/marketing?tab=story" className={styles.sideItem}>
+          <BookOpen size={16} strokeWidth={1.75} />
+          <span className={styles.sideLabel}>Product story</span>
+          {missingStories > 0 && <span className={styles.sideBadge} aria-label={`${missingStories} products have no info yet`}>{missingStories}</span>}
+        </Link>
       </>
     )}
     </>
@@ -701,6 +719,8 @@ export const Catalog = () => {
                           ((p.categoryId === 'mattress' || p.categoryId === 'bedframe') && hasSofa)
                         }
                         addToOrder={addToOrderParam}
+                        story={storied.has(p.modelKey)}
+                        canEditStory={canUseMarketing}
                       />
                     ))}
                   </div>
@@ -718,9 +738,24 @@ export const Catalog = () => {
   );
 };
 
-const ProductCard = memo(function ProductCard({ p, blocked = false, addToOrder, eagerPhoto }: {
-  p: CatalogCard; blocked?: boolean; addToOrder?: string; eagerPhoto: boolean;
-}) {
+interface SellingCardProps { p: CatalogCard; blocked?: boolean; addToOrder?: string; eagerPhoto: boolean }
+
+/** A product with a story keeps its card exactly as it was, with a row under it
+ *  that opens the story. */
+const ProductCard = memo(function ProductCard({ story, canEditStory, ...card }: SellingCardProps & { story: boolean; canEditStory: boolean }) {
+  if (!story) return <SellingCard {...card} />;
+  return (
+    <div className={storyCss.cardWrap}>
+      <SellingCard {...card} />
+      <div className={storyCss.cardRow}>
+        <Link to={`/product-story/${card.p.modelKey}`} aria-label={`View story, ${card.p.name}`}>View story</Link>
+        {canEditStory && <Link to={`/marketing/story/${card.p.modelKey}`} aria-label={`Edit info, ${card.p.name}`}>Edit info</Link>}
+      </div>
+    </div>
+  );
+});
+
+function SellingCard({ p, blocked = false, addToOrder, eagerPhoto }: SellingCardProps) {
   // PR — Commander wanted a "Configure" affordance even when SKUs are not
   // wired into the production configurator yet. For now the card links to
   // the Configurator route using the lead SKU's id; the Configurator will
@@ -858,4 +893,4 @@ const ProductCard = memo(function ProductCard({ p, blocked = false, addToOrder, 
       {inner}
     </Link>
   );
-});
+}

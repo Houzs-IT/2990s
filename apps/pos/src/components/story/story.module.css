@@ -1,0 +1,39 @@
+/* Product story screens. Sizes and colours are the approved design's, set inline
+   per series (story-model.ts LOOK); this file only holds what a style attribute
+   cannot say: resets against the POS's element rules, focus, and reduced motion. */
+.root { font-family: Poppins, system-ui, sans-serif; font-size: 16px; line-height: normal; letter-spacing: normal; -webkit-font-smoothing: auto; }
+/* The POS measures every box to its border; the design measures as a browser does. */
+.root :where(div, span, section, header, footer, nav, aside, main, figure, figcaption, p, h1, h2, ul, li, label, a) { box-sizing: content-box; }
+.root :where(button, input, textarea, select) { letter-spacing: normal; margin: 0; }
+.root :where(button) { -webkit-tap-highlight-color: transparent; }
+.root :where(button:disabled) { cursor: default; }
+.root :where(h1, h2, p) { font-family: inherit; line-height: normal; letter-spacing: normal; text-wrap: wrap; max-width: none; }
+.root :where(a, button, input, textarea, select, [tabindex]):focus-visible { outline: 3px solid #e86b3a; outline-offset: 3px; }
+.root ::placeholder { color: #6f665c; opacity: 1; }
+
+.stage { position: fixed; inset: 0; z-index: 60; overflow: auto; }
+
+/* One product in Marketing's list. */
+.storyRow {
+  display: grid; grid-template-columns: 96px minmax(0, 1fr) 170px 300px; align-items: center; gap: 20px;
+  padding: 9px 16px 9px 10px; border-bottom: 1px solid #efe8da;
+}
+.storyRow:last-child { border-bottom: 0; }
+.storyRowActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+@media (max-width: 900px) {
+  .storyRow { grid-template-columns: 72px minmax(0, 1fr); gap: 8px 14px; }
+  .storyRow > span, .storyRowActions { grid-column: 2; justify-content: flex-start; }
+}
+
+/* The story row under a Catalog card. */
+.cardWrap { display: flex; flex-direction: column; min-width: 0; }
+.cardWrap > :first-child { flex: 1; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.cardRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 4px 16px;
+  background: #fff; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-md) var(--radius-md); font-size: 14px;
+}
+.cardRow a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; color: #a6471e; }
+
+@media (prefers-reduced-motion: reduce) {
+  .root, .root * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}

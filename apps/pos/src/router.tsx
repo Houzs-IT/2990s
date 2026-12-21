@@ -30,6 +30,9 @@ const SalesOrderMaintenance = lazy(() => import('./pages/SalesOrderMaintenance')
 const NewOrder = lazy(() => import('./pages/NewOrder').then((m) => ({ default: m.NewOrder })));
 const ItSupport = lazy(() => import('./pages/ItSupport').then((m) => ({ default: m.ItSupport })));
 const Marketing = lazy(() => import('./pages/Marketing').then((m) => ({ default: m.Marketing })));
+const ProductStory = lazy(() => import('./pages/ProductStory').then((m) => ({ default: m.ProductStory })));
+const ProductStoryEditor = lazy(() => import('./pages/ProductStory').then((m) => ({ default: m.ProductStoryEditor })));
+const PublicStory = lazy(() => import('./pages/ProductStory').then((m) => ({ default: m.PublicStory })));
 const OpexCommission = lazy(() => import('./pages/OpexCommission').then((m) => ({ default: m.OpexCommission })));
 
 /* Root layout — hosts <ScrollRestoration> for the whole app. It restores window
@@ -116,6 +119,12 @@ export const router = createBrowserRouter([
   /* MARKETING (owner 2026-10-08): Showroom display · Product launching · Sales
      analysis. The marketing account OR the Maintain tier — MarketingGate. */
   { path: '/marketing', element: <AuthGate><MarketingGate><Marketing /></MarketingGate></AuthGate> },
+  /* PRODUCT STORY (owner 2026-12-21): Marketing fills it in, every sales person
+     shows it, and /story/:token is the customer's own link, deliberately
+     OUTSIDE AuthGate: a customer has no login. */
+  { path: '/marketing/story/:modelId', element: <AuthGate><MarketingGate><ProductStoryEditor /></MarketingGate></AuthGate> },
+  { path: '/product-story/:modelId', element: <AuthGate><ProductStory /></AuthGate> },
+  { path: '/story/:token', element: <PublicStory /> },
   /* OPEX ▸ Commission (Loo 2026-08-31). Guarded by HrGate, NOT MaintainGate:
      the page's API is Houzs /hr/*, which gates on the flat permission key
      `scm.hr.read` and ignores the POS role. Gating on the role instead would

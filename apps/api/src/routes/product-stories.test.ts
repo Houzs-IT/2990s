@@ -1,0 +1,120 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { Hono } from 'hono';
+import type { Env, Variables } from '../env';
+
+const db = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, written: null as Record<string, unknown> | null }));
+vi.mock('@supabase/supabase-js', () => ({
+  createClient: () => ({
+    from: (table: string) => {
+      const obj: Record<string, unknown> = {};
+      for (const m of ['select', 'order', 'eq', 'is']) obj[m] = () => obj;
+      obj.insert = (p: Record<string, unknown>) => { db.written = p; return obj; };
+      obj.update = (p: Record<string, unknown>) => { db.written = p; return obj; };
+      obj.maybeSingle = async () => ({ data: db.rows[table] ?? null, error: null });
+      obj.then = (resolve: (v: unknown) => unknown) => resolve({ data: [], error: null });
+      return obj;
+    },
+  }),
+}));
+
+import { contentSchema, productStories, publicStory, stampConsent } from './product-stories';
+
+const KEY = 'product-stories/11111111-1111-1111-1111-111111111111.jpg';
+const ID = '22222222-2222-2222-2222-222222222222';
+const TOKEN = 'a'.repeat(32);
+const photo = { key: KEY, kind: 'image' as const };
+const home = (id: string, ok: boolean) => ({ id, no: 1, photo, area: 'Petaling Jaya', lay: 'L shape', say: '', ok, okBy: ok ? 'Mei' : null, okAt: ok ? '2026-12-21' : null });
+const content = (over: object = {}) => contentSchema.parse({
+  hero: photo,
+  items: [{ id: 'a', name: 'Material', t: 'Leather' }, { id: 'b', name: 'Empty', t: '' }],
+  homes: [home('h1', true), home('h2', false)], ...over,
+});
+const row = (over: object = {}) => ({
+  id: ID, model_id: 'm1', model_name: 'Hoolu <b>', category: 'Sofa', series: 3, content: content(over),
+  updated_at: '2026-12-21', updated_by_name: 'Mei',
+});
+
+const env = { SUPABASE_URL: 'https://t.co', SUPABASE_SERVICE_ROLE_KEY: 'k', HOUZS_API_ROOT: 'https://h.test/api', HOUZS_COMPANY_ID: '2', POS_PORTAL_URL: 'https://pos.test' } as unknown as Env;
+const app = new Hono<{ Bindings: Env; Variables: Variables }>().route('/product-stories', productStories);
+const as = (title: string | null) => vi.stubGlobal('fetch', vi.fn(async () => new Response(
+  JSON.stringify(title ? { user: { id: 7, name: 'Bernard', permissions: [], capabilities: {}, position_name: title } } : {}), { status: title ? 200 : 401 })));
+const send = (method: string, body: unknown) => ({ method, headers: { authorization: 'Bearer t', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const save = { modelId: 'm1', modelName: 'Hoolu', category: 'Sofa', series: 3, content: content() };
+
+beforeEach(() => { db.rows = {}; db.written = null; });
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('publicStory', () => {
+  it('leaves the price out of the data when the link hides it', () => {
+    expect(publicStory(row(), false).price).toBeNull();
+    expect(JSON.stringify(publicStory(row(), false))).not.toContain('4990');
+    expect(publicStory(row(), true).price).toBe(4990);
+  });
+  it('sends only homes with consent, and never who recorded it', () => {
+    const s = publicStory(row(), true);
+    expect(s.content.homes.map((h) => h.id)).toEqual(['h1']);
+    expect(JSON.stringify(s)).not.toContain('Mei');
+  });
+  it('sends no homes at all when the part is off', () => {
+    expect(publicStory(row({ homesOn: false }), true).content.homes).toEqual([]);
+  });
+  it('drops items with no text and hidden sections', () => {
+    const s = publicStory(row({ sections: [{ id: 'a', lay: 'left', hide: true }, { id: 'b', lay: 'text' }, { id: 'x', own: 'text', t: 'Hi', lay: 'text' }] }), true);
+    expect(s.content.items.map((x) => x.id)).toEqual(['a']);
+    expect(s.content.sections?.map((x) => x.id)).toEqual(['x']);
+  });
+});
+
+describe('stampConsent', () => {
+  it('stamps a new tick, keeps an old one, clears a removed one', () => {
+    const prev = content();
+    const next = { ...prev, homes: [home('h1', true), { ...home('h2', true), okBy: 'forged' }] };
+    const out = stampConsent(next, prev, 'Bernard', 'now').homes;
+    expect([out[0]?.okBy, out[1]?.okBy, out[1]?.okAt]).toEqual(['Mei', 'Bernard', 'now']);
+    expect(stampConsent({ ...prev, homes: [home('h1', true)].map((h) => ({ ...h, ok: false })) }, prev, 'x', 'y').homes[0]?.okBy).toBeNull();
+  });
+  it('asks again when the photo behind a tick is changed', () => {
+    const other = { key: KEY.replace(/1/g, '3'), kind: 'image' as const };
+    expect(stampConsent({ ...content(), homes: [{ ...home('h1', true), photo: other }] }, content(), 'Bernard', 'now').homes[0]?.okBy).toBe('Bernard');
+  });
+});
+
+describe('who may do what', () => {
+  it('refuses a stranger and a sales person who tries to save', async () => {
+    as(null);
+    expect((await app.request('/product-stories', send('POST', save), env)).status).toBe(401);
+    as('Sales Executive');
+    expect((await app.request('/product-stories', send('POST', save), env)).status).toBe(403);
+    expect((await app.request('/product-stories/media', send('POST', { contentType: 'image/png' }), env)).status).toBe(403);
+    expect(db.written).toBeNull();
+  });
+  it('lets Marketing save', async () => {
+    as('Sales Marketing'); db.rows.product_stories = row();
+    expect((await app.request('/product-stories', send('POST', save), env)).status).toBe(200);
+    expect(db.written).toMatchObject({ model_id: 'm1', updated_by_name: 'Bernard' });
+  });
+  it('lets every sales person make a link', async () => {
+    as('Sales Executive'); db.rows.product_stories = row();
+    const res = await app.request(`/product-stories/${ID}/shares`, send('POST', { showPrice: false }), env);
+    expect(res.status).toBe(200);
+    expect(db.written).toMatchObject({ story_id: ID, show_price: false });
+  });
+});
+
+describe('a customer opening a link', () => {
+  it('gets the story without signing in, and a closed link does not open', async () => {
+    db.rows = { product_story_shares: { story_id: ID, show_price: false }, product_stories: row() };
+    const ok = await app.request(`/product-stories/public/${TOKEN}`, {}, env);
+    expect(ok.status).toBe(200);
+    db.rows = { product_stories: row() };
+    expect((await app.request(`/product-stories/public/${TOKEN}`, {}, env)).status).toBe(404);
+  });
+  it('previews with the photo and an escaped name, and no price', async () => {
+    db.rows = { product_story_shares: { story_id: ID, show_price: true }, product_stories: row() };
+    const html = await (await app.request(`/product-stories/open/${TOKEN}`, {}, env)).text();
+    expect(html).toContain('og:image');
+    expect(html).toContain('Hoolu &lt;b&gt;');
+    expect(html).toContain(`https://pos.test/story/${TOKEN}`);
+    expect(html).not.toMatch(/4,?990/);
+  });
+});
