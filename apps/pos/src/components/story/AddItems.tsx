@@ -6,7 +6,7 @@ import { Icon, ICON } from './parts';
 import { SANS, categoryPlural, same, type StoryItem, type SuggestionGroup } from './story-model';
 import { field, heading, label, quiet, said, text } from './editor-parts';
 
-const box: CSSProperties = { background: '#FFF9EB', borderRadius: 12, padding: '12px 14px 14px' };
+const box: CSSProperties = { background: '#FFF9EB', borderRadius: 12, padding: '10px 14px' };
 const wrap: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 6 };
 
 export const AddItems = ({ category, items, groups, picks, onPicks, onAdd, onCancel, onSaveList }: {
@@ -69,7 +69,7 @@ export const AddItems = ({ category, items, groups, picks, onPicks, onAdd, onCan
   const mine = picks.filter((q) => !groups.some(([, l]) => l.some((x) => same(x, q))));
 
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
         <div>
           <h2 style={{ ...heading, textWrap: 'balance' }}>{draft ? 'Edit list' : 'Add items'}</h2>
@@ -82,8 +82,8 @@ export const AddItems = ({ category, items, groups, picks, onPicks, onAdd, onCan
         </div>
       </div>
 
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', scrollbarWidth: 'thin', display: 'flex', flexDirection: 'column', gap: 18 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', scrollbarWidth: 'thin', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
           {draft ? draft.map(([name, list], i) => (
             <div key={i} style={box}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
