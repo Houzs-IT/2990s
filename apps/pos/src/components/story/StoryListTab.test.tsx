@@ -54,8 +54,8 @@ it('narrows the list by category, Model and status from drop-downs, and remember
   expect(rows()).toBe(14);
 }, 20_000);
 
-it('is for the sofas, mattresses, bedframes and dining the Catalog shows, and any that already has a story', () => {
-  const models = ['shown', 'off-shelf', 'on-a-sofa', 'storied', 'closed', 'pillow'].map((id) => ({ id, category: id === 'pillow' ? 'ACCESSORY' : 'SOFA', active: id !== 'closed' }));
-  const catalog = [{ modelId: 'shown', onSofa: false }, { modelId: 'on-a-sofa', onSofa: true }, { modelId: 'closed', onSofa: false }, { modelId: 'pillow', onSofa: false }, { modelId: null, onSofa: false }];
-  expect(storyModels(models, catalog, ['storied']).map((m) => m.id)).toEqual(['shown', 'storied']);
+it('is for every sofa, mattress, bedframe and dining Model in use, and any that already has a story', () => {
+  const m = (id: string, category: string, active = true) => ({ id, category, active });
+  const models = [m('sofa', 'SOFA'), m('mattress', 'MATTRESS'), m('bed', 'BEDFRAME'), m('dining', 'DINING'), m('pillow', 'ACCESSORY'), m('closed', 'SOFA', false), m('storied', 'ACCESSORY')];
+  expect(storyModels(models, ['storied']).map((x) => x.id)).toEqual(['sofa', 'mattress', 'bed', 'dining', 'storied']);
 });

@@ -252,7 +252,7 @@ export const Catalog = () => {
     () => new Set((stories.data?.stories ?? []).filter((s) => isReady(s.content)).map((s) => s.modelId)),
     [stories.data],
   );
-  const missingStories = stories.data ? storyModels(models.data ?? [], catalog.data ?? []).filter((m) => !storied.has(m.id)).length : 0;
+  const missingStories = stories.data ? storyModels(models.data ?? []).filter((m) => !storied.has(m.id)).length : 0;
   useMfgCatalogRealtime();
   const allCategories = useCategoriesAll();
 
