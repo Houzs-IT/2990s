@@ -1196,7 +1196,7 @@ export const useMfgCatalog = () =>
 /** The same one download, for a screen that needs the list but must not add a
  *  30s poll of its own (Marketing, the voucher cap). It reads whatever the
  *  polling screens have already loaded, and fetches only when nothing has. */
-export const useMfgCatalogSnapshot = (enabled = true) => useQuery({ ...mfgCatalogQuery, enabled });
+export const useMfgCatalogSnapshot = () => useQuery(mfgCatalogQuery);
 
 /* ─── Sofa Customizer per-Model data (PR — Commander 2026-05-28) ──────────
  *

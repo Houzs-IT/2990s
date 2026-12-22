@@ -50,14 +50,13 @@ const STORY_CATEGORIES = ['Sofa', 'Mattress', 'Bedframe', 'Dining'];
 export const storyCategories = (models: Array<{ category: string }>): string[] =>
   [...new Set([...STORY_CATEGORIES, ...models.map((m) => categoryLabel(m.category))])];
 
-/** The Models a story is for: those of these categories the Catalog shows as a
- *  product, plus any that already has a story, so its words can still be reached. */
+/** The Models a story is for: every one in use in these categories, on the POS
+ *  shelf or not, plus any that already has a story, so its words can be reached. */
 export const storyModels = <M extends { id: string; category: string; active?: boolean }>(
-  models: M[], catalog: Array<{ modelId: string | null; onSofa: boolean }>, storied: Iterable<string> = [],
+  models: M[], storied: Iterable<string> = [],
 ): M[] => {
-  const sold = new Set(catalog.filter((r) => !r.onSofa).map((r) => r.modelId));
   const has = new Set(storied);
-  return models.filter((m) => has.has(m.id) || (m.active !== false && sold.has(m.id) && STORY_CATEGORIES.includes(categoryLabel(m.category))));
+  return models.filter((m) => has.has(m.id) || (m.active !== false && STORY_CATEGORIES.includes(categoryLabel(m.category))));
 };
 
 /** What the main button of a customer screen says. */

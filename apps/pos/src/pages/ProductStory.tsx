@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { usePublicStory, useStories } from '../lib/product-story-api';
 import { useProductModels } from '../lib/products/product-models-queries';
-import { useMfgCatalog, useMfgCatalogSnapshot } from '../lib/queries';
+import { useMfgCatalog } from '../lib/queries';
 import { useMarketingAccess } from '../lib/houzs-perms';
 import { LongPage } from '../components/story/LongPage';
 import { PhotoScreen } from '../components/story/PhotoScreen';
@@ -93,7 +93,6 @@ export const ProductStoryEditor = () => {
   const { modelId = '' } = useParams();
   const navigate = useNavigate();
   const models = useProductModels();
-  const catalog = useMfgCatalogSnapshot();
   const state = useStories();
   const fetchedAt = useRef(state.dataUpdatedAt);
   const { refetch } = state;
@@ -106,11 +105,11 @@ export const ProductStoryEditor = () => {
     return () => { live = false; };
   }, [refetch]);
   const list = () => void navigate('/marketing?tab=story');
-  const error = state.error ?? models.error ?? catalog.error;
+  const error = state.error ?? models.error;
   if (error) return <Note onBack={list}>Could not load this story: {error.message}</Note>;
-  if (!fresh || !state.data || !models.data || !catalog.data) return <Note>Loading…</Note>;
+  if (!fresh || !state.data || !models.data) return <Note>Loading…</Note>;
   return (
-    <StoryEditor key={modelId} models={storyModels(models.data, catalog.data, [modelId, ...state.data.stories.map((s) => s.modelId)])} state={state.data} modelId={modelId} story={state.data.stories.find((s) => s.modelId === modelId) ?? null}
+    <StoryEditor key={modelId} models={storyModels(models.data, [modelId, ...state.data.stories.map((s) => s.modelId)])} state={state.data} modelId={modelId} story={state.data.stories.find((s) => s.modelId === modelId) ?? null}
       onLeave={list} onOpen={(id) => void navigate(`/marketing/story/${id}`, { replace: true })} />
   );
 };
