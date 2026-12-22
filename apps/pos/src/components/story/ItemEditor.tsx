@@ -1,7 +1,7 @@
 // One item: its words, its photos or videos, and beside them what customers will see.
 
 import { useState, type CSSProperties } from 'react';
-import { Fade, Icon, Pic, VideoBadge } from './parts';
+import { Fade, ICON, Icon, Pic, VideoBadge } from './parts';
 import { LOOK, SANS, SERIF, coverOf, picsOf, positionNames, type Series, type StoryContent, type StoryItem, type StoryMedia } from './story-model';
 import { Upload, field, label, line, text } from './editor-parts';
 
@@ -19,7 +19,8 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
 }) => {
   const [tab, setTab] = useState<1 | 2>(1);
   const [pos, setPos] = useState<1 | 2>(2);
-  const [asking, setAsking] = useState(false);
+  /* What the last delete took, until something else is chosen or added. */
+  const [gone, setGone] = useState<{ m: StoryMedia; pics: StoryMedia[]; at: Pick<StoryItem, 'm' | 'p1'>; main: boolean } | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const k = LOOK[series];
   const p = PREVIEW[series];
@@ -33,9 +34,9 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
   const mine = picsOf(item);
   const pick = (x: StoryItem, m: StoryMedia | null): StoryItem => ({ ...x, pics: picsOf(x), ...(side === 1 ? { p1: m } : { m }) });
   const edit = (f: (x: StoryItem) => StoryItem) => change((c) => ({ ...c, items: c.items.map((x) => (x.id === item.id ? f(x) : x)) }));
-  const choose = (m: StoryMedia | null) => { setAsking(false); edit((x) => pick(x, m)); };
+  const choose = (m: StoryMedia | null) => { setGone(null); edit((x) => pick(x, m)); };
   const added = (m: StoryMedia, index: number) => {
-    setAsking(false); setBrowsing(false);
+    setGone(null); setBrowsing(false);
     change((c) => ({
       ...c, photos: c.photos.some((y) => y.key === m.key) ? c.photos : [...c.photos, m],
       items: c.items.map((x) => (x.id !== item.id ? x : { ...(index === 0 ? pick(x, m) : x), pics: [...picsOf(x), ...(picsOf(x).some((y) => y.key === m.key) ? [] : [m])] })),
@@ -45,35 +46,48 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
   const elsewhere = [content.hero, ...content.photos, ...content.items.flatMap(picsOf)]
     .filter((m, i, l): m is StoryMedia => !!m && l.findIndex((y) => y?.key === m.key) === i && !mine.some((y) => y.key === m.key));
   const isMain = !!own && own.key === content.hero?.key;
-  const removePhoto = () => {
-    if (!own) return;
-    const { key } = own;
-    change((c) => {
-      const shared = c.items.some((x) => x.id !== item.id && picsOf(x).some((m) => m.key === key));
-      return {
-        ...c, photos: shared ? c.photos : c.photos.filter((m) => m.key !== key), hero: !shared && c.hero?.key === key ? null : c.hero,
-        items: c.items.map((x) => {
-          if (x.id !== item.id) return x;
-          const pics = picsOf(x).filter((m) => m.key !== key);
-          const next = (m: StoryMedia | null) => (m?.key === key ? pics[0] ?? null : m);
-          return { ...x, pics, m: next(x.m), p1: next(x.p1) };
-        }),
-      };
-    });
-    setAsking(false);
+  const removePhoto = (gonePhoto: StoryMedia) => {
+    const { key } = gonePhoto;
+    const shared = content.items.some((x) => x.id !== item.id && picsOf(x).some((m) => m.key === key));
+    const main = !shared && content.hero?.key === key;
+    setGone({ m: gonePhoto, pics: mine, at: { m: item.m, p1: item.p1 }, main });
+    change((c) => ({
+      ...c, photos: shared ? c.photos : c.photos.filter((m) => m.key !== key), hero: main ? null : c.hero,
+      items: c.items.map((x) => {
+        if (x.id !== item.id) return x;
+        const pics = picsOf(x).filter((m) => m.key !== key);
+        const next = (m: StoryMedia | null) => (m?.key === key ? pics[0] ?? null : m);
+        return { ...x, pics, m: next(x.m), p1: next(x.p1) };
+      }),
+    }));
+  };
+  const undo = () => {
+    if (!gone) return;
+    change((c) => ({
+      ...c, photos: c.photos.some((m) => m.key === gone.m.key) ? c.photos : [...c.photos, gone.m], hero: gone.main ? gone.m : c.hero,
+      items: c.items.map((x) => (x.id === item.id ? { ...x, pics: gone.pics, ...gone.at } : x)),
+    }));
+    setGone(null);
   };
   const twoOn = () => { const [b1, b2] = positionNames(item.name); setPos(2); set({ two: true, b1: item.b1 || b1, b2: item.b2 || b2 }); };
   const area = (extra: CSSProperties): CSSProperties => ({ ...field, resize: 'none', lineHeight: 1.55, scrollbarWidth: 'thin', ...extra });
 
-  const grid = (list: StoryMedia[], nameIt: (m: StoryMedia, i: number) => string, tap: (m: StoryMedia) => void) => (
+  const grid = (list: StoryMedia[], nameIt: (m: StoryMedia, i: number) => string, tap: (m: StoryMedia) => void, trash = false) => (
     <div style={{ display: 'grid', gridTemplateColumns: `repeat(${item.two ? (series === 2 ? 6 : 4) : series === 2 ? 4 : 3}, minmax(0, 1fr))`, gap: item.two ? 8 : '14px 12px' }}>
       {list.map((m, i) => {
         const on = own?.key === m.key;
         return (
-          <button key={m.key} type="button" onClick={() => tap(m)} aria-pressed={on} style={{ width: '100%', padding: 0, border: 0, background: 'transparent', color: '#221F20', font: `500 13px ${SANS}`, textAlign: 'center', cursor: 'pointer' }}>
+          <div key={m.key} style={{ position: 'relative', minWidth: 0 }}>
+          <button type="button" onClick={() => tap(m)} aria-pressed={on} style={{ width: '100%', padding: 0, border: 0, background: 'transparent', color: '#221F20', font: `500 13px ${SANS}`, textAlign: 'center', cursor: 'pointer' }}>
             <span style={{ position: 'relative', display: 'block', height: item.two ? 56 : series === 2 ? 96 : 124, boxSizing: 'border-box', overflow: 'hidden', borderRadius: 10, border: `2px solid ${on ? '#A6471E' : '#E4DCCB'}`, background: '#F3E7CB', marginBottom: 5 }}><Pic m={m} still /><VideoBadge m={m} /></span>
             {nameIt(m, i)}
           </button>
+          {trash && (
+            <button type="button" onClick={() => removePhoto(m)} aria-label={`Delete ${nameIt(m, i)}`} title="Delete" style={{ position: 'absolute', top: 0, right: 0, width: 44, height: 44, padding: 0, border: 0, background: 'transparent', color: '#A6471E', display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-end', cursor: 'pointer' }}>
+              <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 32, height: 32, margin: 6, borderRadius: 999, background: '#FFFFFF', boxShadow: '0 1px 4px rgba(34,31,32,.28)' }}><Icon d={ICON.trash} size={17} /></span>
+            </button>
+          )}
+          </div>
         );
       })}
     </div>
@@ -136,22 +150,13 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
                   <Upload multiple plus busy={busy} onBusy={onBusy} onError={onError} onDone={added} style={{ flex: 'none', minHeight: 44, padding: '0 14px 0 10px', border: '1.5px dashed #B9AB90', borderRadius: 10, background: '#FFFFFF', color: '#A6471E', font: `600 14px ${SANS}`, cursor: 'pointer', whiteSpace: 'nowrap' }}>Upload photo or video</Upload>
                 </div>
                 {!mine.length && <p style={{ margin: 0, padding: '14px 0', fontSize: 15, lineHeight: 1.5, color: '#5C5455' }}>No photos for this item yet.</p>}
-                {grid(mine, (m, i) => (m.key === content.hero?.key ? 'Main photo' : `${m.kind === 'video' ? 'Video' : 'Photo'} ${i + 1}`), (m) => choose(own?.key === m.key ? null : m))}
-                {own && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0 22px', marginTop: 8, fontSize: 14, color: '#5C5455' }}>
-                    {asking ? (
-                      <>
-                        <span>{isMain ? 'This is also the main photo of the product. Delete it?' : `Delete this ${own.kind === 'video' ? 'video' : 'photo'} from this item?`}</span>
-                        <button type="button" onClick={removePhoto} style={text}>Delete</button>
-                        <button type="button" onClick={() => setAsking(false)} style={{ ...text, color: '#221F20' }}>Keep</button>
-                      </>
-                    ) : (
-                      <>
-                        <button type="button" onClick={() => setAsking(true)} style={text}>Delete this {own.kind === 'video' ? 'video' : 'photo'}</button>
-                        {own.kind === 'image' && !isMain && <button type="button" onClick={() => change((c) => ({ ...c, hero: own }))} style={text}>Make this the main photo</button>}
-                      </>
-                    )}
+                {grid(mine, (m, i) => (m.key === content.hero?.key ? 'Main photo' : `${m.kind === 'video' ? 'Video' : 'Photo'} ${i + 1}`), (m) => choose(own?.key === m.key ? null : m), true)}
+                {gone ? (
+                  <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 8, fontSize: 14, color: '#5C5455' }}>
+                    {gone.m.kind === 'video' ? 'Video' : 'Photo'} deleted<button type="button" onClick={undo} style={text}>Undo</button>
                   </div>
+                ) : own?.kind === 'image' && !isMain && (
+                  <button type="button" onClick={() => change((c) => ({ ...c, hero: own }))} style={{ ...text, marginTop: 8 }}>Make this the main photo</button>
                 )}
                 {elsewhere.length > 0 && (
                   <div style={{ marginTop: 14, borderTop: line, paddingTop: 4 }}>

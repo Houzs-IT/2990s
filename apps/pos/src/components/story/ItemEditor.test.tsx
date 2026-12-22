@@ -48,9 +48,12 @@ it('keeps each item’s photos apart: seen, chosen and deleted on that item only
 
   press('Photo 1');
   expect(chosen()).toEqual(['a.jpg', 'b.jpg']);
-  press('Delete this photo'); press('Delete');
+  press('Delete Photo 1');
   expect(chosen()).toEqual(['a.jpg', 'c.jpg']);
-  press('Delete this photo'); press('Delete');
+  press('Undo');
+  expect(chosen()).toEqual(['a.jpg', 'b.jpg']);
+  expect(now.photos).toHaveLength(3);
+  press('Delete Photo 1'); press('Delete Photo 1');
   expect(chosen()).toEqual(['a.jpg', null]);
 
   open('About');
@@ -62,9 +65,19 @@ it('can use a photo of another item, and deleting it here leaves it there', asyn
   open('About'); await upload('a.jpg', 1);
   open('Featured'); press('Use a photo already in this product (1)'); press('Photo');
   expect(chosen()).toEqual(['a.jpg', 'a.jpg']);
-  press('Delete this photo'); press('Delete');
+  press('Delete Photo 1');
   expect(chosen()).toEqual(['a.jpg', null]);
   expect(now.photos.map((m) => m.key)).toEqual(['a.jpg']);
+});
+
+it('puts back the main photo when its delete is undone', async () => {
+  render(<Desk />);
+  open('About'); await upload('a.jpg', 1);
+  press('Make this the main photo');
+  press('Delete Main photo');
+  expect([now.hero, now.photos.length, ...chosen()]).toEqual([null, 0, null, null]);
+  press('Undo');
+  expect([now.hero?.key, now.photos.length, ...chosen()]).toEqual(['a.jpg', 1, 'a.jpg', null]);
 });
 
 it('opens the story with the main photo, or the first photo an item uses', () => {

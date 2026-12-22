@@ -38,6 +38,13 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
   const [cur, setCur] = useState<string | null>(content.items[0]?.id ?? null);
   const [panel, setPanel] = useState<Panel>('item');
   const [over, setOver] = useState<Over>(null);
+  /* The order button leaves the story, so in a preview it says so instead. */
+  const [told, setTold] = useState(false);
+  useEffect(() => {
+    if (!told) return;
+    const t = window.setTimeout(() => setTold(false), 5_000);
+    return () => window.clearTimeout(t);
+  }, [told]);
   const [picks, setPicks] = useState<string[]>([]);
   const [gone, setGone] = useState<{ at: number; x: StoryItem } | null>(null);
   const [menu, setMenu] = useState(false);
@@ -151,8 +158,18 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
     return { ...c, items: l };
   });
 
-  if (over === 'sales') return <SalesScreen view={view} startId={cur} onBack={() => setOver(null)} onPhoto={() => setOver('photo')} onFull={() => setOver('long-from-sales')} />;
-  if (over === 'photo') return <PhotoScreen view={view} onBack={() => setOver('sales')} onFull={() => setOver('long-from-sales')} />;
+  if (over === 'sales' || over === 'photo') {
+    return (
+      <>
+        {over === 'sales'
+          ? <SalesScreen view={view} startId={cur} onBack={() => setOver(null)} onPhoto={() => setOver('photo')} onFull={() => setOver('long-from-sales')} onChoose={() => setTold(true)} />
+          : <PhotoScreen view={view} onBack={() => setOver('sales')} onFull={() => setOver('long-from-sales')} onChoose={() => setTold(true)} />}
+        <div role="status" style={{ position: 'fixed', zIndex: 1000, top: 24, left: '50%', transform: 'translateX(-50%)', width: 'max-content', maxWidth: 'calc(100vw - 48px)' }}>
+          {told && <div style={{ boxSizing: 'border-box', padding: '14px 20px', borderRadius: 12, background: '#221F20', color: '#FFF9EB', font: `500 15px/1.5 ${SANS}`, boxShadow: '0 12px 32px rgba(34,31,32,.28)' }}>This is a preview. The button works when sales open the saved story from the Catalog.</div>}
+        </div>
+      </>
+    );
+  }
 
   const list = models.filter((m) => m.active !== false && categoryLabel(m.category) === cat && m.name.toLowerCase().includes(q.trim().toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name));
