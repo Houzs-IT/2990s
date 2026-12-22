@@ -80,6 +80,8 @@ const item = z.object({
   /** The photo or video; with two positions, the second one's. */
   m: media,
   p1: media,
+  /** This item's own photos and videos, to choose `m` and `p1` from. Marketing's only. */
+  pics: z.array(file).max(200).default([]),
 });
 const section = z.object({
   id, own: z.enum(['text', 'pic']).optional(), h: line, t: text, m: media,
@@ -152,7 +154,7 @@ export const publicStory = (r: Record<string, unknown>, showPrice: boolean) => {
     price: showPrice ? PRICE[s.series] ?? null : null,
     content: {
       hero: c.hero,
-      items: filled,
+      items: filled.map(({ pics: _, ...x }) => x),
       sections: c.sections?.filter((x) => !x.hide && (x.own || ids.has(x.id))) ?? null,
       homesOn: c.homesOn,
       homes: c.homesOn

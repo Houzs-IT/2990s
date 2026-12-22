@@ -2,7 +2,7 @@
 
 import { useState, type CSSProperties } from 'react';
 import { Fade, Icon, Pic, VideoBadge } from './parts';
-import { LOOK, SANS, SERIF, coverOf, positionNames, type Series, type StoryContent, type StoryItem, type StoryMedia } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, picsOf, positionNames, type Series, type StoryContent, type StoryItem, type StoryMedia } from './story-model';
 import { Upload, field, label, line, text } from './editor-parts';
 
 const square: CSSProperties = { width: 46, height: 46, padding: 0, border: '1px solid #CFC4AE', borderRadius: 10, background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' };
@@ -20,43 +20,64 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
   const [tab, setTab] = useState<1 | 2>(1);
   const [pos, setPos] = useState<1 | 2>(2);
   const [asking, setAsking] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
   const k = LOOK[series];
   const p = PREVIEW[series];
   const set = (v: Partial<StoryItem>) => change((c) => ({ ...c, items: c.items.map((x) => (x.id === item.id ? { ...x, ...v } : x)) }));
   const side = item.two ? pos : 2;
   const own = side === 1 ? item.p1 : item.m;
   const cover = coverOf(content);
-  const now = own ?? cover;
   const names = [item.b1, item.b2] as const;
   const nameOf = (n: 1 | 2) => names[n - 1]!.trim() || `Button ${n} name`;
-  const choose = (m: StoryMedia | null) => { setAsking(false); set(side === 1 ? { p1: m } : { m }); };
-  /* The main photo first, then everything else in the order it was uploaded. */
-  const others = content.photos.filter((m) => m.key !== content.hero?.key);
-  const tiles: Array<{ m: StoryMedia; main: boolean; name: string }> = [
-    ...(content.hero ? [{ m: content.hero, main: true, name: 'Main photo' }] : []),
-    ...others.map((m, i) => ({ m, main: false, name: `${m.kind === 'video' ? 'Video' : 'Photo'} ${i + (content.hero ? 2 : 1)}` })),
-  ];
+  /* Only this item's own: no other item's photo shows, changes or goes with it. */
+  const mine = picsOf(item);
+  const pick = (x: StoryItem, m: StoryMedia | null): StoryItem => ({ ...x, pics: picsOf(x), ...(side === 1 ? { p1: m } : { m }) });
+  const edit = (f: (x: StoryItem) => StoryItem) => change((c) => ({ ...c, items: c.items.map((x) => (x.id === item.id ? f(x) : x)) }));
+  const choose = (m: StoryMedia | null) => { setAsking(false); edit((x) => pick(x, m)); };
   const added = (m: StoryMedia, index: number) => {
-    // For this item only: another item keeps what it has, or has not, chosen.
-    change((c) => ({ ...c, photos: [...c.photos, m] }));
-    if (index === 0) choose(m);
+    setAsking(false); setBrowsing(false);
+    change((c) => ({
+      ...c, photos: c.photos.some((y) => y.key === m.key) ? c.photos : [...c.photos, m],
+      items: c.items.map((x) => (x.id !== item.id ? x : { ...(index === 0 ? pick(x, m) : x), pics: [...picsOf(x), ...(picsOf(x).some((y) => y.key === m.key) ? [] : [m])] })),
+    }));
   };
+  /* The product's other photos, offered only when asked for. */
+  const elsewhere = [content.hero, ...content.photos, ...content.items.flatMap(picsOf)]
+    .filter((m, i, l): m is StoryMedia => !!m && l.findIndex((y) => y?.key === m.key) === i && !mine.some((y) => y.key === m.key));
+  const isMain = !!own && own.key === content.hero?.key;
   const removePhoto = () => {
     if (!own) return;
     const { key } = own;
-    const drop = (m: StoryMedia | null) => (m?.key === key ? null : m);
     change((c) => {
-      const photos = c.photos.filter((m) => m.key !== key);
+      const shared = c.items.some((x) => x.id !== item.id && picsOf(x).some((m) => m.key === key));
       return {
-        ...c, photos, hero: drop(c.hero),
-        items: c.items.map((x) => ({ ...x, m: drop(x.m), p1: drop(x.p1) })), sections: c.sections?.map((e) => ({ ...e, m: drop(e.m) })) ?? null,
+        ...c, photos: shared ? c.photos : c.photos.filter((m) => m.key !== key), hero: !shared && c.hero?.key === key ? null : c.hero,
+        items: c.items.map((x) => {
+          if (x.id !== item.id) return x;
+          const pics = picsOf(x).filter((m) => m.key !== key);
+          const next = (m: StoryMedia | null) => (m?.key === key ? pics[0] ?? null : m);
+          return { ...x, pics, m: next(x.m), p1: next(x.p1) };
+        }),
       };
     });
     setAsking(false);
   };
-  const alsoIn = own ? content.items.filter((x) => x.id !== item.id && (x.m?.key === own.key || (x.two && x.p1?.key === own.key))).map((x) => x.name.trim() || 'an item with no name') : [];
   const twoOn = () => { const [b1, b2] = positionNames(item.name); setPos(2); set({ two: true, b1: item.b1 || b1, b2: item.b2 || b2 }); };
   const area = (extra: CSSProperties): CSSProperties => ({ ...field, resize: 'none', lineHeight: 1.55, scrollbarWidth: 'thin', ...extra });
+
+  const grid = (list: StoryMedia[], nameIt: (m: StoryMedia, i: number) => string, tap: (m: StoryMedia) => void) => (
+    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${item.two ? (series === 2 ? 6 : 4) : series === 2 ? 4 : 3}, minmax(0, 1fr))`, gap: item.two ? 8 : '14px 12px' }}>
+      {list.map((m, i) => {
+        const on = own?.key === m.key;
+        return (
+          <button key={m.key} type="button" onClick={() => tap(m)} aria-pressed={on} style={{ width: '100%', padding: 0, border: 0, background: 'transparent', color: '#221F20', font: `500 13px ${SANS}`, textAlign: 'center', cursor: 'pointer' }}>
+            <span style={{ position: 'relative', display: 'block', height: item.two ? 56 : series === 2 ? 96 : 124, boxSizing: 'border-box', overflow: 'hidden', borderRadius: 10, border: `2px solid ${on ? '#A6471E' : '#E4DCCB'}`, background: '#F3E7CB', marginBottom: 5 }}><Pic m={m} still /><VideoBadge m={m} /></span>
+            {nameIt(m, i)}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
     <>
@@ -95,7 +116,7 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
               {item.two && (
                 <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 12 }}>
                   {([1, 2] as const).map((n) => {
-                    const m = (n === 1 ? item.p1 : item.m) ?? cover;
+                    const m = n === 1 ? item.p1 : item.m;
                     return (
                       <div key={n} style={{ ...stack, minWidth: 0, padding: 12, border: `2px solid ${side === n ? '#A6471E' : '#E4DCCB'}`, borderRadius: 14, background: side === n ? '#FBEFE3' : '#FFFFFF' }}>
                         <label htmlFor={`story-b${n}`} style={{ fontSize: 13, fontWeight: 600 }}>Button {n}</label>
@@ -114,36 +135,28 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
                   <div style={{ minWidth: 0, fontSize: 14, fontWeight: 600, overflowWrap: 'anywhere' }}>{item.two ? `Photo or video for ${names[side - 1]!.trim() || `button ${side}`}` : 'Choose a photo or video'}</div>
                   <Upload multiple plus busy={busy} onBusy={onBusy} onError={onError} onDone={added} style={{ flex: 'none', minHeight: 44, padding: '0 14px 0 10px', border: '1.5px dashed #B9AB90', borderRadius: 10, background: '#FFFFFF', color: '#A6471E', font: `600 14px ${SANS}`, cursor: 'pointer', whiteSpace: 'nowrap' }}>Upload photo or video</Upload>
                 </div>
-                {!tiles.length && <p style={{ margin: 0, padding: '14px 0', fontSize: 15, lineHeight: 1.5, color: '#5C5455' }}>No photos yet. Upload one for this item. Each item can have its own.</p>}
-                <div style={{ display: 'grid', gridTemplateColumns: `repeat(${item.two ? (series === 2 ? 6 : 4) : series === 2 ? 4 : 3}, minmax(0, 1fr))`, gap: item.two ? 8 : '14px 12px' }}>
-                  {tiles.map((t) => {
-                    const on = own?.key === t.m.key;
-                    return (
-                      <button key={t.m.key} type="button" onClick={() => choose(on ? null : t.m)} aria-pressed={on} style={{ width: '100%', padding: 0, border: 0, background: 'transparent', color: '#221F20', font: `500 13px ${SANS}`, textAlign: 'center', cursor: 'pointer' }}>
-                        <span style={{ position: 'relative', display: 'block', height: item.two ? 56 : series === 2 ? 96 : 124, boxSizing: 'border-box', overflow: 'hidden', borderRadius: 10, border: `2px solid ${on ? '#A6471E' : '#E4DCCB'}`, background: '#F3E7CB', marginBottom: 5 }}><Pic m={t.m} still /><VideoBadge m={t.m} /></span>
-                        {t.name}
-                      </button>
-                    );
-                  })}
-                </div>
-                {!own && cover && (
-                  <p style={{ margin: '10px 0 0', fontSize: 14, lineHeight: 1.5, color: '#5C5455' }}>Nothing chosen for {item.two ? 'this button' : 'this item'}, so customers see the {content.hero ? 'main photo' : 'first photo of this product'}.</p>
-                )}
+                {!mine.length && <p style={{ margin: 0, padding: '14px 0', fontSize: 15, lineHeight: 1.5, color: '#5C5455' }}>No photos for this item yet.</p>}
+                {grid(mine, (m, i) => (m.key === content.hero?.key ? 'Main photo' : `${m.kind === 'video' ? 'Video' : 'Photo'} ${i + 1}`), (m) => choose(own?.key === m.key ? null : m))}
                 {own && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0 22px', marginTop: 8, fontSize: 14, color: '#5C5455' }}>
                     {asking ? (
                       <>
-                        <span style={{ overflowWrap: 'anywhere' }}>{alsoIn.length ? `${alsoIn.join(', ')} also ${alsoIn.length > 1 ? 'use' : 'uses'} it. Delete it everywhere?` : `Delete this ${own.kind === 'video' ? 'video' : 'photo'} from the product?`}</span>
+                        <span>{isMain ? 'This is also the main photo of the product. Delete it?' : `Delete this ${own.kind === 'video' ? 'video' : 'photo'} from this item?`}</span>
                         <button type="button" onClick={removePhoto} style={text}>Delete</button>
                         <button type="button" onClick={() => setAsking(false)} style={{ ...text, color: '#221F20' }}>Keep</button>
                       </>
                     ) : (
                       <>
-                        <button type="button" onClick={() => choose(null)} style={text}>Remove from this {item.two ? 'button' : 'item'}</button>
-                        {own.kind === 'image' && own.key !== content.hero?.key && <button type="button" onClick={() => change((c) => ({ ...c, hero: own }))} style={text}>Make this the main photo</button>}
-                        <button type="button" onClick={() => setAsking(true)} style={text}>Delete from product</button>
+                        <button type="button" onClick={() => setAsking(true)} style={text}>Delete this {own.kind === 'video' ? 'video' : 'photo'}</button>
+                        {own.kind === 'image' && !isMain && <button type="button" onClick={() => change((c) => ({ ...c, hero: own }))} style={text}>Make this the main photo</button>}
                       </>
                     )}
+                  </div>
+                )}
+                {elsewhere.length > 0 && (
+                  <div style={{ marginTop: 14, borderTop: line, paddingTop: 4 }}>
+                    <button type="button" onClick={() => setBrowsing(!browsing)} aria-expanded={browsing} style={{ ...text, color: '#221F20' }}>{browsing ? 'Hide other photos' : `Use a photo already in this product (${elsewhere.length})`}</button>
+                    {browsing && grid(elsewhere, (m) => (m.key === content.hero?.key ? 'Main photo' : m.kind === 'video' ? 'Video' : 'Photo'), (m) => added(m, 0))}
                   </div>
                 )}
               </div>
@@ -155,8 +168,8 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
       <aside aria-label="Customers will see" style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0 }}>
         <div style={{ flex: 1, minHeight: 0, borderRadius: 16, background: p.bg, color: p.fg, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
           <div style={{ position: 'relative', height: 270, flex: 'none', overflow: 'hidden', background: p.slot }}>
-            {now ? <Fade all={[cover, item.m, item.two ? item.p1 : null]} now={now} alt="" slow={0.3} />
-              : <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 40px', textAlign: 'center', fontSize: 14, lineHeight: 1.5 }}>Your photo or video will appear here</div>}
+            {own ? <Fade all={[item.m, item.two ? item.p1 : null]} now={own} alt="" slow={0.3} />
+              : <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 40px', textAlign: 'center', fontSize: 14, lineHeight: 1.5 }}>{cover ? `No photo for this ${item.two ? 'button' : 'item'} yet. Until you add one, customers see the product’s ${content.hero ? 'main' : 'first'} photo.` : 'Your photo or video will appear here'}</div>}
             {item.two && (
               <div style={{ position: 'absolute', left: 12, right: 12, bottom: 12, display: 'flex', justifyContent: 'center' }}>
                 <div role="group" aria-label="Buttons sales will see" style={{ display: 'flex', maxWidth: '100%', boxSizing: 'border-box', padding: 3, border: `1px solid ${p.line}`, borderRadius: 8, background: p.seg }}>

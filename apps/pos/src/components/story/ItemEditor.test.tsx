@@ -34,33 +34,37 @@ const upload = async (name: string, count: number) => {
 const chosen = () => now.items.map((x) => x.m?.key ?? null);
 afterEach(cleanup);
 
-it('lets each item have its own photo, and removes or deletes one without touching the other', async () => {
+it('keeps each item’s photos apart: seen, chosen and deleted on that item only', async () => {
   render(<Desk />);
   open('About'); await upload('a.jpg', 1);
   expect(chosen()).toEqual(['a.jpg', null]);
 
   open('Featured');
-  expect(screen.getByRole('button', { name: /Photo 1/ })).toHaveAttribute('aria-pressed', 'false');
-  expect(screen.getByText(/Nothing chosen for this item/)).toBeInTheDocument();
-  await upload('b.jpg', 2);
+  expect(screen.getByText('No photos for this item yet.')).toBeInTheDocument();
+  expect(document.querySelector('img')).toBeNull();
+  await upload('b.jpg', 2); await upload('c.jpg', 3);
+  expect(chosen()).toEqual(['a.jpg', 'c.jpg']);
+  expect(screen.getAllByRole('button', { name: /^Photo \d/ })).toHaveLength(2);
+
+  press('Photo 1');
   expect(chosen()).toEqual(['a.jpg', 'b.jpg']);
-
-  press('Remove from this item');
+  press('Delete this photo'); press('Delete');
+  expect(chosen()).toEqual(['a.jpg', 'c.jpg']);
+  press('Delete this photo'); press('Delete');
   expect(chosen()).toEqual(['a.jpg', null]);
-  expect(now.photos).toHaveLength(2);
 
-  press(/Photo 2/); press('Delete from product'); press('Delete');
-  expect(chosen()).toEqual(['a.jpg', null]);
-  expect(now.photos.map((m) => m.key)).toEqual(['a.jpg']);
+  open('About');
+  expect(screen.getByRole('button', { name: 'Photo 1' })).toHaveAttribute('aria-pressed', 'true');
 });
 
-it('says which other items use a photo before deleting it', async () => {
+it('can use a photo of another item, and deleting it here leaves it there', async () => {
   render(<Desk />);
   open('About'); await upload('a.jpg', 1);
-  open('Featured'); press(/Photo 1/); press('Delete from product');
-  expect(screen.getByText('About also uses it. Delete it everywhere?')).toBeInTheDocument();
-  press('Keep');
+  open('Featured'); press('Use a photo already in this product (1)'); press('Photo');
   expect(chosen()).toEqual(['a.jpg', 'a.jpg']);
+  press('Delete this photo'); press('Delete');
+  expect(chosen()).toEqual(['a.jpg', null]);
+  expect(now.photos.map((m) => m.key)).toEqual(['a.jpg']);
 });
 
 it('opens the story with the main photo, or the first photo an item uses', () => {

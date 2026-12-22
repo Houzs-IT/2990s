@@ -12,7 +12,7 @@ import { SalesScreen } from './SalesScreen';
 import { PhotoScreen } from './PhotoScreen';
 import { Icon, ICON, Logo, Price, Stage } from './parts';
 import {
-  CATEGORIES, PRICE, SANS, SERIES, STARTING_LISTS, categoryLabel, emptyContent, isFilled, positionNames, visibleHomes,
+  CATEGORIES, PRICE, SANS, SERIES, STARTING_LISTS, categoryLabel, emptyContent, isFilled, picsOf, positionNames, visibleHomes,
   type Series, type StoryContent, type StoryItem, type StoryMedia, type StoryView,
 } from './story-model';
 import { Choice, field, label, line, pill, quiet, text } from './editor-parts';
@@ -117,7 +117,7 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
           ...d, modelId: m.id,
           content: {
             ...d.content, photos, hero: drop(d.content.hero),
-            items: d.content.items.map((x) => ({ ...x, m: drop(x.m), p1: drop(x.p1) })), sections: d.content.sections?.map((e) => ({ ...e, m: drop(e.m) })) ?? null,
+            items: d.content.items.map((x) => ({ ...x, m: drop(x.m), p1: drop(x.p1), pics: picsOf(x).filter((y) => y.key !== given.current) })), sections: d.content.sections?.map((e) => ({ ...e, m: drop(e.m) })) ?? null,
           },
         };
       });

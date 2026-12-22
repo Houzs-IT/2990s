@@ -55,6 +55,11 @@ describe('publicStory', () => {
     expect(s.content.homes.map((h) => h.id)).toEqual(['h1']);
     expect(JSON.stringify(s)).not.toContain('Mei');
   });
+  it('keeps the photos an item has but does not show to Marketing', () => {
+    const items = [{ id: 'a', name: 'Material', t: 'Leather', m: photo, pics: [photo] }];
+    expect(content({ items }).items[0]?.pics).toEqual([photo]);
+    expect(publicStory(row({ items }), true).content.items[0]).not.toHaveProperty('pics');
+  });
   it('sends no homes at all when the part is off', () => {
     expect(publicStory(row({ homesOn: false }), true).content.homes).toEqual([]);
   });

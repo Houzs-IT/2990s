@@ -11,6 +11,8 @@ export interface StoryItem {
   two: boolean; b1: string; b2: string;
   /** null = the main photo. With two positions, `p1` is button 1's and `m` button 2's. */
   m: StoryMedia | null; p1: StoryMedia | null;
+  /** This item's own photos and videos, to choose from. Read it with `picsOf`. */
+  pics?: StoryMedia[];
 }
 export type SectionLayout = 'text' | 'wide' | 'left' | 'right';
 export interface StorySection {
@@ -84,6 +86,10 @@ export const isReady = (c: StoryContent): boolean => c.items.some(isFilled);
 /** Homes customers can see: the part is on, the photo is there, the customer agreed. */
 export const visibleHomes = (c: StoryContent): StoryHome[] => (c.homesOn ? c.homes.filter((h) => h.ok && h.photo) : []);
 export const homeCaption = (h: StoryHome): string => [h.area, h.lay].map((q) => q.trim()).filter(Boolean).join(', ');
+
+/** Each item has photos of its own. A story saved before that has only its choices. */
+export const picsOf = (x: StoryItem): StoryMedia[] =>
+  [...(x.pics ?? []), x.p1, x.m].filter((m, i, l): m is StoryMedia => !!m && l.findIndex((y) => y?.key === m.key) === i);
 
 /** The product's picture: the main photo, or until one is set the first photo an
  *  item uses. It opens the story, and stands in for an item with none chosen.
