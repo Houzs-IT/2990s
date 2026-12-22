@@ -94,6 +94,8 @@ const home = z.object({
   okAt: z.string().max(40).nullable().default(null),
 });
 export const contentSchema = z.object({
+  /** Still being written: sales are not shown it, and its links do not open. */
+  draft: z.boolean().default(false),
   /** Everything uploaded for this product, to choose from. */
   photos: z.array(file).max(500).default([]),
   /** The main photo: what shows where an item has none of its own. */
@@ -309,7 +311,7 @@ async function shared(c: Ctx, token: string): Promise<ReturnType<typeof publicSt
   if (share.error || !share.data) return null;
   const s = share.data as { story_id: string; show_price: boolean };
   const story = await sb.from('product_stories').select(SELECT).eq('id', s.story_id).is('archived_at', null).maybeSingle();
-  if (story.error || !story.data) return null;
+  if (story.error || !story.data || contentOf((story.data as Record<string, unknown>).content).draft) return null;
   return publicStory(story.data as Record<string, unknown>, s.show_price === true);
 }
 

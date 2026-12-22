@@ -38,11 +38,11 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
   const [cur, setCur] = useState<string | null>(content.items[0]?.id ?? null);
   const [panel, setPanel] = useState<Panel>('item');
   const [over, setOver] = useState<Over>(null);
-  /* The order button leaves the story, so in a preview it says so instead. */
-  const [told, setTold] = useState(false);
+  /* A short word clear of the buttons, gone after a moment. */
+  const [told, setTold] = useState('');
   useEffect(() => {
     if (!told) return;
-    const t = window.setTimeout(() => setTold(false), 5_000);
+    const t = window.setTimeout(() => setTold(''), 5_000);
     return () => window.clearTimeout(t);
   }, [told]);
   const [picks, setPicks] = useState<string[]>([]);
@@ -57,6 +57,7 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
 
   const now = JSON.stringify(doc);
   const kept = now === saved && !!base;
+  const draft = !!content.draft;
   const dirty = now !== saved;
   useEffect(() => {
     if (!dirty && !busy) return;
@@ -98,12 +99,16 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
   const view: StoryView = useMemo(() => ({ modelName: modelName || 'Product name', category: cat, series, price: PRICE[series], content }), [modelName, cat, series, content]);
 
   const guard = (go: () => void) => { if (busy) setError('Please wait for the upload to finish.'); else if (dirty) setLeaving(() => go); else go(); };
-  const keep = async (): Promise<boolean> => {
+  /** Save for sales, or as a draft that only Marketing sees. */
+  const keep = async (asDraft: boolean): Promise<boolean> => {
     if (busy) { setError('Please wait for the upload to finish.'); return false; }
     if (!chosen) { setError('Choose a product first, then save.'); return false; }
+    const next: Doc = { ...doc, content: { ...content, draft: asDraft } };
     try {
-      const s = await save.mutateAsync({ id: base?.id ?? null, baseUpdatedAt: base?.at ?? null, draft: { modelId: doc.modelId, modelName, category: cat, series, content } });
-      setBase({ id: s.id, at: s.updatedAt }); setSaved(now); setError('');
+      const s = await save.mutateAsync({ id: base?.id ?? null, baseUpdatedAt: base?.at ?? null, draft: { modelId: doc.modelId, modelName, category: cat, series, content: next.content } });
+      change((c) => ({ ...c, draft: asDraft }));
+      setBase({ id: s.id, at: s.updatedAt }); setSaved(JSON.stringify(next)); setError('');
+      setTold(asDraft ? 'Saved as a draft. Sales cannot see it until you press Save.' : '');
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Not saved. Please try again.');
@@ -158,15 +163,20 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
     return { ...c, items: l };
   });
 
+  const notice = (
+    <div role="status" style={{ position: 'fixed', zIndex: 1000, ...(over ? { top: 24, right: 24 } : { bottom: 40, left: '50%', transform: 'translateX(-50%)' }), width: 'max-content', maxWidth: 'calc(100vw - 48px)' }}>
+      {told && <div style={{ boxSizing: 'border-box', padding: '14px 20px', borderRadius: 12, background: '#221F20', color: '#FFF9EB', font: `500 15px/1.5 ${SANS}`, boxShadow: '0 12px 32px rgba(34,31,32,.28)' }}>{told}</div>}
+    </div>
+  );
+  /* The order button leaves the story, so in a preview it says so instead. */
+  const noOrder = () => setTold('This is a preview. The button works when sales open the saved story from the Catalog.');
   if (over === 'sales' || over === 'photo') {
     return (
       <>
         {over === 'sales'
-          ? <SalesScreen view={view} startId={cur} onBack={() => setOver(null)} onPhoto={() => setOver('photo')} onFull={() => setOver('long-from-sales')} onChoose={() => setTold(true)} />
-          : <PhotoScreen view={view} onBack={() => setOver('sales')} onFull={() => setOver('long-from-sales')} onChoose={() => setTold(true)} />}
-        <div role="status" style={{ position: 'fixed', zIndex: 1000, top: 24, left: '50%', transform: 'translateX(-50%)', width: 'max-content', maxWidth: 'calc(100vw - 48px)' }}>
-          {told && <div style={{ boxSizing: 'border-box', padding: '14px 20px', borderRadius: 12, background: '#221F20', color: '#FFF9EB', font: `500 15px/1.5 ${SANS}`, boxShadow: '0 12px 32px rgba(34,31,32,.28)' }}>This is a preview. The button works when sales open the saved story from the Catalog.</div>}
-        </div>
+          ? <SalesScreen view={view} startId={cur} onBack={() => setOver(null)} onPhoto={() => setOver('photo')} onFull={() => setOver('long-from-sales')} onChoose={noOrder} />
+          : <PhotoScreen view={view} onBack={() => setOver('sales')} onFull={() => setOver('long-from-sales')} onChoose={noOrder} />}
+        {notice}
       </>
     );
   }
@@ -186,9 +196,15 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
           <div style={{ display: 'flex', gap: 10 }}>
             <button type="button" onClick={() => setOver('long')} style={pill}>Preview long page</button>
             <button type="button" onClick={() => setOver('sales')} style={pill}>Sales view</button>
-            <button type="button" disabled={save.isPending} onClick={() => void keep()} style={{ ...pill, minWidth: 112, padding: '0 20px', borderColor: kept ? '#2F5D4F' : '#221F20', background: kept ? '#EAF1ED' : '#221F20', color: kept ? '#2F5D4F' : '#FFF9EB', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-              {kept && <Icon d={ICON.tick} size={16} w={2.25} />}<span role="status">{save.isPending ? 'Saving' : kept ? 'Saved' : 'Save'}</span>
-            </button>
+            {[true, false].map((d) => {
+              const done = kept && draft === d;
+              const saving = save.isPending && !!save.variables?.draft.content.draft === d;
+              return (
+                <button key={String(d)} type="button" disabled={save.isPending} onClick={() => void keep(d)} style={{ ...pill, minWidth: d ? 132 : 112, padding: '0 20px', borderColor: done ? '#2F5D4F' : '#221F20', background: done ? '#EAF1ED' : d ? 'transparent' : '#221F20', color: done ? '#2F5D4F' : d ? '#221F20' : '#FFF9EB', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                  {done && <Icon d={ICON.tick} size={16} w={2.25} />}<span role="status">{saving ? 'Saving' : d ? (done ? 'Draft saved' : 'Save draft') : done ? 'Saved' : 'Save'}</span>
+                </button>
+              );
+            })}
           </div>
         )}
       </header>
@@ -299,6 +315,7 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
           onClose={() => setOver(over === 'long' ? null : 'sales')}
           onEditItem={(id) => { setCur(id); setPanel('item'); setOver(null); }} onEditHomes={() => { setPanel('homes'); setOver(null); }} />
       )}
+      {notice}
       {error && (
         <div role="alert" style={{ position: 'absolute', left: '50%', bottom: 24, transform: 'translateX(-50%)', zIndex: 70, maxWidth: 640, boxSizing: 'border-box', padding: '8px 8px 8px 20px', borderRadius: 14, background: '#221F20', color: '#FFF9EB', fontSize: 14, lineHeight: 1.5, display: 'flex', alignItems: 'center', gap: 16 }}>
           <span style={{ overflowWrap: 'anywhere' }}>{error}</span>
@@ -307,13 +324,13 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
       )}
       {leaving && (
         <div style={{ position: 'absolute', inset: 0, zIndex: 80, background: 'rgba(34,31,32,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div role="dialog" aria-modal="true" aria-label="Save before leaving?" onKeyDown={(e) => { if (e.key === 'Escape') setLeaving(null); }} style={{ width: 440, boxSizing: 'border-box', padding: 24, borderRadius: 16, background: '#FFFFFF' }}>
+          <div role="dialog" aria-modal="true" aria-label="Save before leaving?" onKeyDown={(e) => { if (e.key === 'Escape') setLeaving(null); }} style={{ width: 480, boxSizing: 'border-box', padding: 24, borderRadius: 16, background: '#FFFFFF' }}>
             <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Save before leaving?</h2>
             <p style={{ margin: '8px 0 20px', fontSize: 15, lineHeight: 1.5, color: '#5C5455' }}>What you changed is not saved yet.</p>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button type="button" onClick={() => setLeaving(null)} style={quiet}>Keep editing</button>
               <button type="button" onClick={leaving} style={{ ...quiet, color: '#A6471E' }}>Leave without saving</button>
-              <button type="button" autoFocus disabled={save.isPending} onClick={() => void keep().then((ok) => { if (ok) leaving(); else setLeaving(null); })} style={{ ...quiet, background: '#221F20', borderColor: '#221F20', color: '#FFF9EB' }}>Save</button>
+              <button type="button" autoFocus disabled={save.isPending} onClick={() => void keep(draft || !base).then((ok) => { if (ok) leaving(); else setLeaving(null); })} style={{ ...quiet, background: '#221F20', borderColor: '#221F20', color: '#FFF9EB' }}>{draft || !base ? 'Save draft' : 'Save'}</button>
             </div>
           </div>
         </div>

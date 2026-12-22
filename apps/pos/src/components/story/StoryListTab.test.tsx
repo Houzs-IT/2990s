@@ -66,6 +66,17 @@ it('shows the series each product was given, and picks by it', () => {
   expect(screen.queryByText('4990 Atelier')).toBeNull();
 }, 20_000);
 
+it('marks a draft, and offers sales no way in', () => {
+  const story = (modelId: string, draft: boolean) => ({ modelId, series: 2, content: { ...emptyContent(), draft, items: [{ id: 'a', name: 'About', h: '', t: 'Words', f: '', two: false, b1: '', b2: '', m: null, p1: null }] } }) as unknown as Story;
+  render(<MemoryRouter><StoryListTab models={['A', 'B', 'C'].map((n) => ({ ...model(n, null), category: 'SOFA' }) as ProductModelRow)} stories={[story('A', true), story('B', false)]} /></MemoryRouter>);
+  expect(screen.getByText('Draft')).toBeInTheDocument();
+  expect(screen.getAllByRole('link', { name: 'Sales view' })).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: /^Status:/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Draft (1)' }));
+  expect(screen.getByRole('link', { name: 'Edit info' })).toHaveAttribute('href', '/marketing/story/A');
+  expect(screen.queryByRole('link', { name: 'Sales view' })).toBeNull();
+}, 20_000);
+
 it('is for every sofa, mattress, bedframe and dining Model in use, and any that already has a story', () => {
   const m = (id: string, category: string, active = true) => ({ id, category, active });
   const models = [m('sofa', 'SOFA'), m('mattress', 'MATTRESS'), m('bed', 'BEDFRAME'), m('dining', 'DINING'), m('pillow', 'ACCESSORY'), m('closed', 'SOFA', false), m('storied', 'ACCESSORY')];

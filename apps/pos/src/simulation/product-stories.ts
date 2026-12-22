@@ -23,7 +23,7 @@ export function productStoriesDispatch(path: string, method: string, body: Row, 
   const open = /^\/public\/([01])-(.+)$/.exec(rest);
   if (open) {
     const s = store.stories.find((x) => x.id === open[2]);
-    if (!s) return json({ error: 'not_found', reason: 'This link is no longer open.' }, 404);
+    if (!s || s.content.draft) return json({ error: 'not_found', reason: 'This link is no longer open.' }, 404);
     const homes = s.content.homesOn ? s.content.homes.filter((h: Row) => h.ok && h.photo) : [];
     return json({ story: { modelName: s.modelName, category: s.category, series: s.series, price: open[1] === '1' ? s.series * 1000 + 1990 : null, content: { ...s.content, homes } } });
   }

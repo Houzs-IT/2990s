@@ -24,6 +24,8 @@ export interface StoryHome {
   ok: boolean; okBy: string | null; okAt: string | null;
 }
 export interface StoryContent {
+  /** Saved as a draft: only Marketing sees it, until it is saved for sales. */
+  draft?: boolean;
   photos: StoryMedia[]; hero: StoryMedia | null; items: StoryItem[];
   /** null = arranged automatically. */
   sections: StorySection[] | null; homesOn: boolean; homes: StoryHome[];
@@ -32,7 +34,7 @@ export type Series = 1 | 2 | 3;
 /** What the customer screens draw. `price` null = not shown. */
 export interface StoryView { modelName: string; category: string; series: Series; price: number | null; content: StoryContent }
 
-export const emptyContent = (): StoryContent => ({ photos: [], hero: null, items: [], sections: null, homesOn: true, homes: [] });
+export const emptyContent = (): StoryContent => ({ draft: false, photos: [], hero: null, items: [], sections: null, homesOn: true, homes: [] });
 
 /* ── categories ───────────────────────────────────────────────────────────── */
 
@@ -96,8 +98,8 @@ export const same = (a: string, b: string): boolean => a.trim().toLowerCase() ==
 /** An item customers can see: it has a name and a short text. */
 export const isFilled = (x: StoryItem): boolean => !!(x.name.trim() && x.t.trim());
 export const filledItems = (c: StoryContent): StoryItem[] => c.items.filter(isFilled);
-/** Ready for sales: at least one item customers can see. */
-export const isReady = (c: StoryContent): boolean => c.items.some(isFilled);
+/** Ready for sales: not a draft, and at least one item customers can see. */
+export const isReady = (c: StoryContent): boolean => !c.draft && c.items.some(isFilled);
 /** Homes customers can see: the part is on, the photo is there, the customer agreed. */
 export const visibleHomes = (c: StoryContent): StoryHome[] => (c.homesOn ? c.homes.filter((h) => h.ok && h.photo) : []);
 export const homeCaption = (h: StoryHome): string => [h.area, h.lay].map((q) => q.trim()).filter(Boolean).join(', ');
