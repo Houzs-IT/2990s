@@ -12,7 +12,7 @@ import { SalesScreen } from './SalesScreen';
 import { PhotoScreen } from './PhotoScreen';
 import { Icon, ICON, Logo, Price, Stage } from './parts';
 import {
-  CATEGORIES, PRICE, SANS, SERIES, STARTING_LISTS, categoryLabel, emptyContent, isFilled, picsOf, positionNames, visibleHomes,
+  PRICE, SANS, SERIES, STARTING_LISTS, categoryLabel, emptyContent, isFilled, picsOf, positionNames, storyCategories, visibleHomes,
   type Series, type StoryContent, type StoryItem, type StoryMedia, type StoryView,
 } from './story-model';
 import { Choice, field, label, line, pill, quiet, text } from './editor-parts';
@@ -207,7 +207,7 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <label htmlFor="story-cat" style={label}>Category</label>
           <select id="story-cat" value={cat} onChange={(e) => { setCat(e.target.value); setPicks([]); setMenu(false); }} style={field}>
-            {CATEGORIES.map(([k, l]) => <option key={k}>{l}</option>)}
+            {[...new Set([...storyCategories(models), cat])].map((l) => <option key={l}>{l}</option>)}
           </select>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

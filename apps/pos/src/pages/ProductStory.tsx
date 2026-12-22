@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { usePublicStory, useStories } from '../lib/product-story-api';
 import { useProductModels } from '../lib/products/product-models-queries';
-import { useMfgCatalog } from '../lib/queries';
+import { useMfgCatalog, useMfgCatalogSnapshot } from '../lib/queries';
 import { useMarketingAccess } from '../lib/houzs-perms';
 import { LongPage } from '../components/story/LongPage';
 import { PhotoScreen } from '../components/story/PhotoScreen';
@@ -14,7 +14,7 @@ import { SalesScreen } from '../components/story/SalesScreen';
 import { ShareMenu } from '../components/story/ShareMenu';
 import { StoryEditor } from '../components/story/StoryEditor';
 import { solid, useViewport } from '../components/story/parts';
-import { LOOK, PRICE, ctaFor, isReady, type StoryView } from '../components/story/story-model';
+import { LOOK, PRICE, ctaFor, isReady, storyModels, type StoryView } from '../components/story/story-model';
 import css from '../components/story/story.module.css';
 
 const Note = ({ children, onBack }: { children: ReactNode; onBack?: () => void }) => (
@@ -93,6 +93,7 @@ export const ProductStoryEditor = () => {
   const { modelId = '' } = useParams();
   const navigate = useNavigate();
   const models = useProductModels();
+  const catalog = useMfgCatalogSnapshot();
   const state = useStories();
   const fetchedAt = useRef(state.dataUpdatedAt);
   const { refetch } = state;
@@ -105,11 +106,11 @@ export const ProductStoryEditor = () => {
     return () => { live = false; };
   }, [refetch]);
   const list = () => void navigate('/marketing?tab=story');
-  const error = state.error ?? models.error;
+  const error = state.error ?? models.error ?? catalog.error;
   if (error) return <Note onBack={list}>Could not load this story: {error.message}</Note>;
-  if (!fresh || !state.data || !models.data) return <Note>Loading…</Note>;
+  if (!fresh || !state.data || !models.data || !catalog.data) return <Note>Loading…</Note>;
   return (
-    <StoryEditor key={modelId} models={models.data} state={state.data} modelId={modelId} story={state.data.stories.find((s) => s.modelId === modelId) ?? null}
+    <StoryEditor key={modelId} models={storyModels(models.data, catalog.data, [modelId, ...state.data.stories.map((s) => s.modelId)])} state={state.data} modelId={modelId} story={state.data.stories.find((s) => s.modelId === modelId) ?? null}
       onLeave={list} onOpen={(id) => void navigate(`/marketing/story/${id}`, { replace: true })} />
   );
 };
