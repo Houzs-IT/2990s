@@ -51,15 +51,16 @@ export const ctaFor = (label: string): string => {
 };
 
 export type SuggestionGroup = [string, string[]];
+const INTRODUCTION: SuggestionGroup = ['Introduction', ['About', 'Feature', 'Background']];
 /** Where a category's list starts, until Marketing saves its own. */
 export const STARTING_LISTS: Record<string, SuggestionGroup[]> = {
-  Sofa: [['Movement', ['Push back', 'Recliner', 'Incliner', 'Headrest', 'Footrest']], ['Comfort', ['Seat', 'Backrest', 'Armrest', 'Foam']], ['Material and build', ['Material', 'Colour', 'Frame', 'Legs']], ['Good to know', ['Size', 'Storage', 'Care', 'Warranty']]],
-  Mattress: [['Feel and support', ['Feel', 'Springs', 'Foam', 'Edge support']], ['Material', ['Material', 'Cover']], ['Size', ['Size', 'Height']], ['Good to know', ['Care', 'Warranty']]],
-  Bedframe: [['Design', ['Headboard', 'Colour', 'Legs']], ['Material and build', ['Material', 'Frame', 'Storage']], ['Good to know', ['Size', 'Care', 'Warranty']]],
-  Accessory: [['Design', ['Colour', 'Shape']], ['Material', ['Material']], ['Good to know', ['Size', 'Care', 'Warranty']]],
-  'Sofa Accessory': [['Comfort', ['Headrest', 'Armrest', 'Cushion']], ['Material', ['Material', 'Colour']], ['Good to know', ['Size', 'Fits which sofa', 'Care']]],
-  Service: [['The service', ['What is included', 'How it works']], ['Good to know', ['Time needed', 'Area covered', 'Warranty']]],
-  Dining: [['Table', ['Table top', 'Table legs']], ['Chairs', ['Chairs', 'Seat', 'Backrest']], ['Material', ['Material', 'Colour']], ['Good to know', ['Size', 'Care', 'Warranty']]],
+  Sofa: [INTRODUCTION, ['Movement', ['Push back', 'Recliner', 'Incliner', 'Headrest', 'Footrest']], ['Comfort', ['Seat', 'Backrest', 'Armrest', 'Foam']], ['Material and build', ['Material', 'Colour', 'Frame', 'Legs']], ['Good to know', ['Size', 'Storage', 'Care', 'Warranty']]],
+  Mattress: [INTRODUCTION, ['Feel and support', ['Feel', 'Springs', 'Foam', 'Edge support']], ['Material', ['Material', 'Cover']], ['Size', ['Size', 'Height']], ['Good to know', ['Care', 'Warranty']]],
+  Bedframe: [INTRODUCTION, ['Design', ['Headboard', 'Colour', 'Legs']], ['Material and build', ['Material', 'Frame', 'Storage']], ['Good to know', ['Size', 'Care', 'Warranty']]],
+  Accessory: [INTRODUCTION, ['Design', ['Colour', 'Shape']], ['Material', ['Material']], ['Good to know', ['Size', 'Care', 'Warranty']]],
+  'Sofa Accessory': [INTRODUCTION, ['Comfort', ['Headrest', 'Armrest', 'Cushion']], ['Material', ['Material', 'Colour']], ['Good to know', ['Size', 'Fits which sofa', 'Care']]],
+  Service: [INTRODUCTION, ['The service', ['What is included', 'How it works']], ['Good to know', ['Time needed', 'Area covered', 'Warranty']]],
+  Dining: [INTRODUCTION, ['Table', ['Table top', 'Table legs']], ['Chairs', ['Chairs', 'Seat', 'Backrest']], ['Material', ['Material', 'Colour']], ['Good to know', ['Size', 'Care', 'Warranty']]],
 };
 
 /** Two positions come with button names when the item's name says which. */
