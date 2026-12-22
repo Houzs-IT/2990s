@@ -11,7 +11,7 @@ export const Icon = ({ d, size = 18, w = 1.75, style }: { d: string; size?: numb
   </svg>
 );
 export const ICON = {
-  back: 'M20 12H4M11 5l-7 7 7 7', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', tick: 'M20 6 9 17l-5-5', cross: 'M18 6 6 18M6 6l12 12',
+  back: 'M20 12H4M11 5l-7 7 7 7', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', tick: 'M20 6 9 17l-5-5', cross: 'M18 6 6 18M6 6l12 12', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   share: 'M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6', down: 'M12 3v12M7 10l5 5 5-5M4 21h16',
 };
 
