@@ -116,7 +116,7 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
         return {
           ...d, modelId: m.id,
           content: {
-            ...d.content, photos, hero: drop(d.content.hero) ?? photos.find((x) => x.kind === 'image') ?? null,
+            ...d.content, photos, hero: drop(d.content.hero),
             items: d.content.items.map((x) => ({ ...x, m: drop(x.m), p1: drop(x.p1) })), sections: d.content.sections?.map((e) => ({ ...e, m: drop(e.m) })) ?? null,
           },
         };

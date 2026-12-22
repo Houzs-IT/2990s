@@ -2,16 +2,17 @@
 
 import { useState, type CSSProperties } from 'react';
 import { Brand, Fade, Price, Stage, see, solid } from './parts';
-import { LOOK, SANS, SERIF, ctaFor, filledItems, fitTitle, leadOf, veilCss, type StoryItem, type StoryView } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, leadOf, veilCss, type StoryItem, type StoryView } from './story-model';
 
 export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryView; onBack: () => void; onFull: () => void; onChoose?: () => void }) => {
   const { series, content, modelName } = view;
   const k = LOOK[series];
   /* It opens on the main photo and the name. A first item that has a photo or
      positions of its own keeps its own turn, after an opening. */
+  const cover = coverOf(content);
   const filled = filledItems(content);
   const opening: StoryItem = { id: 'opening', name: modelName, h: '', t: '', f: '', two: false, b1: '', b2: '', m: null, p1: null };
-  const items = filled[0] && !filled[0].m && !filled[0].two ? filled : [opening, ...filled];
+  const items = filled[0] && (!filled[0].m || filled[0].m.key === cover?.key) && !filled[0].two ? filled : [opening, ...filled];
   const [at, setAt] = useState(0);
   const [second, setSecond] = useState(true);
   const [reading, setReading] = useState(false);
@@ -20,8 +21,8 @@ export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryVie
   const first = at === 0;
   const sig = series === 1;
   const atelier = series === 3;
-  const now = (item?.two && !second ? item.p1 : item?.m) ?? content.hero;
-  const all = [content.hero, ...items.flatMap((x) => [x.m, x.two ? x.p1 : null])];
+  const now = (item?.two && !second ? item.p1 : item?.m) ?? cover;
+  const all = [cover, ...items.flatMap((x) => [x.m, x.two ? x.p1 : null])];
   const ground = atelier
     ? 'linear-gradient(90deg, rgba(27,10,13,.82) 0%, rgba(27,10,13,.55) 32%, rgba(27,10,13,0) 56%), linear-gradient(0deg, rgba(27,10,13,.95) 0%, rgba(27,10,13,.76) 12%, rgba(27,10,13,0) 32%)'
     : first ? veilCss(2) : 'linear-gradient(90deg, #C3D2E3 0%, rgba(195,210,227,.92) 36%, rgba(195,210,227,0) 52%)';
@@ -43,7 +44,7 @@ export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryVie
         {sig ? (
           <>
             <div style={{ ...plane, ...see(first), transition: 'opacity .7s ease, visibility .7s' }}>
-              {content.hero && <Fade all={[content.hero]} now={content.hero} alt={modelName} />}
+              {cover && <Fade all={[cover]} now={cover} alt={modelName} />}
               <div style={{ ...plane, background: veilCss(1), pointerEvents: 'none' }} />
             </div>
             <div style={{ ...plane, background: k.bg, ...see(!first), transition: 'opacity .7s ease, visibility .7s' }}>

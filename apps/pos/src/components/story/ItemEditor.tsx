@@ -2,7 +2,7 @@
 
 import { useState, type CSSProperties } from 'react';
 import { Fade, Icon, Pic, VideoBadge } from './parts';
-import { LOOK, SANS, SERIF, positionNames, type Series, type StoryContent, type StoryItem, type StoryMedia } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, positionNames, type Series, type StoryContent, type StoryItem, type StoryMedia } from './story-model';
 import { Upload, field, label, line, text } from './editor-parts';
 
 const square: CSSProperties = { width: 46, height: 46, padding: 0, border: '1px solid #CFC4AE', borderRadius: 10, background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' };
@@ -25,7 +25,8 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
   const set = (v: Partial<StoryItem>) => change((c) => ({ ...c, items: c.items.map((x) => (x.id === item.id ? { ...x, ...v } : x)) }));
   const side = item.two ? pos : 2;
   const own = side === 1 ? item.p1 : item.m;
-  const now = own ?? content.hero;
+  const cover = coverOf(content);
+  const now = own ?? cover;
   const names = [item.b1, item.b2] as const;
   const nameOf = (n: 1 | 2) => names[n - 1]!.trim() || `Button ${n} name`;
   const choose = (m: StoryMedia | null) => { setAsking(false); set(side === 1 ? { p1: m } : { m }); };
@@ -36,24 +37,24 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
     ...others.map((m, i) => ({ m, main: false, name: `${m.kind === 'video' ? 'Video' : 'Photo'} ${i + (content.hero ? 2 : 1)}` })),
   ];
   const added = (m: StoryMedia, index: number) => {
-    const main = !content.hero && index === 0 && m.kind === 'image';
-    change((c) => ({ ...c, photos: [...c.photos, m], hero: c.hero ?? (m.kind === 'image' ? m : null) }));
-    if (index === 0) choose(main ? null : m);
+    // For this item only: another item keeps what it has, or has not, chosen.
+    change((c) => ({ ...c, photos: [...c.photos, m] }));
+    if (index === 0) choose(m);
   };
   const removePhoto = () => {
-    if (!now) return;
-    const { key } = now;
+    if (!own) return;
+    const { key } = own;
     const drop = (m: StoryMedia | null) => (m?.key === key ? null : m);
     change((c) => {
       const photos = c.photos.filter((m) => m.key !== key);
       return {
-        ...c, photos, hero: drop(c.hero) ?? photos.find((m) => m.kind === 'image') ?? null,
+        ...c, photos, hero: drop(c.hero),
         items: c.items.map((x) => ({ ...x, m: drop(x.m), p1: drop(x.p1) })), sections: c.sections?.map((e) => ({ ...e, m: drop(e.m) })) ?? null,
       };
     });
     setAsking(false);
   };
-  const uses = now ? content.items.filter((x) => (x.m ?? content.hero)?.key === now.key || (x.two && (x.p1 ?? content.hero)?.key === now.key)).length : 0;
+  const alsoIn = own ? content.items.filter((x) => x.id !== item.id && (x.m?.key === own.key || (x.two && x.p1?.key === own.key))).map((x) => x.name.trim() || 'an item with no name') : [];
   const twoOn = () => { const [b1, b2] = positionNames(item.name); setPos(2); set({ two: true, b1: item.b1 || b1, b2: item.b2 || b2 }); };
   const area = (extra: CSSProperties): CSSProperties => ({ ...field, resize: 'none', lineHeight: 1.55, scrollbarWidth: 'thin', ...extra });
 
@@ -94,7 +95,7 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
               {item.two && (
                 <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 12 }}>
                   {([1, 2] as const).map((n) => {
-                    const m = (n === 1 ? item.p1 : item.m) ?? content.hero;
+                    const m = (n === 1 ? item.p1 : item.m) ?? cover;
                     return (
                       <div key={n} style={{ ...stack, minWidth: 0, padding: 12, border: `2px solid ${side === n ? '#A6471E' : '#E4DCCB'}`, borderRadius: 14, background: side === n ? '#FBEFE3' : '#FFFFFF' }}>
                         <label htmlFor={`story-b${n}`} style={{ fontSize: 13, fontWeight: 600 }}>Button {n}</label>
@@ -113,30 +114,34 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
                   <div style={{ minWidth: 0, fontSize: 14, fontWeight: 600, overflowWrap: 'anywhere' }}>{item.two ? `Photo or video for ${names[side - 1]!.trim() || `button ${side}`}` : 'Choose a photo or video'}</div>
                   <Upload multiple plus busy={busy} onBusy={onBusy} onError={onError} onDone={added} style={{ flex: 'none', minHeight: 44, padding: '0 14px 0 10px', border: '1.5px dashed #B9AB90', borderRadius: 10, background: '#FFFFFF', color: '#A6471E', font: `600 14px ${SANS}`, cursor: 'pointer', whiteSpace: 'nowrap' }}>Upload photo or video</Upload>
                 </div>
-                {!tiles.length && <p style={{ margin: 0, padding: '14px 0', fontSize: 15, lineHeight: 1.5, color: '#5C5455' }}>No photos yet. The first photo you upload becomes the main photo, shown wherever an item has none of its own.</p>}
+                {!tiles.length && <p style={{ margin: 0, padding: '14px 0', fontSize: 15, lineHeight: 1.5, color: '#5C5455' }}>No photos yet. Upload one for this item. Each item can have its own.</p>}
                 <div style={{ display: 'grid', gridTemplateColumns: `repeat(${item.two ? (series === 2 ? 6 : 4) : series === 2 ? 4 : 3}, minmax(0, 1fr))`, gap: item.two ? 8 : '14px 12px' }}>
                   {tiles.map((t) => {
-                    const on = now?.key === t.m.key;
+                    const on = own?.key === t.m.key;
                     return (
-                      <button key={t.m.key} type="button" onClick={() => choose(t.main ? null : t.m)} aria-pressed={on} style={{ width: '100%', padding: 0, border: 0, background: 'transparent', color: '#221F20', font: `500 13px ${SANS}`, textAlign: 'center', cursor: 'pointer' }}>
+                      <button key={t.m.key} type="button" onClick={() => choose(on ? null : t.m)} aria-pressed={on} style={{ width: '100%', padding: 0, border: 0, background: 'transparent', color: '#221F20', font: `500 13px ${SANS}`, textAlign: 'center', cursor: 'pointer' }}>
                         <span style={{ position: 'relative', display: 'block', height: item.two ? 56 : series === 2 ? 96 : 124, boxSizing: 'border-box', overflow: 'hidden', borderRadius: 10, border: `2px solid ${on ? '#A6471E' : '#E4DCCB'}`, background: '#F3E7CB', marginBottom: 5 }}><Pic m={t.m} still /><VideoBadge m={t.m} /></span>
                         {t.name}
                       </button>
                     );
                   })}
                 </div>
-                {now && (
+                {!own && cover && (
+                  <p style={{ margin: '10px 0 0', fontSize: 14, lineHeight: 1.5, color: '#5C5455' }}>Nothing chosen for {item.two ? 'this button' : 'this item'}, so customers see the {content.hero ? 'main photo' : 'first photo of this product'}.</p>
+                )}
+                {own && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0 22px', marginTop: 8, fontSize: 14, color: '#5C5455' }}>
                     {asking ? (
                       <>
-                        <span>{uses > 1 ? `${uses} items show this. ` : ''}Delete it from this product?</span>
+                        <span style={{ overflowWrap: 'anywhere' }}>{alsoIn.length ? `${alsoIn.join(', ')} also ${alsoIn.length > 1 ? 'use' : 'uses'} it. Delete it everywhere?` : `Delete this ${own.kind === 'video' ? 'video' : 'photo'} from the product?`}</span>
                         <button type="button" onClick={removePhoto} style={text}>Delete</button>
                         <button type="button" onClick={() => setAsking(false)} style={{ ...text, color: '#221F20' }}>Keep</button>
                       </>
                     ) : (
                       <>
-                        {now.kind === 'image' && now.key !== content.hero?.key && <button type="button" onClick={() => { change((c) => ({ ...c, hero: now })); choose(null); }} style={text}>Make this the main photo</button>}
-                        <button type="button" onClick={() => setAsking(true)} style={text}>Delete this {now.kind === 'video' ? 'video' : 'photo'}</button>
+                        <button type="button" onClick={() => choose(null)} style={text}>Remove from this {item.two ? 'button' : 'item'}</button>
+                        {own.kind === 'image' && own.key !== content.hero?.key && <button type="button" onClick={() => change((c) => ({ ...c, hero: own }))} style={text}>Make this the main photo</button>}
+                        <button type="button" onClick={() => setAsking(true)} style={text}>Delete from product</button>
                       </>
                     )}
                   </div>
@@ -150,7 +155,7 @@ export const ItemEditor = ({ item, content, series, change, first, last, onMove,
       <aside aria-label="Customers will see" style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0 }}>
         <div style={{ flex: 1, minHeight: 0, borderRadius: 16, background: p.bg, color: p.fg, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
           <div style={{ position: 'relative', height: 270, flex: 'none', overflow: 'hidden', background: p.slot }}>
-            {now ? <Fade all={[content.hero, item.m, item.two ? item.p1 : null]} now={now} alt="" slow={0.3} />
+            {now ? <Fade all={[cover, item.m, item.two ? item.p1 : null]} now={now} alt="" slow={0.3} />
               : <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 40px', textAlign: 'center', fontSize: 14, lineHeight: 1.5 }}>Your photo or video will appear here</div>}
             {item.two && (
               <div style={{ position: 'absolute', left: 12, right: 12, bottom: 12, display: 'flex', justifyContent: 'center' }}>

@@ -6,7 +6,7 @@ import { resolvePhotoUrl } from '../../lib/queries';
 import type { ProductModelRow } from '../../lib/products/product-models-queries';
 import type { Story } from '../../lib/product-story-api';
 import { Pic } from './parts';
-import { LOOK, SANS, SERIES, categoryLabel, isReady, seriesName, type Series } from './story-model';
+import { LOOK, SANS, SERIES, categoryLabel, coverOf, isReady, seriesName, type Series } from './story-model';
 import css from './story.module.css';
 
 type Status = 'all' | 'none' | 'ready';
@@ -30,7 +30,7 @@ export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; s
   const byModel = new Map(stories.map((s) => [s.modelId, s]));
   const rows = models.filter((m) => m.active !== false || byModel.has(m.id)).map((m) => {
     const story = byModel.get(m.id) ?? null;
-    return { m, story, ready: !!story && isReady(story.content) };
+    return { m, story, cover: story && coverOf(story.content), ready: !!story && isReady(story.content) };
   }).sort((a, b) => Number(!!b.story) - Number(!!a.story) || a.m.name.localeCompare(b.m.name));
   const ready = rows.filter((r) => r.ready).length;
   const shown = rows.filter((r) => (status === 'all' || r.ready === (status === 'ready')) && (!series || r.story?.series === series));
@@ -52,10 +52,10 @@ export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; s
         </div>
       </div>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, background: '#FFFFFF', border: '1px solid #E4DCCB', borderRadius: 16, overflow: 'hidden' }}>
-        {shown.map(({ m, story, ready: ok }) => (
+        {shown.map(({ m, story, cover, ready: ok }) => (
           <li key={m.id} className={css.storyRow}>
             <div style={{ position: 'relative', height: 62, borderRadius: 10, background: story ? LOOK[story.series].slot : '#ECEAE5', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              {story?.content.hero ? <Pic m={story.content.hero} alt={m.name} still />
+              {cover ? <Pic m={cover} alt={m.name} still />
                 : <ModelPhoto raw={m.photo_url} name={m.name} />}
             </div>
             <div style={{ minWidth: 0 }}>

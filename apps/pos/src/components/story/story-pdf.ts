@@ -4,7 +4,7 @@
 
 import { mediaUrl } from '../../lib/product-story-api';
 import {
-  LOOK, MARK, SANS, SERIF, VEIL, filledItems, fitTitle, homeCaption, leadOf, money, pageSections, seriesName, visibleHomes,
+  LOOK, MARK, SANS, SERIF, VEIL, coverOf, filledItems, fitTitle, homeCaption, leadOf, money, pageSections, seriesName, visibleHomes,
   type Look, type PageSection, type StoryMedia, type StoryView,
 } from './story-model';
 
@@ -154,7 +154,7 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
 
   /* The cover. */
   const H = series === 1 ? 860 : 820;
-  const hero = await load(content.hero);
+  const hero = await load(coverOf(content));
   page(H, k.slot, (g) => {
     cover(g, hero, 0, 0, W, H);
     for (const [dir, rgb, stops] of VEIL[series]) {
