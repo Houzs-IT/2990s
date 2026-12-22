@@ -44,6 +44,22 @@ export const CATEGORIES: Array<[MfgCategory, string, string]> = [
 export const categoryLabel = (c: string): string => CATEGORIES.find(([k]) => k === c)?.[1] ?? c;
 export const categoryPlural = (label: string): string => CATEGORIES.find(([, l]) => l === label)?.[2] ?? 'products';
 
+/** What gets a story (owner 2026-12-22): sofas, mattresses, bedframes and dining. */
+const STORY_CATEGORIES = ['Sofa', 'Mattress', 'Bedframe', 'Dining'];
+/** Those, and any other a product with a story is in. */
+export const storyCategories = (models: Array<{ category: string }>): string[] =>
+  [...new Set([...STORY_CATEGORIES, ...models.map((m) => categoryLabel(m.category))])];
+
+/** The Models a story is for: those of these categories the Catalog shows as a
+ *  product, plus any that already has a story, so its words can still be reached. */
+export const storyModels = <M extends { id: string; category: string; active?: boolean }>(
+  models: M[], catalog: Array<{ modelId: string | null; onSofa: boolean }>, storied: Iterable<string> = [],
+): M[] => {
+  const sold = new Set(catalog.filter((r) => !r.onSofa).map((r) => r.modelId));
+  const has = new Set(storied);
+  return models.filter((m) => has.has(m.id) || (m.active !== false && sold.has(m.id) && STORY_CATEGORIES.includes(categoryLabel(m.category))));
+};
+
 /** What the main button of a customer screen says. */
 export const ctaFor = (label: string): string => {
   if (label === 'Bedframe' || label === 'Mattress') return 'Choose size';

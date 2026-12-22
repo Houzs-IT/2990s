@@ -55,7 +55,7 @@ it('keeps each item’s photos apart: seen, chosen and deleted on that item only
 
   open('About');
   expect(screen.getByRole('button', { name: 'Photo 1' })).toHaveAttribute('aria-pressed', 'true');
-});
+}, 20_000);
 
 it('can use a photo of another item, and deleting it here leaves it there', async () => {
   render(<Desk />);

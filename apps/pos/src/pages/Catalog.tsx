@@ -30,7 +30,7 @@ import { useStaff, isPosSalesRole } from '../lib/staff';
 import { useHrAccess, useMaintainAccess, useMarketingAccess } from '../lib/houzs-perms';
 import { useMarketingState } from '../lib/marketing-api';
 import { useStories } from '../lib/product-story-api';
-import { isReady } from '../components/story/story-model';
+import { isReady, storyModels } from '../components/story/story-model';
 import { authedFetchRaw, IS_HOUZS } from '../lib/apiClient';
 import { useCart, cartHasSofa, cartHasMainNonSofa, type FlatConfigSnapshot } from '../state/cart';
 import { fmtAccessoryPrice } from '../lib/sofa-accessories';
@@ -252,7 +252,7 @@ export const Catalog = () => {
     () => new Set((stories.data?.stories ?? []).filter((s) => isReady(s.content)).map((s) => s.modelId)),
     [stories.data],
   );
-  const missingStories = stories.data ? (models.data ?? []).filter((m) => m.active !== false && !storied.has(m.id)).length : 0;
+  const missingStories = stories.data ? storyModels(models.data ?? [], catalog.data ?? []).filter((m) => !storied.has(m.id)).length : 0;
   useMfgCatalogRealtime();
   const allCategories = useCategoriesAll();
 

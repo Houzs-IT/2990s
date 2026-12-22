@@ -28,6 +28,8 @@ import { Toast, useToast } from '../components/marketing/Toast';
 import { StoryListTab } from '../components/story/StoryListTab';
 import { useStories } from '../lib/product-story-api';
 import { useProductModels } from '../lib/products/product-models-queries';
+import { useMfgCatalogSnapshot } from '../lib/queries';
+import { storyModels } from '../components/story/story-model';
 import s from '../components/marketing/marketing.module.css';
 
 type TabId = 'display' | 'launch' | 'sales' | 'story' | 'maintenance';
@@ -69,7 +71,8 @@ export const Marketing = () => {
 
   const stories = useStories(tab === 'story');
   const models = useProductModels({ enabled: tab === 'story' });
-  const storyError = stories.error ?? models.error;
+  const catalog = useMfgCatalogSnapshot(tab === 'story');
+  const storyError = stories.error ?? models.error ?? catalog.error;
 
   const { toast, show } = useToast();
   const [draft, setDraft] = useState<LaunchRequest | null>(null);
@@ -179,8 +182,8 @@ export const Marketing = () => {
         )}
         {tab === 'story' && (storyError
           ? <p className={s.errorNote}>Could not load Product story: {storyError.message}</p>
-          : stories.data && models.data
-            ? <StoryListTab models={models.data} stories={stories.data.stories} />
+          : stories.data && models.data && catalog.data
+            ? <StoryListTab models={storyModels(models.data, catalog.data, stories.data.stories.map((x) => x.modelId))} stories={stories.data.stories} />
             : <p className={s.loading}>Loading…</p>)}
         {tab === 'maintenance' && state.data && <MaintenanceTab state={state.data} toast={show} />}
         {tab === 'sales' && (

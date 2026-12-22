@@ -5,54 +5,47 @@ import { Link } from 'react-router';
 import { resolvePhotoUrl } from '../../lib/queries';
 import type { ProductModelRow } from '../../lib/products/product-models-queries';
 import type { Story } from '../../lib/product-story-api';
-import { Icon, Pic, useViewport } from './parts';
-import { field } from './editor-parts';
-import { CATEGORIES, LOOK, SANS, SERIES, categoryLabel, categoryPlural, coverOf, isReady, seriesName, type Series } from './story-model';
+import { Icon, Pic } from './parts';
+import { field, label } from './editor-parts';
+import { LOOK, SANS, SERIES, categoryLabel, categoryPlural, coverOf, isReady, seriesName, storyCategories, type Series } from './story-model';
 import css from './story.module.css';
 
 type Status = 'all' | 'none' | 'ready';
 const btn: CSSProperties = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, boxSizing: 'border-box', padding: '0 18px', borderRadius: 999, fontSize: 14, fontWeight: 600, textDecoration: 'none', whiteSpace: 'nowrap' };
-const Pill = ({ on, onClick, children }: { on: boolean; onClick: () => void; children: string }) => (
-  <button type="button" onClick={onClick} aria-pressed={on} style={{ minHeight: 44, padding: '0 18px', borderRadius: 999, border: `1.5px solid ${on ? '#221F20' : '#CFC4AE'}`, background: on ? '#221F20' : 'transparent', color: on ? '#FFF9EB' : '#221F20', font: `600 14px ${SANS}`, cursor: 'pointer' }}>{children}</button>
-);
-
-/** One row of Models, as in Products: the first few as buttons, the rest under More. */
-const ModelRow = ({ models, chosen, onChoose, room }: { models: ProductModelRow[]; chosen: string; onChoose: (id: string) => void; room: number }) => {
+/** One filter: its name, and what is chosen, opening to the list. A long list can be searched. */
+const Drop = <T extends string | number>({ name, value, options, onChange, search = false, end = false }: {
+  name: string; value: T; options: Array<[T, string]>; onChange: (v: T) => void; search?: boolean; end?: boolean;
+}) => {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const box = useRef<HTMLDivElement>(null);
-  const more = useRef<HTMLButtonElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
-    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); more.current?.focus(); } };
+    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); button.current?.focus(); } };
     document.addEventListener('pointerdown', away);
+    document.addEventListener('focusin', away);
     document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc); };
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('focusin', away); document.removeEventListener('keydown', esc); };
   }, [open]);
-  /* A Model chosen under More takes the last button, so it is always in sight. */
-  const far = models.slice(room).find((m) => m.id === chosen);
-  const near = far ? [...models.slice(0, room - 1), far] : models.slice(0, room);
-  const rest = models.filter((m) => !near.includes(m));
-  const found = rest.filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase()));
+  const now = options.find(([v]) => v === value)?.[1] ?? '';
+  const found = options.filter(([, t]) => t.toLowerCase().includes(q.trim().toLowerCase()));
   return (
-    <div role="group" aria-label="Model" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '0 0 10px' }}>
-      <Pill on={!chosen} onClick={() => onChoose('')}>All models</Pill>
-      {near.map((m) => <Pill key={m.id} on={m.id === chosen} onClick={() => onChoose(m.id)}>{m.name}</Pill>)}
-      {rest.length > 0 && (
-        <div ref={box} style={{ position: 'relative' }}>
-          <button ref={more} type="button" onClick={() => { setOpen(!open); setQ(''); }} aria-expanded={open} style={{ ...btn, gap: 6, border: '1.5px solid #CFC4AE', background: 'transparent', color: '#221F20', fontFamily: SANS, cursor: 'pointer' }}>{`More (${rest.length})`}<Icon d="M6 9l6 6 6-6" size={16} /></button>
-          {open && (
-            <div className={css.modelMenu}>
-              <input autoFocus type="search" aria-label="Search models" placeholder="Search models" value={q} onChange={(e) => setQ(e.target.value)} style={{ ...field, flex: 'none', padding: '0 14px' }} />
-              <div style={{ overflowY: 'auto', scrollbarWidth: 'thin', marginTop: 6 }}>
-                {found.map((m) => (
-                  <button key={m.id} type="button" onClick={() => { onChoose(m.id); setOpen(false); }} style={{ display: 'block', width: '100%', minHeight: 44, padding: '8px 12px', border: 0, borderRadius: 8, background: 'transparent', color: '#221F20', font: `500 15px ${SANS}`, textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer' }}>{m.name}</button>
-                ))}
-                {!found.length && <p style={{ margin: 0, padding: '12px', fontSize: 14, color: '#5C5455' }}>No model with this name.</p>}
-              </div>
-            </div>
-          )}
+    <div ref={box} style={{ position: 'relative', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <span aria-hidden="true" style={label}>{name}</span>
+      <button ref={button} type="button" onClick={() => { setOpen(!open); setQ(''); }} aria-expanded={open} aria-label={`${name}: ${now}`} style={{ ...field, padding: '0 14px', font: `600 15px ${SANS}`, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{now}</span><Icon d="M6 9l6 6 6-6" />
+      </button>
+      {open && (
+        <div role="group" aria-label={name} className={css.dropMenu} style={end ? { right: 0 } : { left: 0 }}>
+          {search && <input autoFocus type="search" aria-label={`Search ${name.toLowerCase()}`} placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} style={{ ...field, flex: 'none', padding: '0 14px', marginBottom: 6 }} />}
+          <div style={{ overflowY: 'auto', scrollbarWidth: 'thin' }}>
+            {found.map(([v, t]) => (
+              <button key={v} type="button" aria-pressed={v === value} onClick={() => { onChange(v); setOpen(false); button.current?.focus(); }} style={{ display: 'block', width: '100%', minHeight: 44, padding: '8px 12px', border: 0, borderRadius: 8, background: v === value ? '#F3E7CB' : 'transparent', color: '#221F20', font: `${v === value ? 600 : 500} 15px ${SANS}`, textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer' }}>{t}</button>
+            ))}
+            {!found.length && <p style={{ margin: 0, padding: 12, fontSize: 14, color: '#5C5455' }}>Nothing with this name.</p>}
+          </div>
         </div>
       )}
     </div>
@@ -76,7 +69,6 @@ export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; s
   const [series, setSeries] = useState<Series | 0>(0);
   const [cat, setCat] = useState(lastCategory);
   const [model, setModel] = useState('');
-  const { w } = useViewport();
   const pickCat = (c: string) => { lastCategory = c; setCat(c); setModel(''); };
   const byModel = new Map(stories.map((s) => [s.modelId, s]));
   const inCat = models.filter((m) => (m.active !== false || byModel.has(m.id)) && (!cat || categoryLabel(m.category) === cat));
@@ -92,21 +84,11 @@ export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; s
 
   return (
     <div className={css.root} style={{ color: '#221F20' }}>
-      <div role="group" aria-label="Category" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '0 0 10px' }}>
-        <Pill on={!cat} onClick={() => pickCat('')}>All</Pill>
-        {CATEGORIES.map(([k, name]) => <Pill key={k} on={cat === name} onClick={() => pickCat(name)}>{name}</Pill>)}
-      </div>
-      {inCat.length > 1 && <ModelRow key={cat} models={[...inCat].sort((a, b) => a.name.localeCompare(b.name))} chosen={model} onChoose={setModel} room={w < 760 ? 3 : w < 1100 ? 6 : 10} />}
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10, margin: '0 0 14px', paddingTop: 12, borderTop: '1px solid #E4DCCB' }}>
-        <div role="group" aria-label="Status" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          <Pill on={status === 'all'} onClick={() => setStatus('all')}>{`All ${rows.length}`}</Pill>
-          <Pill on={status === 'none'} onClick={() => setStatus('none')}>{`No info yet ${rows.length - ready}`}</Pill>
-          <Pill on={status === 'ready'} onClick={() => setStatus('ready')}>{`Ready ${ready}`}</Pill>
-        </div>
-        <div role="group" aria-label="Series" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          <Pill on={!series} onClick={() => setSeries(0)}>All series</Pill>
-          {SERIES.map(([n]) => <Pill key={n} on={series === n} onClick={() => setSeries(n)}>{String(n * 1000 + 1990)}</Pill>)}
-        </div>
+      <div className={css.drops}>
+        <Drop name="Category" value={cat} onChange={pickCat} options={[['', 'All categories'], ...storyCategories(models).map((t): [string, string] => [t, t])]} />
+        <Drop name="Model" value={model} onChange={setModel} search options={[['', 'All models'], ...[...inCat].sort((a, b) => a.name.localeCompare(b.name)).map((m): [string, string] => [m.id, m.name])]} />
+        <Drop name="Status" value={status} onChange={setStatus} options={[['all', `All (${rows.length})`], ['none', `No info yet (${rows.length - ready})`], ['ready', `Ready (${ready})`]]} />
+        <Drop<Series | 0> name="Series" value={series} onChange={setSeries} end options={[[0, 'All series'], ...SERIES.map(([n]): [Series, string] => [n, `${n * 1000 + 1990} ${seriesName(n)}`])]} />
       </div>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, background: '#FFFFFF', border: '1px solid #E4DCCB', borderRadius: 16, overflow: 'hidden' }}>
         {shown.map(({ m, story, cover, ready: ok }) => (
