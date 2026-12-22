@@ -12,6 +12,9 @@ import css from './story.module.css';
 
 type Status = 'all' | 'none' | 'ready';
 const btn: CSSProperties = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, boxSizing: 'border-box', padding: '0 18px', borderRadius: 999, fontSize: 14, fontWeight: 600, textDecoration: 'none', whiteSpace: 'nowrap' };
+/** A series as staff know it: its price and its name. */
+const fullSeries = (n: Series) => `${n * 1000 + 1990} ${seriesName(n)}`;
+
 /** One filter: its name, and what is chosen, opening to the list. A long list can be searched. */
 const Drop = <T extends string | number>({ name, value, options, onChange, search = false, end = false }: {
   name: string; value: T; options: Array<[T, string]>; onChange: (v: T) => void; search?: boolean; end?: boolean;
@@ -88,7 +91,7 @@ export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; s
         <Drop name="Category" value={cat} onChange={pickCat} options={[['', 'All categories'], ...storyCategories(models).map((t): [string, string] => [t, t])]} />
         <Drop name="Model" value={model} onChange={setModel} search options={[['', 'All models'], ...[...inCat].sort((a, b) => a.name.localeCompare(b.name)).map((m): [string, string] => [m.id, m.name])]} />
         <Drop name="Status" value={status} onChange={setStatus} options={[['all', `All (${rows.length})`], ['none', `No info yet (${rows.length - ready})`], ['ready', `Ready (${ready})`]]} />
-        <Drop<Series | 0> name="Series" value={series} onChange={setSeries} end options={[[0, 'All series'], ...SERIES.map(([n]): [Series, string] => [n, `${n * 1000 + 1990} ${seriesName(n)}`])]} />
+        <Drop<Series | 0> name="Series" value={series} onChange={setSeries} end options={[[0, 'All series'], ...SERIES.map(([n]): [Series, string] => [n, `${fullSeries(n)} (${rows.filter((x) => x.story?.series === n).length})`])]} />
       </div>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, background: '#FFFFFF', border: '1px solid #E4DCCB', borderRadius: 16, overflow: 'hidden' }}>
         {shown.map(({ m, story, cover, ready: ok }) => (
@@ -99,11 +102,14 @@ export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; s
             </div>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 16, fontWeight: 600, overflowWrap: 'anywhere' }}>{m.name}</div>
-              <div style={{ fontSize: 14, color: '#5C5455' }}>{story ? seriesName(story.series) : categoryLabel(m.category)}</div>
+              <div style={{ fontSize: 14, color: '#5C5455' }}>{categoryLabel(m.category)}</div>
             </div>
-            <span style={{ fontSize: 14, fontWeight: 500, color: ok ? '#2F5D4F' : '#8A5300' }}>{ok ? 'Ready for sales' : 'No info yet'}</span>
+            <div className={css.storyRowState}>
+              {story && <div style={{ fontSize: 15, fontWeight: 600 }}>{fullSeries(story.series)}</div>}
+              <div style={{ fontSize: 14, fontWeight: 500, color: ok ? '#2F5D4F' : '#8A5300' }}>{ok ? 'Ready for sales' : 'No info yet'}</div>
+            </div>
             <div className={css.storyRowActions}>
-              {ok && <Link to={`/product-story/${m.id}`} style={{ ...btn, border: '1.5px solid #CFC4AE', color: '#221F20' }}>See sales view</Link>}
+              {ok && <Link to={`/product-story/${m.id}`} style={{ ...btn, border: '1.5px solid #CFC4AE', color: '#221F20' }}>Sales view</Link>}
               <Link to={`/marketing/story/${m.id}`} style={ok ? { ...btn, border: '1.5px solid #A6471E', color: '#A6471E' } : { ...btn, background: '#A6471E', color: '#FFF9EB' }}>{ok ? 'Edit info' : 'Add info'}</Link>
             </div>
           </li>

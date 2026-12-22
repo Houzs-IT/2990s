@@ -3,12 +3,13 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router';
 import type { ProductModelRow } from '../../lib/products/product-models-queries';
+import type { Story } from '../../lib/product-story-api';
 
 vi.mock('../../lib/queries', () => ({ resolvePhotoUrl: (raw: string | null) => (raw ? `https://photos.test/${raw}` : null) }));
 vi.mock('../../lib/product-story-api', () => ({ mediaUrl: () => '' }));
 
 import { StoryListTab } from './StoryListTab';
-import { storyModels } from './story-model';
+import { emptyContent, storyModels } from './story-model';
 
 const model = (id: string, photo_url: string | null) => ({ id, name: id, category: 'ACCESSORY', active: true, photo_url }) as unknown as ProductModelRow;
 afterEach(cleanup);
@@ -52,6 +53,17 @@ it('narrows the list by category, Model and status from drop-downs, and remember
   unmount();
   render(list);
   expect(rows()).toBe(14);
+}, 20_000);
+
+it('shows the series each product was given, and picks by it', () => {
+  const story = (modelId: string, series: 1 | 2 | 3) => ({ modelId, series, content: emptyContent() }) as unknown as Story;
+  render(<MemoryRouter><StoryListTab models={['A', 'B', 'C'].map((n) => ({ ...model(n, null), category: 'SOFA' }) as ProductModelRow)} stories={[story('A', 2), story('B', 3)]} /></MemoryRouter>);
+  expect(screen.getByText('3990 Beyond')).toBeInTheDocument();
+  expect(screen.getByText('4990 Atelier')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /^Series:/ }));
+  fireEvent.click(screen.getByRole('button', { name: '3990 Beyond (1)' }));
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  expect(screen.queryByText('4990 Atelier')).toBeNull();
 }, 20_000);
 
 it('is for every sofa, mattress, bedframe and dining Model in use, and any that already has a story', () => {
