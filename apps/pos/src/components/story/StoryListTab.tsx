@@ -10,7 +10,8 @@ import { field, label } from './editor-parts';
 import { LOOK, SANS, SERIES, categoryLabel, categoryPlural, coverOf, isReady, seriesName, storyCategories, type Series } from './story-model';
 import css from './story.module.css';
 
-type Status = 'all' | 'none' | 'ready';
+type Status = 'all' | 'none' | 'draft' | 'ready';
+const STATE: Record<Exclude<Status, 'all'>, [string, string]> = { none: ['No info yet', '#8A5300'], draft: ['Draft', '#5C5455'], ready: ['Ready for sales', '#2F5D4F'] };
 const btn: CSSProperties = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, boxSizing: 'border-box', padding: '0 18px', borderRadius: 999, fontSize: 14, fontWeight: 600, textDecoration: 'none', whiteSpace: 'nowrap' };
 /** A series as staff know it: its price and its name. */
 const fullSeries = (n: Series) => `${n * 1000 + 1990} ${seriesName(n)}`;
@@ -77,11 +78,12 @@ export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; s
   const inCat = models.filter((m) => (m.active !== false || byModel.has(m.id)) && (!cat || categoryLabel(m.category) === cat));
   const rows = inCat.filter((m) => !model || m.id === model).map((m) => {
     const story = byModel.get(m.id) ?? null;
-    return { m, story, cover: story && coverOf(story.content), ready: !!story && isReady(story.content) };
+    return { m, story, cover: story && coverOf(story.content), is: (story?.content.draft ? 'draft' : story && isReady(story.content) ? 'ready' : 'none') as Exclude<Status, 'all'> };
   }).sort((a, b) => Number(!!b.story) - Number(!!a.story) || a.m.name.localeCompare(b.m.name));
-  const ready = rows.filter((r) => r.ready).length;
-  const shown = rows.filter((r) => (status === 'all' || r.ready === (status === 'ready')) && (!series || r.story?.series === series));
+  const count = (s: Status) => rows.filter((r) => r.is === s).length;
+  const shown = rows.filter((r) => (status === 'all' || r.is === status) && (!series || r.story?.series === series));
   const none = !rows.length ? (cat ? `No ${categoryPlural(cat)} yet.` : 'No products yet.')
+    : status === 'draft' ? 'No drafts here.'
     : status === 'none' ? (series ? 'Every product in this series has its info.' : cat ? 'Every product here has its info.' : 'Every product has its info.')
       : series ? 'No product in this series yet.' : cat ? 'No product here has its info yet.' : 'No product has its info yet.';
 
@@ -90,11 +92,11 @@ export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; s
       <div className={css.drops}>
         <Drop name="Category" value={cat} onChange={pickCat} options={[['', 'All categories'], ...storyCategories(models).map((t): [string, string] => [t, t])]} />
         <Drop name="Model" value={model} onChange={setModel} search options={[['', 'All models'], ...[...inCat].sort((a, b) => a.name.localeCompare(b.name)).map((m): [string, string] => [m.id, m.name])]} />
-        <Drop name="Status" value={status} onChange={setStatus} options={[['all', `All (${rows.length})`], ['none', `No info yet (${rows.length - ready})`], ['ready', `Ready (${ready})`]]} />
+        <Drop name="Status" value={status} onChange={setStatus} options={[['all', `All (${rows.length})`], ['none', `No info yet (${count('none')})`], ['draft', `Draft (${count('draft')})`], ['ready', `Ready (${count('ready')})`]]} />
         <Drop<Series | 0> name="Series" value={series} onChange={setSeries} end options={[[0, 'All series'], ...SERIES.map(([n]): [Series, string] => [n, `${fullSeries(n)} (${rows.filter((x) => x.story?.series === n).length})`])]} />
       </div>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, background: '#FFFFFF', border: '1px solid #E4DCCB', borderRadius: 16, overflow: 'hidden' }}>
-        {shown.map(({ m, story, cover, ready: ok }) => (
+        {shown.map(({ m, story, cover, is }) => (
           <li key={m.id} className={css.storyRow}>
             <div style={{ position: 'relative', height: 62, borderRadius: 10, background: story ? LOOK[story.series].slot : '#ECEAE5', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               {cover ? <Pic m={cover} alt={m.name} still />
@@ -106,11 +108,11 @@ export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; s
             </div>
             <div className={css.storyRowState}>
               {story && <div style={{ fontSize: 15, fontWeight: 600 }}>{fullSeries(story.series)}</div>}
-              <div style={{ fontSize: 14, fontWeight: 500, color: ok ? '#2F5D4F' : '#8A5300' }}>{ok ? 'Ready for sales' : 'No info yet'}</div>
+              <div style={{ fontSize: 14, fontWeight: 500, color: STATE[is][1] }}>{STATE[is][0]}</div>
             </div>
             <div className={css.storyRowActions}>
-              {ok && <Link to={`/product-story/${m.id}`} style={{ ...btn, border: '1.5px solid #CFC4AE', color: '#221F20' }}>Sales view</Link>}
-              <Link to={`/marketing/story/${m.id}`} style={ok ? { ...btn, border: '1.5px solid #A6471E', color: '#A6471E' } : { ...btn, background: '#A6471E', color: '#FFF9EB' }}>{ok ? 'Edit info' : 'Add info'}</Link>
+              {is === 'ready' && <Link to={`/product-story/${m.id}`} style={{ ...btn, border: '1.5px solid #CFC4AE', color: '#221F20' }}>Sales view</Link>}
+              <Link to={`/marketing/story/${m.id}`} style={is !== 'none' ? { ...btn, border: '1.5px solid #A6471E', color: '#A6471E' } : { ...btn, background: '#A6471E', color: '#FFF9EB' }}>{is !== 'none' ? 'Edit info' : 'Add info'}</Link>
             </div>
           </li>
         ))}

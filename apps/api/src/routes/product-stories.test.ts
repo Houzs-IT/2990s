@@ -114,6 +114,13 @@ describe('a customer opening a link', () => {
     db.rows = { product_stories: row() };
     expect((await app.request(`/product-stories/public/${TOKEN}`, {}, env)).status).toBe(404);
   });
+  it('does not open a draft, on the page or as a preview', async () => {
+    db.rows = { product_story_shares: { story_id: ID, show_price: false }, product_stories: row({ draft: true }) };
+    expect((await app.request(`/product-stories/public/${TOKEN}`, {}, env)).status).toBe(404);
+    const open = await app.request(`/product-stories/open/${TOKEN}`, {}, env);
+    expect(open.status).toBe(404);
+    expect(await open.text()).not.toContain('Hoolu');
+  });
   it('previews with the photo and an escaped name, and no price', async () => {
     db.rows = { product_story_shares: { story_id: ID, show_price: true }, product_stories: row() };
     const html = await (await app.request(`/product-stories/open/${TOKEN}`, {}, env)).text();
