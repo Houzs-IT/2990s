@@ -68,7 +68,7 @@ export const ctaFor = (label: string): string => {
 };
 
 export type SuggestionGroup = [string, string[]];
-const INTRODUCTION: SuggestionGroup = ['Introduction', ['About', 'Feature', 'Background']];
+const INTRODUCTION: SuggestionGroup = ['Introduction', ['About', 'Featured', 'Background']];
 /** Where a category's list starts, until Marketing saves its own. */
 export const STARTING_LISTS: Record<string, SuggestionGroup[]> = {
   Sofa: [INTRODUCTION, ['Movement', ['Push back', 'Recliner', 'Incliner', 'Headrest', 'Footrest']], ['Comfort', ['Seat', 'Backrest', 'Armrest', 'Foam']], ['Material and build', ['Material', 'Colour', 'Frame', 'Legs']], ['Good to know', ['Size', 'Storage', 'Care', 'Warranty']]],
