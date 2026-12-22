@@ -4,7 +4,7 @@
 
 import type { ReactNode } from 'react';
 import { Brand, Pic, Price } from './parts';
-import { LOOK, SANS, SERIF, filledItems, fitTitle, homeCaption, leadOf, pageSections, veilCss, visibleHomes, type StoryView } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, filledItems, fitTitle, homeCaption, leadOf, pageSections, veilCss, visibleHomes, type StoryView } from './story-model';
 
 export const LongPage = ({ view, phone = false, editing = false, selected, onPick, onBack, top, foot }: {
   view: StoryView; phone?: boolean; editing?: boolean; selected?: string | null; onPick?: (id: string) => void;
@@ -14,6 +14,7 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
   const k = LOOK[series];
   const atelier = series === 3;
   const pad = phone ? 24 : 72;
+  const cover = coverOf(content);
   const lead = leadOf(series, modelName, content);
   const intro = series === 1 && lead !== modelName ? filledItems(content)[0]?.t : '';
   const sections = pageSections(content, lead, editing);
@@ -27,7 +28,7 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
   return (
     <div style={{ boxSizing: 'border-box', width: '100%', background: k.pageBg, color: k.fg, fontFamily: SANS, overflow: 'hidden' }}>
       <section style={{ position: 'relative', ...(stacked ? { minHeight: 'max(560px, 88svh)', display: 'flex', flexDirection: 'column' } : { height: phone ? 'max(560px, 88svh)' : series === 1 ? 860 : 820 }), overflow: 'hidden', background: k.slot }}>
-        {!stacked && content.hero && <Pic m={content.hero} alt={modelName} />}
+        {!stacked && cover && <Pic m={cover} alt={modelName} />}
         {!stacked && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: veilCss(series) }} />}
         <div style={{ position: 'relative', zIndex: 20, padding: `${atelier ? 26 : 22}px ${pad}px${atelier ? '' : ' 0'}`, minHeight: 44, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Brand series={series} onBack={onBack} />
@@ -47,7 +48,7 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
             </div>
           </>
         )}
-        {stacked && content.hero && <div style={{ position: 'relative', flex: '1 0 300px' }}><Pic m={content.hero} alt={modelName} /></div>}
+        {stacked && cover && <div style={{ position: 'relative', flex: '1 0 300px' }}><Pic m={cover} alt={modelName} /></div>}
       </section>
 
       {sections.map((x) => {

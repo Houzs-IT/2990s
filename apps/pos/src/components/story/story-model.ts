@@ -84,16 +84,23 @@ export const isReady = (c: StoryContent): boolean => c.items.some(isFilled);
 export const visibleHomes = (c: StoryContent): StoryHome[] => (c.homesOn ? c.homes.filter((h) => h.ok && h.photo) : []);
 export const homeCaption = (h: StoryHome): string => [h.area, h.lay].map((q) => q.trim()).filter(Boolean).join(', ');
 
+/** The product's picture: the main photo, or until one is set the first photo an
+ *  item uses. It opens the story, and stands in for an item with none chosen.
+ *  Worked out, never written into an item: each item's own choice stays its own. */
+export const coverOf = (c: StoryContent): StoryMedia | null =>
+  c.hero ?? c.items.flatMap((x) => [x.m, x.two ? x.p1 : null]).find((m) => m?.kind === 'image') ?? null;
+
 /** The long page's sections: the saved arrangement with every newer item added.
- *  Items on the main photo become text; the others alternate left and right. */
+ *  Items on the cover's photo become text; the others alternate left and right. */
 export const arrange = (c: StoryContent): StorySection[] => {
   const kept = (c.sections ?? []).filter((e) => e.own || c.items.some((x) => x.id === e.id));
   let pics = kept.filter((e) => e.lay === 'left' || e.lay === 'right').length;
   let words = 0;
+  const cover = coverOf(c)?.key;
   const out = [...kept];
   for (const x of c.items) {
     if (kept.some((e) => e.id === x.id)) continue;
-    const word = !x.m;
+    const word = !x.m || x.m.key === cover;
     out.push({ id: x.id, h: '', t: '', m: null, lay: word ? 'text' : pics++ % 2 ? 'right' : 'left', tint: word && words++ % 2 === 0, hide: false });
   }
   return out;
@@ -114,7 +121,7 @@ export const pageSections = (c: StoryContent, modelName: string, editing = false
     const x = c.items.find((i) => i.id === e.id);
     if (!x || !isFilled(x)) return [];
     return [{
-      id: e.id, lay: e.lay, tint: e.tint, name: x.name, media: x.m ?? c.hero,
+      id: e.id, lay: e.lay, tint: e.tint, name: x.name, media: x.m ?? coverOf(c),
       heading: x.h.trim() && !same(x.h, modelName) ? x.h : x.name, text: x.f.trim() || x.t.trim(),
     }];
   });

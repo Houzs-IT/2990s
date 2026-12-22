@@ -3,7 +3,7 @@
 
 import { useState, type CSSProperties } from 'react';
 import { Brand, Fade, ICON, Pic, Positions, Price, Stage, outlined, see, solid } from './parts';
-import { LOOK, SANS, SERIF, ctaFor, filledItems, fitTitle, homeCaption, homeSpan, leadOf, same, visibleHomes, type StoryView } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, homeCaption, homeSpan, leadOf, same, visibleHomes, type StoryView } from './story-model';
 
 export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, onEdit }: {
   view: StoryView; startId?: string | null; onBack: () => void; onPhoto: () => void; onFull: () => void; onChoose?: () => void; onEdit?: () => void;
@@ -12,6 +12,7 @@ export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, 
   const k = LOOK[series];
   const sig = series === 1;
   const items = filledItems(content);
+  const cover = coverOf(content);
   const homes = visibleHomes(content);
   const [open, setOpen] = useState<string | null>(() => (items.some((x) => x.id === startId) ? startId ?? null : items[0]?.id ?? null));
   const [second, setSecond] = useState(true);
@@ -19,7 +20,7 @@ export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, 
   const atHomes = open === 'homes' && homes.length > 0;
   const item = items.find((x) => x.id === open) ?? null;
   const read = reading && !!item?.f.trim();
-  const now = (item?.two && !second ? item.p1 : item?.m) ?? content.hero;
+  const now = (item?.two && !second ? item.p1 : item?.m) ?? cover;
   const lead = leadOf(series, modelName, content);
   const width = sig ? 428 : series === 3 ? 336 : 316;
   const rows = [
@@ -30,7 +31,7 @@ export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, 
   const column: CSSProperties = { position: 'absolute', left: 48, top: 88, bottom: 36, display: 'flex', flexDirection: 'column' };
 
   const media = (
-    <Fade all={[content.hero, ...items.flatMap((x) => [x.m, x.two ? x.p1 : null])]} now={now}
+    <Fade all={[cover, ...items.flatMap((x) => [x.m, x.two ? x.p1 : null])]} now={now}
       alt={`${modelName}${item ? `, ${item.name}` : ''}`} slow={series === 3 ? 1.1 : 0.9} inset={sig ? 0 : 420} />
   );
   const gallery = (
