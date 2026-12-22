@@ -22,7 +22,7 @@
 .storyRowActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 @media (max-width: 900px) {
   .storyRow { grid-template-columns: 72px minmax(0, 1fr); gap: 8px 14px; }
-  .storyRow > span, .storyRowActions { grid-column: 2; justify-content: flex-start; }
+  .storyRowState, .storyRowActions { grid-column: 2; justify-content: flex-start; }
 }
 
 /* The list's filters, and what each opens. */
