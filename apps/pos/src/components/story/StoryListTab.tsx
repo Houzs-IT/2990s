@@ -1,12 +1,13 @@
 // Marketing → Product story: every product, and whether it has its story yet.
 
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router';
 import { resolvePhotoUrl } from '../../lib/queries';
 import type { ProductModelRow } from '../../lib/products/product-models-queries';
 import type { Story } from '../../lib/product-story-api';
-import { Pic } from './parts';
-import { LOOK, SANS, SERIES, categoryLabel, coverOf, isReady, seriesName, type Series } from './story-model';
+import { Icon, Pic, useViewport } from './parts';
+import { field } from './editor-parts';
+import { CATEGORIES, LOOK, SANS, SERIES, categoryLabel, categoryPlural, coverOf, isReady, seriesName, type Series } from './story-model';
 import css from './story.module.css';
 
 type Status = 'all' | 'none' | 'ready';
@@ -14,6 +15,52 @@ const btn: CSSProperties = { display: 'inline-flex', alignItems: 'center', justi
 const Pill = ({ on, onClick, children }: { on: boolean; onClick: () => void; children: string }) => (
   <button type="button" onClick={onClick} aria-pressed={on} style={{ minHeight: 44, padding: '0 18px', borderRadius: 999, border: `1.5px solid ${on ? '#221F20' : '#CFC4AE'}`, background: on ? '#221F20' : 'transparent', color: on ? '#FFF9EB' : '#221F20', font: `600 14px ${SANS}`, cursor: 'pointer' }}>{children}</button>
 );
+
+/** One row of Models, as in Products: the first few as buttons, the rest under More. */
+const ModelRow = ({ models, chosen, onChoose, room }: { models: ProductModelRow[]; chosen: string; onChoose: (id: string) => void; room: number }) => {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); more.current?.focus(); } };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  /* A Model chosen under More takes the last button, so it is always in sight. */
+  const far = models.slice(room).find((m) => m.id === chosen);
+  const near = far ? [...models.slice(0, room - 1), far] : models.slice(0, room);
+  const rest = models.filter((m) => !near.includes(m));
+  const found = rest.filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase()));
+  return (
+    <div role="group" aria-label="Model" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '0 0 10px' }}>
+      <Pill on={!chosen} onClick={() => onChoose('')}>All models</Pill>
+      {near.map((m) => <Pill key={m.id} on={m.id === chosen} onClick={() => onChoose(m.id)}>{m.name}</Pill>)}
+      {rest.length > 0 && (
+        <div ref={box} style={{ position: 'relative' }}>
+          <button ref={more} type="button" onClick={() => { setOpen(!open); setQ(''); }} aria-expanded={open} style={{ ...btn, gap: 6, border: '1.5px solid #CFC4AE', background: 'transparent', color: '#221F20', fontFamily: SANS, cursor: 'pointer' }}>{`More (${rest.length})`}<Icon d="M6 9l6 6 6-6" size={16} /></button>
+          {open && (
+            <div className={css.modelMenu}>
+              <input autoFocus type="search" aria-label="Search models" placeholder="Search models" value={q} onChange={(e) => setQ(e.target.value)} style={{ ...field, flex: 'none', padding: '0 14px' }} />
+              <div style={{ overflowY: 'auto', scrollbarWidth: 'thin', marginTop: 6 }}>
+                {found.map((m) => (
+                  <button key={m.id} type="button" onClick={() => { onChoose(m.id); setOpen(false); }} style={{ display: 'block', width: '100%', minHeight: 44, padding: '8px 12px', border: 0, borderRadius: 8, background: 'transparent', color: '#221F20', font: `500 15px ${SANS}`, textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer' }}>{m.name}</button>
+                ))}
+                {!found.length && <p style={{ margin: 0, padding: '12px', fontSize: 14, color: '#5C5455' }}>No model with this name.</p>}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** The category last looked at, so coming back from a product lands in the same place. */
+let lastCategory = '';
 
 /** The Model's own photo, as the Catalog shows it; one that cannot load reads as none. */
 const ModelPhoto = ({ raw, name }: { raw: string | null; name: string }) => {
@@ -27,20 +74,30 @@ const ModelPhoto = ({ raw, name }: { raw: string | null; name: string }) => {
 export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; stories: Story[] }) => {
   const [status, setStatus] = useState<Status>('all');
   const [series, setSeries] = useState<Series | 0>(0);
+  const [cat, setCat] = useState(lastCategory);
+  const [model, setModel] = useState('');
+  const { w } = useViewport();
+  const pickCat = (c: string) => { lastCategory = c; setCat(c); setModel(''); };
   const byModel = new Map(stories.map((s) => [s.modelId, s]));
-  const rows = models.filter((m) => m.active !== false || byModel.has(m.id)).map((m) => {
+  const inCat = models.filter((m) => (m.active !== false || byModel.has(m.id)) && (!cat || categoryLabel(m.category) === cat));
+  const rows = inCat.filter((m) => !model || m.id === model).map((m) => {
     const story = byModel.get(m.id) ?? null;
     return { m, story, cover: story && coverOf(story.content), ready: !!story && isReady(story.content) };
   }).sort((a, b) => Number(!!b.story) - Number(!!a.story) || a.m.name.localeCompare(b.m.name));
   const ready = rows.filter((r) => r.ready).length;
   const shown = rows.filter((r) => (status === 'all' || r.ready === (status === 'ready')) && (!series || r.story?.series === series));
-  const none = !rows.length ? 'No products yet.'
-    : status === 'none' ? (series ? 'Every product in this series has its info.' : 'Every product has its info.')
-      : series ? 'No product in this series yet.' : 'No product has its info yet.';
+  const none = !rows.length ? (cat ? `No ${categoryPlural(cat)} yet.` : 'No products yet.')
+    : status === 'none' ? (series ? 'Every product in this series has its info.' : cat ? 'Every product here has its info.' : 'Every product has its info.')
+      : series ? 'No product in this series yet.' : cat ? 'No product here has its info yet.' : 'No product has its info yet.';
 
   return (
     <div className={css.root} style={{ color: '#221F20' }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10, margin: '0 0 14px' }}>
+      <div role="group" aria-label="Category" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '0 0 10px' }}>
+        <Pill on={!cat} onClick={() => pickCat('')}>All</Pill>
+        {CATEGORIES.map(([k, name]) => <Pill key={k} on={cat === name} onClick={() => pickCat(name)}>{name}</Pill>)}
+      </div>
+      {inCat.length > 1 && <ModelRow key={cat} models={[...inCat].sort((a, b) => a.name.localeCompare(b.name))} chosen={model} onChoose={setModel} room={w < 760 ? 3 : w < 1100 ? 6 : 10} />}
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10, margin: '0 0 14px', paddingTop: 12, borderTop: '1px solid #E4DCCB' }}>
         <div role="group" aria-label="Status" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <Pill on={status === 'all'} onClick={() => setStatus('all')}>{`All ${rows.length}`}</Pill>
           <Pill on={status === 'none'} onClick={() => setStatus('none')}>{`No info yet ${rows.length - ready}`}</Pill>

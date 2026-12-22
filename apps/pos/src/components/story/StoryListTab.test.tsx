@@ -21,3 +21,26 @@ it('shows a Model photo from its resolved address, and "No photo yet" when it ca
   expect(screen.queryByAltText('Protector')).toBeNull();
   expect(screen.getAllByText('No photo yet')).toHaveLength(2);
 });
+
+it('narrows the list by category, then by Model, with the later Models under More', () => {
+  const sofas = Array.from({ length: 14 }, (_, i) => ({ ...model(`Sofa ${String.fromCharCode(65 + i)}`, null), category: 'SOFA' }) as ProductModelRow);
+  const { unmount } = render(<MemoryRouter><StoryListTab models={[model('Protector', null), ...sofas]} stories={[]} /></MemoryRouter>);
+  const rows = () => screen.getAllByRole('listitem').length;
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  expect(rows()).toBe(15);
+  press('Accessory');
+  expect(rows()).toBe(1);
+  press('Sofa');
+  expect(rows()).toBe(14);
+  fireEvent.click(screen.getByRole('button', { name: /^More/ }));
+  fireEvent.change(screen.getByLabelText('Search models'), { target: { value: 'sofa n' } });
+  press('Sofa N');
+  expect(rows()).toBe(1);
+  expect(screen.getByRole('button', { name: 'Sofa N' })).toHaveAttribute('aria-pressed', 'true');
+  press('Bedframe');
+  expect(screen.getByText('No bedframes yet.')).toBeInTheDocument();
+  press('Sofa');
+  unmount();
+  render(<MemoryRouter><StoryListTab models={[model('Protector', null), ...sofas]} stories={[]} /></MemoryRouter>);
+  expect(rows()).toBe(14);
+});
