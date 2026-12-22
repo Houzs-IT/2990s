@@ -2,6 +2,7 @@
 
 import { useState, type CSSProperties } from 'react';
 import { Link } from 'react-router';
+import { resolvePhotoUrl } from '../../lib/queries';
 import type { ProductModelRow } from '../../lib/products/product-models-queries';
 import type { Story } from '../../lib/product-story-api';
 import { Pic } from './parts';
@@ -13,6 +14,15 @@ const btn: CSSProperties = { display: 'inline-flex', alignItems: 'center', justi
 const Pill = ({ on, onClick, children }: { on: boolean; onClick: () => void; children: string }) => (
   <button type="button" onClick={onClick} aria-pressed={on} style={{ minHeight: 44, padding: '0 18px', borderRadius: 999, border: `1.5px solid ${on ? '#221F20' : '#CFC4AE'}`, background: on ? '#221F20' : 'transparent', color: on ? '#FFF9EB' : '#221F20', font: `600 14px ${SANS}`, cursor: 'pointer' }}>{children}</button>
 );
+
+/** The Model's own photo, as the Catalog shows it; one that cannot load reads as none. */
+const ModelPhoto = ({ raw, name }: { raw: string | null; name: string }) => {
+  const src = resolvePhotoUrl(raw);
+  const [failed, setFailed] = useState<string | null>(null);
+  return src && failed !== src
+    ? <img src={src} alt={name} loading="lazy" onError={() => setFailed(src)} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
+    : <span style={{ fontSize: 12, color: '#5C5455' }}>No photo yet</span>;
+};
 
 export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; stories: Story[] }) => {
   const [status, setStatus] = useState<Status>('all');
@@ -46,8 +56,7 @@ export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; s
           <li key={m.id} className={css.storyRow}>
             <div style={{ position: 'relative', height: 62, borderRadius: 10, background: story ? LOOK[story.series].slot : '#ECEAE5', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               {story?.content.hero ? <Pic m={story.content.hero} alt={m.name} still />
-                : m.photo_url ? <img src={m.photo_url} alt={m.name} loading="lazy" style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
-                  : <span style={{ fontSize: 12, color: '#5C5455' }}>No photo yet</span>}
+                : <ModelPhoto raw={m.photo_url} name={m.name} />}
             </div>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 16, fontWeight: 600, overflowWrap: 'anywhere' }}>{m.name}</div>

@@ -357,6 +357,40 @@ productStories.post('/media', async (c) => {
   return c.json({ key, kind: type.kind, uploadId: up.uploadId });
 });
 
+/** The photo the Model already has in Houzs, as a story photo: a copy, so a link
+ *  or PDF keeps its picture whatever later happens to the Model's. The key comes
+ *  from the photo's address, so asking again finds the copy already made. */
+const MODEL_PHOTO_RE = /^\/product-models\/[\w-]{1,64}\/photo\/[\w%.-]{1,400}$/;
+const MODEL_PHOTO_MAX = 10 * 1024 * 1024;
+
+productStories.post('/media/model', async (c) => {
+  const g = await editor(c);
+  if (!g.ok) return g.res;
+  const none = (status: 400 | 404) => c.json({ error: 'no_photo', reason: 'This product photo could not be used.' }, status);
+  const body = z.object({ photo: z.string().max(1000) }).safeParse(await json(c));
+  if (!body.success) return none(400);
+  const root = `${c.env.HOUZS_API_ROOT.replace(/\/+$/, '')}/scm`;
+  const raw = body.data.photo.startsWith(`${root}/`) ? body.data.photo.slice(root.length) : body.data.photo;
+  const path = raw.startsWith('/') ? raw : `/${raw}`;
+  // Only a Model photo on Houzs itself: this must not fetch any address it is handed.
+  if (!MODEL_PHOTO_RE.test(path) || path.includes('..')) return none(400);
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path)))]
+    .slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const name = hash.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+  const keys = ['jpg', 'png', 'webp'].map((ext) => `${MEDIA_PREFIX}${name}.${ext}`);
+  const had = (await Promise.all(keys.map((k) => c.env.SO_ITEM_PHOTOS.head(k)))).find(Boolean);
+  if (had) return c.json({ key: had.key, kind: 'image' });
+  const res = await fetch(`${root}${path}`, { redirect: 'manual' }).catch(() => null);
+  const contentType = res?.headers.get('content-type')?.split(';')[0]?.trim() ?? '';
+  const type = TYPES[contentType];
+  if (!res || res.status !== 200 || type?.kind !== 'image') return none(404);
+  const bytes = await res.arrayBuffer();
+  if (!bytes.byteLength || bytes.byteLength > MODEL_PHOTO_MAX) return none(404);
+  const key = `${MEDIA_PREFIX}${name}.${type.ext}`;
+  await c.env.SO_ITEM_PHOTOS.put(key, bytes, { httpMetadata: { contentType } });
+  return c.json({ key, kind: 'image' });
+});
+
 productStories.put('/media/part', async (c) => {
   const g = await editor(c);
   if (!g.ok) return g.res;
