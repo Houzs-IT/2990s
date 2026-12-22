@@ -88,6 +88,10 @@ export const usePublicStory = (token: string | undefined) => useQuery({
   },
 });
 
+/** The photo the product already has, ready to use in its story. */
+export const modelPhoto = (photo: string): Promise<StoryMedia> =>
+  call('/media/model', { method: 'POST', body: JSON.stringify({ photo }) });
+
 /* ── uploading ────────────────────────────────────────────────────────────── */
 
 export const ACCEPT = 'image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm';

@@ -34,6 +34,7 @@ export function productStoriesDispatch(path: string, method: string, body: Row, 
   }
   if (!canEdit) return json({ error: 'forbidden', reason: 'Only Marketing can change a product story.' }, 403);
   if (rest === '/lists') { store.lists[body.category] = body.groups; keep(); return json({ ok: true }); }
+  if (rest === '/media/model') return json({ key: body.photo, kind: 'image' });
   if (rest === '/media') return json({ error: 'demo', reason: 'Uploading is off in the simulation.' }, 400);
   const id = rest.slice(1);
   const was = store.stories.find((s) => s.id === id);

@@ -1,9 +1,9 @@
 // The Product story editor (back office UI 1): choose the product, add its items,
 // write each one and give it photos, arrange the long page, then Save.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ProductModelRow } from '../../lib/products/product-models-queries';
-import { useSaveList, useSaveStory, type StoriesState, type Story } from '../../lib/product-story-api';
+import { modelPhoto, useSaveList, useSaveStory, type StoriesState, type Story } from '../../lib/product-story-api';
 import { AddItems } from './AddItems';
 import { HomesEditor } from './HomesEditor';
 import { ItemEditor } from './ItemEditor';
@@ -13,7 +13,7 @@ import { PhotoScreen } from './PhotoScreen';
 import { Icon, ICON, Logo, Price, Stage } from './parts';
 import {
   CATEGORIES, PRICE, SANS, SERIES, STARTING_LISTS, categoryLabel, emptyContent, isFilled, positionNames, visibleHomes,
-  type Series, type StoryContent, type StoryItem, type StoryView,
+  type Series, type StoryContent, type StoryItem, type StoryMedia, type StoryView,
 } from './story-model';
 import { Choice, field, label, line, pill, quiet, text } from './editor-parts';
 
@@ -58,6 +58,28 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
     return () => window.removeEventListener('beforeunload', hold);
   }, [dirty, busy]);
 
+  /* A story with no photos starts with the one the product already has, as its main
+     photo. On a new story that is not yet a change of Marketing's own to save. */
+  const given = useRef<string | null>(null);
+  const isNew = !base;
+  const empty = !content.photos.length && !content.hero;
+  const photoUrl = model?.photo_url ?? null;
+  useEffect(() => {
+    if (!photoUrl || !empty) return;
+    let live = true;
+    const id = doc.modelId;
+    modelPhoto(photoUrl).then((m) => {
+      if (!live) return;
+      given.current = m.key;
+      const add = (d: Doc): Doc => (d.modelId !== id || d.content.photos.length ? d : { ...d, content: { ...d.content, photos: [m], hero: m } });
+      setDoc(add);
+      if (isNew) setSaved((s) => JSON.stringify(add(JSON.parse(s) as Doc)));
+    }, () => { /* No photo to start with: the editor asks for one, as before. */ });
+    return () => { live = false; };
+    // Once per product: a photo Marketing deletes must not come back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.modelId, photoUrl]);
+
   const change = (f: (c: StoryContent) => StoryContent) => setDoc((d) => ({ ...d, content: f(d.content) }));
   const at = content.items.findIndex((x) => x.id === cur);
   const item = content.items[at] ?? null;
@@ -86,7 +108,20 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
   const choose = (m: ProductModelRow) => {
     setMenu(false); setQ('');
     if (m.id === doc.modelId) return;
-    if (!base && !state.stories.some((s) => s.modelId === m.id)) setDoc((d) => ({ ...d, modelId: m.id }));
+    if (!base && !state.stories.some((s) => s.modelId === m.id)) {
+      // The last product's own photo does not move over with the words.
+      const drop = (x: StoryMedia | null) => (x?.key === given.current ? null : x);
+      setDoc((d) => {
+        const photos = d.content.photos.filter((x) => x.key !== given.current);
+        return {
+          ...d, modelId: m.id,
+          content: {
+            ...d.content, photos, hero: drop(d.content.hero) ?? photos.find((x) => x.kind === 'image') ?? null,
+            items: d.content.items.map((x) => ({ ...x, m: drop(x.m), p1: drop(x.p1) })), sections: d.content.sections?.map((e) => ({ ...e, m: drop(e.m) })) ?? null,
+          },
+        };
+      });
+    }
     else guard(() => onOpen(m.id));
   };
   const addItems = (names: string[]) => {

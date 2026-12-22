@@ -118,3 +118,35 @@ describe('a customer opening a link', () => {
     expect(html).not.toMatch(/4,?990/);
   });
 });
+
+describe('the photo a product already has', () => {
+  const store = new Map<string, unknown>();
+  const r2 = { ...env, SO_ITEM_PHOTOS: { head: async (k: string) => (store.has(k) ? { key: k } : null), put: async (k: string, v: unknown) => { store.set(k, v); } } } as unknown as Env;
+  const PHOTO = '/product-models/12/photo/product-models%2F12%2Fabc.png';
+  const ask = (photo: string) => app.request('/product-stories/media/model', send('POST', { photo }), r2);
+  const houzs = (title: string) => {
+    const f = vi.fn(async (url: string | URL | Request) => (String(url).includes('/product-models/')
+      ? new Response(new Uint8Array([1, 2]), { status: 200, headers: { 'content-type': 'image/png' } })
+      : new Response(JSON.stringify({ user: { id: 7, name: 'Bernard', permissions: [], capabilities: {}, position_name: title } }), { status: 200 })));
+    vi.stubGlobal('fetch', f);
+    return () => f.mock.calls.map((x) => String(x[0])).filter((u) => u.includes('/product-models/'));
+  };
+  beforeEach(() => store.clear());
+
+  it('is copied once, under a key a story may use', async () => {
+    const fetched = houzs('Sales Marketing');
+    const first = await (await ask(PHOTO)).json() as { key: string };
+    expect(contentSchema.parse({ hero: { key: first.key, kind: 'image' } }).hero?.key).toBe(first.key);
+    expect(await (await ask(`https://h.test/api/scm${PHOTO}`)).json()).toEqual({ key: first.key, kind: 'image' });
+    expect(fetched()).toEqual([`https://h.test/api/scm${PHOTO}`]);
+    expect(store.size).toBe(1);
+  });
+  it('fetches nothing but a Model photo on Houzs, and only for Marketing', async () => {
+    const fetched = houzs('Sales Marketing');
+    for (const bad of ['https://evil.test/a.png', '//evil.test/product-models/1/photo/a.png', '/product-models/1/photo/..%2F..', '/auth/me']) expect((await ask(bad)).status).toBe(400);
+    houzs('Sales Executive');
+    expect((await ask(PHOTO)).status).toBe(403);
+    expect(fetched()).toEqual([]);
+    expect(store.size).toBe(0);
+  });
+});
