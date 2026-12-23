@@ -29,6 +29,7 @@ const order: PrintableSO = {
     remark: index === 0 ? 'Deliver after 6pm' : null,
     qty: 1,
     unitPrice: 2990,
+    discount: 50,
     lineTotal: 2940,
   })),
 };
@@ -49,6 +50,28 @@ describe('buildSalesOrderPdf', () => {
     expect(text).toContain('XAMMAR-39');
     expect(text).toMatch(/Page 1 of [2-9]/);
     expect(text).not.toContain('SIMULATION');
+  });
+
+  it('prints what was taken off each line, and a dash where nothing was', async () => {
+    const line = order.lines[0]!;
+    const waived = {
+      ...order,
+      lines: [
+        { ...line, unitPrice: 2990, discount: 0, lineTotal: 2990 },
+        { ...line, sku: 'SVC-DELIVERY', description: 'Delivery fee', unitPrice: 250, discount: 250, lineTotal: 0 },
+      ],
+    };
+    const text = await pdfText(await buildSalesOrderPdf(waived, { paymentMethodLabel: null, isSimulation: false }));
+    expect(text).toContain('(Discount');
+    expect(text.match(/\(-250\.00\)/g)).toHaveLength(1);
+    expect(text).not.toContain('(-0.00)');
+  });
+
+  it('leaves the Discount column out when no line has a discount', async () => {
+    const plain = { ...order, lines: order.lines.map((line) => ({ ...line, discount: 0 })) };
+    const text = await pdfText(await buildSalesOrderPdf(plain, { paymentMethodLabel: null, isSimulation: false }));
+    expect(text).toContain('(Line Total');
+    expect(text).not.toContain('Discount');
   });
 
   it('marks a simulation build so it is never mistaken for a real order', async () => {

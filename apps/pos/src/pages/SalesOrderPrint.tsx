@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { ArrowLeft, Printer, Share } from 'lucide-react';
 import { useSalesOrderDoc, type PrintableLine, type PrintableSO } from '../lib/so-doc';
+import { hasLineDiscount } from '../lib/so-line-discount';
 import { buildSalesOrderPdf, canShareFiles } from '../lib/so-pdf';
 import { COMPANY_LEGAL, RECEIPT_TERMS } from '../lib/legal';
 import { usePaymentMethodLabels } from '../lib/so-maintenance/so-dropdown-options-queries';
@@ -268,9 +269,10 @@ const PartiesRow = ({ order }: { order: PrintableSO }) => (
    a page break. A block row with break-inside: avoid moves to the next page
    whole. ARIA roles keep the table semantics. */
 const ItemsTable = ({ order }: { order: PrintableSO }) => {
-  const rows = order.lines.map((l, i) => <ItemRow key={i} line={l} />);
+  const showDiscount = hasLineDiscount(order.lines);
+  const rows = order.lines.map((l, i) => <ItemRow key={i} line={l} showDiscount={showDiscount} />);
   return (
-    <div className={styles.items} role="table">
+    <div className={showDiscount ? `${styles.items} ${styles.withDiscount}` : styles.items} role="table">
       {/* The heading and the first line share one unbreakable block, so the
           heading can never be left alone at the foot of a page. */}
       <div className={styles.itemsLead} role="rowgroup">
@@ -281,6 +283,11 @@ const ItemsTable = ({ order }: { order: PrintableSO }) => {
           <div className={styles.colMoney} role="columnheader">
             Unit Price<span className={styles.headCurrency}>MYR</span>
           </div>
+          {showDiscount && (
+            <div className={styles.colMoney} role="columnheader">
+              Discount<span className={styles.headCurrency}>MYR</span>
+            </div>
+          )}
           <div className={styles.colMoney} role="columnheader">
             Line Total<span className={styles.headCurrency}>MYR</span>
           </div>
@@ -292,7 +299,7 @@ const ItemsTable = ({ order }: { order: PrintableSO }) => {
   );
 };
 
-const ItemRow = ({ line: l }: { line: PrintableLine }) => (
+const ItemRow = ({ line: l, showDiscount }: { line: PrintableLine; showDiscount: boolean }) => (
   <div className={styles.itemRow} role="row">
     <div className={styles.colSku} role="cell">{keepCodes(l.sku)}</div>
     <div className={styles.colDesc} role="cell">
@@ -313,6 +320,10 @@ const ItemRow = ({ line: l }: { line: PrintableLine }) => (
     </div>
     <div className={styles.colQty} role="cell">{l.qty}</div>
     <div className={styles.colMoney} role="cell">{fmtAmount(l.unitPrice)}</div>
+    {/* Without it a waived delivery fee reads "250.00 … 0.00" (ticket 2990-0086). */}
+    {showDiscount && (
+      <div className={styles.colMoney} role="cell">{l.discount > 0 ? `-${fmtAmount(l.discount)}` : '—'}</div>
+    )}
     <div className={styles.colMoney} role="cell">{fmtAmount(l.lineTotal)}</div>
   </div>
 );
