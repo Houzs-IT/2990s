@@ -333,6 +333,7 @@ const PatchStaffBodySchema = z.object({
   initials:   z.string().trim().min(1).max(4).optional(),
   color:      z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   active:     z.boolean().optional(),
+  canViewOtherSales: z.boolean().optional(),
 });
 
 admin.patch('/staff/:id', async (c) => {
@@ -364,6 +365,7 @@ admin.patch('/staff/:id', async (c) => {
   if (input.initials   !== undefined) updates.initials = input.initials;
   if (input.color      !== undefined) updates.color    = input.color;
   if (input.active     !== undefined) updates.active   = input.active;
+  if (input.canViewOtherSales !== undefined) updates.can_view_other_sales = input.canViewOtherSales;
 
   // Deactivating via edit gets the same self/last-admin lockout guard as DELETE.
   if (input.active === false) {

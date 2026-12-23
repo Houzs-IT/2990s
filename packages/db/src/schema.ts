@@ -324,6 +324,8 @@ export const staff = pgTable('staff', {
   initials:    text('initials').notNull(),
   color:       text('color').notNull(),           // hex (avatar tint)
   active:      boolean('active').notNull().default(true),
+  // Migration 0234 — admin-granted: may see/process other salespersons' SOs.
+  canViewOtherSales: boolean('can_view_other_sales').notNull().default(false),
   createdAt:   timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt:   timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

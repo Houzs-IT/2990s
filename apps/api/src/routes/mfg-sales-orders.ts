@@ -55,7 +55,7 @@ import { buildOneShotMints, type OneShotMintReq } from '../lib/one-shot-mint';
 import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
 import { rangeBoundsMy } from '../lib/my-time';
-import { canViewAllSales, isSelfScopedSales } from '../lib/roles';
+import { canSeeEverySalesperson, isOwnSalesOnly, isSelfScopedSales } from '../lib/roles';
 import { recordSoAudit, diffFields, type FieldChange } from '../lib/so-audit';
 /* TBC sofa exchange PWP re-evaluation (Loo 2026-06-12) — reuse the voucher
    generator + model-list matcher from the reserve route. */
@@ -251,8 +251,10 @@ async function isPriceOverrideCaller(sb: any, userId: string | null | undefined)
    Mirrors the detail GET's 404 (not 403) so another salesperson's doc_no is
    indistinguishable from a nonexistent one. Backend-native roles pass. */
 async function selfScopedSalesBlocked(sb: any, userId: string, docNo: string): Promise<boolean> {
-  const { data: caller } = await sb.from('staff').select('role').eq('id', userId).maybeSingle();
-  if (!isSelfScopedSales((caller as { role?: string } | null)?.role)) return false;
+  const { data: caller, error: callerErr } = await sb.from('staff').select('role, can_view_other_sales').eq('id', userId).maybeSingle();
+  if (callerErr) return true; // fail closed: an unreadable grant must not widen access
+  const me = caller as { role?: string; can_view_other_sales?: boolean } | null;
+  if (!isOwnSalesOnly(me?.role, me?.can_view_other_sales)) return false;
   const { data: so } = await sb.from('mfg_sales_orders').select('salesperson_id').eq('doc_no', docNo).maybeSingle();
   return !so || (so as { salesperson_id?: string | null }).salesperson_id !== userId;
 }
@@ -626,8 +628,10 @@ mfgSalesOrders.get('/', async (c) => {
      (salesperson_id = caller), like the POS My-orders board. One staff-role
      lookup per request; Backend-native roles stay unfiltered. Remove with
      the hatch (see lib/roles.ts isSelfScopedSales). */
-  const { data: caller } = await sb.from('staff').select('role').eq('id', user.id).maybeSingle();
-  const selfScopeId = isSelfScopedSales((caller as { role?: string } | null)?.role) ? user.id : null;
+  const { data: caller, error: callerErr } = await sb.from('staff').select('role, can_view_other_sales').eq('id', user.id).maybeSingle();
+  const me = caller as { role?: string; can_view_other_sales?: boolean } | null;
+  // fail closed: an unreadable staff row scopes the caller to their own orders
+  const selfScopeId = callerErr || isOwnSalesOnly(me?.role, me?.can_view_other_sales) ? user.id : null;
 
   /* Dashboard summary mode (`?summary=1`): the landing page only needs to bucket
      SOs by status/proceeded_at and count "new today" — it does NOT need the
@@ -925,6 +929,16 @@ mfgSalesOrders.get('/', async (c) => {
   return c.json({ salesOrders: rows });
 });
 
+/* POS picker gate: may the caller see every salesperson's orders? Same
+   predicate as /mine and the SO routes, so the picker never shows where the
+   server would refuse. Registered before '/:docNo' so it is not a doc no. */
+mfgSalesOrders.get('/view-access', async (c) => {
+  const sb = c.get('supabase'); const user = c.get('user');
+  const { data: me } = await sb.from('staff').select('role, can_view_other_sales').eq('id', user.id).maybeSingle();
+  const row = me as { role?: string; can_view_other_sales?: boolean } | null;
+  return c.json({ viewAllSales: canSeeEverySalesperson(row?.role, row?.can_view_other_sales) });
+});
+
 /* POS "My orders" board — the salesperson's OWN Sales Orders, lightweight
    columns for the 3-status board (Order Placed / Proceed / Delivered).
    Filtered by salesperson_id = caller (staff.id === auth.users.id, schema.ts
@@ -964,8 +978,9 @@ mfgSalesOrders.get('/mine', async (c) => {
     const admin = createClient(c.env.SUPABASE_URL, c.env.SUPABASE_SERVICE_ROLE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const { data: me } = await admin.from('staff').select('role').eq('id', user.id).maybeSingle();
-    if (canViewAllSales((me as { role?: string } | null)?.role)) {
+    const { data: me } = await admin.from('staff').select('role, can_view_other_sales').eq('id', user.id).maybeSingle();
+    const row = me as { role?: string; can_view_other_sales?: boolean } | null;
+    if (canSeeEverySalesperson(row?.role, row?.can_view_other_sales)) {
       client = admin;
       targetSalespersonId = wantSalesperson === 'all' ? null : wantSalesperson;
     }
@@ -1400,9 +1415,10 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      print/detail fetches carry salesperson_id = caller, so those still pass.
      Remove with the hatch (see lib/roles.ts isSelfScopedSales). */
   {
-    const { data: caller } = await sb.from('staff').select('role').eq('id', user.id).maybeSingle();
+    const { data: caller, error: callerErr } = await sb.from('staff').select('role, can_view_other_sales').eq('id', user.id).maybeSingle();
+    const me = caller as { role?: string; can_view_other_sales?: boolean } | null;
     if (
-      isSelfScopedSales((caller as { role?: string } | null)?.role) &&
+      (callerErr || isOwnSalesOnly(me?.role, me?.can_view_other_sales)) &&
       (h.data as { salesperson_id?: string | null }).salesperson_id !== user.id
     ) {
       return c.json({ error: 'not_found' }, 404);
@@ -4172,6 +4188,18 @@ mfgSalesOrders.patch('/:docNo', async (c) => {
      order by doc_no (customer fields, even salesperson_id reassignment). Mirror
      the line-mutation endpoints' self-scope guard. */
   if (await selfScopedSalesBlocked(sb, user.id, docNo)) return c.json({ error: 'not_found' }, 404);
+
+  /* A self-scoped caller, granted or not, may not move an SO to another
+     salesperson: that would hand the order's commission to someone else. */
+  if (body.salespersonId !== undefined) {
+    const { data: editor } = await sb.from('staff').select('role').eq('id', user.id).maybeSingle();
+    if (isSelfScopedSales((editor as { role?: string } | null)?.role)) {
+      const { data: current } = await sb.from('mfg_sales_orders').select('salesperson_id').eq('doc_no', docNo).maybeSingle();
+      if ((current as { salesperson_id?: string | null } | null)?.salesperson_id !== body.salespersonId) {
+        return c.json({ error: 'salesperson_change_forbidden' }, 403);
+      }
+    }
+  }
 
   /* Owner 2026-06-03 (migration 0144) — phone is COMPULSORY on every SO. The
      CREATE path blocks an empty phone (phone_required); the EDIT path must too,

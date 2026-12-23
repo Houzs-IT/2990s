@@ -25,7 +25,7 @@ import { useQuery } from '@tanstack/react-query';
 import { HOUZS_COMPANY_ID, IS_HOUZS, houzsApiRoot } from './apiClient';
 import { getHouzsToken } from './houzsSession';
 import { useAuth } from './auth';
-import { useStaff, isGlobalCurator, canViewAllSales, isPasscodeLoginRole } from './staff';
+import { useStaff, useOtherSalesGrant, isGlobalCurator, canViewAllSales, isPasscodeLoginRole } from './staff';
 import { isMarketingMember } from '@2990s/shared/marketing-access';
 
 /** GET config / profiles / item-KPI / pickers / commission. */
@@ -276,7 +276,8 @@ export function useMaintainAccess(): { canMaintain: boolean; isLoading: boolean 
 export function useCanViewAllSales(): boolean {
   const houzs = useHouzsPerms();
   const staff = useStaff();
-  return canViewAllSales(staff.data?.role) || cap(houzs.data, CAP_SALES_VIEW_ALL) === true;
+  const granted = useOtherSalesGrant();
+  return canViewAllSales(staff.data?.role) || granted || cap(houzs.data, CAP_SALES_VIEW_ALL) === true;
 }
 
 /**
