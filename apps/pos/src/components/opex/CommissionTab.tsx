@@ -96,6 +96,10 @@ export interface CommissionTabView {
   revenueLoading: boolean;
 }
 
+/** A person's product sales taken off for delivery fees not collected. */
+const deliveryFeeCenti = (r: CommissionReportRow): number =>
+  r.orders.reduce((s, o) => s + (o.deliveryFee?.centi ?? 0), 0);
+
 const NO_SALES: SalespersonRevenue = { totalCenti: 0, goodsCenti: 0, goodsKnown: true, orders: 0 };
 
 const sumReport = (
@@ -350,6 +354,8 @@ export const CommissionTab = ({ canManage, toolbar }: {
 
           {data.carry && <CarryCard carry={data.carry} report={data} closed={!!closed} />}
 
+          <DeliveryFeeCard report={data} />
+
           {/* Two part-to-whole cards, not eight equal tiles (Loo 2026-08-31:
               "太千篇一律，没有层次感了"). Each carries its total as the
               headline and the parts underneath, so the arithmetic that relates
@@ -527,6 +533,8 @@ export const CommissionTab = ({ canManage, toolbar }: {
             amounts it earns are in the <strong>KPI earned</strong> column. The three add up to
             <strong> Total revenue</strong>, except where Products says <em>after a close</em>: that
             part is a change to an order of a closed period, paid on here but not sold this period.
+            A delivery fee not collected on a listed order is taken off Products and counted under
+            Service; the order itself is unchanged.
             <br />
             Products, rate, commission, override and KPI earned come from the commission engine.
             Service, KPI item and Total are folded here in the POS from the same orders, and are
@@ -586,6 +594,11 @@ const PersonRows = ({
           {row.carried && row.carried.goodsCenti - row.carried.excludedCenti !== 0 && (
             <span className={styles.tileHint}>
               {' '}· incl. {signedSen(row.carried.goodsCenti - row.carried.excludedCenti)} after a close
+            </span>
+          )}
+          {deliveryFeeCenti(row) > 0 && (
+            <span className={styles.tileHint}>
+              {' '}· after {signedSen(-deliveryFeeCenti(row))} delivery fee
             </span>
           )}
         </td>
@@ -697,6 +710,11 @@ const OrderRows = ({ orders }: { orders: CommissionOrderRow[] }) => {
                 {KIND_LABEL[o.carried]} after a close
               </span></>
             )}
+            {o.deliveryFee && (
+              <> <span className={`${styles.chip} ${styles.chipOff}`} title={o.deliveryFee.reason}>
+                {signedSen(-o.deliveryFee.centi)} delivery fee
+              </span></>
+            )}
           </td>
           <td>{o.soDate ? fmtDate(o.soDate) : '—'}</td>
           <td className={styles.num}>{fmtSen(o.productsCenti)}</td>
@@ -738,6 +756,67 @@ const KIND_LABEL: Record<CarriedChange['kind'], string> = {
   added: 'Added',
   removed: 'Taken back',
   changed: 'Changed',
+};
+
+/** The old orders whose delivery fee was not collected (owner's list,
+ *  2026-12-23): what each one's product sales were, what came off and why.
+ *  Nothing on a period without one. */
+const DeliveryFeeCard = ({ report }: { report: CommissionReport }) => {
+  const rows = report.showrooms
+    .flatMap((sr) => sr.rows.flatMap((r) => r.orders.flatMap((o) =>
+      (o.deliveryFee ? [{ order: o, fee: o.deliveryFee, name: r.staffName || r.staffId }] : []))))
+    .sort((a, b) => a.order.docNo.localeCompare(b.order.docNo));
+  if (rows.length === 0) return null;
+  const feeTotal = rows.reduce((s, r) => s + r.fee.centi, 0);
+  const after = rows.reduce((s, r) => s + r.order.productsCenti, 0);
+  return (
+    <div className={styles.card}>
+      <div className={styles.cardHead}>
+        <h2 className={styles.cardTitle}>Delivery fee deductions</h2>
+        <span className={styles.chip}>{rows.length} {rows.length === 1 ? 'order' : 'orders'}</span>
+      </div>
+      <p className={styles.cardHint}>
+        The delivery fee was not collected on these orders, so it is taken off the
+        salesperson&rsquo;s product sales and counted as service revenue. Commission and every
+        target use the figure after the deduction. The orders themselves are unchanged.
+      </p>
+      <div className={styles.tableWrap}>
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th>Order</th>
+              <th>SO date</th>
+              <th>Salesperson</th>
+              <th className={styles.num}>Products before</th>
+              <th className={styles.num}>Deduction</th>
+              <th className={styles.num}>Products after</th>
+              <th>Why</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ order, fee, name }) => (
+              <tr key={order.docNo}>
+                <td className={`${styles.code} ${styles.nowrapCell}`}>{order.docNo}</td>
+                <td className={styles.nowrapCell}>{order.soDate ? fmtDate(order.soDate) : '—'}</td>
+                <td className={styles.nowrapCell}>{name}</td>
+                <td className={styles.num}>{fmtSen(order.productsCenti + fee.centi)}</td>
+                <td className={styles.num}>{signedSen(-fee.centi)}</td>
+                <td className={styles.num}>{fmtSen(order.productsCenti)}</td>
+                <td>{fee.reason}</td>
+              </tr>
+            ))}
+            <tr className={`${styles.orderRow} ${styles.orderTotal}`}>
+              <td colSpan={3}>Total</td>
+              <td className={styles.num}>{fmtSen(after + feeTotal)}</td>
+              <td className={styles.num}>{signedSen(-feeTotal)}</td>
+              <td className={styles.num}>{fmtSen(after)}</td>
+              <td />
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 };
 
 /** The orders of closed periods that changed after their close, and what each

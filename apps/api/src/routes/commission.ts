@@ -347,6 +347,37 @@ commission.delete('/showroom-targets/:showroomId', async (c) => {
   return c.json({ ok: true });
 });
 
+/* ── delivery fees not collected (0235, owner's list 2026-12-23) ─────────────
+   Taken off the order's product sales by the report; the order itself does not
+   change. Read-only here: the list was confirmed order by order, and a row
+   changes by migration, not by a click. */
+
+const deductionToWire = (r: Record<string, unknown>) => ({
+  docNo: String(r.so_doc_no),
+  amountCenti: Number(r.amount_centi),
+  reason: String(r.reason ?? ''),
+});
+
+commission.get('/delivery-fee-deductions', async (c) => {
+  const g = await gate(c, HR_READ);
+  if (!g.ok) return g.res;
+  const { data, error } = await admin(c)
+    .from('hr_delivery_fee_deductions').select('so_doc_no, amount_centi, reason').order('so_doc_no');
+  if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
+  return c.json({ deductions: ((data ?? []) as unknown as Record<string, unknown>[]).map(deductionToWire) });
+});
+
+/** The orders of a close that owe a delivery fee deduction its rows do not show.
+ *  An older copy of the report (a cached tablet, the ERP's own copy of this tab)
+ *  does not know the list, and closing from it would lock undeducted figures. */
+const missingDeductions = (rows: unknown[], owed: ReadonlySet<string>): string[] =>
+  rows.flatMap((row) => {
+    const orders = (row as { orders?: unknown } | null)?.orders;
+    return Array.isArray(orders) ? orders : [];
+  }).filter((o: { docNo?: unknown; carried?: unknown; deliveryFee?: unknown }) =>
+    !o.carried && owed.has(String(o.docNo)) && !o.deliveryFee,
+  ).map((o: { docNo?: unknown }) => String(o.docNo));
+
 /* ── item KPI rules ───────────────────────────────────────────────────────── */
 
 const ITEM_KPI_SELECT =
@@ -765,6 +796,18 @@ commission.post('/payout/close', async (c) => {
   }
   const outOfOrder = lockRangeError(locks.map(rangeOf), d.from, d.to);
   if (outOfOrder) return c.json({ error: 'out_of_order', reason: outOfOrder }, 409);
+
+  const owed = await sb.from('hr_delivery_fee_deductions').select('so_doc_no');
+  if (owed.error) return c.json({ error: 'fetch_failed', reason: owed.error.message }, 500);
+  const undeducted = missingDeductions(d.rows, new Set(
+    ((owed.data ?? []) as unknown as Record<string, unknown>[]).map((r) => String(r.so_doc_no)),
+  ));
+  if (undeducted.length > 0) {
+    return c.json({
+      error: 'delivery_fee_not_deducted',
+      reason: `these figures leave out the delivery fee deduction of ${undeducted.join(', ')} — refresh the Commission page in the POS and close from there`,
+    }, 409);
+  }
 
   /* Revision counts every closure this range has ever had, INCLUDING reopened
      ones, so a re-close after a reopen is visibly the second version rather

@@ -445,7 +445,7 @@ export function useCommissionReport(from: string, to: string) {
     orders.forEach((o, i) => addInput(o.salespersonId, {
       docNo: o.docNo, soDate: o.soDate, goodsCenti: o.goodsCenti,
       excludedCenti: own[i]?.excludedCenti ?? 0,
-      totalCenti: o.totalCenti, goodsKnown: o.goodsKnown, carried: null,
+      totalCenti: o.totalCenti, goodsKnown: o.goodsKnown, carried: null, deliveryFee: o.deliveryFee,
     }));
     const lockedSoDate = new Map(lockedOrders.map((o) => [o.docNo, o.soDate]));
     for (const ch of carry?.changes ?? []) {

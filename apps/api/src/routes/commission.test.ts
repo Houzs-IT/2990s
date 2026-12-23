@@ -303,6 +303,15 @@ describe('GET /payout/locked', () => {
   });
 });
 
+describe('GET /delivery-fee-deductions', () => {
+  it('lists what comes off which order, to a reader', async () => {
+    meIs(READER);
+    state.list = [{ so_doc_no: '2990-SO-2612-074', amount_centi: 25_000, reason: 'Delivery fee not collected', extra: 'dropped' }];
+    const res = await app().request('/commission/delivery-fee-deductions', { headers: { authorization: 'Bearer tok' } }, env);
+    expect(await res.json()).toEqual({ deductions: [{ docNo: '2990-SO-2612-074', amountCenti: 25_000, reason: 'Delivery fee not collected' }] });
+  });
+});
+
 describe('POST /payout/close — v5', () => {
   const body = (from: string, to: string, orders: unknown[] = [baseline('A', 's1', 100_000)]) =>
     ({ from, to, totalCenti: 1_000, rows: [], orders });
@@ -313,6 +322,21 @@ describe('POST /payout/close — v5', () => {
     const res = await send('POST', '/payout/close', body('2026-10-16', '2026-11-15'));
     expect(res.status).toBe(201);
     expect(state.inserted).toMatchObject({ engine_version: 'v6', revision: 1, orders_json: [baseline('A', 's1', 100_000)] });
+  });
+
+  /* 0235: a copy of the report that does not know the delivery fee deductions
+     would lock undeducted figures. */
+  it('refuses figures that leave out a delivery fee deduction, and takes them once they show it', async () => {
+    const row = (order: object) => [{ staffId: 's1', orders: [{ docNo: 'A', carried: null, ...order }] }];
+    state.list = [{ so_doc_no: 'A', amount_centi: 25_000 }];
+    state.single = CLOSED_ROW;
+    const without = await send('POST', '/payout/close', { ...body('2026-11-16', '2026-12-15'), rows: row({}) });
+    expect(without.status).toBe(409);
+    expect(await without.json()).toMatchObject({ error: 'delivery_fee_not_deducted' });
+    expect(state.inserted).toBeNull();
+    // A change carried from a closed period is a difference, not the order: it shows no deduction.
+    expect((await send('POST', '/payout/close', { ...body('2026-11-16', '2026-12-15'), rows: row({ carried: 'changed' }) })).status).toBe(201);
+    expect((await send('POST', '/payout/close', { ...body('2026-11-16', '2026-12-15'), rows: row({ deliveryFee: { centi: 25_000 } }) })).status).toBe(201);
   });
 
   it('locks in order: the next lock starts the day after the last', async () => {

@@ -6,7 +6,10 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { authedFetch } from './apiClient';
-import { earnsCommission, foldSoRevenue, type SalespersonRevenue } from './commission-revenue';
+import { fetchDeliveryFeeDeductions } from './commission-api';
+import {
+  deliveryFeeTaken, earnsCommission, foldSoRevenue, type DeliveryFeeTaken, type SalespersonRevenue,
+} from './commission-revenue';
 import { readMoneyOrNull } from './houzs-money-keys';
 
 /** One SO header row, as either backend spells it. */
@@ -27,13 +30,15 @@ const MAX_PAGES = 40;
 export interface CommissionOrder {
   docNo: string;
   salespersonId: string;
-  /** Goods before the item-KPI exclusion. 0 when the per-category columns were
+  /** Goods before the item-KPI exclusion, less `deliveryFee`. 0 when the per-category columns were
    *  finance-gated for this reader — read `goodsKnown` on the fold, not this. */
   goodsCenti: number;
   /** False when those goods columns were hidden from this reader. */
   goodsKnown: boolean;
   /** The order's total revenue (goods, delivery and service); null if unread. */
   totalCenti: number | null;
+  /** The delivery fee not collected that was taken off `goodsCenti`; null = none. */
+  deliveryFee: DeliveryFeeTaken | null;
   /** YYYY-MM-DD — decides which item-KPI rules were in force (effectiveFrom). */
   soDate: string | null;
 }
@@ -55,6 +60,10 @@ export function useCommissionRevenue(from: string, to: string) {
     enabled: Boolean(from) && Boolean(to),
     staleTime: 30_000,
     queryFn: async () => {
+      /* The deductions come first and in the same read: one that failed stops the
+         report, and every figure built on these orders (goods, targets, what a
+         close records per order) already has them off. */
+      const deductions = new Map((await fetchDeliveryFeeDeductions()).map((d) => [d.docNo, d]));
       const rows: SoHeader[] = [];
       let total: number | null = null;
       for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -92,16 +101,20 @@ export function useCommissionRevenue(from: string, to: string) {
         if (!sp || !docNo) continue;
         const goods = ['mattress_sofa', 'bedframe', 'accessories', 'others']
           .map((base) => readMoneyOrNull(r, base));
+        const goodsCenti = goods.reduce<number>((s2, g) => s2 + (g ?? 0), 0);
+        const goodsKnown = goods.some((g) => g !== null);
+        const deliveryFee = goodsKnown ? deliveryFeeTaken(goodsCenti, deductions.get(docNo)) : null;
         orders.push({
           docNo,
           salespersonId: sp,
-          goodsCenti: goods.reduce<number>((s2, g) => s2 + (g ?? 0), 0),
-          goodsKnown: goods.some((g) => g !== null),
+          goodsCenti: goodsCenti - (deliveryFee?.centi ?? 0),
+          goodsKnown,
+          deliveryFee,
           totalCenti: readMoneyOrNull(r, 'total_revenue'),
           soDate: typeof r.so_date === 'string' ? r.so_date.slice(0, 10) : null,
         });
       }
-      return { byStaff: foldSoRevenue(rows), orders, truncated };
+      return { byStaff: foldSoRevenue(rows, deductions), orders, truncated };
     },
   });
 }
