@@ -1,4 +1,4 @@
-import { Banknote, CreditCard, Clock, Wallet, CheckCircle2, AlertCircle, Search } from 'lucide-react';
+import { Banknote, CreditCard, Clock, Wallet, CheckCircle2, AlertCircle, Search, Truck, CircleMinus } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
   PAYMENT_METHOD_CODE_TO_VALUE,
@@ -6,6 +6,7 @@ import {
   paymentMethodCodeForValue,
   type PaymentMethodCode,
 } from '@2990s/shared/payment-methods';
+import { fmtRM } from '@2990s/shared';
 import type { HandoverForm, AddonSelection } from '../../lib/handover-helpers';
 import type { AddonRow } from '../../lib/queries';
 import { useSoDropdownValues } from '../../lib/so-maintenance/so-dropdown-options-queries';
@@ -76,14 +77,23 @@ export interface AutoMatchControls {
   clear:    () => void;    // reset notFound (when the SO field is edited by hand)
 }
 
+/** Charge or remove the system's delivery fee (lib/delivery-fee-removal.ts). */
+export interface DeliveryFeeChoice {
+  feeRM:     number;       // what the system charges, whole MYR
+  removed:   boolean;      // the fee is coming off the products
+  canRemove: boolean;      // the products are worth at least the fee
+  set:       (removed: boolean) => void;
+}
+
 export const AddonsPaymentStep = ({
-  form, update, addons, linkStatus, autoMatch,
+  form, update, addons, linkStatus, autoMatch, deliveryFeeChoice,
 }: {
   form: HandoverForm;
   update: <K extends keyof HandoverForm>(k: K, v: HandoverForm[K]) => void;
   addons: AddonRow[];
   linkStatus: CrossCategoryLinkStatus;
   autoMatch: AutoMatchControls;
+  deliveryFeeChoice: DeliveryFeeChoice;
 }) => {
   /* Migration 0157 (Loo 2026-06-06) — membership is data-driven now: the
      "Show at handover" toggle in the Order Add-ons editor, not a hardcoded
@@ -151,6 +161,34 @@ export const AddonsPaymentStep = ({
           );
         })}
       </div>
+
+      {deliveryFeeChoice.feeRM > 0 && (
+        <>
+          <h3 className="subTitle">Delivery fee</h3>
+          <div className="fieldRow">
+            <MethodButton
+              active={!deliveryFeeChoice.removed}
+              icon={Truck}
+              label="Charge delivery fee"
+              hint={`${fmtRM(deliveryFeeChoice.feeRM)} added to the order`}
+              onClick={() => deliveryFeeChoice.set(false)}
+            />
+            <MethodButton
+              active={deliveryFeeChoice.removed}
+              icon={CircleMinus}
+              label="Remove delivery fee"
+              hint={fmtRM(deliveryFeeChoice.feeRM)}
+              disabled={!deliveryFeeChoice.canRemove}
+              onClick={() => deliveryFeeChoice.set(true)}
+            />
+          </div>
+          {!deliveryFeeChoice.canRemove && (
+            <p className={styles.signCaption}>
+              The products cost less than the delivery fee, so it cannot be removed.
+            </p>
+          )}
+        </>
+      )}
 
       <h3 className="subTitle">Additional delivery fee (optional)</h3>
       <p className={styles.stepLead}>
@@ -296,17 +334,19 @@ export const AddonsPaymentStep = ({
 };
 
 const MethodButton = ({
-  active, icon: Icon, label, hint, onClick,
+  active, icon: Icon, label, hint, onClick, disabled = false,
 }: {
   active: boolean;
   icon: LucideIcon;
   label: string;
   hint: string;
   onClick: () => void;
+  disabled?: boolean;
 }) => (
   <button
     type="button"
     onClick={onClick}
+    disabled={disabled}
     className={`${styles.methodBtn} ${active ? styles.methodBtnActive : ''}`}
     aria-pressed={active}
   >

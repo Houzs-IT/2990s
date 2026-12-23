@@ -46,6 +46,7 @@ import { planVoucher, type VoucherCartLine } from '../lib/voucher-apply';
 import { leadModuleValueCenti } from '@2990s/shared/voucher-sofa-cap';
 import { useSofaModulePrices } from '../lib/sofa-module-prices';
 import { submitWithVoucher } from '../lib/voucher-submit';
+import { deliveryFeeRemovalNote, planDeliveryFeeRemoval, removableDeliveryFee } from '../lib/delivery-fee-removal';
 import { useStaff } from '../lib/staff';
 import { useMarketingAccess } from '../lib/houzs-perms';
 import { useVenues, useActiveVenue } from '../lib/so-maintenance/venues-queries';
@@ -84,6 +85,7 @@ const empty: HandoverForm = {
   amountPaid: 0,
   extraPayments: [],
   additionalDeliveryFee: 0,
+  deliveryFeeRemoved: false,
   crossCategorySourceSo: '',
   paymentPreset: 'full', approvalCode: '',
   slipUploadSessionId: null, paymentRecorded: false,
@@ -358,7 +360,29 @@ export const Handover = () => {
   /* Plain computes (no hooks) — these sit below the early return, same as
      tbcItemNames. The voucher HOOKS live above it. */
   const voucherTotal = voucher ? Math.round(voucher.appliedCenti / 100) : 0;
-  const total = Math.max(0, subtotal + addonTotal + deliveryFee.total - voucherTotal);
+  /* Removed delivery fee — planned on every render from the live fee and cart,
+     so a later link, product or voucher change moves the discount with it. When
+     the products can no longer cover it, the fee is simply charged. */
+  const removableFee = removableDeliveryFee(deliveryFee);
+  const removalPlan = planDeliveryFeeRemoval(removableFee, voucherLines, voucher?.discountByLineKey);
+  const removal = form.deliveryFeeRemoved ? removalPlan : null;
+  /* Everything taken off the products: what the deposit floor and the
+     full-payment ceiling must be net of. */
+  const discountTotal = voucherTotal + (removal?.removedRM ?? 0);
+  /* A typed SO number still being checked prices delivery at the full rate for
+     a moment. The discount is built from that figure, so wait for the answer. */
+  const removalPending = Boolean(removal) && soTyped.length > 0 && !linkSettled;
+  const setDeliveryFeeRemoved = (removed: boolean) => {
+    if (removed === Boolean(form.deliveryFeeRemoved)) return;
+    // The total changes, so the payment is recorded and signed for again.
+    setForm((f) => ({
+      ...f,
+      deliveryFeeRemoved: removed,
+      ...(f.paymentPreset === 'custom' ? {} : { paymentPreset: 'full' as const, amountPaid: 0 }),
+      paymentRecorded: false, signed: false, acknowledgedTerms: false,
+    }));
+  };
+  const total = Math.max(0, subtotal + addonTotal + deliveryFee.total - discountTotal);
 
   /* Can this screen offer a venue at all? React Query dedupes both of these
      with CustomerStep's own calls (same keys), so this costs no extra request.
@@ -375,9 +399,9 @@ export const Handover = () => {
     target:    validateTargetDate(form, todayLocalIso(), hasTbcLines),
     // Block this step when a linked SO number was typed but is invalid — the
     // server would reject the order, so catch it here with a clear message.
-    addons:    validateAddonsPayment(form) && !linkInvalid,
-    confirm:   validateConfirmPayment(form, subtotal, addonTotal, deliveryFee.total, voucherTotal),
-    sign:      validateSign(form),
+    addons:    validateAddonsPayment(form) && !linkInvalid && !removalPending,
+    confirm:   validateConfirmPayment(form, subtotal, addonTotal, deliveryFee.total, discountTotal),
+    sign:      validateSign(form) && !removalPending,
   };
 
   const goPrev = () => {
@@ -428,7 +452,7 @@ export const Handover = () => {
       // The voucher's per-line shares ride in as discountCenti. Only THIS call
       // gets them — the TBC probe above must stay discount-free, it only reads
       // `variants`.
-      const items = cartLinesToSoItems(lines, catalog.data, resolution, voucher?.discountByLineKey);
+      const items = cartLinesToSoItems(lines, catalog.data, resolution, removal?.discountByLineKey ?? voucher?.discountByLineKey);
       // PaymentMethod / merchant / installments — narrow the HandoverForm's
       // permissive string union to the API's value set. Empty string never
       // reaches here because validity['addons'] gates it.
@@ -538,6 +562,7 @@ export const Handover = () => {
         // delivery fee + forward the optional additional fee sales keyed in.
         applyDeliveryFee: true,
         additionalDeliveryFee: form.additionalDeliveryFee,
+        ...(removal ? { note: deliveryFeeRemovalNote(removal.removedRM, staff.data?.name) } : {}),
         // Cross-category follow-up link (migration 0141) — the earlier SO number.
         ...(form.crossCategorySourceSo.trim()
           ? { crossCategorySourceDocNo: form.crossCategorySourceSo.trim() }
@@ -689,13 +714,19 @@ export const Handover = () => {
                   run: runAutoMatch,
                   clear: () => setAutoMatchNotFound(false),
                 }}
+                deliveryFeeChoice={{
+                  feeRM: removableFee,
+                  removed: removal !== null,
+                  canRemove: removalPlan !== null,
+                  set: setDeliveryFeeRemoved,
+                }}
               />
             )}
             {current.key === 'confirm'   && (
               <ConfirmPaymentStep
                 form={form} update={update}
                 subtotal={subtotal} addonTotal={addonTotal} deliveryFeeTotal={deliveryFee.total}
-                voucherTotal={voucherTotal}
+                voucherTotal={discountTotal}
                 voucherSlot={<VoucherPicker lines={voucherLines} applied={voucher} onChange={setVoucher} />}
               />
             )}
@@ -732,7 +763,10 @@ export const Handover = () => {
               valid={validity[current.key]}
               submitting={submitting}
               paymentRecorded={form.paymentRecorded}
-              blockers={getStepBlockers(current.key, form, subtotal, addonTotal, deliveryFee.total, hasTbcLines, voucherTotal)}
+              blockers={[
+                ...getStepBlockers(current.key, form, subtotal, addonTotal, deliveryFee.total, hasTbcLines, discountTotal),
+                ...(removalPending ? ['Still checking the previous SO number'] : []),
+              ]}
               attempted={attempted}
               onPrev={goPrev}
               onNext={goNext}
@@ -750,6 +784,7 @@ export const Handover = () => {
             addonTotal={addonTotal}
             deliveryFee={deliveryFee}
             voucherTotal={voucherTotal}
+            deliveryFeeRemoved={removal?.removedRM ?? 0}
             {...(voucher ? { voucherLabel: voucher.campaign.name } : {})}
             total={total}
           />

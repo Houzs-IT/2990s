@@ -668,6 +668,21 @@ that selects its columns deploys — the Commission tab fails until it exists.
 - An order whose goods and salesperson match its record is not re-read, so a swap that
   keeps the goods to the cent keeps the KPI units it was locked with.
 
+## Handover › Charge / Remove delivery fee (2026-12-23)
+
+Owner 2026-12-23: the salesperson charges the system's delivery fee or removes it, all or
+nothing (`apps/pos/src/lib/delivery-fee-removal.ts`). Removed: product 3,780, fee 250 → the
+customer pays 3,780, products 3,530, service 250. Commission and every target use 3,530.
+
+- Sent as per-line `discountCenti`, added to any voucher share, with `applyDeliveryFee` still
+  true, so Houzs books SVC-DELIVERY as usual. The order `note` records who removed it.
+- No sofa cap here, unlike the voucher: Houzs spreads a build's discount over its module rows
+  (`distributeBuildDiscount`).
+- ⚠️ The discount is fixed at create. If Houzs re-derives the fee later (an order linked
+  afterwards, 250 → 125), the goods discount stays 250 and must be corrected by hand.
+- ⚠️ A product / category KPI rule takes its item out of commission goods, so the share of the
+  fee on that item would not reduce commission. No such rule was active on 2026-12-23.
+
 ## Modular › "Show in POS" — the SKUs' shelf flag, not the Model (2026-10-24)
 
 Owner 2026-10-24: a new SKU must not reach the tablet until someone switches it on in

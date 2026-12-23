@@ -32,6 +32,9 @@ export interface FormPaneProps {
    *  reads as a pricing error to the customer sitting opposite. */
   voucherTotal?: number;
   voucherLabel?: string;
+  /** Delivery fee removed by the salesperson, whole MYR: the fee row stays and
+   *  the same amount comes off as a discount, as on the printed order. */
+  deliveryFeeRemoved?: number;
   total: number;
 }
 
@@ -51,7 +54,7 @@ export const OrderSummaryPane = (props: FormPaneProps | ReceiptPaneProps) => {
   return <FormPane {...props} />;
 };
 
-const FormPane = ({ lines, form, subtotal, addonTotal, deliveryFee, voucherTotal = 0, voucherLabel, total }: FormPaneProps) => {
+const FormPane = ({ lines, form, subtotal, addonTotal, deliveryFee, voucherTotal = 0, voucherLabel, deliveryFeeRemoved = 0, total }: FormPaneProps) => {
   const placeholderId = 'SO-XXXX';
   const today = new Date().toLocaleDateString('en-GB');
   const mfgById = useMfgCatalogIndex();
@@ -164,6 +167,9 @@ const FormPane = ({ lines, form, subtotal, addonTotal, deliveryFee, voucherTotal
             label={voucherLabel ?? 'Voucher'}
             value={`− ${fmtRM(voucherTotal)}`}
           />
+        )}
+        {deliveryFeeRemoved > 0 && (
+          <Row label="Discount" value={`− ${fmtRM(deliveryFeeRemoved)}`} />
         )}
       </Section>
 

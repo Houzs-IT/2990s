@@ -3,12 +3,13 @@ import { buildFreeGiftTriggers, computeDesiredFreeGifts } from '@2990s/shared';
 import { buildDefaultSofaCells } from '@2990s/shared/sofa-build';
 import { groupSoLinesForDisplay } from '@2990s/shared/so-line-display';
 import { handleSimulationRequest as request, getSimulationSnapshot, resetSimulation, SIMULATION_STORAGE_KEY } from './api';
-import { DEMO_PWP_CODE, modelGifts } from './fixtures';
+import { DEMO_PWP_CODE, deliveryFees, modelGifts } from './fixtures';
 
 const send = (path: string, method = 'GET', body?: unknown, headers?: HeadersInit) => request(`/api/scm${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 const validOrder = () => ({ debtorName: 'Demo Customer', phone: '+60120000000', email: 'demo@example.test', address1: '1 Demo Lane', customerState: 'Selangor', city: 'Petaling Jaya', postcode: '47300', paymentMethod: 'cash', depositSen: 149500, applyDeliveryFee: true, items: [{ itemCode: 'AKKA-FIRM MATT (K)', itemGroup: 'mattress', qty: 1, unitPriceSen: 299000, variants: { sizeId: 'king' } }] });
 
-beforeEach(() => { localStorage.clear(); resetSimulation(); });
+// These orders are priced without delivery; the fee has its own tests below.
+beforeEach(() => { localStorage.clear(); resetSimulation(); Object.assign(deliveryFees, { baseFee: 0, crossCategoryFee: 0 }); });
 
 describe('isolated mobile POS simulation', () => {
   it('initializes the catalog on a same-Wi-Fi HTTP origin without secure-context randomUUID', async () => {
@@ -286,5 +287,27 @@ describe('isolated mobile POS simulation', () => {
     expect(await codes()).toContain('DEMO-TB');
     const detail = await (await send('/product-models/demo-model-throw')).json();
     expect(detail.skus[0].pos_active).toBe(true);
+  });
+});
+
+describe('delivery fee charged or removed', () => {
+  const book = async (discountSen: number, extra: Record<string, unknown> = {}) => {
+    Object.assign(deliveryFees, { baseFee: 250, crossCategoryFee: 125 });
+    const order = validOrder();
+    const body = { ...order, depositSen: 162000, ...extra, items: [{ ...order.items[0], discountSen }] };
+    const { docNo } = await (await send('/mfg-sales-orders', 'POST', body)).json();
+    const stored = getSimulationSnapshot().orders.find((o) => o.salesOrder.doc_no === docNo)!;
+    const of = (service: boolean) => stored.items.filter((l) => (l.item_group === 'service') === service).reduce((s, l) => s + l.total_sen, 0);
+    return { total: stored.salesOrder.total_revenue_sen, products: of(false), service: of(true) };
+  };
+
+  it('charged: products keep their price and the customer pays the fee', async () => {
+    expect(await book(0)).toEqual({ total: 324000, products: 299000, service: 25000 });
+  });
+  it('removed: the fee moves from products to service and the customer pays the product price', async () => {
+    expect(await book(25000)).toEqual({ total: 299000, products: 274000, service: 25000 });
+  });
+  it('linked second order: only the reduced fee moves', async () => {
+    expect(await book(12500, { crossCategorySourceDocNo: 'DEMO-SO-0000' })).toEqual({ total: 299000, products: 286500, service: 12500 });
   });
 });
