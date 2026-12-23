@@ -204,6 +204,7 @@
   text-align: left;
   font: inherit;
 }
+.methodBtn:disabled { opacity: 0.5; cursor: not-allowed; }
 .methodBtnActive {
   background: #fff;
   border-color: var(--c-orange);

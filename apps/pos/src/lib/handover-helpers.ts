@@ -125,6 +125,9 @@ export interface HandoverForm {
   extraPayments: ExtraPayment[];
   /** Additional delivery fee keyed in by sales at handover. Whole RM, 0 if none. */
   additionalDeliveryFee: number;
+  /** The salesperson removed the system's delivery fee: it comes off the
+   *  products instead (lib/delivery-fee-removal.ts). Absent = charged. */
+  deliveryFeeRemoved?: boolean;
   /** Cross-category follow-up: the earlier SO's number sales types so delivery
    *  is charged the reduced cross / special-cross rate. Empty = standalone order. */
   crossCategorySourceSo: string;

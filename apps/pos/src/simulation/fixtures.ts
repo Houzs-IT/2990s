@@ -95,7 +95,7 @@ export const addons = [
   { id: 'dispose-bedframe', label: 'Dispose old bedframe', description: 'Remove one old bedframe', price: 100, kind: 'qty', serviceSku: 'SVC-DISPOSE-BEDFRAME', perFloorItem: null },
   { id: 'lift-carry', label: 'Staircase carry', description: 'First 2 floors included', price: 0, kind: 'floors_items', serviceSku: 'SVC-LIFT-CARRY', perFloorItem: 100 },
 ].map((a, sortOrder) => ({ ...a, icon: 'package', category: 'service', unit: 'item', defaultQty: 1, stock: null, enabled: true, showAtHandover: true, sortOrder }));
-export const deliveryFees = { baseFee: 0, crossCategoryFee: 0, mattressBedframeLeadDays: 14, sofaLeadDays: 30 };
+export const deliveryFees = { baseFee: 250, crossCategoryFee: 125, mattressBedframeLeadDays: 14, sofaLeadDays: 30 };
 export const tierFees = { sofaTier2Delta: 125, sofaTier3Delta: 250, bedframeTier2Delta: 125, bedframeTier3Delta: 250 };
 export const modelGifts = [{ modelId: 'demo-model-akka', modelName: 'AKKA-FIRM', modelCode: 'AKKA-FIRM', category: 'MATTRESS', updatedAt: timestamp, gifts: [
   { giftProductId: 'mfg-demo-protector-k', qty: 1, campaignName: 'Sleep essentials', condition: { scope: 'variant' as const, sizeCodes: ['K'] } },

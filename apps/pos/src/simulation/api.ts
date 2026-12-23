@@ -1,3 +1,4 @@
+import { splitVoucherAcrossLines } from '@2990s/shared/voucher-split';
 import { PAYMENT_METHOD_CODES } from '@2990s/shared/payment-methods';
 import { missingVariantAxes } from '@2990s/shared/so-variant-rule';
 import { buildSpecialsPoolFromAddons, computeMfgLinePrice, type MfgPricingProduct } from '@2990s/shared/mfg-pricing';
@@ -96,9 +97,14 @@ function linesFromPayload(row: Row, index: number): Row[] {
   const split = splitSofaBuildIntoModuleLines({ baseModel: product?.base_model, cells: row.variants.cells, buildUnitPriceSen: money(row, 'unitPrice'), buildUnitCostSen: 0, modulePrices: Object.fromEntries(fixtures.products.filter((p) => p.category === 'SOFA').map((p) => [p.code.replace('BOOQIT-', ''), p.sell_price_sen])), depth: row.variants.depth, evenSplitPrice: Number(row.variants.extraAddonAmountRM ?? 0) > 0 });
   if (!split?.length) return [lineFromPayload(row, index)];
   const { cells: _cells, ...variants } = row.variants;
+  // Like Houzs: a build's discount is spread over its module rows by value.
+  const shares = splitVoucherAcrossLines(
+    Array.from({ length: row.qty }, (_, unit) => split.map((s, i) => ({ key: `${unit}:${i}`, lineTotalCenti: s.unitPriceSen }))).flat(),
+    money(row, 'discount'),
+  ).shares;
   return Array.from({ length: row.qty }, (_, unit) => {
     const buildKey = uid(`build-${index}-${unit}`);
-    return split.map((s, i) => lineFromPayload({ ...row, itemCode: s.itemCode, description: s.description, qty: 1, unitPriceSen: s.unitPriceSen, discountSen: i === 0 && unit === 0 ? money(row, 'discount') : 0, variants: { ...variants, buildKey, cellIndex: s.cellIndex, x: s.x, y: s.y, rot: s.rot } }, i));
+    return split.map((s, i) => lineFromPayload({ ...row, itemCode: s.itemCode, description: s.description, qty: 1, unitPriceSen: s.unitPriceSen, discountSen: shares.find((x) => x.key === `${unit}:${i}`)?.discountCenti ?? 0, variants: { ...variants, buildKey, cellIndex: s.cellIndex, x: s.x, y: s.y, rot: s.rot } }, i));
   }).flat();
 }
 function paymentFromPayload(row: Row, deposit = false): Row {
@@ -113,7 +119,7 @@ function refreshTotals(order: StoredOrder) {
 function createStoredOrder(body: Row, docNo: string): StoredOrder {
   const items: Row[] = (body.items ?? []).flatMap(linesFromPayload);
   if (body.applyDeliveryFee) {
-    const fee = fixtures.deliveryFees.baseFee + Math.max(0, Number(body.additionalDeliveryFee ?? 0));
+    const fee = (body.crossCategorySourceDocNo ? fixtures.deliveryFees.crossCategoryFee : fixtures.deliveryFees.baseFee) + Math.max(0, Number(body.additionalDeliveryFee ?? 0));
     if (fee) items.push(lineFromPayload({ itemCode: 'SVC-DELIVERY', itemGroup: 'service', description: 'Delivery fee', qty: 1, unitPriceSen: Math.round(fee * 100) }, items.length));
   }
   for (const a of body.addons ?? []) {
