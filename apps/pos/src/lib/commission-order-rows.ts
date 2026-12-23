@@ -14,6 +14,7 @@
 
 import type { CarriedChange } from '@2990s/shared/hr-commission-carry';
 import type { CommissionKpiDetail } from './commission-kpi-units';
+import type { DeliveryFeeTaken } from './commission-revenue';
 
 export interface CommissionOrderRow {
   docNo: string;
@@ -34,6 +35,9 @@ export interface CommissionOrderRow {
   commissionCenti: number;
   /** Set on a change to an order of a closed period, paid in this one. */
   carried: CarriedChange['kind'] | null;
+  /** The delivery fee not collected that Products is already less of. Absent on
+   *  an order without one, and on a period closed before 0235. */
+  deliveryFee?: DeliveryFeeTaken | null;
 }
 
 export interface OrderRowInput {
@@ -46,6 +50,7 @@ export interface OrderRowInput {
   /** False when the goods columns were hidden from this reader. */
   goodsKnown: boolean;
   carried: CarriedChange['kind'] | null;
+  deliveryFee?: DeliveryFeeTaken | null;
 }
 
 /**
@@ -105,5 +110,6 @@ export const buildOrderRows = (
     kpiEarnedCenti: earned.get(o.docNo) ?? 0,
     commissionCenti: shares[i] ?? 0,
     carried: o.carried,
+    ...(o.deliveryFee ? { deliveryFee: o.deliveryFee } : {}),
   }));
 };

@@ -78,6 +78,21 @@ export interface SalespersonRevenue {
   orders: number;
 }
 
+/** A delivery fee not collected on an old order (owner's list, 2026-12-23), as
+ *  it was taken off that order's product sales. */
+export interface DeliveryFeeTaken {
+  centi: number;
+  reason: string;
+}
+
+/** What to take off an order's goods: never more than they are. Its total does
+ *  not move, so the amount turns up in service revenue. */
+export const deliveryFeeTaken = (
+  goodsCenti: number,
+  owed: { amountCenti: number; reason: string } | undefined,
+): DeliveryFeeTaken | null =>
+  owed ? { centi: Math.min(owed.amountCenti, Math.max(0, goodsCenti)), reason: owed.reason } : null;
+
 /** One SO header row, as either backend spells it. Deliberately loose — these
  *  arrive as JSON and only five fields are read. */
 type SoHeader = Record<string, unknown>;
@@ -86,7 +101,10 @@ type SoHeader = Record<string, unknown>;
  *  commission engine keeps. Rows with no salesperson are dropped: they earn
  *  nobody anything, and bucketing them under a blank key would put a column on
  *  screen that belongs to no one. */
-export const foldSoRevenue = (rows: SoHeader[]): Map<string, SalespersonRevenue> => {
+export const foldSoRevenue = (
+  rows: SoHeader[],
+  deductions: ReadonlyMap<string, { amountCenti: number; reason: string }> = new Map(),
+): Map<string, SalespersonRevenue> => {
   const out = new Map<string, SalespersonRevenue>();
   for (const r of rows) {
     if (!earnsCommission(r.status, r.on_hold)) continue;
@@ -101,7 +119,8 @@ export const foldSoRevenue = (rows: SoHeader[]): Map<string, SalespersonRevenue>
 
     const prev = out.get(sp) ?? { totalCenti: 0, goodsCenti: 0, goodsKnown: true, orders: 0 };
     prev.totalCenti += readMoney(r, 'total_revenue');
-    prev.goodsCenti += parts.reduce<number>((s, p) => s + (p ?? 0), 0);
+    const goods = parts.reduce<number>((s, p) => s + (p ?? 0), 0);
+    prev.goodsCenti += goods - (deliveryFeeTaken(goods, deductions.get(String(r.doc_no)))?.centi ?? 0);
     // One gated row poisons the whole person's goods figure, so this latches.
     prev.goodsKnown = prev.goodsKnown && known;
     prev.orders += 1;

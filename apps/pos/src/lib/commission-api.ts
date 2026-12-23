@@ -72,6 +72,13 @@ export interface ShowroomTargetWire {
   updatedAt: string | null;
 }
 
+/** 0235 — a delivery fee not collected on an old order, taken off its product sales. */
+export interface DeliveryFeeDeduction {
+  docNo: string;
+  amountCenti: number;
+  reason: string;
+}
+
 /** What the next open period compares orders with (GET /payout/locked). */
 export interface LockedState {
   /** First day of the period that pays the changes; null while nothing is locked. */
@@ -254,6 +261,11 @@ export function useClearShowroomTarget() {
     onSuccess: invalidate(qc),
   });
 }
+
+/** Read with the orders it changes (commission-revenue-queries.ts), not by a
+ *  screen: orders shown without it would look right and pay too much. */
+export const fetchDeliveryFeeDeductions = (): Promise<DeliveryFeeDeduction[]> =>
+  call<{ deductions: DeliveryFeeDeduction[] }>('/delivery-fee-deductions').then((r) => r.deductions);
 
 export function useCommissionKpiItems() {
   return useQuery({

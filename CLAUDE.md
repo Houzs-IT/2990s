@@ -683,6 +683,20 @@ customer pays 3,780, products 3,530, service 250. Commission and every target us
 - ⚠️ A product / category KPI rule takes its item out of commission goods, so the share of the
   fee on that item would not reduce commission. No such rule was active on 2026-12-23.
 
+## OPEX › Commission — delivery fees not collected on old orders (2026-12-23)
+
+Owner 2026-12-23: 13 old orders (RM 3,000) were sold without collecting the delivery fee. It
+comes off the salesperson's product sales and counts as service revenue, in the Commission
+report only — no order, document, PO or invoice changed. The list is
+`public.hr_delivery_fee_deductions` (migration `0235`; apply it BEFORE the API deploys, the
+report stops when the list cannot be read). A row changes by migration; there is no edit screen.
+
+- Taken off where the orders are read (`commission-revenue-queries.ts`), so commission, every
+  target, the override and what a close records all follow. A cancelled order deducts nothing.
+- `POST /commission/payout/close` refuses rows that do not show a listed order's deduction. The
+  Houzs ERP has its own copy of this tab, which does not know the list until it is ported.
+- ⚠️ If one of these orders is later charged its fee in Houzs, remove its row, or it is deducted twice.
+
 ## Modular › "Show in POS" — the SKUs' shelf flag, not the Model (2026-10-24)
 
 Owner 2026-10-24: a new SKU must not reach the tablet until someone switches it on in

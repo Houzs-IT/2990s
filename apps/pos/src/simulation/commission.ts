@@ -160,6 +160,12 @@ const ORDERS = [
   order('SIM-C-2612-12', '2026-12-05', 'demo-sales-3', [mattress]),
 ];
 
+/* Delivery fees not collected, taken off these orders' product sales (0235). */
+const DEDUCTIONS = [
+  { docNo: 'SIM-C-2611-10', amountCenti: 25_000, reason: 'Delivery fee not collected' },
+  { docNo: 'SIM-C-2612-11', amountCenti: 12_500, reason: 'Only half the delivery fee was collected' },
+];
+
 /** GET /mfg-sales-orders (a range) and GET /mfg-sales-orders/:docNo/items for
  *  the demo commission orders. Null for anything else. */
 export function commissionOrdersDispatch(path: string, method: string, params: URLSearchParams): Response | null {
@@ -204,6 +210,7 @@ export function commissionDispatch(path: string, method: string, body: Row, para
   if (sub === '/config' && method === 'GET') return json({ config: CONFIG });
   if (sub === '/profiles' && method === 'GET') return json({ profiles: store.profiles });
   if (sub === '/override-levels' && method === 'GET') return json({ levels: [] });
+  if (sub === '/delivery-fee-deductions' && method === 'GET') return json({ deductions: DEDUCTIONS });
 
   const profile = /^\/profiles\/([^/]+)$/.exec(sub);
   if (profile && method === 'PATCH') {

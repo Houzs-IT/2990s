@@ -3221,6 +3221,15 @@ export const hrItemKpi = pgTable('hr_item_kpi', {
   updatedAt:  timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// 0235 — a delivery fee not collected on an old order, taken off its product
+// sales in the commission report. so_doc_no is a Houzs order (no FK).
+export const hrDeliveryFeeDeductions = pgTable('hr_delivery_fee_deductions', {
+  soDocNo:     text('so_doc_no').primaryKey(),
+  amountCenti: integer('amount_centi').notNull(),
+  reason:      text('reason').notNull(),
+  createdAt:   timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ════════════════════════════════════════════════════════════════════════════
 // POS Marketing (migrations 0217–0219, owner 2026-10-08) — what is on display
 // in each showroom, each showroom's floor plan, and the Management → Marketing
