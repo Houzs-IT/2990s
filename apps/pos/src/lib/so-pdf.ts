@@ -1,6 +1,7 @@
 import type { jsPDF as JsPdf, TextOptionsLight as TextOptions } from 'jspdf';
 import { COMPANY_LEGAL, RECEIPT_TERMS } from './legal';
 import type { PrintableSO } from './so-doc';
+import { hasLineDiscount } from './so-line-discount';
 import chineseFontUrl from '../assets/fonts/NotoSansSC-Regular-gb2312.ttf?url';
 
 export interface SalesOrderPdfOptions {
@@ -199,9 +200,10 @@ export async function buildSalesOrderPdf(
   const soldByBottom = drawLines(order.soldByAddressLines, rightColumnX, y + 9, halfWidth, 3.6);
   y = Math.max(billToBottom, soldByBottom) + 3;
 
+  const showDiscount = hasLineDiscount(order.lines);
   autoTable(doc, {
     startY: y,
-    head: [['SKU', 'Description', 'Qty', 'Unit Price (MYR)', 'Discount (MYR)', 'Line Total (MYR)']],
+    head: [['SKU', 'Description', 'Qty', 'Unit Price (MYR)', ...(showDiscount ? ['Discount (MYR)'] : []), 'Line Total (MYR)']],
     body: order.lines.map((line) => [
       line.sku,
       [
@@ -212,7 +214,7 @@ export async function buildSalesOrderPdf(
       ].filter((part): part is string => Boolean(part)).join('\n'),
       String(line.qty),
       formatAmount(line.unitPrice),
-      line.discount > 0 ? `-${formatAmount(line.discount)}` : '—',
+      ...(showDiscount ? [line.discount > 0 ? `-${formatAmount(line.discount)}` : '—'] : []),
       formatAmount(line.lineTotal),
     ]),
     theme: 'plain',
@@ -223,9 +225,9 @@ export async function buildSalesOrderPdf(
       0: { cellWidth: 30 },
       1: { cellWidth: 'auto' },
       2: { cellWidth: 12, halign: 'right' },
-      3: { cellWidth: 26, halign: 'right' },
-      4: { cellWidth: 24, halign: 'right' },
-      5: { cellWidth: 26, halign: 'right' },
+      ...(showDiscount
+        ? { 3: { cellWidth: 26, halign: 'right' }, 4: { cellWidth: 24, halign: 'right' }, 5: { cellWidth: 26, halign: 'right' } }
+        : { 3: { cellWidth: 28, halign: 'right' }, 4: { cellWidth: 28, halign: 'right' } }),
     },
     margin: { left: MARGIN, right: MARGIN, bottom: PAGE_HEIGHT - CONTENT_BOTTOM },
     didParseCell: ({ cell }) => {

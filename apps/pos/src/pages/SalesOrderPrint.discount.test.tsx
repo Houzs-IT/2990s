@@ -51,9 +51,20 @@ describe('Sales Order printout — discount column', () => {
     expect(await cellsOf('Delivery fee')).toEqual(['250.00', '-125.00', '125.00']);
   });
 
-  it('shows a dash on a line with no discount', async () => {
+  it('shows a dash on a full-price line beside a discounted one', async () => {
+    items.current = [
+      { ...delivery, item_code: 'M1', item_group: 'mattress', description: 'Mattress', unit_price_sen: 299900, discount_sen: 0, total_sen: 299900 },
+      { ...delivery, unit_price_sen: 25000, discount_sen: 25000, total_sen: 0 },
+    ];
+    expect(await cellsOf('Mattress')).toEqual(['2,999.00', '—', '2,999.00']);
+  });
+
+  it('leaves the column out when no line has a discount', async () => {
     items.current = [{ ...delivery, unit_price_sen: 25000, discount_sen: 0, total_sen: 25000 }];
-    expect(await cellsOf('Delivery fee')).toEqual(['250.00', '—', '250.00']);
+    expect(await cellsOf('Delivery fee')).toEqual(['1', '250.00', '250.00']);
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(
+      ['SKU', 'Description', 'Qty', 'Unit PriceMYR', 'Line TotalMYR'],
+    );
   });
 
   it('adds up the discount of a sofa sold as several pieces', async () => {

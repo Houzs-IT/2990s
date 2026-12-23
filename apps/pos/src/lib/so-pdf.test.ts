@@ -67,6 +67,13 @@ describe('buildSalesOrderPdf', () => {
     expect(text).not.toContain('(-0.00)');
   });
 
+  it('leaves the Discount column out when no line has a discount', async () => {
+    const plain = { ...order, lines: order.lines.map((line) => ({ ...line, discount: 0 })) };
+    const text = await pdfText(await buildSalesOrderPdf(plain, { paymentMethodLabel: null, isSimulation: false }));
+    expect(text).toContain('(Line Total');
+    expect(text).not.toContain('Discount');
+  });
+
   it('marks a simulation build so it is never mistaken for a real order', async () => {
     const file = await buildSalesOrderPdf(order, { paymentMethodLabel: null, isSimulation: true });
     expect(await pdfText(file)).toContain('SIMULATION');
