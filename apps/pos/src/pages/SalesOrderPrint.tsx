@@ -282,6 +282,9 @@ const ItemsTable = ({ order }: { order: PrintableSO }) => {
             Unit Price<span className={styles.headCurrency}>MYR</span>
           </div>
           <div className={styles.colMoney} role="columnheader">
+            Discount<span className={styles.headCurrency}>MYR</span>
+          </div>
+          <div className={styles.colMoney} role="columnheader">
             Line Total<span className={styles.headCurrency}>MYR</span>
           </div>
         </div>
@@ -313,6 +316,8 @@ const ItemRow = ({ line: l }: { line: PrintableLine }) => (
     </div>
     <div className={styles.colQty} role="cell">{l.qty}</div>
     <div className={styles.colMoney} role="cell">{fmtAmount(l.unitPrice)}</div>
+    {/* Without it a waived delivery fee reads "250.00 … 0.00" (ticket 2990-0086). */}
+    <div className={styles.colMoney} role="cell">{l.discount > 0 ? `-${fmtAmount(l.discount)}` : '—'}</div>
     <div className={styles.colMoney} role="cell">{fmtAmount(l.lineTotal)}</div>
   </div>
 );

@@ -302,7 +302,7 @@
 .itemsHead,
 .itemRow {
   display: grid;
-  grid-template-columns: 17% minmax(0, 1fr) 6.5% 16.5% 16.5%;
+  grid-template-columns: 17% minmax(0, 1fr) 6.5% 16.5% 12.5% 16.5%;
 }
 
 .itemsHead {
@@ -615,7 +615,7 @@
   .header, .metaRow, .partiesRow, .afterItems { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
   .headerRight { align-items: flex-start; text-align: left; }
   .itemsViewport { width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
-  .items { min-width: 560px; }
+  .items { min-width: 640px; }
   .docFooter { flex-wrap: wrap; gap: var(--space-2); }
 }
 

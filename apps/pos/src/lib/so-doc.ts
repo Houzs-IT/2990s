@@ -29,6 +29,8 @@ export interface PrintableLine {
   remark: string | null;
   qty: number;
   unitPrice: number; // MYR
+  /** Taken off the line, MYR, positive. 0 = no discount. */
+  discount: number;
   lineTotal: number; // MYR
 }
 
@@ -250,6 +252,7 @@ export const useSalesOrderDoc = (docNo: string | undefined) =>
             remark: remarkUnlessShownAbove(d.remark, sub),
             qty: d.qty,
             unitPrice: centiToMyr(d.unitPriceCenti),
+            discount: centiToMyr(d.discountCenti),
             lineTotal: centiToMyr(d.totalCenti),
           };
         }
@@ -268,6 +271,7 @@ export const useSalesOrderDoc = (docNo: string | undefined) =>
           remark: remarkUnlessShownAbove(lead.remark, desc || null),
           qty,
           unitPrice,
+          discount: centiToMyr(readMoney(lead, 'discount')),
           lineTotal,
         };
       });
