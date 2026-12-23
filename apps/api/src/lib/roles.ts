@@ -36,3 +36,21 @@ export const PIN_LOGIN_ROLES = ['sales', 'sales_executive', 'outlet_manager'] as
 export function isPinLoginRole(role: string | null | undefined): boolean {
   return role === 'sales' || role === 'sales_executive' || role === 'outlet_manager';
 }
+
+/* The per-person grant an admin sets (staff.can_view_other_sales, migration
+   0234). Read strictly `=== true`: a missing or null column means no grant.
+   It widens a self-scoped salesperson to every salesperson's orders and does
+   not change who the actor is — every write still stamps the real user. */
+export function hasOtherSalesGrant(grant: unknown): boolean {
+  return grant === true;
+}
+
+/** Self-scoped AND not granted: the only callers held to their own orders. */
+export function isOwnSalesOnly(role: string | null | undefined, grant: unknown): boolean {
+  return isSelfScopedSales(role) && !hasOtherSalesGrant(grant);
+}
+
+/** May see and act on every salesperson's orders: a view-all role, or the grant. */
+export function canSeeEverySalesperson(role: string | null | undefined, grant: unknown): boolean {
+  return canViewAllSales(role) || hasOtherSalesGrant(grant);
+}

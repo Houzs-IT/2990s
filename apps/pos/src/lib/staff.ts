@@ -142,3 +142,21 @@ export function useAllStaff() {
     },
   });
 }
+
+/** Has an admin granted this salesperson every salesperson's orders
+ *  (staff.can_view_other_sales, migration 0234)? Asked of the 2990 API only:
+ *  on the Houzs build authedFetch goes to Houzs, which has no such route, so
+ *  no request is made and it answers false (the Houzs capability covers that
+ *  build). Errors count as no. The server enforces the same rule on every
+ *  order route. */
+export function useOtherSalesGrant(): boolean {
+  const { user } = useAuth();
+  const q = useQuery<{ viewAllSales: boolean }>({
+    queryKey: ['sales-view-access', user?.id],
+    enabled: !!user?.id && !IS_HOUZS,
+    staleTime: 5 * 60_000,
+    retry: false,
+    queryFn: () => authedFetch<{ viewAllSales: boolean }>('/mfg-sales-orders/view-access'),
+  });
+  return q.data?.viewAllSales === true;
+}

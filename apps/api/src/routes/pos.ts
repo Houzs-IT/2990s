@@ -6,7 +6,7 @@ import { supabaseAuth } from '../middleware/auth';
 import { pinRateLimiter, createPinRateLimiter } from '../lib/pin-rate-limit';
 import { hashPin, verifyPin } from '../lib/bcrypt';
 import { monthBoundsMy, rangeBoundsMy } from '../lib/my-time';
-import { canViewAllSales, isSelfScopedSales, isPinLoginRole, PIN_LOGIN_ROLES } from '../lib/roles';
+import { canSeeEverySalesperson, isSelfScopedSales, isPinLoginRole, PIN_LOGIN_ROLES } from '../lib/roles';
 import { loadKpiUnitsByDoc } from '../lib/kpi-units';
 import { unitKpiExcludedCenti, type ItemKpiFlag, type KpiUnit } from '@2990s/shared/hr-commission';
 
@@ -303,7 +303,7 @@ pos.get('/sales-stats', supabaseAuth, async (c) => {
 
   const { data: staff, error: staffErr } = await adminClient
     .from('staff')
-    .select('name, role, showroom_id')
+    .select('name, role, showroom_id, can_view_other_sales')
     .eq('id', user.id)
     .maybeSingle();
   if (staffErr || !staff) {
@@ -335,7 +335,8 @@ pos.get('/sales-stats', supabaseAuth, async (c) => {
   const wantSalesperson = c.req.query('salesperson') ?? null;
   let personalId = user.id;
   let personalName = staff.name as string;
-  if (wantSalesperson && wantSalesperson !== 'all' && canViewAllSales(staff.role as string)) {
+  if (wantSalesperson && wantSalesperson !== 'all'
+    && canSeeEverySalesperson(staff.role as string, staff.can_view_other_sales)) {
     const { data: target } = await adminClient
       .from('staff').select('name').eq('id', wantSalesperson).maybeSingle();
     if (target) {
