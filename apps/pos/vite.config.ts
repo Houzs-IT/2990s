@@ -30,27 +30,20 @@ export default defineConfig(({ command, mode }) => {
       ...(simulation ? [{
         name: 'simulation-network-isolation',
         enforce: 'pre' as const,
-        transform(code: string, id: string) {
-          if (!/\.css(?:\?|$)/i.test(id)) return null;
-          // Remote font @imports fail under this demo's self-only CSP. A
-          // compiled, lazy-loaded stylesheet then emits an error and Vite's
-          // CSS preloader refuses to mount the app. Keep simulation entirely
-          // local, using the design tokens' existing system-font fallbacks.
-          // Production does not register this plugin and retains its fonts.
-          const localOnly = code.replace(
-            /@import\s+(?:url\(\s*(['"]?)(?:https?:)?\/\/[\s\S]*?\1\s*\)|(['"])(?:https?:)?\/\/[\s\S]*?\2)[^;]*;/gi,
-            '',
-          );
-          return localOnly === code ? null : { code: localOnly, map: null };
-        },
-        transformIndexHtml: () => [{
-          tag: 'meta',
-          attrs: {
-            'http-equiv': 'Content-Security-Policy',
-            content: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; object-src 'none'; form-action 'none'; base-uri 'self'",
-          },
-          injectTo: 'head-prepend' as const,
-        }],
+        // Keep simulation entirely local: its own CSP, and the design tokens'
+        // system-font fallbacks instead of the web fonts. Production does not
+        // register this plugin and retains its fonts.
+        transformIndexHtml: (html: string) => ({
+          html: html.replace(/<link[^>]*fonts\.googleapis\.com[^>]*>/, ''),
+          tags: [{
+            tag: 'meta',
+            attrs: {
+              'http-equiv': 'Content-Security-Policy',
+              content: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; object-src 'none'; form-action 'none'; base-uri 'self'",
+            },
+            injectTo: 'head-prepend' as const,
+          }],
+        }),
       }] : []),
       VitePWA({
         disable: simulation,
