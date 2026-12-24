@@ -103,6 +103,10 @@ const cap = (me: HouzsMe | undefined, key: string): boolean | undefined =>
  *  Houzs gate: `scm.so.view_all` grant OR a director position
  *  (scm/lib/houzs-perms.canViewAllSales). */
 export const CAP_SALES_VIEW_ALL = 'scm.sales.viewAll';
+/** May the caller see every salesperson's SALES ORDERS? The one above, plus a
+ *  member ticked "See every salesperson's orders" on their Houzs member page
+ *  (2990-0089). Orders only: never use it to open Sales analysis or Marketing. */
+export const CAP_SO_VIEW_ALL = 'scm.so.viewAll';
 /** Is the caller Sales staff by STABLE ORG FIELD — position "Sales…" or a
  *  department named "…sales…" (pmsAccess.isSalesUser)? The read-side twin of the
  *  PIN-login gate, which refuses any member whose position slug does not start
@@ -272,12 +276,15 @@ export function useMaintainAccess(): { canMaintain: boolean; isLoading: boolean 
  * map — so on 2026-09-07 the owner's board silently self-scoped while the server
  * was still returning every order to him. See useMaintainAccess for the whole
  * mechanism.
+ * `scm.so.viewAll` (2990-0089) is a member ticked to open every order; it does
+ * not open colleagues' sales figures, so their Personal card stays their own.
  */
 export function useCanViewAllSales(): boolean {
   const houzs = useHouzsPerms();
   const staff = useStaff();
   const granted = useOtherSalesGrant();
-  return canViewAllSales(staff.data?.role) || granted || cap(houzs.data, CAP_SALES_VIEW_ALL) === true;
+  return canViewAllSales(staff.data?.role) || granted
+    || cap(houzs.data, CAP_SALES_VIEW_ALL) === true || cap(houzs.data, CAP_SO_VIEW_ALL) === true;
 }
 
 /**

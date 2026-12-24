@@ -1034,12 +1034,14 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
      someone else's figures, so a director filtered to another salesperson
      read "KRIS · 0 orders" and concluded Kris had none — when it meant the
      filtered salesperson had none. Resolve from the picker list first so the
-     label is correct on the first paint rather than after the stats round-trip. */
+     label is correct on the first paint rather than after the stats round-trip.
+     Once the stats answer, their own name wins: a member who may open every
+     order but not a colleague's figures gets their own back (2990-0089). */
   const selectedStaffName =
     salesperson !== 'all'
       ? picker?.options.find((s) => s.id === salesperson)?.name
       : undefined;
-  const personalName = selectedStaffName ?? statsNow?.staffName ?? viewerName;
+  const personalName = statsNow?.staffName ?? selectedStaffName ?? viewerName;
   const periodLabel =
     period.mode === 'month'
       ? monthName(period.year, period.month0)
@@ -1051,7 +1053,7 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
     canSeeAll,
     salesperson,
     showroomCount: statsNow?.showroomCount,
-    personalCount: statsNow?.personalCount,
+    personalCount: selectedStaffName && statsNow?.staffName !== selectedStaffName ? null : statsNow?.personalCount,
     shown: list.length,
     searching,
     loading: orders.isLoading || stats.isLoading || stats.isPlaceholderData,
