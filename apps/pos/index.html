@@ -17,7 +17,10 @@
          If the ENTRY module graph fails right after a deploy (CF Pages serves
          the SPA HTML for a missing hashed chunk), no app JS runs and the tab
          stays blank with no error. If #root is still empty ~8s after load,
-         reload (at most once a minute per tab) until the new build comes up. -->
+         reload (at most once a minute per tab) until the new build comes up.
+         Blank again straight after that reload means the copy saved on this
+         device is the broken one, and every reload is served from it: drop the
+         worker and its files (once per tab) and load from the network. -->
     <script>
       (function () {
         var KEY = '__bootRetryAt';
@@ -29,6 +32,16 @@
             if (Date.now() - last > 60000) {
               sessionStorage.setItem(KEY, String(Date.now()));
               location.reload();
+            } else if (navigator.serviceWorker && !sessionStorage.getItem('__bootReset')) {
+              sessionStorage.setItem('__bootReset', '1');
+              Promise.all([
+                navigator.serviceWorker.getRegistrations().then(function (all) {
+                  return Promise.all(all.map(function (r) { return r.unregister(); }));
+                }),
+                caches.keys().then(function (all) {
+                  return Promise.all(all.map(function (k) { return caches.delete(k); }));
+                }),
+              ]).then(function () { location.reload(); });
             }
           }, 8000);
         });

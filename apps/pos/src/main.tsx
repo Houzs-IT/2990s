@@ -8,7 +8,7 @@ import { AuthProvider } from './lib/auth';
 import { CartSync } from './lib/cart-sync';
 import { PwpCodeSync } from './lib/pwp-code-sync';
 import { FreeGiftSync } from './lib/free-gift-sync';
-import { UpdatePrompt } from './components/UpdatePrompt';
+import { watchForUpdates } from './lib/app-update';
 import { isSessionExpiredError, handleSessionExpired } from './lib/session-recovery';
 import { router } from './router';
 
@@ -40,8 +40,8 @@ const queryClient = new QueryClient({
    chunk that no longer exists (CF Pages answers HTML 200, not 404) and the
    tab wedges blank with no console error. 'vite:preloadError' is Vite's
    signal for that — reload once (per-minute guard) to pick up the new build.
-   Complements UpdatePrompt (proactive PWA refresh toast); this is the
-   reactive rescue once a stale tab has already tripped. */
+   Complements lib/app-update.ts (new versions take over between screens); this
+   is the reactive rescue once a stale tab has already tripped. */
 window.addEventListener('vite:preloadError', (event) => {
   const KEY = '__chunkRetryAt';
   const last = Number(sessionStorage.getItem(KEY) ?? 0);
@@ -51,6 +51,8 @@ window.addEventListener('vite:preloadError', (event) => {
     window.location.reload();
   }
 });
+
+void watchForUpdates();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('#root not found in index.html');
@@ -68,9 +70,6 @@ createRoot(rootEl).render(
         {/* Default Free Gift reconciler (0170): auto-add RM 0 accessory gifts
             for trigger lines. Local only — no server codes. */}
         <FreeGiftSync />
-        {/* "A new version is ready · Refresh" toast on deploy (PWA prompt
-            mode). Beside the syncs so it survives navigation. */}
-        <UpdatePrompt />
         <RouterProvider router={router} />
       </AuthProvider>
     </QueryClientProvider>

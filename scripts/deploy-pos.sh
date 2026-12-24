@@ -61,6 +61,5 @@ echo "✓ Env vars verified in bundle. Deploying…"
 "$ROOT/apps/api/node_modules/.bin/wrangler" pages deploy apps/pos/dist \
   --project-name=2990s-pos --branch=main
 
-echo "✓ Done. POS is a PWA: the new bundle waits behind the 'A new version is"
-echo "  ready · Refresh' toast. On the iPad, tap Refresh (or hard-reload"
-echo "  https://pos.2990shome.com) to drop the stale service-worker cache."
+echo "✓ Done. Open tablets download the new version within a few minutes and take it"
+echo "  over at the next screen (apps/pos/src/lib/app-update.ts). No refresh needed."

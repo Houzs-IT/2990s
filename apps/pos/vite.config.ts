@@ -54,11 +54,12 @@ export default defineConfig(({ command, mode }) => {
       }] : []),
       VitePWA({
         disable: simulation,
-        // 'prompt' (not 'autoUpdate'): a new deploy waits behind a "A new version
-        // is ready · Refresh" toast (src/components/UpdatePrompt.tsx) instead of
-        // silently reloading. Sales staff stay in control mid-order, and they no
-        // longer have to swipe-kill + relaunch the iPad PWA to pick up a fix.
+        // 'prompt' (not 'autoUpdate'): the new worker downloads and then waits
+        // until it is told to take over. src/lib/app-update.ts registers it and
+        // does that between two screens. 'autoUpdate' would reload the page there
+        // and then, in the middle of an order.
         registerType: 'prompt',
+        injectRegister: false,
         manifest: {
           name: "2990's POS",
           short_name: '2990 POS',
@@ -76,12 +77,10 @@ export default defineConfig(({ command, mode }) => {
         },
         workbox: {
           // clientsClaim so the NEW worker takes control of the already-open page
-          // the instant it skip-waits (when the user taps "Refresh"). Without it
-          // the generated SW never calls clients.claim(), so after SKIP_WAITING the
-          // `controlling`/controllerchange event never fires and vite-plugin-pwa's
-          // prompt-mode auto-reload (UpdatePrompt.tsx) silently does nothing — the
-          // Refresh button looks dead. skipWaiting stays false: we skip on demand
-          // via the message the toast sends, not automatically.
+          // the instant it skip-waits. Without it the generated SW never calls
+          // clients.claim(), so after SKIP_WAITING the controllerchange that
+          // app-update.ts reloads on never fires. skipWaiting stays false: we skip
+          // on demand via the message it sends, not automatically.
           clientsClaim: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
           // PR #131 fix — raise precache size limit. PR #118 added 2.11 MB

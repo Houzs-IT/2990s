@@ -3,7 +3,7 @@
   "compilerOptions": {
     "outDir": "./dist",
     "noEmit": true,
-    "types": ["vite/client", "vite-plugin-pwa/client", "vite-plugin-pwa/react"]
+    "types": ["vite/client"]
   },
   "include": ["src/**/*"]
 }
