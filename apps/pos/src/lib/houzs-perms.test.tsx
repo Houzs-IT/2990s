@@ -138,6 +138,12 @@ describe('useCanViewAllSales — the board follows the rows Houzs actually retur
     await waitFor(() => expect(result.current).toBe(true));
   });
 
+  it('shows every salesperson to one ticked on their Houzs member page (2990-0089)', async () => {
+    stubMe({ permissions: ['scm.access'], capabilities: { 'scm.sales.viewAll': false, 'scm.so.viewAll': true } });
+    const { result } = renderViewAll();
+    await waitFor(() => expect(result.current).toBe(true));
+  });
+
   it('keeps a plain salesperson self-scoped', async () => {
     stubMe({ permissions: ['scm.access'], capabilities: { 'scm.sales.viewAll': false } });
     const { result } = renderViewAll();
