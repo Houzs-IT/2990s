@@ -388,6 +388,33 @@ The ERP is SAP-Business-One-style: documents reference upstream documents, and `
 
 ---
 
+## The POS updates itself between screens (2026-12-25)
+
+Owner 2026-12-25: staff never press Refresh. A deploy downloads in the background (looked
+for on a screen change, at most once a minute, and every 5 minutes) and takes over, by
+reloading the page, when the salesperson goes to another screen, changes category or tab,
+or signs in: about 1.5 s, once per deploy. `apps/pos/src/lib/app-update.ts`, used by
+`RootLayout`. It replaced the "A new version is ready · Refresh" toast.
+
+- 🔑 **A reload drops everything held only in memory. Anything new of that kind has to be
+  saved in `switchVersion`, or hold the update in `canSwitch`.** Today: the cart reaches the
+  server 800 ms after a change (`saveCartNow` sends it and waits for the answer), and
+  `CartSync` clears the handover form on EVERY page load, so the update waits from the cart
+  to "Order placed", and while a handover has a customer's name or phone on it. It also
+  waits for running mutations and while offline, and skips Back, which returns to a place
+  in a list.
+- 🔑 **Tapping inside one screen (an order's drawer, a price grid) does not update it.** What
+  is unsaved there is not known from outside; the next screen does it.
+- 🔑 **Don't go back to `virtual:pwa-register` / `useRegisterSW`.** Once one tab takes the new
+  version, it reloads every open tab, half-filled handovers included.
+- 🔑 **The seconds around a deploy:** Cloudflare answers a script it does not have yet with
+  the app's HTML and a 200, and a worker downloading just then keeps that as the script
+  (#728). `isWhole` repairs it, or waits, before the change-over. If the app still comes up
+  blank twice running, `index.html` drops the saved copy and loads from the network.
+- The Backend is not part of this: it has no service worker and keeps its "Reload now" banner.
+
+---
+
 ## Campaign Promos — the one POS feature that talks to 2990, not Houzs
 
 ⚠️ **Read this before touching anything under `campaign-promos`.** Added 2026-08-12 (migration `0212`). It breaks the rule that "the POS talks to Houzs", deliberately, and the reasons are not obvious.
@@ -1157,7 +1184,7 @@ The original Phase 0–6 plan is effectively **complete and shipped** — the ap
 - Use the `gstack` skill pack for routine work (loaded by default).
 - Always check `UI_REFERENCE.md` "Approved deviations" before diverging from the prototype. If your change isn't on the list, ask first.
 - `main` advances via parallel sessions (Loo + Wei Siang) — `git pull --ff-only` before branching.
-- Loo wants fixes **pushed and deployed** (not just local dev) and verifies on live CF; remind about PWA hard-refresh after a POS deploy.
+- Loo wants fixes **pushed and deployed** (not just local dev) and verifies on live CF. The POS picks a deploy up by itself at the next screen; no hard-refresh to remind anyone of.
 - When referencing a prototype `.jsx`: treat it as a design doc, not legacy code to refactor. The patterns, class names, and tuned pure functions are intentional.
 
 ---

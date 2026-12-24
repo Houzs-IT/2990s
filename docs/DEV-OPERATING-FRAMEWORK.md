@@ -73,8 +73,10 @@ Scope the **blast radius first** — a small scoped change is NOT a full review.
   for a change that's ready but the owner must verify first (e.g.
   `fix/stock-take-reconcile`, BUG-2026-06-20-007).
 - **Backend deploys churn nothing. POS deploys churn the PWA service worker** → never
-  burst-deploy; bump the SW VERSION when shipping a new shell; remind the owner to
-  hard-refresh. (Burst-deploying the PWA is what causes "开不进去" — staff locked out.)
+  burst-deploy. (Burst-deploying the PWA is what causes "开不进去" — staff locked out.)
+  Since 2026-12-25 every open tablet takes a POS deploy over by itself at the next screen
+  (`apps/pos/src/lib/app-update.ts`): nobody has to refresh, and a bad deploy reaches every
+  tablet just as fast.
 
 ### 1c. Migrate before deploy (NON-NEGOTIABLE)
 

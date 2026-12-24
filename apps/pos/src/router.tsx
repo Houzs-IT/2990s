@@ -8,6 +8,7 @@ import { MaintainGate } from './components/MaintainGate';
 import { HrGate } from './components/HrGate';
 import { MarketingGate } from './components/MarketingGate';
 import { loadConfiguratorRoute } from './lib/configurator-route';
+import { useAutoUpdate } from './lib/app-update';
 
 /* Code-splitting (perf, 2026-06-13) — the POS shipped as ONE ~1.2 MB JS chunk
    because every page was imported eagerly here, so the Configurator (sofa snap
@@ -43,25 +44,29 @@ const OpexCommission = lazy(() => import('./pages/OpexCommission').then((m) => (
 /* Shown while a lazy() route chunk downloads. Deliberately minimal — chunks are
    small + edge-cached (and SW-precached once installed), so this rarely shows
    for more than a frame. */
-function RouteFallback() {
+function RouteFallback({ children = 'Loading…' }: { children?: string }) {
   return (
     <div style={{
       minHeight: '60vh', display: 'grid', placeItems: 'center',
       fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-13, 0.8125rem)', color: 'var(--fg-muted)',
     }}>
-      Loading…
+      {children}
     </div>
   );
 }
 
 function RootLayout() {
+  /* A new version takes over between two screens, by reloading onto the next one. */
+  const switching = useAutoUpdate();
   return (
     <>
       <ScrollRestoration />
       {/* One Suspense boundary covers every lazy() route element below. */}
-      <Suspense fallback={<RouteFallback />}>
-        <Outlet />
-      </Suspense>
+      {switching ? <RouteFallback>Updating to the latest version…</RouteFallback> : (
+        <Suspense fallback={<RouteFallback />}>
+          <Outlet />
+        </Suspense>
+      )}
     </>
   );
 }

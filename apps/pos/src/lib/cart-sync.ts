@@ -5,20 +5,33 @@ import { API_URL, authedFetchRaw } from './apiClient';
 
 const DEBOUNCE_MS = 800;
 
-async function flushCart(lines: CartLine[], sourceQuoteId: string | null): Promise<void> {
-  if (!API_URL) return;
+/** True when the server took it. */
+async function flushCart(lines: CartLine[], sourceQuoteId: string | null): Promise<boolean> {
+  if (!API_URL) return false;
   try {
     // authedFetchRaw sources the active target's token + X-Company-Id and throws
     // `not_authenticated` when signed out — the catch below swallows that so a
     // logged-out flush is a silent no-op, exactly as the old `!token → return`.
-    await authedFetchRaw('/pos-cart', {
+    const res = await authedFetchRaw('/pos-cart', {
       method: 'PUT',
       body: JSON.stringify({ lines, sourceQuoteId }),
     });
+    return res.ok;
   } catch {
     // Transient — the next cart change PUTs the whole snapshot again.
+    return false;
   }
 }
+
+let saveNow: (() => Promise<boolean>) | null = null;
+
+/**
+ * Saves any cart change the server does not have yet, without waiting for the
+ * debounce. True when the page can reload and the cart comes back as it is now
+ * (lib/app-update.ts asks before it reloads onto a new version).
+ */
+export const saveCartNow = (): Promise<boolean> =>
+  saveNow ? saveNow() : Promise.resolve(useCart.getState().lines.length === 0);
 
 /**
  * Syncs the in-memory cart store (state/cart.ts) with the DB (pos_carts) so a
@@ -38,6 +51,8 @@ export function useCartSync(userId: string | null): void {
   // The staff id whose cart is currently hydrated + safe to write back for.
   const hydratedUserRef = useRef<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The lines the server is known to hold: as loaded, or as last saved.
+  const savedRef = useRef<CartLine[]>([]);
 
   // Hydrate on login / staff switch.
   useEffect(() => {
@@ -58,6 +73,7 @@ export function useCartSync(userId: string | null): void {
         const body = (await res.json()) as { lines: CartLine[]; sourceQuoteId: string | null };
         if (cancelled) return;
         useCart.getState().restore(body.lines ?? [], body.sourceQuoteId ?? null);
+        savedRef.current = useCart.getState().lines;
         hydratedUserRef.current = userId;   // enable write-back ONLY after a clean load
       } catch {
         // Leave write-back disabled so a transient failure can't overwrite the
@@ -71,6 +87,33 @@ export function useCartSync(userId: string | null): void {
   // Write cart changes back to the server (debounced), once hydrated.
   useEffect(() => {
     if (!API_URL || !userId) return;
+    // Saves on their way. saveNow lets them land first, so that an older cart
+    // never arrives after the newer one it sends.
+    let sending: Promise<unknown> = Promise.resolve();
+    const send = () => {
+      const { lines, sourceQuoteId } = useCart.getState();
+      const sent = flushCart(lines, sourceQuoteId).then((ok) => {
+        if (ok && hydratedUserRef.current === userId) savedRef.current = lines;
+        return ok;
+      });
+      sending = Promise.all([sending, sent]);
+      return sent;
+    };
+    const isSaved = () => {
+      const { lines } = useCart.getState();
+      return lines === savedRef.current || (lines.length === 0 && savedRef.current.length === 0);
+    };
+    saveNow = async () => {
+      // Not loaded: writing would replace the saved cart with what little is here.
+      if (hydratedUserRef.current !== userId) return useCart.getState().lines.length === 0;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      await sending;
+      while (!isSaved()) {
+        // Someone else signed in meanwhile: this cart is no longer theirs to write.
+        if (hydratedUserRef.current !== userId || !(await send())) return false;
+      }
+      return true;
+    };
     const unsub = useCart.subscribe((state) => {
       if (hydratedUserRef.current !== userId) return;   // not yet hydrated for this user
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -83,17 +126,17 @@ export function useCartSync(userId: string | null): void {
       // preserved (it should follow the person) — this only fires for the
       // currently-active owner.
       if (state.lines.length === 0) {
-        void flushCart([], state.sourceQuoteId);
+        void send();
         return;
       }
       timerRef.current = setTimeout(() => {
         // Re-validate identity at FIRE time, not just at schedule time.
         if (hydratedUserRef.current !== userId) return;
-        const s = useCart.getState();
-        void flushCart(s.lines, s.sourceQuoteId);
+        void send();
       }, DEBOUNCE_MS);
     });
     return () => {
+      saveNow = null;
       unsub();
       if (timerRef.current) clearTimeout(timerRef.current);
     };
