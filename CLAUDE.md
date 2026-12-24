@@ -411,6 +411,10 @@ or signs in: about 1.5 s, once per deploy. `apps/pos/src/lib/app-update.ts`, use
   the app's HTML and a 200, and a worker downloading just then keeps that as the script
   (#728). `isWhole` repairs it, or waits, before the change-over. If the app still comes up
   blank twice running, `index.html` drops the saved copy and loads from the network.
+- 🔑 **Nothing a screen waits for may come from another site.** The web fonts were an
+  `@import` in `tokens.css`; whenever a page loaded without reaching Google, the POS stayed on
+  "Unable to preload CSS" until someone reopened it. They are a `<link media="print">` in both
+  apps' `index.html` now (`app-shell.test.ts` keeps `@import` out).
 - The Backend is not part of this: it has no service worker and keeps its "Reload now" banner.
 
 ---

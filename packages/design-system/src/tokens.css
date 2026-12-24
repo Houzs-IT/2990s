@@ -14,8 +14,9 @@
    Button/Link → Raleway      (elegant sans)
    Hand-written→ Mistrully (paid script) — SUBSTITUTED with Caveat
    Display 2990 wordmark → Archivo Black (logotype only)
+   Loaded by a <link> in each app's index.html, never by an @import here:
+   the POS does not open until this sheet has loaded, imports included.
    ------------------------------------------------------------------ */
-@import url("https://fonts.googleapis.com/css2?family=Merriweather:wght@300;400;700;900&family=Poppins:wght@300;400;500;600;700&family=Raleway:wght@400;500;600;700;800&family=Caveat:wght@400;500;600;700&family=Archivo:wght@900&display=swap");
 
 :root {
   /* ------------------------------------------------------------------
