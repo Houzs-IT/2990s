@@ -1230,6 +1230,7 @@ const splitRow: CSSProperties = {
 };
 
 const selectStyle: CSSProperties = {
+  minWidth: 140,
   fontFamily: 'var(--font-sans)',
   fontSize: 'var(--fs-13)',
   background: 'var(--c-cream)',

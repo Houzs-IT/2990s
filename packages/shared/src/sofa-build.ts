@@ -256,9 +256,9 @@ export const SOFA_MODULES: readonly SofaModuleSpec[] = [
   { id: '5FT', group: 'By length', label: '5FT · No arms, no back', w: 152, d: 95, cushions: 2, fixedLength: true, bare: true, designLines: 3 },
   { id: '6FT', group: 'By length', label: '6FT · No arms, no back', w: 183, d: 95, cushions: 3, fixedLength: true, bare: true, designLines: 4 },
   { id: '7FT', group: 'By length', label: '7FT · No arms, no back', w: 213, d: 95, cushions: 3, fixedLength: true, bare: true, designLines: 5 },
-  // 8212's base with round corners, drawn from its product photo (owner
-  // 2026-12-25): two back cushions with a support behind each, no legs showing.
-  { id: 'CURVE', group: 'By length', label: 'Curve · No arms, no back', w: 213, d: 95, cushions: 2, fixedLength: true, bare: true, corner: 24 },
+  // 8212's base with round corners: 230cm long by the owner (2026-12-25), its
+  // shape and its two back cushions from the product photo.
+  { id: 'CURVE', group: 'By length', label: 'Curve · No arms, no back', w: 230, d: 95, cushions: 2, fixedLength: true, bare: true, corner: 24 },
 ];
 
 const MODULE_BY_ID = new Map<string, SofaModuleSpec>(SOFA_MODULES.map((m) => [m.id, m]));

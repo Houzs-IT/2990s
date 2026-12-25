@@ -1261,8 +1261,8 @@ combo, and refused the order.
   `backend/tests/sofaLengthPieces.test.ts`.
 - `designLines` and the bare rule in `analyzeSofa` are ours only: nothing in
   Houzs draws these or asks whether they are complete.
-- **8212's `CURVE`** is one more bare base, with round corners (owner 2026-12-25, drawn
-  from its product photo). `corner` is ours only and is drawing only: it joins, measures
+- **8212's `CURVE`** is one more bare base, 230cm long (owner 2026-12-25), with round
+  corners drawn from its product photo. `corner` is ours only and is drawing only: it joins, measures
   and prices as its full rectangle, and back cushions stay off the corners. Its picture is
   to scale, because the canvas does not stretch an SVG: a new size needs a new
   `sofa-modules/CURVE.svg` + `.png` (`sofa-round-base.test.ts` says so).

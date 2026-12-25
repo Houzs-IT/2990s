@@ -1,0 +1,168 @@
+/* Dropdowns. A <select> keeps the look its own screen gives it, and its list opens
+   in the POS's style instead of the browser's plain one (owner 2026-12-25). It is
+   still the real control: the arrow keys, typing to find a choice and screen readers
+   work as they did. Chrome and Edge allow this; Safari does not yet, so there the
+   block is skipped and the list is the iPad's own. lib/select-keys.ts goes with it. */
+@supports (appearance: base-select) {
+  select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+
+  /* For the few that no screen styles: the browser's default here is a black box. */
+  :where(select) {
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: #fff;
+  }
+
+  /* The arrow keeps its place at the end. A choice longer than the control runs
+     under it, so the arrow has the control's own background and the text fades out
+     into it: give a <select> a background of its own, not a transparent one. */
+  select {
+    display: inline-grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0;
+    overflow: clip;
+    overflow-clip-margin: content-box;
+    line-height: normal;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  select:disabled {
+    cursor: not-allowed;
+  }
+
+  /* Lucide chevron-down, 16px, after a 12px fade. */
+  select::picker-icon {
+    content: '';
+    align-self: stretch;
+    width: 28px;
+    background: inherit;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23221F20' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-position: right center;
+    background-size: 16px;
+    background-repeat: no-repeat;
+    mask: linear-gradient(to right, transparent, #000 12px);
+    transition: scale var(--duration-base) var(--ease-out);
+  }
+
+  select:open::picker-icon {
+    scale: 1 -1;
+  }
+
+  select:disabled::picker-icon {
+    opacity: 0.4;
+  }
+
+  /* Under the control, or over it where there is no room: half the screen less the
+     control always fits on one side. */
+  ::picker(select) {
+    position-try-order: normal;
+    margin-block: 6px;
+    padding: 6px;
+    max-height: min(440px, 50dvh - 40px);
+    max-width: min(440px, 100vw - 24px);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 12px 32px rgba(34, 31, 32, 0.14);
+    transition: opacity var(--duration-fast) var(--ease-out), translate var(--duration-fast) var(--ease-out);
+  }
+
+  @starting-style {
+    ::picker(select):popover-open {
+      opacity: 0;
+      translate: 0 -4px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    ::picker(select),
+    select::picker-icon {
+      transition: none;
+    }
+  }
+
+  option {
+    min-height: 36px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    color: var(--c-ink);
+    font: 500 var(--fs-14)/1.4 var(--font-sans);
+    letter-spacing: 0;
+    text-indent: 0;
+    text-transform: none;
+    white-space: normal;
+    cursor: pointer;
+  }
+
+  option:hover,
+  option:focus-visible {
+    outline: none;
+    background: var(--c-cream);
+  }
+
+  option:checked {
+    font-weight: 700;
+  }
+
+  option:disabled {
+    color: var(--fg-soft);
+    cursor: default;
+  }
+
+  /* Lucide check, at the end of the row. */
+  option::checkmark {
+    content: '';
+    order: 1;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin-inline-start: auto;
+    background: var(--c-burnt);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+
+  optgroup {
+    padding-block-start: 8px;
+    text-indent: 6px; /* its label lines up with the choices */
+    color: var(--fg-soft);
+    font: 600 var(--fs-12)/1.4 var(--font-button);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  @media (pointer: coarse) {
+    option {
+      min-height: 44px;
+    }
+  }
+
+  /* The list's scroll bar: a slim rounded bar clear of the edge, no arrows. The POS's
+     hand-made lists take it with the class. */
+  ::picker(select)::-webkit-scrollbar,
+  .listScroll::-webkit-scrollbar {
+    width: 14px;
+  }
+
+  ::picker(select)::-webkit-scrollbar-track,
+  .listScroll::-webkit-scrollbar-track {
+    margin-block: 8px;
+    background: transparent;
+  }
+
+  ::picker(select)::-webkit-scrollbar-thumb,
+  .listScroll::-webkit-scrollbar-thumb {
+    border: 4px solid transparent;
+    border-radius: 999px;
+    background: var(--line-strong) padding-box;
+  }
+
+  ::picker(select)::-webkit-scrollbar-thumb:hover,
+  .listScroll::-webkit-scrollbar-thumb:hover {
+    background-color: var(--fg-soft);
+  }
+}

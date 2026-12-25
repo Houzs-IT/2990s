@@ -705,7 +705,7 @@
 }
 .viewSegBtnOn { background: var(--c-burnt); color: var(--c-cream); }
 .saFilters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.saSelect { font-size: 13px; min-height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.saSelect { font-size: 13px; min-width: 150px; min-height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .sampleNote { font-size: 11px; color: var(--fg-soft); }
 .saCatChip {
   display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px;
