@@ -29,7 +29,8 @@
 import { Hono, type Context } from 'hono';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { bearerOf, resolveHouzsCaller, type HouzsCaller } from '../lib/houzs-identity';
+import { bearerOf, callerOf, type HouzsCaller } from '../lib/houzs-identity';
+import { refreshDirectory } from '../lib/product-directory';
 import { canUseMarketing } from './marketing';
 import type { Env, Variables } from '../env';
 
@@ -45,7 +46,7 @@ const admin = (c: Ctx): SupabaseClient =>
 type Gate = { ok: true; caller: HouzsCaller } | { ok: false; res: Response };
 
 async function staff(c: Ctx): Promise<Gate> {
-  const r = await resolveHouzsCaller(bearerOf(c.req), c.env.HOUZS_API_ROOT, c.env.HOUZS_COMPANY_ID);
+  const r = await callerOf(c);
   if (!r.ok) return { ok: false, res: c.json({ error: 'unauthenticated', reason: r.reason }, r.status) };
   return { ok: true, caller: r.caller };
 }
@@ -235,6 +236,8 @@ productStories.get('/', async (c) => {
   const g = await staff(c);
   if (!g.ok) return g.res;
   const sb = admin(c);
+  // Every sales screen asks this, so it is what keeps the AI Connector's product list fresh.
+  refreshDirectory(c, sb, bearerOf(c.req));
   const [stories, lists, series, members] = await Promise.all([
     sb.from('product_stories').select(SELECT).is('archived_at', null).order('updated_at', { ascending: false }),
     sb.from('product_story_lists').select('category, groups'),

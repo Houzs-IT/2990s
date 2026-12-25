@@ -168,6 +168,18 @@ When porting this to React + Vite + RR7:
 
 ## Approved deviations from prototype
 
+### AI Connector · a new section and an "Allow?" page · 25 December 2026
+
+Requested by the owner: "帮我 build 一个 MCP，连接 2990 core system … 在那边加一个 tab". Not in the
+prototype. A **System** heading at the end of the Catalog sidebar, one link, `/ai-connector`, in the
+OPEX page's shell and cards, with four tabs: Connect, People, Tools, Activity. Shown only to those it
+is open to; People only to the Owner and Super Admins.
+
+- The level of everyone is three cards (real radio buttons); one person's is a drop-down in their row.
+- A setting saves as it is chosen, says so in a toast, and goes back if it was refused.
+- `/ai-connect` is where Claude or ChatGPT sends someone to press Allow: one card, no Topbar. It asks
+  for the PIN again, or for a new sign-in when the last one was over five minutes ago.
+
 ### Custom build · two bases make an L · 25 December 2026
 
 Owner approved that a 7FT with a 6FT turned against it (8212) is one sofa on the

@@ -30,6 +30,7 @@ vi.mock('../lib/houzs-perms', () => ({
 }));
 vi.mock('../lib/marketing-api', () => ({ useMarketingState: () => ({ data: undefined }) }));
 vi.mock('../lib/product-story-api', () => ({ useStories: () => ({ data: undefined }) }));
+vi.mock('../lib/ai-connector-api', () => ({ useAiMe: () => ({ data: undefined }) }));
 vi.mock('../lib/apiClient', () => ({
   API_URL: 'https://erp.houzscentury.com/api/scm', IS_HOUZS: true, HOUZS_COMPANY_ID: '2',
   authedFetch: mocks.request, authedFetchRaw: mocks.request,
