@@ -350,6 +350,39 @@ describe('two bare bases turned into an L', () => {
   });
 });
 
+describe('the base with round corners (8212: CURVE)', () => {
+  const m = findModule('CURVE')!;
+  const curve: Cell = { id: 'a', moduleId: 'CURVE', x: 200, y: 200, rot: 0 };
+  // The 6FT it is sold with, turned, against each side of it the L can be on.
+  const layouts = ([90, 270] as const).flatMap((rot) => ([
+    ['off its right end', { x: 200 + m.w, y: 200 }],
+    ['off its left end', { x: 200 - 95, y: 200 }],
+    ['in front, at the right', { x: 200 + m.w - 95, y: 200 + m.d }],
+    ['in front, at the left', { x: 200, y: 200 + m.d }],
+  ] as const).map(([where, at]) => ({ where, rot, cells: [curve, { id: 'b', moduleId: '6FT', ...at, rot }] as Cell[] })));
+
+  it('is a whole sofa on its own, the same size at every seat', () => {
+    expect(classifySofaCompartment('CURVE')).toBe('By length');
+    expect(representativeArtCode('CURVE')).toBe('CURVE');
+    expect(moduleFootprint(m, 0, '43')).toEqual({ w: m.w, h: m.d });
+    expect(analyzeSofa([curve], 'DEFAULT')).toMatchObject({ closed: true, reason: null });
+  });
+
+  it.each(layouts)('sells as one sofa at the price of its set: 6FT $where, turned $rot', ({ cells }) => {
+    const priced = computeSofaPrice(cells, 'DEFAULT', {
+      compartments: [{ compartmentId: 'CURVE', active: true, priceSen: 209_000 }, { compartmentId: '6FT', active: true, priceSen: 169_000 }],
+      bundles: [], reclinerUpgradeSen: 0, baseModel: '8212', fabricTier: 'PRICE_2',
+      combos: [{
+        id: 'set', baseModel: '8212', modules: [['6FT'], ['CURVE']], tier: 'PRICE_1', customerId: null, effectiveFrom: '2026-12-17',
+        pricesByHeight: {}, tierPrices: { PRICE_2: { pricesByHeight: { DEFAULT: 499_000 }, pwpPricesByHeight: {} } },
+      }],
+    });
+    expect(priced.groups).toHaveLength(1);
+    expect(priced.total).toBe(499_000);
+    expect(analyzeSofa(cells, 'DEFAULT')).toMatchObject({ closed: true, reason: null });
+  });
+});
+
 /* F5: depth widened beyond 24/28. Plan-view width grows 2.5cm per inch per
  * cushion, anchored on the existing 24″=base / 28″=+10cm/cushion behaviour. */
 describe('moduleFootprint depth scaling', () => {

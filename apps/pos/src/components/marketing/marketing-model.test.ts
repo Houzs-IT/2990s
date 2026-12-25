@@ -53,6 +53,7 @@ describe('shapeName (real modules, read as the repo reads bundles)', () => {
     [['HEADREST'], 'Custom-made'],
     // 8210, sold by length (2026-10-16)
     [['7FT'], '7FT sofa'],
+    [['CURVE'], 'Curve sofa'],
     [['4FT'], '4FT sofa'],
   ])('%j → %s', (mods, name) => {
     expect(shapeName(mods)).toBe(name);

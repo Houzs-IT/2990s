@@ -332,9 +332,12 @@ const backrestCm = (cell: Cell): number => (findModule(cell.moduleId)?.bare ? 0 
 const columnsFor = (cell: Cell, slots: readonly number[]): number =>
   Math.max(usualBackCushions(cell), slots.length, ...slots.map((s) => s + 1));
 
-/** How much of a module's left or right end is arm, unrotated: a built-in arm,
- *  or a chaise's, which its edges do not name (lCapEdgeOf). 0 without one. */
-function armInsetCm(cell: Cell, localSide: number): number {
+/** How much of a module's left or right end takes no cushion, unrotated: a
+ *  built-in arm, a chaise's, which its edges do not name (lCapEdgeOf), or a round
+ *  corner (CURVE), which a cushion at the back would hang over. */
+function endInsetCm(cell: Cell, localSide: number): number {
+  const corner = findModule(cell.moduleId)?.corner;
+  if (corner) return corner;
   if (localEdges(cell)[localSide] === 'arm') return isWideArmSeat(cell.moduleId) ? WIDE_ARM_INSET_CM : ARM_INSET_CM;
   return lCapEdgeOf(cell.moduleId, 0) === localSide ? ARM_INSET_CM : 0;
 }
@@ -344,8 +347,8 @@ function armInsetCm(cell: Cell, localSide: number): number {
  *  module, an end one starting after its arm. More than that share out the
  *  stretch between the arms. */
 function placeSpan(cell: Cell, slot: number, columns: number, w: number): [number, number] {
-  const left = armInsetCm(cell, LOCAL_W);
-  const right = armInsetCm(cell, LOCAL_E);
+  const left = endInsetCm(cell, LOCAL_W);
+  const right = endInsetCm(cell, LOCAL_E);
   const gap = SEAT_GAP_CM / 2;
   if (columns > usualBackCushions(cell)) {
     const share = (w - left - right) / columns;

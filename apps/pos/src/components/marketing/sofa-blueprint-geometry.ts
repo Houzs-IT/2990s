@@ -32,6 +32,8 @@ export interface BlueprintModule {
   wood?: boolean;
   /** Dashed seat seams, x positions from the body's left edge. */
   seams?: number[];
+  /** Round corners, by this much (8212's CURVE). */
+  corner?: number;
 }
 
 const ONE: BlueprintModule = { w: 60, h: 70 };
@@ -74,6 +76,7 @@ export const BLUEPRINT_MODULES: Readonly<Record<string, BlueprintModule>> = {
   '6FT': { w: 150, h: 70, noBack: true, seams: [30, 60, 90, 120] },
   '5FT': { w: 125, h: 70, noBack: true, seams: [31.25, 62.5, 93.75] },
   '4FT': { w: 100, h: 70, noBack: true, seams: [33.33, 66.67] },
+  'CURVE': { w: 175, h: 70, noBack: true, corner: 18 },
   'CNR': { w: 60, h: 60, backL: true },
   'STOOL': { w: 47, h: 47, noBack: true },
   'WC-45': { w: 28, h: 70, noBack: true },

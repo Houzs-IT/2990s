@@ -57,6 +57,9 @@ export interface SofaModuleSpec {
   /** Dashed lines drawn evenly across a bare base: a stitching design, not
    *  seats. */
   designLines?: number;
+  /** Its four corners are round, by this many cm (8212's CURVE). How it is drawn
+   *  only: it joins, measures and prices as its full rectangle. */
+  corner?: number;
 }
 
 export interface SofaProductPricingRow {
@@ -246,13 +249,16 @@ export const SOFA_MODULES: readonly SofaModuleSpec[] = [
   // owner sketched them, not seats; `cushions` is only how many back cushions
   // sit at their usual ~60-70cm width. Without a spec the canvas dropped these,
   // so a Model offering only them showed an empty Custom palette. Shortest first.
-  // ⚠️ Houzs's copy holds the same four sizes (LENGTH_MODULES there). Without
-  // them it cannot see two of them touch, so it never finds their combo and
-  // refuses the order at the combo's price (8212, 2026-12-25).
+  // ⚠️ Houzs's copy holds the same pieces (LENGTH_MODULES there). Without one it
+  // cannot see it touch another, so it never finds their combo and refuses the
+  // order at the combo's price (8212, 2026-12-25).
   { id: '4FT', group: 'By length', label: '4FT · No arms, no back', w: 122, d: 95, cushions: 2, fixedLength: true, bare: true, designLines: 2 },
   { id: '5FT', group: 'By length', label: '5FT · No arms, no back', w: 152, d: 95, cushions: 2, fixedLength: true, bare: true, designLines: 3 },
   { id: '6FT', group: 'By length', label: '6FT · No arms, no back', w: 183, d: 95, cushions: 3, fixedLength: true, bare: true, designLines: 4 },
   { id: '7FT', group: 'By length', label: '7FT · No arms, no back', w: 213, d: 95, cushions: 3, fixedLength: true, bare: true, designLines: 5 },
+  // 8212's base with round corners, drawn from its product photo (owner
+  // 2026-12-25): two back cushions with a support behind each, no legs showing.
+  { id: 'CURVE', group: 'By length', label: 'Curve · No arms, no back', w: 213, d: 95, cushions: 2, fixedLength: true, bare: true, corner: 24 },
 ];
 
 const MODULE_BY_ID = new Map<string, SofaModuleSpec>(SOFA_MODULES.map((m) => [m.id, m]));
@@ -309,6 +315,7 @@ const familyRepresentative = (s: CompartmentStructure): string | undefined => {
     case '6FT': return '6FT';
     case '5FT': return '5FT';
     case '4FT': return '4FT';
+    case 'CURVE': return 'CURVE';
     case 'CNR': return 'CNR';
     case 'CONSOLE': return 'Console';
     case 'STOOL': return 'STOOL';
@@ -996,6 +1003,7 @@ const MODULE_EDGES_BASE: Record<string, [EdgeType, EdgeType, EdgeType, EdgeType]
   '6FT': ['open', 'back', 'open', 'front'],
   '5FT': ['open', 'back', 'open', 'front'],
   '4FT': ['open', 'back', 'open', 'front'],
+  'CURVE': ['open', 'back', 'open', 'front'],
 };
 
 /** Clockwise 90° shifts [W,N,E,S] → [S,W,N,E]. */

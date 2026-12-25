@@ -48,7 +48,7 @@ export const SofaBlueprint = ({ modules, maxW = 240, maxH = 90, showLabels = fal
             <div
               style={{
                 position: 'absolute', left: m.left, top: 0, width: m.w * s, height: m.h * s,
-                background: m.wood ? ARM : BODY, border: `1.4px solid ${STROKE}`, borderRadius: 3,
+                background: m.wood ? ARM : BODY, border: `1.4px solid ${STROKE}`, borderRadius: m.corner ? m.corner * s : 3,
                 boxSizing: 'border-box', overflow: 'hidden',
               }}
             >
