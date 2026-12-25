@@ -10,9 +10,10 @@
 // ----------------------------------------------------------------------------
 
 import { COMMISSION_TOOLS } from './ai/commission';
+import { ORDER_TOOLS } from './ai/orders';
 import { SHOWROOM_TOOLS } from './ai/showrooms';
 import { STORY_TOOLS } from './ai/stories';
 import { VOUCHER_TOOLS } from './ai/vouchers';
 import type { Tool } from './ai/kit';
 
-export const TOOLS: Tool[] = [...VOUCHER_TOOLS, ...STORY_TOOLS, ...SHOWROOM_TOOLS, ...COMMISSION_TOOLS];
+export const TOOLS: Tool[] = [...ORDER_TOOLS, ...VOUCHER_TOOLS, ...STORY_TOOLS, ...SHOWROOM_TOOLS, ...COMMISSION_TOOLS];
