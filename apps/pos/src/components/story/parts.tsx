@@ -66,10 +66,10 @@ export const Brand = ({ series, name, onBack }: { series: Series; /** The series
 };
 
 /** Atelier's price is set in the serif; the other two in the brand's own mark. */
-export const Price = ({ series, amount, size = 34, color }: { series: Series; amount: number | null; size?: number; color?: string }) => {
+export const Price = ({ series, amount, from = false, size = 34, color }: { series: Series; amount: number | null; /** Atelier only: where its prices start. */ from?: boolean; size?: number; color?: string }) => {
   if (amount == null) return null;
   const k = LOOK[series];
-  if (series === 3 && !color) return <span style={{ flex: 'none', fontFamily: SERIF, fontWeight: 300, fontSize: size, color: k.series, whiteSpace: 'nowrap' }}>RM {money(amount)}</span>;
+  if (series === 3 && !color) return <span style={{ flex: 'none', fontFamily: SERIF, fontWeight: 300, fontSize: size, color: k.series, whiteSpace: 'nowrap' }}>{from && 'From '}RM {money(amount)}</span>;
   return (
     <span style={{ flex: 'none', display: 'inline-flex', alignItems: 'baseline', gap: 6, color: color ?? k.brand, fontFamily: MARK, fontWeight: 900, lineHeight: 1, whiteSpace: 'nowrap' }}>
       <span style={{ fontSize: size / 2, opacity: 0.85 }}>RM</span>

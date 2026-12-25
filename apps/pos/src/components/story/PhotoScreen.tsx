@@ -105,7 +105,7 @@ export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryVie
           ))}
         </nav>
         <div style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: atelier ? 32 : 28 }}>
-          <Price series={series} amount={view.price} size={atelier ? 22 : 30} />
+          <Price series={series} amount={view.price} from={view.priceFrom} size={atelier ? 22 : 30} />
           <button type="button" onClick={onChoose} style={{ ...solid(series), padding: '0 28px', ...(atelier ? {} : { font: `600 16px ${SANS}` }) }}>{ctaFor(view.category)}</button>
         </div>
       </footer>

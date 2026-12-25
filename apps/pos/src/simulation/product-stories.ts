@@ -42,7 +42,9 @@ export function productStoriesDispatch(path: string, method: string, body: Row, 
     if (!s || s.content.draft) return json({ error: 'not_found', reason: 'This link is no longer open.' }, 404);
     const homes = s.content.homesOn ? s.content.homes.filter((h: Row) => h.ok && h.photo) : [];
     const n = wire(s).series as number;
-    return json({ story: { modelName: s.modelName, category: s.category, series: n, seriesName: store.series.find((x) => x.series === n)?.name ?? '', price: open[1] === '1' ? PRICE[n] : null, content: { ...s.content, homes } } });
+    const own = n === 3 ? s.content.price : null;
+    const price = open[1] === '1' ? { price: own ?? PRICE[n], priceFrom: n === 3 && !own } : { price: null, priceFrom: false };
+    return json({ story: { modelName: s.modelName, category: s.category, series: n, seriesName: store.series.find((x) => x.series === n)?.name ?? '', ...price, content: { ...s.content, price: null, homes } } });
   }
   const share = /^\/([^/]+)\/shares$/.exec(rest);
   if (share && method === 'POST') {

@@ -45,7 +45,7 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
           <>
             <h1 style={{ position: atelier ? 'relative' : 'absolute', left: 0, right: 0, top: atelier ? 0 : phone ? 110 : 160, margin: 0, padding: `0 ${pad}px`, pointerEvents: 'none', textAlign: 'center', fontFamily: SERIF, fontWeight: k.weight, fontSize: title, lineHeight: atelier ? 1 : 1.2, letterSpacing: atelier ? '-.05em' : '-.01em', overflowWrap: 'anywhere' }}>{modelName}</h1>
             <div style={{ position: 'absolute', left: 0, right: 0, bottom: atelier ? 48 : 44, textAlign: 'center', pointerEvents: 'none' }}>
-              <Price series={series} amount={price} size={atelier ? 26 : 38} {...(series === 2 ? { color: k.fg } : {})} />
+              <Price series={series} amount={price} from={view.priceFrom} size={atelier ? 26 : 38} {...(series === 2 ? { color: k.fg } : {})} />
             </div>
           </>
         )}
@@ -101,7 +101,7 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
 
       {(price != null || !!foot) && (
         <footer style={{ borderTop: `1px solid ${k.line}`, marginTop: 32, padding: `28px ${pad}px`, minHeight: 54, display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'center', justifyContent: 'space-between' }}>
-          <span><Price series={series} amount={price} size={atelier ? 28 : 38} /></span>
+          <span><Price series={series} amount={price} from={view.priceFrom} size={atelier ? 28 : 38} /></span>
           {foot}
         </footer>
       )}

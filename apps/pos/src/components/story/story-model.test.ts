@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
-import { LOOK, PRICE, SERIES, VEIL, emptyContent, fullName, leadOf, seriesName, shortName, storySeries, type Series, type StoryContent, type StoryView } from './story-model';
+import { LOOK, SERIES, VEIL, emptyContent, fullName, leadOf, priceOf, seriesName, shortName, storySeries, type Series, type StoryContent, type StoryView } from './story-model';
 
 const words: StoryContent = { ...emptyContent(), items: [{ id: 'a', name: 'About', h: 'A quiet corner', t: 'Words', f: '', two: false, b1: '', b2: '', m: null, p1: null }] };
-const view = (series: Series, name: string): StoryView => ({ modelName: 'BOOQIT', category: 'Sofa', series, seriesName: storySeries(series, name), price: PRICE[series], content: words });
+const view = (series: Series, name: string): StoryView => ({ modelName: 'BOOQIT', category: 'Sofa', series, seriesName: storySeries(series, name), ...priceOf(series, words), content: words });
 
 it('has a design for each of the four series', () => {
   for (const s of SERIES) expect([LOOK[s], VEIL[s]]).toEqual([expect.anything(), expect.anything()]);
@@ -21,4 +21,12 @@ it('shows a product in no series by its own name, with no series and no price', 
   expect([plain.seriesName, fullName(plain), plain.price]).toEqual(['', 'BOOQIT', null]);
   // It opens on its message, as Signature does.
   expect([leadOf(0, 'BOOQIT', words), leadOf(1, 'BOOQIT', words), leadOf(2, 'BOOQIT', words)]).toEqual(['A quiet corner', 'A quiet corner', 'BOOQIT']);
+});
+
+it('shows each Atelier design’s own price, and where they start until it has one', () => {
+  const at = (s: Series, price: number | null) => priceOf(s, { ...words, price });
+  expect(at(3, null)).toEqual({ price: 4990, priceFrom: true });
+  expect(at(3, 6990)).toEqual({ price: 6990, priceFrom: false });
+  // The other series have one price, whatever was typed while it was in Atelier.
+  expect([1, 2, 0].map((s) => at(s as Series, 6990))).toEqual([2990, 3990, null].map((price) => ({ price, priceFrom: false })));
 });

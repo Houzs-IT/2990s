@@ -620,11 +620,18 @@ sign-in). Tables `product_stories`, `product_story_shares`, `product_story_lists
   choice made from the list meanwhile.
 - **What each series is called and says** (name, description, tone, features) is
   `product_series`, edited from the four cards above the list. Renaming one renames it on
-  the story pages, links and PDF, less its "2990's", which the logo already says. The
-  description, tone and features show only on those cards: no customer page has them.
-- A series fixes the price (2,990 / 3,990 / 4,990) shown in a story. It is display only:
-  orders still price from the SKU Master. A Non-series story wears Signature's design with
-  no series name and no price.
+  the story pages, links and PDF, less its "2990's", which the logo already says, and on
+  the Catalog cards' badge. The description, tone and features show only on those cards:
+  no customer page has them (owner 2026-12-25: not needed for now).
+- **A Catalog card's badge is the series** (owner 2026-12-25), in its story's colours; a
+  product in none keeps its brand there. The sections, and the toolbar's "All series"
+  filter, still go by BRANDING.
+- **The price a story shows** (`priceOf`, in both `story-model.ts` and the API): Signature
+  2,990 and Beyond 3,990 for every product; **each Atelier design has its own**, typed in
+  the story editor (`content.price`, never under 4,990), and reads "From RM 4,990" until it
+  has one (owner 2026-12-25). Display only: orders still price from the SKU Master, so the
+  two must be kept the same by hand. A Non-series story wears Signature's design with no
+  series name and no price.
 - What a customer is sent is `publicStory`: no staff names, no home photo without
   consent, and no price at all on a link made without it.
 - `story.module.css` undoes the POS's element styles (`p`, `button`, box-sizing)

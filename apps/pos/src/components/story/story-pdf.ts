@@ -135,7 +135,7 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
     g.fillStyle = color;
     if (series === 3) {
       g.font = `300 ${size}px ${SERIF}`;
-      const t = `RM ${money(price)}`;
+      const t = `${view.priceFrom ? 'From ' : ''}RM ${money(price)}`;
       g.fillText(t, center ? x - g.measureText(t).width / 2 : x, y);
       return;
     }

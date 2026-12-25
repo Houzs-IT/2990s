@@ -78,14 +78,14 @@ export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, 
           <>
             <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 16 }}>
               <div style={{ minWidth: 0, fontSize: 15, fontWeight: 600, overflowWrap: 'anywhere' }}>{fullName(view)}</div>
-              <Price series={series} amount={view.price} />
+              <Price series={series} amount={view.price} from={view.priceFrom} />
             </div>
             <h1 style={{ margin: '6px 0 0', fontFamily: SERIF, fontWeight: 400, fontSize: fitTitle(lead, 42, width), lineHeight: 1.2, letterSpacing: '-.01em', textWrap: 'balance', overflowWrap: 'anywhere' }}>{lead}</h1>
           </>
         ) : (
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: '2px 16px' }}>
             <h1 style={{ margin: '0 0 0 -2px', fontFamily: SERIF, fontWeight: k.weight, fontSize: fitTitle(modelName, series === 3 ? 56 : 42, width), lineHeight: 1.2, letterSpacing: '-.02em', overflowWrap: 'anywhere' }}>{modelName}</h1>
-            <Price series={series} amount={view.price} size={series === 3 ? 28 : 34} />
+            <Price series={series} amount={view.price} from={view.priceFrom} size={series === 3 ? 28 : 34} />
           </div>
         )}
         <nav aria-label="Features" style={{ flex: 1, minHeight: 0, overflowY: 'auto', scrollbarWidth: 'thin', scrollbarColor: `${k.scroll} transparent`, marginTop: 22 }}>
