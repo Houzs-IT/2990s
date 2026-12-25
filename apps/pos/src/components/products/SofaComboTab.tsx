@@ -20,10 +20,15 @@
 //   list     — grouped by base model; each combo card has the module
 //              composition + tier + per-seat-height prices + Effective date
 //              + Edit/History/Delete actions.
+//
+// Owner 2026-12-25 — a combo made here can include sofa accessories (back
+// cushions, sand backs, arm rests), as one saved from the Custom build could
+// already. The engine matches and prices them (shared sofa-combo-pricing); the
+// pieces offered are the ones the Model ticks in Modular.
 // ----------------------------------------------------------------------------
 
 import { useMemo, useState, type CSSProperties } from 'react';
-import { Plus, Pencil, Trash2, History, X } from 'lucide-react';
+import { Plus, Minus, Pencil, Trash2, History, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { SOFA_MODULES, normalizeCompartmentCode, buildComboLabel, findDuplicateCombo, maintValues } from '@2990s/shared';
 import {
@@ -35,6 +40,8 @@ import {
   type SofaComboRule,
 } from '../../lib/products/sofa-combos-queries';
 import { useMfgProducts, useMaintenanceConfig } from '../../lib/products/mfg-products-queries';
+import { useProductModels } from '../../lib/products/product-models-queries';
+import { comboAccessoryChoices, fmtAccessoryPrice, isPriced } from '../../lib/sofa-accessories';
 
 // Seat-height columns mirror the live Maintenance pool (Products → Maintenance
 // → Sofa → Sizes; config key `sofaSizes`). This fallback only shows if that
@@ -144,6 +151,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
   }, [combosQ.data, modelNames]);
 
   const total = combosQ.data?.length ?? 0;
+  const accessoryText = useAccessoryText();
 
   const deleteM = useDeleteSofaCombo();
 
@@ -239,6 +247,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
                   key={r.id}
                   rule={r}
                   modelName={modelName(r.baseModel)}
+                  pieces={accessoryText(r.accessories, 'name')}
                   heights={heights}
                   /* canEdit gates Edit + Delete on existing cards. add-only
                      viewers see the card but no per-card edit affordances. */
@@ -262,6 +271,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
           editing={composer.editing}
           baseModels={baseModels}
           modelName={modelName}
+          accessoryText={accessoryText}
           heights={heights}
           onClose={() => setComposer({ open: false })}
         />
@@ -271,6 +281,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
         <HistoryModal
           rule={historyFor}
           modelName={modelName(historyFor.baseModel)}
+          pieces={accessoryText(historyFor.accessories)}
           heights={heights}
           onClose={() => setHistoryFor(null)}
         />
@@ -284,13 +295,55 @@ type ModelOption = { code: string; name: string };
 const byModelName = (a: ModelOption, b: ModelOption): number =>
   a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.code.localeCompare(b.code);
 
+// ─── Sofa accessories ──────────────────────────────────────────────────
+
+type AccessoryText = (pieces: SofaComboRule['accessories'], by?: 'code' | 'name') => string;
+
+/** Writes a combo's pieces as "BC06 × 2 · SB01 × 1", or by name. A piece goes by
+ *  its SKU, or by its Model once the SKU is switched off. */
+function useAccessoryText(): AccessoryText {
+  const { data: skus } = useMfgProducts({ category: 'FABRIC_ACCESSORY' });
+  const { data: models } = useProductModels({ category: 'FABRIC_ACCESSORY' });
+  return useMemo(() => {
+    const known = new Map<string, { code: string; name: string }>();
+    for (const m of models ?? []) known.set(m.id, { code: m.model_code, name: m.name });
+    for (const s of skus ?? []) if (s.model_id) known.set(s.model_id, s);
+    return (pieces, by = 'code') => (pieces ?? [])
+      .map((p) => `${known.get(p.modelId)?.[by] ?? 'accessory'} × ${p.qty}`)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+      .join(' · ');
+  }, [skus, models]);
+}
+
+/** The accessories a combo of this Model can include, and whether the lists
+ *  they are read from have loaded. */
+function useAccessoryChoices(baseModel: string) {
+  const sofas = useMfgProducts({ category: 'SOFA' });
+  const sofaModels = useProductModels({ category: 'SOFA' });
+  const models = useProductModels({ category: 'FABRIC_ACCESSORY' });
+  const skus = useMfgProducts({ category: 'FABRIC_ACCESSORY' });
+  const choices = useMemo(() => {
+    const modelId = sofas.data?.find((p) => p.base_model === baseModel && p.model_id)?.model_id;
+    const sofa = sofaModels.data?.find((m) => m.id === modelId);
+    return comboAccessoryChoices(sofa?.allowed_options, models.data ?? [], skus.data ?? []);
+  }, [baseModel, sofas.data, sofaModels.data, models.data, skus.data]);
+  const missing = [sofas, sofaModels, models, skus].filter((q) => q.data === undefined);
+  return {
+    choices,
+    state: missing.length === 0 ? 'ready' as const : missing.some((q) => q.isError) ? 'error' as const : 'loading' as const,
+    retry: () => { for (const q of missing) void q.refetch(); },
+  };
+}
+
 // ─── Combo card ────────────────────────────────────────────────────────
 
 function ComboCard({
-  rule, modelName, heights, onEdit, onHistory, onDelete, canEdit = true,
+  rule, modelName, pieces, heights, onEdit, onHistory, onDelete, canEdit = true,
 }: {
   rule: SofaComboRule;
   modelName: string;
+  /** The sofa accessories its price covers, by name; '' = modules only. */
+  pieces: string;
   heights: string[];
   onEdit: () => void;
   onHistory: () => void;
@@ -333,6 +386,10 @@ function ComboCard({
           </button>
         )}
       </div>
+
+      {/* Always said, though a label may name them too: a label is free text,
+          and typing the pieces there does not put them in the combo. */}
+      {pieces && <div style={noteStyle}>Includes {pieces}</div>}
 
       {/* Height tiers */}
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${heights.length}, 1fr)`, gap: 4 }}>
@@ -386,11 +443,12 @@ function ComboCard({
 // ─── Composer modal (New / Edit) ──────────────────────────────────────
 
 function ComposerModal({
-  editing, baseModels, modelName, heights, onClose,
+  editing, baseModels, modelName, accessoryText, heights, onClose,
 }: {
   editing?: SofaComboRule;
   baseModels: ModelOption[];
   modelName: (code: string) => string;
+  accessoryText: AccessoryText;
   heights: string[];
   onClose: () => void;
 }) {
@@ -455,12 +513,41 @@ function ComposerModal({
   const addSlot = () => setModules((cur) => [...cur, []]);
   const removeSlot = (idx: number) => setModules((cur) => cur.filter((_, i) => i !== idx));
 
+  // Sofa accessories in the set, pieces by accessory Model id; null = the card
+  // is closed. Only what the chosen Model offers counts, so changing the Model
+  // never saves a piece that is no longer on screen.
+  const [pieceQty, setPieceQty] = useState<Record<string, number> | null>(null);
+  const offered = useAccessoryChoices(baseModel);
+  const chosen = offered.choices.filter((c) => (pieceQty?.[c.modelId] ?? 0) > 0);
+  const accessories = editing
+    ? editing.accessories ?? []
+    : chosen.map((c) => ({ modelId: c.modelId, qty: pieceQty![c.modelId]! }));
+  const piecesText = accessoryText(accessories);
+  const stepPiece = (modelId: string, by: number) =>
+    setPieceQty((cur) => ({ ...cur, [modelId]: Math.max(0, (cur?.[modelId] ?? 0) + by) }));
+  // The Custom build offers a piece once it is shown in POS and priced; until
+  // then no sofa can carry it. What is left to do before the combo can apply:
+  const hidden = chosen.filter((c) => !c.inPos).map((c) => c.code);
+  const unpriced = chosen.filter((c) => !isPriced(c)).map((c) => c.code);
+  const beforeItApplies = [
+    ...(hidden.length > 0 ? [`turn on Show in POS in Modular for ${hidden.join(', ')}`] : []),
+    ...(unpriced.length > 0 ? [`set a selling price in SKU Master for ${unpriced.join(', ')}`] : []),
+  ].join('; ');
+
   const submit = async () => {
     if (!baseModel) return alert('Choose a model.');
     const orderedModules = modules
       .map((slot) => [...new Set(slot.map((c) => c.trim()).filter(Boolean))])
       .filter((slot) => slot.length > 0);
     if (orderedModules.length === 0) return alert('Add at least one module slot.');
+    // An open card with nothing in it would save the bare set at the price
+    // meant for the set with its pieces.
+    if (pieceQty && accessories.length === 0) {
+      return alert('Add at least one sofa accessory, or remove the Sofa accessories card.');
+    }
+    // The PWP picker and Sales analysis know a combo by its label, so a set
+    // with pieces is never left to be named after its modules alone.
+    const savedLabel = label || (piecesText ? `${buildComboLabel(orderedModules)} + ${piecesText}` : null);
 
     // The base grid IS the SELLING price (Chairman 2026-06-02). Cost is never
     // entered here — the server auto-detects it (Σ module SKU costs) on create,
@@ -497,7 +584,7 @@ function ComposerModal({
           pricesByHeight: editing.pricesByHeight ?? {},
           sellingPricesByHeight,
           pwpPricesByHeight,
-          label: label || null,
+          label: savedLabel,
           effectiveFrom,
           notes: notes || null,
         });
@@ -505,20 +592,21 @@ function ComposerModal({
         // Block duplicates (Chairman 2026-06-02): the table is append-only, so
         // re-adding the same module-set silently makes a new version. Warn +
         // stop, and point the user to edit the existing combo instead.
-        const dup = findDuplicateCombo(baseModel, orderedModules, existingCombosQ.data ?? []);
+        const dup = findDuplicateCombo(baseModel, orderedModules, existingCombosQ.data ?? [], accessories);
         if (dup) {
-          return alert(`A combo for these modules already exists on ${modelName(baseModel)}. Edit that combo instead of adding a duplicate.`);
+          return alert(`A combo for these modules${piecesText ? ' and sofa accessories' : ''} already exists on ${modelName(baseModel)}. Edit that combo instead of adding a duplicate.`);
         }
         await create.mutateAsync({
           baseModel,
           modules: orderedModules,
+          ...(accessories.length > 0 ? { accessories } : {}),
           tier: COMBO_TIER,  // base tier — fabric tier is a separate flat add-on
           customerId: null,  // B2C: always null = applies to all customers
           // Send SELLING only; omitting pricesByHeight makes the server
           // auto-detect COST from module SKUs, so selling and cost stay decoupled.
           sellingPricesByHeight,
           pwpPricesByHeight,
-          label: label || null,
+          label: savedLabel,
           effectiveFrom,
           notes: notes || null,
         });
@@ -547,7 +635,7 @@ function ComposerModal({
           )}
         </Field>
 
-        <Field label={`Modules (${modules.filter((s) => s.some((c) => c.trim())).length} slot${modules.length === 1 ? '' : 's'})`}>
+        <Field group label={`Modules (${modules.filter((s) => s.some((c) => c.trim())).length} slot${modules.length === 1 ? '' : 's'})`}>
           {editing ? (
             <div style={{ ...readonlyInputStyle, padding: 8 }}>
               {buildComboLabel(modules) || '—'}
@@ -559,9 +647,9 @@ function ComposerModal({
                 color: 'var(--fg-muted)', padding: '2px 0',
               }}>
                 Each slot is an OR-set — tick every module that may fill it
-                (e.g. <strong>1A(LHF)</strong> OR <strong>1A(RHF)</strong>). A built
-                sofa matches when each piece fills a distinct slot and the piece
-                count equals the slot count.
+                (e.g. <strong>1A(LHF)</strong> OR <strong>1A(RHF)</strong>). The
+                combo applies when a built sofa fills every slot and carries the
+                sofa accessories added here. Anything extra is charged separately.
               </div>
               {modules.length === 0 ? (
                 <div style={{
@@ -572,11 +660,7 @@ function ComposerModal({
                 </div>
               ) : (
                 modules.map((slot, idx) => (
-                  <div key={idx} style={{
-                    display: 'flex', flexDirection: 'column', gap: 4,
-                    padding: 8, border: '1px solid var(--line)',
-                    borderRadius: 'var(--radius-sm)', background: 'var(--c-cream)',
-                  }}>
+                  <div key={idx} style={slotCardStyle}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={slotNumberStyle}>Module {idx + 1}</span>
                       <span style={{
@@ -612,14 +696,102 @@ function ComposerModal({
                   </div>
                 ))
               )}
-              <div>
+              {pieceQty && (
+                <div role="group" aria-label="Sofa accessories" style={slotCardStyle}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={slotNumberStyle}>Sofa accessories</span>
+                    <span style={{
+                      flex: 1, fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-12)',
+                      color: piecesText ? 'var(--c-ink)' : 'var(--fg-muted)',
+                    }}>
+                      {piecesText || 'add the pieces the price covers'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPieceQty(null)}
+                      title="Remove sofa accessories"
+                      aria-label="Remove sofa accessories"
+                      style={iconBtnStyle}
+                    >
+                      <X size={14} strokeWidth={1.75} />
+                    </button>
+                  </div>
+                  {!baseModel ? (
+                    <div style={noteStyle}>Choose a model first. Its sofa accessories show here.</div>
+                  ) : offered.state === 'error' ? (
+                    <div role="alert" style={{ ...noteStyle, display: 'flex', alignItems: 'center', gap: 8 }}>
+                      Could not load the sofa accessories.
+                      <Button variant="ghost" size="sm" onClick={offered.retry}>Try again</Button>
+                    </div>
+                  ) : offered.state === 'loading' ? (
+                    <div role="status" style={noteStyle}>Loading sofa accessories…</div>
+                  ) : offered.choices.length === 0 ? (
+                    <div style={noteStyle}>
+                      No sofa accessories are ticked for {modelName(baseModel)}. Tick them in Modular
+                      › {modelName(baseModel)} › Sofa accessories, then add them here.
+                    </div>
+                  ) : (
+                    offered.choices.map((c) => {
+                      const qty = pieceQty[c.modelId] ?? 0;
+                      return (
+                        <div key={c.modelId} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                          <div style={{ flex: 1, minWidth: 0, fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-13)', color: 'var(--c-ink)' }}>
+                            <strong>{c.code}</strong>{c.name !== c.code && <> <span>{c.name}</span></>}
+                            <div style={noteStyle}>
+                              {isPriced(c) ? `${fmtAccessoryPrice(c.priceSen as number)} each` : 'Price not set'}
+                              {c.inPos ? '' : ' · not shown in POS yet'}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => stepPiece(c.modelId, -1)}
+                            disabled={qty === 0}
+                            aria-label={`One fewer ${c.code}`}
+                            style={{ ...stepBtnStyle, ...(qty === 0 ? { opacity: 0.35, cursor: 'not-allowed' } : {}) }}
+                          >
+                            <Minus size={16} strokeWidth={1.75} />
+                          </button>
+                          <span style={stepValueStyle}>{qty}</span>
+                          <button
+                            type="button"
+                            onClick={() => stepPiece(c.modelId, 1)}
+                            aria-label={`One more ${c.code}`}
+                            style={stepBtnStyle}
+                          >
+                            <Plus size={16} strokeWidth={1.75} />
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                  {beforeItApplies && (
+                    <div style={noteStyle}>This combo applies once its pieces are on sale: {beforeItApplies}.</div>
+                  )}
+                </div>
+              )}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 <Button variant="ghost" onClick={addSlot}>
                   <Plus {...ICON_PROPS} style={{ marginRight: 6 }} /> Add Module
                 </Button>
+                {!pieceQty && (
+                  <Button variant="ghost" onClick={() => setPieceQty({})}>
+                    <Plus {...ICON_PROPS} style={{ marginRight: 6 }} /> Add Sofa Accessory
+                  </Button>
+                )}
               </div>
             </div>
           )}
         </Field>
+
+        {editing && (
+          <Field group label="Sofa accessories">
+            <div style={{ ...readonlyInputStyle, padding: 8 }}>{piecesText || 'None'}</div>
+            <div style={noteStyle}>
+              Modules and sofa accessories are fixed once a combo is created. To change
+              them, create a new combo and delete this one.
+            </div>
+          </Field>
+        )}
 
         <Field label="Selling price by seat height (RM)">
           <div style={{ display: 'grid', gridTemplateColumns: `repeat(${heights.length}, 1fr)`, gap: 8 }}>
@@ -674,7 +846,7 @@ function ComposerModal({
             <input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="(auto: from modules)"
+              placeholder={piecesText ? '(auto: from modules and accessories)' : '(auto: from modules)'}
               style={inputStyle}
             />
           </Field>
@@ -702,9 +874,11 @@ function ComposerModal({
 
 // ─── History modal ────────────────────────────────────────────────────
 
-function HistoryModal({ rule, modelName, heights, onClose }: {
+function HistoryModal({ rule, modelName, pieces, heights, onClose }: {
   rule: SofaComboRule;
   modelName: string;
+  /** The sofa accessories its price covers; '' = modules only. */
+  pieces: string;
   heights: string[];
   onClose: () => void;
 }) {
@@ -719,7 +893,7 @@ function HistoryModal({ rule, modelName, heights, onClose }: {
   return (
     <ModalShell title="Combo history" onClose={onClose}>
       <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
-        {modelName} · {buildComboLabel(rule.modules)}{rule.tier ? ` · ${rule.tier}` : ''}
+        {modelName} · {buildComboLabel(rule.modules)}{pieces ? ` + ${pieces}` : ''}{rule.tier ? ` · ${rule.tier}` : ''}
       </div>
       {historyQ.isLoading ? <p>Loading…</p> : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -760,9 +934,16 @@ function HistoryModal({ rule, modelName, heights, onClose }: {
 
 // ─── Small primitives ─────────────────────────────────────────────────
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+/** `group` = several controls under one heading, so not a <label>: a tap on any
+ *  text inside a <label> presses its first button, and in Modules that is the
+ *  first slot's remove. */
+function Field({ label, group = false, children }: { label: string; group?: boolean; children: React.ReactNode }) {
+  const Wrap = group ? 'div' : 'label';
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+    <Wrap
+      {...(group ? { role: 'group', 'aria-label': label } : {})}
+      style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
+    >
       <span style={{
         fontFamily: 'var(--font-sans)',
         fontSize: 'var(--fs-11)',
@@ -774,7 +955,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
         {label}
       </span>
       {children}
-    </label>
+    </Wrap>
   );
 }
 
@@ -886,6 +1067,45 @@ const ghostBtnStyle: CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
   gap: 4,
+};
+
+const slotCardStyle: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 4,
+  padding: 8,
+  border: '1px solid var(--line)',
+  borderRadius: 'var(--radius-sm)',
+  background: 'var(--c-cream)',
+};
+
+const noteStyle: CSSProperties = {
+  fontFamily: 'var(--font-sans)',
+  fontSize: 'var(--fs-12)',
+  color: 'var(--fg-soft)',
+};
+
+const stepBtnStyle: CSSProperties = {
+  width: 44,
+  height: 44,
+  flexShrink: 0,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  background: 'var(--c-paper)',
+  color: 'var(--c-ink)',
+  border: '1px solid var(--line-strong)',
+  borderRadius: 'var(--radius-pill, 999px)',
+  cursor: 'pointer',
+};
+
+const stepValueStyle: CSSProperties = {
+  fontFamily: 'var(--font-mono)',
+  fontSize: 'var(--fs-14)',
+  fontWeight: 600,
+  color: 'var(--c-ink)',
+  minWidth: 24,
+  textAlign: 'center',
 };
 
 const slotNumberStyle: CSSProperties = {

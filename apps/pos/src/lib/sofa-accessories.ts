@@ -736,6 +736,40 @@ export function comboAccessories(placed: readonly PlacedAccessory[]): { modelId:
   return [...quantities].sort(([a], [b]) => a.localeCompare(b)).map(([modelId, qty]) => ({ modelId, qty }));
 }
 
+/** An accessory New combo offers (Products › Combo Pricing). */
+export interface ComboAccessoryChoice {
+  /** The accessory's product_models.id — what the combo stores. */
+  modelId: string;
+  code: string;
+  name: string;
+  priceSen: number | null;
+  /** Its SKU is on the POS shelf (Modular › Show in POS). */
+  inPos: boolean;
+}
+
+/** What a combo of one sofa Model can include (owner 2026-12-25), by code: the
+ *  accessories its Modular ticks that go on the sofa. The Custom build offers
+ *  the same ones, but only once each is shown in POS and has a selling price.
+ *  New combo lists them before that — a new Model's combos are set up before
+ *  its pieces go on sale — and says so. Until then no sofa can carry the piece,
+ *  so the combo matches nothing. */
+export function comboAccessoryChoices(
+  sofaOptions: unknown,
+  models: ReadonlyArray<{ id: string; active: boolean; allowed_options: unknown }>,
+  skus: ReadonlyArray<{
+    model_id: string | null; code: string; name: string; sell_price_sen: number | null; status: string; pos_active?: boolean | null;
+  }>,
+): ComboAccessoryChoice[] {
+  return [...new Set(readSofaAccessoryIds(sofaOptions))].flatMap((modelId) => {
+    const model = models.find((m) => m.id === modelId);
+    if (!model?.active || !readAccessoryOnSofa(model.allowed_options)) return [];
+    const active = skus.filter((s) => s.model_id === modelId && s.status === 'ACTIVE');
+    const sku = active.find((s) => s.pos_active !== false) ?? active[0];
+    if (!sku) return [];
+    return [{ modelId, code: sku.code, name: sku.name, priceSen: sku.sell_price_sen, inPos: sku.pos_active !== false }];
+  }).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+}
+
 /** Live catalogue prices only; saved layouts never carry a reusable price. */
 export function pricedAccessories(placed: readonly PlacedAccessory[], options: ReadonlyMap<string, SofaAccessoryOption>) {
   return placed.flatMap((p) => {

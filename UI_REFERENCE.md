@@ -226,6 +226,16 @@ sorted by name; the base_model code stays the key every combo is saved under.
 A code with no named SKU shows as itself. New combo picks from the list instead
 of free text.
 
+### Sofa Combo Pricing · sofa accessories in New combo · 25 December 2026
+
+Owner requested that New combo add sofa accessories as well as modules. + Add Sofa
+Accessory sits beside + Add Module and opens one card, in the module cards' style, with
+the accessories the chosen model ticks in Modular, each with its code, name, price and a
+44px − / + count. A piece not shown in POS or without a selling price can still be added,
+and the card says what to switch on before the combo applies. The combo card names its
+pieces on an Includes line; History and Edit show them too, read-only in Edit. Tapping
+text inside the Modules field no longer removes Module 1.
+
 ### Customize · Add to Combo Price · 30 October 2026
 
 Owner requested an Add to Combo Price action beside Save as Quick Pick for

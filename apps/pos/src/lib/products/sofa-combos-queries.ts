@@ -115,11 +115,15 @@ export function useSofaComboHistory(args: {
 export function useCreateSofaCombo() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: NewSofaCombo) =>
-      authedFetch<SofaComboRule>(COMBOS_PATH, {
+    mutationFn: async (body: NewSofaCombo) => {
+      // 2990's own API would drop the pieces and save the bare set at the price
+      // meant for the set with them (same guard: useCreateSofaCombo, ../queries).
+      if (!IS_HOUZS && body.accessories?.length) throw new Error('Accessory combos require the Houzs POS pricing service.');
+      return authedFetch<SofaComboRule>(COMBOS_PATH, {
         method: 'POST',
         body: JSON.stringify(body),
-      }),
+      });
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['sofa-combos'] });
       qc.invalidateQueries({ queryKey: ['sofa-combos-history'] });
