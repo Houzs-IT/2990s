@@ -13,6 +13,7 @@ const options = new Map<string, SofaAccessoryOption>([
   ['back', { modelId: 'back', productId: 'b', code: 'BC', name: 'Cushion', role: 'back', priceSen: 25000, armWidthCm: 0 }],
   ['support', { modelId: 'support', productId: 's', code: 'SB', name: 'Support', role: 'back-support', priceSen: 15000, armWidthCm: 0 }],
   ['arm', { modelId: 'arm', productId: 'a', code: 'AR', name: 'Arm', role: 'arm', priceSen: 10000, armWidthCm: 20 }],
+  ['lumbar', { modelId: 'lumbar', productId: 'l', code: 'LP', name: 'Pillow', role: 'lumbar', priceSen: 19000, armWidthCm: 0 }],
 ]);
 
 describe('saved Quick Pick accessory layout', () => {
@@ -40,6 +41,19 @@ describe('saved Quick Pick accessory layout', () => {
     const mirrored = resolveSofaQuickPickLayout([['2NA']], saved, '24', true, options);
     expect(mirrored.cells[0]!.rot).toBe(270);
     expect(mirrored.accessories.map((piece) => piece.slot)).toEqual([1, 0, 1, 2]);
+    expect(resolveSofaQuickPickLayout([['2NA']], mirrored, '24', true, options)).toEqual(saved);
+  });
+
+  it('mirrors lumbar pillows by their own places, apart from the cushions', () => {
+    const saved = makeSofaQuickPickLayout([{ id: 'wide', moduleId: '2NA', x: 80, y: 100, rot: 0 }], [
+      { id: 'l0', modelId: 'lumbar', cellId: 'wide', slot: 0 },
+      // three cushions share the back; the one pillow still has a seat of two
+      { id: 'b0', modelId: 'back', cellId: 'wide', slot: 0 },
+      { id: 'b1', modelId: 'back', cellId: 'wide', slot: 1 },
+      { id: 'b2', modelId: 'back', cellId: 'wide', slot: 2 },
+    ]);
+    const mirrored = resolveSofaQuickPickLayout([['2NA']], saved, '24', true, options);
+    expect(mirrored.accessories.map((piece) => piece.slot)).toEqual([1, 2, 1, 0]);
     expect(resolveSofaQuickPickLayout([['2NA']], mirrored, '24', true, options)).toEqual(saved);
   });
 

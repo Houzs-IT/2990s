@@ -259,3 +259,59 @@ describe('shared catalog requests', () => {
     expect(result.current.data?.compartments[0]?.priceSen).toBe(100000);
   });
 });
+
+describe('Sofa Accessories a sofa Model ticks', () => {
+  /** An accessory Model's own SKU, as ?modelId answers it. */
+  const accessory = (id: string, name: string, patch: Partial<MfgCatalogApiRow> = {}, options: Record<string, unknown> = {}, active = true) => sku({
+    id: `sku-${id}`, code: id.toUpperCase(), name, category: 'FABRIC_ACCESSORY', base_model: null, model_id: id, sell_price_sen: 29000,
+    product_models: { id, name, model_code: id.toUpperCase(), photo_url: null, active, allowed_options: options },
+    ...patch,
+  });
+  const serve = (accessories: Record<string, MfgCatalogApiRow[] | Error>) => {
+    const row = sku();
+    Object.assign(row.product_models!.allowed_options!, { sofa_accessories: Object.keys(accessories) });
+    api.mockImplementation((path: string) => {
+      if (path.startsWith('/maintenance-config/')) return Promise.resolve({ data: {} });
+      const id = new URL(path, 'https://x').searchParams.get('modelId');
+      if (!id) return Promise.resolve({ products: [row] });
+      const answer = accessories[id]!;
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve({ products: answer });
+    });
+  };
+  const offered = async () => {
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useSofaCustomizerData('mfg-sofa'), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    return result.current.data!.accessories;
+  };
+
+  // Owner 2026-12-25: 8213 ticked BC07-MF and the long pillow, both created
+  // off the POS shelf (Houzs #4926), and the canvas offered neither.
+  it('offers a ticked piece whose SKU is not on the POS shelf', async () => {
+    serve({ bc07: [accessory('bc07', 'BACK CUSHION 07-MF', { pos_active: false })] });
+    expect((await offered()).map((a) => [a.code, a.role, a.priceSen])).toEqual([['BC07', 'back', 29000]]);
+  });
+
+  it('leaves out a piece that is not for sale, or not on the sofa', async () => {
+    serve({
+      inactive: [accessory('inactive', 'BACK CUSHION 01', { status: 'INACTIVE' })],
+      retired: [accessory('retired', 'BACK CUSHION 02', {}, {}, false)],
+      alone: [accessory('alone', 'SQUARE PILLOW', {}, { on_sofa: false })],
+    });
+    expect(await offered()).toEqual([]);
+  });
+
+  it('keeps a piece it knew when a later read of it fails', async () => {
+    serve({ bc07: [accessory('bc07', 'BACK CUSHION 07-MF')], sb03: [accessory('sb03', 'SAND BACK 03')] });
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useSofaCustomizerData('mfg-sofa'), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const known = result.current.data!.accessories;
+    expect(known.map((a) => a.code)).toEqual(['BC07', 'SB03']);
+
+    // The next refresh: one read drops, the other now says "switched off".
+    serve({ bc07: new Error('network'), sb03: [accessory('sb03', 'SAND BACK 03', { status: 'INACTIVE' })] });
+    await act(async () => { await result.current.refetch(); });
+    await waitFor(() => expect(result.current.data!.accessories).toEqual([known[0]]));
+  });
+});
