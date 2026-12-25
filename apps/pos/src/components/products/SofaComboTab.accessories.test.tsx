@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 
 const combo = (over: Partial<SofaComboRule>): SofaComboRule => ({
   id: 'c', baseModel: '8212', modules: [['6FT'], ['7FT']], accessories: [], tier: 'PRICE_1', customerId: null,
-  pricesByHeight: {}, sellingPricesByHeight: { 24: 499000 }, label: null, effectiveFrom: '2026-12-17',
+  pricesByHeight: {}, sellingPricesByHeight: { DEFAULT: 499000 }, label: null, effectiveFrom: '2026-12-17',
   deletedAt: null, notes: '', createdAt: '', updatedAt: '', createdBy: null, ...over,
 });
 
@@ -25,6 +25,7 @@ const PRODUCTS = {
     { model_id: 'm-8212', base_model: '8212', model_name: '8212' },
     { model_id: 'm-8210', base_model: '8210', model_name: 'TANNAH' },
     { model_id: 'm-annsa', base_model: 'Annsa', model_name: 'Annsa' },
+    { model_id: 'm-8213', base_model: '8213', model_name: '8213' },
   ],
   FABRIC_ACCESSORY: [
     { model_id: 'bc07', code: 'BC07-MF', name: 'BACK CUSHION 07-MF', sell_price_sen: 29000, status: 'ACTIVE', pos_active: false },
@@ -36,9 +37,10 @@ const PRODUCTS = {
 } as unknown as Record<string, MfgProductRow[]>;
 const MODELS = {
   SOFA: [
-    { id: 'm-8212', model_code: '8212', active: true, allowed_options: { sofa_accessories: ['sb03', 'bc07', 'sb04'] } },
+    { id: 'm-8212', model_code: '8212', active: true, allowed_options: { sizes: ['DEFAULT'], sofa_accessories: ['sb03', 'bc07', 'sb04'] } },
     { id: 'm-8210', model_code: '8210', active: true, allowed_options: { sofa_accessories: ['ar01', 'pillow'] } },
     { id: 'm-annsa', model_code: 'Annsa', active: true, allowed_options: {} },
+    { id: 'm-8213', model_code: '8213', active: true, allowed_options: { sizes: ['43', '32'] } },
   ],
   FABRIC_ACCESSORY: [
     { id: 'bc07', model_code: 'BC07-MF', active: true, allowed_options: {} },
@@ -57,9 +59,11 @@ vi.mock('../../lib/products/sofa-combos-queries', () => ({
   useDeleteSofaCombo: () => ({ mutate: vi.fn() }),
   useSofaComboHistory: () => ({ data: [], isLoading: false }),
 }));
+// Production's Maintenance list, in its own order.
+const ALL_HEIGHTS = ['24', '26', '28', '30', '32', '35', '37', 'Flat', 'DEFAULT', '25', '33', '36', '43', '20'];
 vi.mock('../../lib/products/mfg-products-queries', () => ({
   useMfgProducts: ({ category }: { category: string }) => ({ data: PRODUCTS[category] }),
-  useMaintenanceConfig: () => ({ data: { data: { sofaSizes: ['24'], sofaCompartments: ['6FT', '7FT'] } } }),
+  useMaintenanceConfig: () => ({ data: { data: { sofaSizes: ALL_HEIGHTS, sofaCompartments: ['6FT', '7FT'] } } }),
 }));
 vi.mock('../../lib/products/product-models-queries', () => ({
   useProductModels: ({ category }: { category: string }) => (mocks.listsFail
@@ -120,13 +124,13 @@ describe('New combo with sofa accessories', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Sofa Accessory' }));
     fireEvent.click(accessoryCard().getByRole('button', { name: 'One more SB03' }));
     fireEvent.click(screen.getAllByRole('button', { name: 'P4 (FL)' }).at(-1)!); // the form's own toggle
-    fireEvent.change(screen.getByLabelText('Selling price at 24'), { target: { value: '5990' } });
+    fireEvent.change(screen.getByLabelText('Selling price at DEFAULT'), { target: { value: '5990' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
     await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
     expect(mocks.create.mock.calls[0]![0]).toMatchObject({
       accessories: [{ modelId: 'sb03', qty: 1 }],
-      sellingPricesByHeight: { 24: null },
-      tierPrices: { PRICE_4: { sellingPricesByHeight: { 24: 599000 } } },
+      sellingPricesByHeight: { DEFAULT: null },
+      tierPrices: { PRICE_4: { sellingPricesByHeight: { DEFAULT: 599000 } } },
     });
   });
 
@@ -259,5 +263,78 @@ describe('a combo that includes sofa accessories', () => {
     mocks.combos = [combo({ accessories: [{ modelId: 'old', qty: 2 }, { modelId: 'deleted', qty: 1 }] })];
     render(<SofaComboTab mode="view" />);
     expect(screen.getByText(/^Includes/)).toHaveTextContent('Includes accessory × 1 · BACK CUSHION 01 × 2');
+  });
+});
+
+// Owner 2026-12-25: "the selling price boxes are too small, I cannot see the
+// price I put in". Every one of Maintenance's 14 seat heights had a box, in one
+// row, for a Model that sells one to six of them.
+describe('prices by seat height', () => {
+  const rows = () => screen.getAllByRole('textbox', { name: /^Selling price at/ }).map((i) => i.getAttribute('aria-label'));
+  const type = (name: string, value: string) => fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } });
+
+  it('asks only for the heights the Model sells, and saves what was typed to the sen', async () => {
+    openNewCombo();
+    expect(screen.getByText(/Choose a model first. Its seat heights show here/)).toBeInTheDocument();
+    fireEvent.change(screen.getByDisplayValue('Choose a model'), { target: { value: '8213' } });
+    expect(rows()).toEqual(['Selling price at 32"', 'Selling price at 43"']);
+
+    type('Selling price at 32"', '4,990');
+    type('Selling price at 43"', 'RM 5490.50');
+    type('PWP price at 32"', '3990');
+    addModule('6FT');
+    fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+    const saved = mocks.create.mock.calls[0]![0];
+    expect(saved.sellingPricesByHeight).toMatchObject({ 32: 499000, 43: 549050, DEFAULT: null, Flat: null });
+    expect(Object.keys(saved.sellingPricesByHeight).sort()).toEqual([...ALL_HEIGHTS].sort());
+    expect(saved.pwpPricesByHeight).toMatchObject({ 32: 399000, 43: null });
+  });
+
+  it('opens the other heights on request, and says the Model does not sell them', () => {
+    openNewCombo('8212');
+    expect(rows()).toEqual(['Selling price at DEFAULT']);
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 14 seat heights' }));
+    expect(rows()).toHaveLength(14);
+    expect(rows().slice(0, 3)).toEqual(['Selling price at 20"', 'Selling price at 24"', 'Selling price at 25"']);
+    expect(screen.getAllByText('not sold by 8212')).toHaveLength(13);
+
+    type('Selling price at Flat', '4990');
+    fireEvent.click(screen.getByRole('button', { name: "Show only 8212's seat heights" }));
+    expect(rows()).toEqual(['Selling price at DEFAULT', 'Selling price at Flat']);
+    type('Selling price at Flat', ''); // the row stays while it is being changed
+    expect(rows()).toEqual(['Selling price at DEFAULT', 'Selling price at Flat']);
+  });
+
+  it('refuses something that is not a price', () => {
+    openNewCombo('8213');
+    addModule('6FT');
+    type('Selling price at 43"', '49x0');
+    fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
+    expect(alerted).toEqual(['Check the selling price at 43".']);
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('lists every height when the Model ticks none in Modular', () => {
+    openNewCombo('Annsa');
+    expect(rows()).toHaveLength(14);
+    expect(screen.queryByText(/^not sold by/)).not.toBeInTheDocument();
+  });
+
+  it('keeps an old price at a height the Model stopped selling, on the card and in Edit', async () => {
+    mocks.combos = [combo({ id: 'flat', label: 'Old set', sellingPricesByHeight: { Flat: 499000, 24: null } })];
+    render(<SofaComboTab mode="full" />);
+    const card = within(screen.getByText('Old set').closest('div')!.parentElement!);
+    expect(card.getAllByText(/^(DEFAULT|Flat|\d\d"?)$/).map((e) => e.textContent)).toEqual(['DEFAULT', 'Flat']);
+    expect(card.getByText('RM 4,990.00')).toBeInTheDocument();
+
+    fireEvent.click(card.getByRole('button', { name: 'Edit' }));
+    expect(rows()).toEqual(['Selling price at DEFAULT', 'Selling price at Flat']);
+    expect(screen.getByRole('textbox', { name: 'Selling price at Flat' })).toHaveValue('4,990.00');
+    type('Selling price at Flat', '');
+    type('Selling price at DEFAULT', '4990');
+    fireEvent.click(screen.getByRole('button', { name: 'Save new effective row' }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+    expect(mocks.update.mock.calls[0]![0].sellingPricesByHeight).toMatchObject({ DEFAULT: 499000, Flat: null });
   });
 });

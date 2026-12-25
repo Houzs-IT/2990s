@@ -52,12 +52,12 @@ describe('Combo Pricing by fabric tier', () => {
     pick(container, 'P3 (HL)');
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByText('Edit combo').parentElement!.parentElement!;
-    expect(screen.getByLabelText('Selling price at 24')).toHaveValue(null);
-    fireEvent.change(screen.getByLabelText('Selling price at 24'), { target: { value: '4990' } });
+    expect(screen.getByLabelText('Selling price at 24"')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('Selling price at 24"'), { target: { value: '4,990' } });
     pick(dialog, 'P4 (FL)');
-    expect(screen.getByLabelText('Selling price at 24')).toHaveValue(5990.5);
+    expect(screen.getByLabelText('Selling price at 24"')).toHaveValue('5,990.50');
     pick(dialog, 'P1');
-    expect(screen.getByLabelText('PWP price at 24')).toHaveValue(1990);
+    expect(screen.getByLabelText('PWP price at 24"')).toHaveValue('1,990.00');
     fireEvent.click(screen.getByRole('button', { name: 'Save new effective row' }));
     const none = { 24: null, 28: null };
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({
@@ -69,6 +69,30 @@ describe('Combo Pricing by fabric tier', () => {
         PRICE_4: { sellingPricesByHeight: { 24: 599_050, 28: null }, pwpPricesByHeight: none },
       },
     })));
+  });
+
+  it('keeps the box of a height that is priced at one tier only, whichever tier is shown', () => {
+    mocks.rule.tierPrices = { PRICE_4: { sellingPricesByHeight: { 28: 599_050 }, pwpPricesByHeight: {} } };
+    const { container } = render(<SofaComboTab mode="full" />);
+    const heights = () => screen.getAllByText(/^\d\d"$/).map((e) => e.textContent);
+    expect(heights()).toEqual(['24"', '28"']);
+    pick(container, 'P4 (FL)');
+    expect(heights()).toEqual(['24"', '28"']);
+  });
+
+  it('opens the tier a price it cannot read is in', () => {
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    render(<SofaComboTab mode="full" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = screen.getByText('Edit combo').parentElement!.parentElement!;
+    pick(dialog, 'P4 (FL)');
+    fireEvent.change(screen.getByLabelText('Selling price at 24"'), { target: { value: '59x0' } });
+    pick(dialog, 'P1');
+    fireEvent.click(screen.getByRole('button', { name: 'Save new effective row' }));
+    expect(alert).toHaveBeenCalledWith('Check the selling price at 24", Price 4 (FL).');
+    expect(screen.getByLabelText('Selling price at 24"')).toHaveValue('59x0');
+    expect(mocks.update).not.toHaveBeenCalled();
+    alert.mockRestore();
   });
 
   it('lists every tier a past version was priced at', () => {

@@ -103,7 +103,7 @@ export const router = createBrowserRouter([
      (admin / super_admin / master_account) may open it; everyone else is
      bounced to /catalog. The page still derives view/add/full from useStaff()
      for the admins who get in. */
-  { path: '/products', element: <AuthGate><MaintainGate><Products /></MaintainGate></AuthGate> },
+  { path: '/products/:tab?', element: <AuthGate><MaintainGate><Products /></MaintainGate></AuthGate> },
   /* PR — Commander 2026-05-28 ("Sales Order Maintenance 这个 module 也要 port
      到 POS"). Mode-based role gate inside the page:
        - admin                              → full

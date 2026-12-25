@@ -81,7 +81,10 @@ const colours = ['#e5dfd1', '#c5b9a8', '#8c9291', '#5e6565', '#a39883', '#e6ddd0
 export const fabricColours = Object.entries(fabricCodes).flatMap(([fabricId, codes]) => codes.map((colourId, sortOrder) => ({ fabricId, colourId, label: ['Pearl', 'Sand', 'Stone', 'Grey'][sortOrder % 4], swatchHex: colours[sortOrder % colours.length], active: true, sortOrder })));
 const option = (value: string, sellingPriceSen = 0) => ({ value, sellingPriceSen, priceSen: 0, active: true });
 export const maintenance = {
-  gaps, legHeights: legs.map((v) => option(v)), divanHeights: divans.map((v) => option(v, Math.max(0, Number(v) - 8) / 2 * 12500)), totalHeights: [], specials: [], sofaSpecials: [], sofaLegHeights: [option('6')], sofaSizes: ['24', '28'],
+  gaps, legHeights: legs.map((v) => option(v)), divanHeights: divans.map((v) => option(v, Math.max(0, Number(v) - 8) / 2 * 12500)), totalHeights: [], specials: [], sofaSpecials: [], sofaLegHeights: [option('6')],
+  // As many as production lists, and in its order: a screen that cannot fit them
+  // all shows it here. The Models still sell 24 and 28.
+  sofaSizes: ['24', '26', '28', '30', '32', '35', '37', 'Flat', 'DEFAULT', '25', '33', '36', '43', '20'],
   // The master pool also carries the chaise ends, so the Marketing component
   // builder shows its 1-Seater / 2-Seater / Chaise groups. No fixture Model
   // ticks them, so the configurator's own palette is unchanged. LINEA's

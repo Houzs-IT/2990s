@@ -67,7 +67,7 @@ import {
   Sofa,
   Check,
 } from 'lucide-react';
-import { Link } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { Button, IconButton } from '@2990s/design-system';
 import {
   maintValues,
@@ -278,11 +278,19 @@ const ScopeDeferredNotice = ({
 
 const ICON_PROPS = { size: 16, strokeWidth: 1.75 } as const;
 
-type TopTab = 'sku' | 'modular' | 'specialAddons' | 'fabrics' | 'maintenance' | 'combos' | 'delivery' | 'pwp' | 'campaignPromos';
-
+const TOP_TABS = ['sku', 'modular', 'specialAddons', 'fabrics', 'maintenance', 'combos', 'delivery', 'pwp', 'campaignPromos'] as const;
+type TopTab = (typeof TOP_TABS)[number];
 
 export const Products = () => {
-  const [topTab, setTopTab] = useState<TopTab>('sku');
+  /* Each tab has its own address (/products/combos), so it counts as going to
+     another screen: that is when a new version takes over (lib/app-update.ts).
+     Someone who stayed on Products all day kept the version they opened it with
+     (owner 2026-12-25). Nothing typed is lost by it: a tab already starts afresh
+     each time it is opened. */
+  const { tab } = useParams();
+  const topTab: TopTab = TOP_TABS.find((t) => t === tab) ?? 'sku';
+  const navigate = useNavigate();
+  const setTopTab = (to: TopTab) => void navigate(to === 'sku' ? '/products' : `/products/${to}`, { replace: true, preventScrollReset: true });
   const mode = useProductsMode();
   // Legacy alias: every non-'full' role had the old readonly affordances
   // (no inline cell edit, no delete). add-only roles still see add buttons
