@@ -75,13 +75,8 @@ const TAKES: Record<string, SetName[]> = {
 const plain = (set: SetName): string => set.replace(/_/g, ' ');
 const a = (m: Model): string => `a ${productCategoryLabel(m.category).toLowerCase()}`;
 
-/** The one option meant. A number is that number, never one it is a part of: 2 is not 12. */
-function option<T>(all: T[], asked: string, names: (t: T) => Array<string | null | undefined>, kind: string): T {
-  if (/^[\d.]+["″]?$/.test(asked.trim()) && !all.some((x) => names(x).some((n) => n && same(n, asked)))) throw new Refusal(`No ${kind} matches "${asked}". There are: ${all.slice(0, 30).map((x) => names(x)[0]).join(', ')}.`);
-  return pick(all, asked, names, kind);
-}
 /** An option as people write it too: without its inch mark or its brackets. */
-const spelled = (v: string): string[] => [v, v.replace(/["″]/g, '').trim(), `${v}"`, v.replace(/[()]+/g, ' ').trim()];
+const spelled = (v: string): string[] => [v, v.replace(/["″“”]|''/g, '').trim(), `${v}"`, v.replace(/[()]+/g, ' ').trim()];
 /** A compartment as it is written there, however it was said. */
 const asCode = (asked: string): string => modulesIn(asked)?.[0] ?? asked;
 
@@ -114,7 +109,7 @@ function editsOf(w: World, category: string, on: Sets, off: Sets): BulkEdits {
   for (const [asked, want] of [[on, true], [off, false]] as const) {
     for (const [set, names] of Object.entries(asked) as Array<[SetName, string[] | undefined]>) {
       const from = set === 'sofa_accessories' && !want ? gone : chips[set];
-      for (const c of names?.some((x) => same(x, 'all')) ? from : (names ?? []).map((x) => option(from, set === 'compartments' ? asCode(x) : x, (c) => [c.name, ...(c.also ?? [])], `${plain(set)} switch`))) {
+      for (const c of names?.some((x) => same(x, 'all')) ? from : (names ?? []).map((x) => pick(from, set === 'compartments' ? asCode(x) : x, (c) => [c.name, ...(c.also ?? [])], `${plain(set)} switch`))) {
         for (const v of c.values) {
           const key = keyOf(set, v);
           if (bulkEditOf(edits, key) === !want) throw new Refusal(`${c.name} is in both turn_on and turn_off. Say which.`);
@@ -207,7 +202,7 @@ const PHOTOS = 'sofa-compartments/';
 type Entry = MaintPoolEntry | PricedOption;
 const entriesOf = (cfg: MaintenanceConfig, l: ListName): Entry[] => (cfg[infoOf(l).key] as Entry[] | undefined) ?? [];
 const valueOf = (e: Entry): string => maintEntryValue(e as MaintPoolEntry);
-const pickEntry = (xs: Entry[], l: ListName, asked: string): Entry => option(xs, l === 'Sofa compartments' ? asCode(asked) : asked, (e) => spelled(valueOf(e)), `option in ${l}`);
+const pickEntry = (xs: Entry[], l: ListName, asked: string): Entry => pick(xs, l === 'Sofa compartments' ? asCode(asked) : asked, (e) => spelled(valueOf(e)), `option in ${l}`);
 /** One entry of a list, in words: its name and all that hangs on it. */
 function sayEntry(cfg: MaintenanceConfig, l: ListName, e: Entry): string {
   const info = infoOf(l);
