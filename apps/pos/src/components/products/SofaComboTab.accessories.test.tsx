@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const combo = (over: Partial<SofaComboRule>): SofaComboRule => ({
-  id: 'c', baseModel: '8212', modules: [['6FT'], ['7FT']], accessories: [], tier: 'PRICE_1', customerId: null,
+  id: 'c', baseModel: '8212', modules: [['6FT'], ['7FT']], accessories: [], tier: 'PRICE_2', customerId: null,
   pricesByHeight: {}, sellingPricesByHeight: { DEFAULT: 499000 }, label: null, effectiveFrom: '2026-12-17',
   deletedAt: null, notes: '', createdAt: '', updatedAt: '', createdBy: null, ...over,
 });

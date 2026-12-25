@@ -31,7 +31,7 @@
 import { Fragment, useMemo, useState, type CSSProperties } from 'react';
 import { Plus, Minus, Pencil, Trash2, History, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { SOFA_MODULES, SOFA_PRICE_TIERS, normalizeCompartmentCode, buildComboLabel, findDuplicateCombo, maintValues, type SofaPriceTier } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, SOFA_MODULES, SOFA_PRICE_TIERS, normalizeCompartmentCode, buildComboLabel, findDuplicateCombo, maintValues, type SofaPriceTier } from '@2990s/shared';
 import {
   useSofaCombos,
   useCreateSofaCombo,
@@ -51,8 +51,6 @@ import { SofaTierBar, SofaTierToggle } from './SofaTierToggle';
 // → Sofa → Sizes; config key `sofaSizes`). This fallback only shows if that
 // config fails to load — same default the rest of the app uses.
 const HEIGHTS_FALLBACK = ['24', '26', '28', '30', '32', '35'];
-// The tier a combo's own prices are for; its other tiers' are in tierPrices.
-const COMBO_TIER = 'PRICE_1' as const;
 
 const ICON_PROPS = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -95,7 +93,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
   const canAdd  = effectiveMode !== 'view';
   const canEdit = effectiveMode === 'full';
   const [baseModelFilter, setBaseModelFilter] = useState<string>('');
-  const [tier, setTier] = useState<SofaPriceTier>(COMBO_TIER);
+  const [tier, setTier] = useState<SofaPriceTier>(ORDINARY_SOFA_TIER);
   const [composer, setComposer] = useState<{ open: boolean; editing?: SofaComboRule }>({ open: false });
   const [historyFor, setHistoryFor] = useState<SofaComboRule | null>(null);
 
@@ -333,9 +331,12 @@ function useSofaModels() {
 
 type HeightPrices = Record<string, number | null>;
 
+/** The tier a combo's own prices are for; its other tiers' are in tierPrices. */
+const ownTier = (rule: SofaComboRule | undefined): SofaPriceTier => rule?.tier ?? ORDINARY_SOFA_TIER;
+
 /** A combo's prices at one fabric tier; undefined = not priced there. */
 const pricesAt = (rule: SofaComboRule | undefined, tier: SofaPriceTier): { selling?: HeightPrices; pwp?: HeightPrices } => {
-  if (tier === (rule?.tier ?? COMBO_TIER)) return { selling: rule?.sellingPricesByHeight, pwp: rule?.pwpPricesByHeight };
+  if (tier === ownTier(rule)) return { selling: rule?.sellingPricesByHeight, pwp: rule?.pwpPricesByHeight };
   const at = rule?.tierPrices?.[tier];
   return { selling: at?.sellingPricesByHeight, pwp: at?.pwpPricesByHeight };
 };
@@ -505,7 +506,7 @@ function ComboCard({
         rule={rule}
         tier={tier}
         offers={offers}
-        sells={tier === COMBO_TIER ? undefined : (h) => chargedAt(rule, h, tier)}
+        sells={tier === ownTier(rule) ? undefined : (h) => chargedAt(rule, h, tier)}
       />
 
       {/* Footer */}
@@ -653,12 +654,12 @@ function ComposerModal({
         const wrong = Number.isNaN(sellingPricesByHeight[h]) ? 'selling' : Number.isNaN(pwpPricesByHeight[h]) ? 'PWP' : null;
         if (wrong) {
           setTier(t);
-          return alert(`Check the ${wrong} price at ${heightLabel(h)}${t === COMBO_TIER ? '' : `, ${SOFA_TIER_NAME[t]}`}.`);
+          return alert(`Check the ${wrong} price at ${heightLabel(h)}${t === ORDINARY_SOFA_TIER ? '' : `, ${SOFA_TIER_NAME[t]}`}.`);
         }
       }
       saved[t] = { sellingPricesByHeight, pwpPricesByHeight };
     }
-    const { [editing?.tier ?? COMBO_TIER]: own, ...others } = saved;
+    const { [ownTier(editing)]: own, ...others } = saved;
     const tierPrices: ComboTierPricesWire = others;
 
     try {
@@ -686,7 +687,7 @@ function ComposerModal({
           baseModel,
           modules: orderedModules,
           ...(accessories.length > 0 ? { accessories } : {}),
-          tier: COMBO_TIER,
+          tier: ORDINARY_SOFA_TIER,
           customerId: null,  // B2C: always null = applies to all customers
           // Send SELLING only; omitting pricesByHeight makes the server
           // auto-detect COST from module SKUs, so selling and cost stay decoupled.
@@ -887,7 +888,7 @@ function ComposerModal({
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px', marginBottom: 4 }}>
                 <SofaTierToggle value={tier} onChange={setTier} />
                 <span style={noteStyle}>
-                  {tier === COMBO_TIER
+                  {tier === ORDINARY_SOFA_TIER
                     ? 'For every fabric, unless it has a price in its own tier.'
                     : `For ${SOFA_TIER_NAME[tier]} fabrics. Leave it blank and the card shows in grey what it sells at.`}
                 </span>
@@ -1012,7 +1013,7 @@ function HistoryModal({ rule, modelName, pieces, offers, onClose }: {
                 <strong>Effective {fmtDate(r.effectiveFrom)}</strong>
                 {r.deletedAt && <span style={statusPillPending}>Deleted</span>}
               </div>
-              {SOFA_PRICE_TIERS.filter((t) => t === (r.tier ?? COMBO_TIER) || r.tierPrices?.[t]).map((t) => (
+              {SOFA_PRICE_TIERS.filter((t) => t === ownTier(r) || r.tierPrices?.[t]).map((t) => (
                 <div key={t} style={{ display: 'grid', gridTemplateColumns: '56px minmax(0, 1fr)', alignItems: 'center', gap: 4, marginTop: 6 }}>
                   <span style={{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>{SOFA_TIER_SHORT[t]}</span>
                   <PriceCells rule={r} tier={t} offers={offers} />

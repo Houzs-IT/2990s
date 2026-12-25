@@ -22,8 +22,8 @@ const sku = (module: string, seat_height_prices: unknown[]) => ({
   model_id: null, branding: null, seat_height_prices,
 });
 const PRODUCTS = [
-  sku('2A(LHF)', [{ height: '24', tier: 'PRICE_1', sellingPriceSen: 199_000 }, COST]),
-  sku('1NA', [{ height: '24', tier: 'PRICE_1', sellingPriceSen: 99_000 }, { height: '24', tier: 'PRICE_4', sellingPriceSen: 250_000 }]),
+  sku('2A(LHF)', [{ height: '24', tier: 'PRICE_2', sellingPriceSen: 199_000 }, COST]),
+  sku('1NA', [{ height: '24', tier: 'PRICE_2', sellingPriceSen: 99_000 }, { height: '24', tier: 'PRICE_4', sellingPriceSen: 250_000 }]),
 ];
 const patches = () => api.fetch.mock.calls.flatMap(([path, init]) => (init?.method === 'PATCH' ? [[path, JSON.parse(init.body)]] : []));
 const row = (module: string) => screen.getByText(`TANNAH ${module}`).closest('tr')!;
@@ -47,12 +47,16 @@ const open = async () => {
 describe('SKU Master sofa prices by fabric tier', () => {
   it('shows the tier picked, with what a blank cell sells at instead', async () => {
     await open();
+    const grey = { color: 'var(--fg-soft)' };
+    // Opens on the ordinary fabrics' Price 2.
     expect(row('2A(LHF)')).toHaveTextContent('RM 1,990.00');
+    expect(screen.getByRole('button', { name: 'P2' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'P4 (FL)' }));
     expect(row('1NA')).toHaveTextContent('RM 2,500.00');
-    const grey = { color: 'var(--fg-soft)' };
     expect(within(row('2A(LHF)')).getByText('RM 1,990.00')).toHaveStyle(grey);
     expect(within(row('1NA')).getByText('RM 2,500.00')).not.toHaveStyle(grey);
+    fireEvent.click(screen.getByRole('button', { name: 'P1' }));
+    expect(within(row('1NA')).getByText('RM 990.00')).toHaveStyle(grey);
   });
 
   it('saves into the tier picked only, keeping its cost and the other tiers’ prices', async () => {
@@ -60,7 +64,7 @@ describe('SKU Master sofa prices by fabric tier', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit Prices' }));
     const cell = () => within(row('2A(LHF)')).getByRole('spinbutton');
     fireEvent.change(cell(), { target: { value: '2100' } });
-    // Typed at Price 1 and left there: it must not follow the toggle to Price 4.
+    // Typed at Price 2 and left there: it must not follow the toggle to Price 4.
     fireEvent.click(screen.getByRole('button', { name: 'P4 (FL)' }));
     expect(cell()).toHaveValue(null);
     expect(cell()).toHaveAttribute('placeholder', '1990.00');
@@ -69,7 +73,7 @@ describe('SKU Master sofa prices by fabric tier', () => {
     fireEvent.change(cell(), { target: { value: '4990.50' } });
     fireEvent.blur(cell());
     await waitFor(() => expect(patches()).toEqual([['/mfg-products/id-2A(LHF)', {
-      seatHeightPrices: [{ height: '24', tier: 'PRICE_1', sellingPriceSen: 199_000 }, { ...COST, sellingPriceSen: 499_050 }],
+      seatHeightPrices: [{ height: '24', tier: 'PRICE_2', sellingPriceSen: 199_000 }, { ...COST, sellingPriceSen: 499_050 }],
     }]]));
   });
 });

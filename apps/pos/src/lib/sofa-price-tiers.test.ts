@@ -8,42 +8,44 @@ import type { SofaComboRule } from './products/sofa-combos-queries';
 
 /* Owner 2026-12-25: a sofa has its own price at Price 1-4, and the fabric chosen
    decides which one it sells at. */
-const seat = (p1: number, p4?: number) => [
-  { height: '24', tier: 'PRICE_1' as const, sellingPriceSen: p1 },
+const seat = (p2: number, p4?: number) => [
+  { height: '24', tier: 'PRICE_2' as const, sellingPriceSen: p2 },
   ...(p4 ? [{ height: '24', tier: 'PRICE_4' as const, sellingPriceSen: p4 }] : []),
 ];
 const sku = (module: string, prices: ReturnType<typeof seat>) => (
   { code: `TANNAH-${module}`, base_model: 'TANNAH', sell_price_sen: null, seat_height_prices: prices });
 const LEATHER_ARMS = [sku('2A(LHF)', seat(200_000, 500_000)), sku('2A(RHF)', seat(200_000)), sku('L(RHF)', seat(150_000))];
 const combo = (over: Partial<SofaComboRule> = {}): SofaComboRule => ({
-  id: 'c1', baseModel: 'TANNAH', modules: [['2A(LHF)'], ['L(RHF)']], tier: 'PRICE_1', customerId: null, pricesByHeight: {},
-  sellingPricesByHeight: { 24: 299_000 }, label: null, effectiveFrom: '2020-01-01', deletedAt: null, notes: '', createdAt: '', updatedAt: '', createdBy: null, ...over,
+  id: 'c1', baseModel: 'TANNAH', modules: [['2A(LHF)'], ['L(RHF)']], tier: 'PRICE_2', customerId: null, pricesByHeight: {},
+  sellingPricesByHeight: { 24: 299_000 }, tierPrices: {}, label: null, effectiveFrom: '2020-01-01', deletedAt: null, notes: '', createdAt: '', updatedAt: '', createdBy: null, ...over,
 });
 
 describe('the tier a fabric sells a sofa at', () => {
-  const library = [{ id: 'EM', sofaPriceTier: 'PRICE_2' as const }, { id: 'NEW' }];
+  const library = [{ id: 'EM', sofaPriceTier: 'PRICE_4' as const }, { id: 'NEW' }];
   const colours = [{ colourId: 'EM-01', sofaPriceTier: 'PRICE_1' as const }, { colourId: 'EM-02', sofaPriceTier: null }];
-  it('is its colour’s, its series’ while the colour is open, and unknown otherwise', () => {
+  it('is its colour’s, its series’ while the colour is open, and the ordinary Price 2 otherwise', () => {
     expect(sofaTierOfFabric({ fabricId: 'EM', colourId: 'EM-01' }, library, colours)).toBe('PRICE_1');
-    expect(sofaTierOfFabric({ fabricId: 'EM', colourId: null }, library, colours)).toBe('PRICE_2');
-    expect(sofaTierOfFabric({ fabricId: 'EM', colourId: 'EM-02' }, library, colours)).toBeNull();
-    expect(sofaTierOfFabric({ fabricId: 'NEW', colourId: null }, library, colours)).toBeNull();
-    expect(sofaTierOfFabric(null, library, colours)).toBeNull();
+    expect(sofaTierOfFabric({ fabricId: 'EM', colourId: null }, library, colours)).toBe('PRICE_4');
+    expect(sofaTierOfFabric({ fabricId: 'EM', colourId: 'EM-02' }, library, colours)).toBe('PRICE_2');
+    expect(sofaTierOfFabric({ fabricId: 'NEW', colourId: null }, library, colours)).toBe('PRICE_2');
+    expect(sofaTierOfFabric(null, library, colours)).toBe('PRICE_2');
   });
 });
 
-describe('what a blank Price 2-4 sells at', () => {
+describe('what a blank price sells at', () => {
   it('is the module’s price at the nearest cheaper tier, or its other hand’s at this one', () => {
     const charged = sofaModuleCharges(LEATHER_ARMS);
     expect(charged(LEATHER_ARMS[2]!, '24', 'PRICE_4')).toBe(150_000);
     expect(charged(LEATHER_ARMS[1]!, '24', 'PRICE_4')).toBe(500_000);
     expect(charged(LEATHER_ARMS[1]!, '24', 'PRICE_3')).toBe(200_000);
+    expect(charged(LEATHER_ARMS[0]!, '24', 'PRICE_1')).toBe(200_000);
     expect(charged(LEATHER_ARMS[1]!, '28', 'PRICE_4')).toBeNull();
   });
 
   it('is the combo’s cheaper price, until a module has a price of its own in that fabric', () => {
     const plain = [sku('2A(LHF)', seat(200_000)), sku('L(RHF)', seat(150_000))];
     expect(sofaComboCharges(plain, [combo()])(combo(), '24', 'PRICE_4')).toBe(299_000);
+    expect(sofaComboCharges(plain, [combo()])(combo(), '24', 'PRICE_1')).toBe(299_000);
     expect(sofaComboCharges(LEATHER_ARMS, [combo()])(combo(), '24', 'PRICE_4')).toBe(650_000);
     const priced = combo({ tierPrices: { PRICE_4: { sellingPricesByHeight: { 24: 599_000 }, pwpPricesByHeight: {} } } });
     expect(sofaComboCharges(LEATHER_ARMS, [priced])(priced, '24', 'PRICE_4')).toBe(599_000);
@@ -77,9 +79,9 @@ describe('a new fabric on a sofa already ordered', () => {
 
   it('works back from the tier it was sold at, not from what its old fabric is today', () => {
     const leather = orderedSofaPrices(sofa({ sofaPriceTier: 'PRICE_4' }), model, [toEngine(combo())]);
-    expect(leather.changeRM('PRICE_4', 'PRICE_1')).toBe(2_990 - 6_500);
+    expect(leather.changeRM('PRICE_4', 'PRICE_2')).toBe(2_990 - 6_500);
     const soldBeforeLeatherPrices = orderedSofaPrices(sofa(), model, [toEngine(combo())]);
-    expect(soldBeforeLeatherPrices.changeRM('PRICE_4', 'PRICE_1')).toBe(0);
+    expect(soldBeforeLeatherPrices.changeRM('PRICE_4', 'PRICE_2')).toBe(0);
   });
 
   it('moves a redeemed voucher between its voucher prices', () => {
@@ -92,6 +94,6 @@ describe('a new fabric on a sofa already ordered', () => {
 
   it('reads a line that is the whole sofa from its own module', () => {
     const { buildCells: _none, ...single } = sofa();
-    expect(orderedSofaPrices(single, model, []).changeRM('PRICE_1', 'PRICE_4')).toBe(3_000);
+    expect(orderedSofaPrices(single, model, []).changeRM('PRICE_2', 'PRICE_4')).toBe(3_000);
   });
 });

@@ -133,22 +133,28 @@ describe('saved Quick Pick accessory layout', () => {
 });
 
 describe('what a dearer fabric adds to a layout (owner 2026-12-25)', () => {
-  const pricing = (tierPricesSen?: Partial<Record<'PRICE_4', number>>): SofaProductPricing => ({
-    compartments: [{ compartmentId: '1NA', active: true, priceSen: 100_050, ...(tierPricesSen ? { tierPricesSen } : {}) }],
+  // As the price book gives it: a blank Price 1 is the module's Price 2.
+  const pricing = (dearer: Partial<Record<'PRICE_4', number>> = {}, price1 = 100_050): SofaProductPricing => ({
+    compartments: [{ compartmentId: '1NA', active: true, priceSen: price1, tierPricesSen: { PRICE_2: 100_050, ...dearer } }],
     bundles: [], reclinerUpgradeSen: 0,
   });
+  const each = (layout: Parameters<typeof sofaTierExtras>[0], at: SofaProductPricing) =>
+    (['PRICE_1', 'PRICE_2', 'PRICE_3', 'PRICE_4'] as const).map(sofaTierExtras(layout, '24', at, options));
 
-  it('is the difference from Price 1, and nothing at a tier with no price of its own', () => {
-    const extra = sofaTierExtras({ cells, accessories: [] }, '24', pricing({ PRICE_4: 250_000 }), options);
-    expect(extra('PRICE_4')).toBe(2_999);
-    expect(extra('PRICE_3')).toBe(0);
-    expect(extra('PRICE_1')).toBe(0);
+  it('is the difference from an ordinary one, and nothing at a tier with no price of its own', () => {
+    expect(each({ cells, accessories: [] }, pricing({ PRICE_4: 250_000 }))).toEqual([0, 0, 0, 2_999]);
+    expect(each({ cells, accessories: [] }, pricing({}, 80_050))).toEqual([-400, 0, 0, 0]);
   });
 
   it('is unknown without a layout only where the Model has its own price', () => {
     const none = { cells: [], accessories: [] };
-    expect(sofaTierExtras(none, '24', pricing({ PRICE_4: 250_000 }), options)('PRICE_4')).toBeNull();
-    expect(sofaTierExtras(none, '24', pricing({ PRICE_4: 250_000 }), options)('PRICE_2')).toBe(0);
-    expect(sofaTierExtras(none, '24', pricing(), options)('PRICE_4')).toBe(0);
+    expect(each(none, pricing())).toEqual([0, 0, 0, 0]);
+    expect(each(none, pricing({ PRICE_4: 250_000 }))).toEqual([0, 0, 0, null]);
+    expect(each(none, pricing({}, 80_050))).toEqual([null, 0, 0, 0]);
+    const set = (tierPrices: NonNullable<NonNullable<SofaProductPricing['combos']>[number]['tierPrices']>): SofaProductPricing => ({
+      ...pricing(), combos: [{ id: 'c', baseModel: '', modules: [['1NA']], tier: 'PRICE_2', customerId: null, pricesByHeight: { '24': 90_000 }, tierPrices, effectiveFrom: '2020-01-01' }],
+    });
+    expect(each(none, set({}))).toEqual([0, 0, 0, 0]);
+    expect(each(none, set({ PRICE_1: { pricesByHeight: { '24': 80_000 } }, PRICE_3: { pricesByHeight: { '24': 190_000 } } }))).toEqual([null, 0, null, null]);
   });
 });

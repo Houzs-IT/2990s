@@ -76,6 +76,7 @@ import {
   maintEntryActive,
   maintEntryWithValue,
   type MaintPoolEntry,
+  ORDINARY_SOFA_TIER,
   SOFA_MODULES,
   resolveSofaQuickPresets,
   type SofaQuickPreset,
@@ -1835,7 +1836,7 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const [modelFilter, setModelFilter] = useState<string>('all');
   // Which of the sofa's four selling prices the grid shows and edits (owner
   // 2026-12-25: the fabric chosen decides which one a sofa is sold at).
-  const [sofaTier, setSofaTier] = useState<SofaPriceTier>('PRICE_1');
+  const [sofaTier, setSofaTier] = useState<SofaPriceTier>(ORDINARY_SOFA_TIER);
 
   const { data: products, isLoading, error } = useMfgProducts({
     category: category === 'all' ? undefined : category,
@@ -1854,7 +1855,7 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const allRows = useMemo(() => products ?? [], [products]);
   const isSofaView = category === 'SOFA';
   const isMattressView = category === 'MATTRESS';
-  // A blank Price 2-4 cell shows what the module sells at instead.
+  // A blank cell shows what the module sells at instead.
   const sofaCharges = useMemo(() => sofaModuleCharges(everyProduct ?? []), [everyProduct]);
   const sofaSizes = config.data?.data?.sofaSizes
     ? maintValues(config.data.data.sofaSizes)
@@ -2387,7 +2388,7 @@ const ProductRow = ({
           </td>
           {sofaSizes.map((s) => {
             const sen = sellingForHeightTier(seatArr, s, sofaTier);
-            const lowerSen = sen == null && sofaTier !== 'PRICE_1' ? sofaCharges(row, s, sofaTier) : null;
+            const sellsAtSen = sen == null ? sofaCharges(row, s, sofaTier) : null;
             return (
               <td key={s} className={sen ? styles.price : styles.priceEmpty}>
                 {editMode ? (
@@ -2396,11 +2397,11 @@ const ProductRow = ({
                     // never be saved into the next tier shown.
                     key={sofaTier}
                     valueSen={sen}
-                    placeholderSen={lowerSen}
+                    placeholderSen={sellsAtSen}
                     onCommit={(v) => updateSofaCell(s, v)}
                   />
-                ) : lowerSen != null ? (
-                  <span style={{ color: 'var(--fg-soft)' }}>{fmtRm(lowerSen)}</span>
+                ) : sellsAtSen != null ? (
+                  <span style={{ color: 'var(--fg-soft)' }}>{fmtRm(sellsAtSen)}</span>
                 ) : (
                   fmtRm(sen)
                 )}

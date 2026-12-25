@@ -1,4 +1,4 @@
-import { cellBbox, cellEdges, cellsBbox, computeSofaPrice, edgeContacts, findModule, mirrorCode, mirrorModules, sofaTierWalk, type Cell, type Depth, type SofaPriceTier, type SofaProductPricing } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, cellBbox, cellEdges, cellsBbox, computeSofaPrice, edgeContacts, findModule, mirrorCode, mirrorModules, sofaTierWalk, type Cell, type Depth, type SofaPriceTier, type SofaProductPricing } from '@2990s/shared';
 import { cellsFromComboModules } from './sofa-combo-cells';
 import { accessoriesTotalSen, pricedAccessories, type PlacedAccessory, type SofaAccessoryOption } from './sofa-accessories';
 import { unchargedModules } from './sofa-offer';
@@ -88,9 +88,10 @@ export function priceSofaQuickPickLayout(
   };
 }
 
-/** What this layout costs more, in RM, in a fabric of each Price 1-4 than in
- *  Price 1 — for the fabric chips. Without a layout: 0 while the Model sells at
- *  one price in every fabric, null once a tier has prices of its own. */
+/** What this layout costs more, in RM, in a fabric of each Price 1-4 than in an
+ *  ordinary one (Price 2) — for the fabric chips. Without a layout: 0 while the
+ *  Model sells at one price in every fabric, null once a tier has prices of its
+ *  own. */
 export function sofaTierExtras(
   layout: SofaQuickPickLayout,
   depth: Depth,
@@ -98,13 +99,18 @@ export function sofaTierExtras(
   options: ReadonlyMap<string, SofaAccessoryOption>,
 ): (tier: SofaPriceTier) => number | null {
   const totalSen = (fabricTier: SofaPriceTier) => priceSofaQuickPickLayout(layout, depth, { ...pricing, fabricTier }, options).totalSen;
-  const pricedAt = (tier: SofaPriceTier) => tier !== 'PRICE_1'
-    && (pricing.compartments.some((c) => c.tierPricesSen?.[tier]) || (pricing.combos ?? []).some((c) => c.tierPrices?.[tier]));
+  // A blank Price 1 comes in as the module's Price 2, so there it takes a
+  // different figure to be a price of its own.
+  const pricedAt = (tier: SofaPriceTier) => (pricing.combos ?? []).some((c) => c.tierPrices?.[tier])
+    || pricing.compartments.some((c) => (tier === 'PRICE_1'
+      ? (c.tierPricesSen?.[ORDINARY_SOFA_TIER] ?? c.priceSen) !== c.priceSen
+      : c.tierPricesSen?.[tier]));
   const extras = new Map<SofaPriceTier, number | null>();
   return (tier) => {
-    if (!sofaTierWalk(tier).some(pricedAt)) return 0;
+    const apart = tier < ORDINARY_SOFA_TIER ? [tier] : sofaTierWalk(tier).filter((t) => t > ORDINARY_SOFA_TIER);
+    if (!apart.some(pricedAt)) return 0;
     if (layout.cells.length === 0) return null;
-    if (!extras.has(tier)) extras.set(tier, (totalSen(tier) - totalSen('PRICE_1')) / 100);
+    if (!extras.has(tier)) extras.set(tier, (totalSen(tier) - totalSen(ORDINARY_SOFA_TIER)) / 100);
     return extras.get(tier) ?? null;
   };
 }

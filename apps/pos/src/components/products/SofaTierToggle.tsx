@@ -1,4 +1,4 @@
-import { SOFA_PRICE_TIERS, type SofaPriceTier } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, type SofaPriceTier } from '@2990s/shared';
 import { SOFA_TIER_NAME, SOFA_TIER_SHORT } from '../../lib/sofa-price-tiers';
 import styles from './SofaTierToggle.module.css';
 
@@ -34,9 +34,10 @@ export function SofaTierBar(props: Parameters<typeof SofaTierToggle>[0]) {
     <div className={styles.bar}>
       <SofaTierToggle {...props} />
       <span className={styles.hint}>
-        {props.value === 'PRICE_1'
-          ? 'Used for every fabric, until you set a price in the fabric’s own tier.'
-          : `Used when the fabric is set to ${SOFA_TIER_NAME[props.value]} in Fabrics. Grey = no price here yet, so it sells at the one shown.`}
+        {props.value === ORDINARY_SOFA_TIER
+          ? 'The ordinary price, used for every fabric until you set a price in the fabric’s own tier.'
+          : `Used when the fabric is set to ${SOFA_TIER_NAME[props.value]} in Fabrics.`}
+        {' Grey = no price here yet, so it sells at the one shown.'}
       </span>
     </div>
   );

@@ -9,10 +9,10 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn().mockResolvedValue({}),
   filters: [] as Array<{ baseModel?: string; customerId?: string | null }>,
   combos: [
-    { id: 'tamman', baseModel: '7218', modules: [['2A(LHF)'], ['L(RHF)']], tier: 'PRICE_1',
+    { id: 'tamman', baseModel: '7218', modules: [['2A(LHF)'], ['L(RHF)']], tier: 'PRICE_2',
       customerId: null, pricesByHeight: {}, sellingPricesByHeight: { 26: 399000 }, label: null,
       effectiveFrom: '2026-11-05', deletedAt: null, notes: '', createdAt: '', updatedAt: '', createdBy: null },
-    { id: 'annsa', baseModel: 'Annsa', modules: [['2NA']], tier: 'PRICE_1',
+    { id: 'annsa', baseModel: 'Annsa', modules: [['2NA']], tier: 'PRICE_2',
       customerId: null, pricesByHeight: {}, sellingPricesByHeight: {}, label: null,
       effectiveFrom: '2026-11-05', deletedAt: null, notes: '', createdAt: '', updatedAt: '', createdBy: null },
   ] as SofaComboRule[],

@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { sofaModulePricesFromSkus, normalizeCompartmentCode, representativeArtCode } from '@2990s/shared/sofa-build';
-import { comboChargedPrices, maintActiveValues, type MfgSeatHeightPrice, type DefaultFreeGift, type FreeItemEligibility, type FreeItemCampaign, type RuleTarget, type SofaComboTierPrices, type SofaPriceTier } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, comboChargedPrices, maintActiveValues, type MfgSeatHeightPrice, type DefaultFreeGift, type FreeItemEligibility, type FreeItemCampaign, type RuleTarget, type SofaComboTierPrices, type SofaPriceTier } from '@2990s/shared';
 import { authedFetch, authedFetchRaw, API_URL, IS_HOUZS, HOUZS_COMPANY_ID, houzsApiRoot, posApiBase } from './apiClient';
 import { useMaintenanceConfig, type MaintenanceResolved } from './products/mfg-products-queries';
 import { placeParams, type SalesPlaceEntry } from './sales-place';
@@ -2352,7 +2352,7 @@ export interface SofaComboRow {
   /** PWP (换购) selling price per height (Phase 2). Charged instead of selling
    *  when a sofa-reward line redeems a valid PWP code. {} = unset. POS-only. */
   pwpPricesByHeight?: Record<string, number | null>;
-  /** The combo's prices for fabrics dearer than its own `tier` (owner
+  /** The combo's prices for fabrics of other tiers than its own `tier` (owner
    *  2026-12-25), in the engine's shape. */
   tierPrices?: SofaComboTierPrices;
   label: string | null;
@@ -2384,6 +2384,7 @@ export const useSofaCombos = (baseModel?: string | null, opts?: { enabled?: bool
       if (baseModel) params.set('baseModel', baseModel);
       params.set('customerId', '__all__');  // 2990 is B2C — only default-scope rows
       params.set('includeAccessories', '1');
+      params.set('ordinaryTier', ORDINARY_SOFA_TIER);
       // POS may render anonymously (no token) or with the API base unset —
       // authedFetchRaw throws in both cases; combos are optional so quietly
       // return []. A non-ok status also degrades to [] (Quick Pick still works).
