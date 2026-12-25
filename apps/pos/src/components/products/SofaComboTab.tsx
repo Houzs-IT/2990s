@@ -27,7 +27,7 @@
 // pieces offered are the ones the Model ticks in Modular.
 // ----------------------------------------------------------------------------
 
-import { useMemo, useState, type CSSProperties } from 'react';
+import { Fragment, useMemo, useState, type CSSProperties } from 'react';
 import { Plus, Minus, Pencil, Trash2, History, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { SOFA_MODULES, normalizeCompartmentCode, buildComboLabel, findDuplicateCombo, maintValues } from '@2990s/shared';
@@ -40,10 +40,10 @@ import {
   type SofaComboRule,
 } from '../../lib/products/sofa-combos-queries';
 import { useMfgProducts, useMaintenanceConfig } from '../../lib/products/mfg-products-queries';
-import { useProductModels } from '../../lib/products/product-models-queries';
+import { useProductModels, type ProductModelRow } from '../../lib/products/product-models-queries';
 import { comboAccessoryChoices, fmtAccessoryPrice, isPriced } from '../../lib/sofa-accessories';
 
-// Seat-height columns mirror the live Maintenance pool (Products → Maintenance
+// Seat heights mirror the live Maintenance pool (Products → Maintenance
 // → Sofa → Sizes; config key `sofaSizes`). This fallback only shows if that
 // config fails to load — same default the rest of the app uses.
 const HEIGHTS_FALLBACK = ['24', '26', '28', '30', '32', '35'];
@@ -103,11 +103,11 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
     customerId: null,
   });
   const productsQ = useMfgProducts({ category: 'SOFA' });
-  // Seat-height columns = the live Maintenance Sizes pool (single source of
-  // truth), so a size added in Maintenance shows up here automatically.
+  // Every seat height there is = the live Maintenance Sizes pool (single source
+  // of truth), so a size added in Maintenance shows up here automatically.
   const heightsCfgQ = useMaintenanceConfig('master');
   // ALL values (not just active) — existing combos may be priced on a
-  // deactivated height and those columns must keep rendering.
+  // deactivated height, and a save sends every height.
   const heights = heightsCfgQ.data?.data?.sofaSizes
     ? maintValues(heightsCfgQ.data.data.sofaSizes)
     : HEIGHTS_FALLBACK;
@@ -152,6 +152,8 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
 
   const total = combosQ.data?.length ?? 0;
   const accessoryText = useAccessoryText();
+  const sofaModels = useSofaModels().byCode;
+  const heightsOf = (code: string): string[] | undefined => sofaModels.get(code)?.allowed_options?.sizes;
 
   const deleteM = useDeleteSofaCombo();
 
@@ -248,7 +250,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
                   rule={r}
                   modelName={modelName(r.baseModel)}
                   pieces={accessoryText(r.accessories, 'name')}
-                  heights={heights}
+                  offers={heightsOf(r.baseModel)}
                   /* canEdit gates Edit + Delete on existing cards. add-only
                      viewers see the card but no per-card edit affordances. */
                   canEdit={canEdit}
@@ -273,6 +275,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
           modelName={modelName}
           accessoryText={accessoryText}
           heights={heights}
+          heightsOf={heightsOf}
           onClose={() => setComposer({ open: false })}
         />
       )}
@@ -282,7 +285,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
           rule={historyFor}
           modelName={modelName(historyFor.baseModel)}
           pieces={accessoryText(historyFor.accessories)}
-          heights={heights}
+          offers={heightsOf(historyFor.baseModel)}
           onClose={() => setHistoryFor(null)}
         />
       )}
@@ -294,6 +297,85 @@ type ModelOption = { code: string; name: string };
 
 const byModelName = (a: ModelOption, b: ModelOption): number =>
   a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.code.localeCompare(b.code);
+
+/** The sofa Models by base_model code, which combos are stored under. */
+function useSofaModels() {
+  const skus = useMfgProducts({ category: 'SOFA' });
+  const models = useProductModels({ category: 'SOFA' });
+  const byCode = useMemo(() => {
+    const byId = new Map((models.data ?? []).map((m) => [m.id, m] as const));
+    const out = new Map<string, ProductModelRow>();
+    for (const sku of skus.data ?? []) {
+      const model = sku.model_id ? byId.get(sku.model_id) : undefined;
+      if (sku.base_model && model) out.set(sku.base_model, model);
+    }
+    return out;
+  }, [skus.data, models.data]);
+  return { byCode, queries: [skus, models] };
+}
+
+// ─── Prices by seat height ─────────────────────────────────────────────
+// Maintenance lists every seat height there is, 14 on 2026-12-25, and a Model
+// sells one to six of them. A box for each of the 14, in one row, was too narrow
+// to read a price in (owner 2026-12-25), and let 8212's prices go in under Flat
+// while the Model sells DEFAULT. So a combo shows the heights its Model sells
+// (Modular › sizes), and any other that already has a price.
+
+type HeightPrices = Record<string, number | null>;
+
+/** 24, 26, 43, then the ones in words: DEFAULT, Flat. */
+const byHeight = (a: string, b: string): number =>
+  (parseFloat(a) || Infinity) - (parseFloat(b) || Infinity) || a.localeCompare(b);
+
+const heightLabel = (h: string): string => (/^\d/.test(h) ? `${h}"` : h);
+
+/** Prices as someone types them, for the heights that have one. */
+const typedPrices = (prices: HeightPrices | undefined): Record<string, string> => Object.fromEntries(
+  Object.entries(prices ?? {}).flatMap(([h, sen]) => (sen == null ? [] : [[
+    h, (sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  ]])),
+);
+
+/** "4,990" or "RM 4990.00" in sen; null = blank, NaN = not a price. */
+const toSen = (typed: string | undefined): number | null => {
+  const digits = (typed ?? '').replace(/rm|[,\s]/gi, '');
+  if (!digits) return null;
+  const rm = Number(digits);
+  return Number.isFinite(rm) && rm >= 0 ? Math.round(rm * 100) : NaN;
+};
+
+/** A combo's selling prices, in boxes wide enough to read. */
+function PriceCells({ offers, prices }: { offers: string[] | undefined; prices: HeightPrices | undefined }) {
+  const priced = Object.keys(prices ?? {}).filter((h) => prices?.[h] != null);
+  const heights = [...new Set([...(offers ?? []), ...priced])].sort(byHeight);
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(108px, 1fr))', gap: 4 }}>
+      {heights.map((h) => {
+        const v = prices?.[h];
+        return (
+          <div key={h} style={{
+            padding: '4px 6px',
+            background: 'var(--c-cream)',
+            borderRadius: 'var(--radius-sm)',
+            textAlign: 'center',
+          }}>
+            <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
+              {heightLabel(h)}
+            </div>
+            <div style={{
+              fontFamily: 'var(--font-mono)',
+              fontSize: 'var(--fs-14)',
+              fontWeight: 600,
+              color: v == null ? 'var(--fg-muted)' : 'var(--c-ink)',
+            }}>
+              {fmtRm(v)}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 // ─── Sofa accessories ──────────────────────────────────────────────────
 
@@ -318,16 +400,15 @@ function useAccessoryText(): AccessoryText {
 /** The accessories a combo of this Model can include, and whether the lists
  *  they are read from have loaded. */
 function useAccessoryChoices(baseModel: string) {
-  const sofas = useMfgProducts({ category: 'SOFA' });
-  const sofaModels = useProductModels({ category: 'SOFA' });
+  const sofas = useSofaModels();
   const models = useProductModels({ category: 'FABRIC_ACCESSORY' });
   const skus = useMfgProducts({ category: 'FABRIC_ACCESSORY' });
-  const choices = useMemo(() => {
-    const modelId = sofas.data?.find((p) => p.base_model === baseModel && p.model_id)?.model_id;
-    const sofa = sofaModels.data?.find((m) => m.id === modelId);
-    return comboAccessoryChoices(sofa?.allowed_options, models.data ?? [], skus.data ?? []);
-  }, [baseModel, sofas.data, sofaModels.data, models.data, skus.data]);
-  const missing = [sofas, sofaModels, models, skus].filter((q) => q.data === undefined);
+  const sofaOptions = sofas.byCode.get(baseModel)?.allowed_options;
+  const choices = useMemo(
+    () => comboAccessoryChoices(sofaOptions, models.data ?? [], skus.data ?? []),
+    [sofaOptions, models.data, skus.data],
+  );
+  const missing = [...sofas.queries, models, skus].filter((q) => q.data === undefined);
   return {
     choices,
     state: missing.length === 0 ? 'ready' as const : missing.some((q) => q.isError) ? 'error' as const : 'loading' as const,
@@ -338,13 +419,14 @@ function useAccessoryChoices(baseModel: string) {
 // ─── Combo card ────────────────────────────────────────────────────────
 
 function ComboCard({
-  rule, modelName, pieces, heights, onEdit, onHistory, onDelete, canEdit = true,
+  rule, modelName, pieces, offers, onEdit, onHistory, onDelete, canEdit = true,
 }: {
   rule: SofaComboRule;
   modelName: string;
   /** The sofa accessories its price covers, by name; '' = modules only. */
   pieces: string;
-  heights: string[];
+  /** The seat heights the Model sells. */
+  offers: string[] | undefined;
   onEdit: () => void;
   onHistory: () => void;
   onDelete: () => void;
@@ -391,32 +473,7 @@ function ComboCard({
           and typing the pieces there does not put them in the combo. */}
       {pieces && <div style={noteStyle}>Includes {pieces}</div>}
 
-      {/* Height tiers */}
-      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${heights.length}, 1fr)`, gap: 4 }}>
-        {heights.map((h) => {
-          const v = rule.sellingPricesByHeight?.[h];
-          return (
-            <div key={h} style={{
-              padding: '4px 6px',
-              background: 'var(--c-cream)',
-              borderRadius: 'var(--radius-sm)',
-              textAlign: 'center',
-            }}>
-              <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-11)', color: 'var(--fg-muted)' }}>
-                {h}
-              </div>
-              <div style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: 'var(--fs-12)',
-                fontWeight: 600,
-                color: v == null ? 'var(--fg-muted)' : 'var(--c-ink)',
-              }}>
-                {fmtRm(v ?? null)}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <PriceCells offers={offers} prices={rule.sellingPricesByHeight} />
 
       {/* Footer */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -443,13 +500,16 @@ function ComboCard({
 // ─── Composer modal (New / Edit) ──────────────────────────────────────
 
 function ComposerModal({
-  editing, baseModels, modelName, accessoryText, heights, onClose,
+  editing, baseModels, modelName, accessoryText, heights, heightsOf, onClose,
 }: {
   editing?: SofaComboRule;
   baseModels: ModelOption[];
   modelName: (code: string) => string;
   accessoryText: AccessoryText;
+  /** Every seat height there is (Maintenance). */
   heights: string[];
+  /** The ones a Model sells. */
+  heightsOf: (code: string) => string[] | undefined;
   onClose: () => void;
 }) {
   const create = useCreateSofaCombo();
@@ -476,26 +536,20 @@ function ComposerModal({
   const [modules, setModules] = useState<string[][]>(editing?.modules ?? []);
   const [label, setLabel] = useState(editing?.label ?? '');
   const [effectiveFrom, setEffectiveFrom] = useState(editing?.effectiveFrom ?? todayIso());
-  // The base grid on this page is the SELLING price (Chairman 2026-06-02 — show
-  // 卖家 base, not cost). Seeded from the combo's sellingPricesByHeight.
-  const [prices, setPrices] = useState<Record<string, string>>(() => {
-    const seed: Record<string, string> = {};
-    for (const h of heights) {
-      const v = editing?.sellingPricesByHeight?.[h];
-      seed[h] = v == null ? '' : (v / 100).toFixed(2);
-    }
-    return seed;
-  });
-  // PWP (换购) selling price per height (Phase 2). Blank = no PWP price → the
-  // engine never overrides the normal price for that height.
-  const [pwpPrices, setPwpPrices] = useState<Record<string, string>>(() => {
-    const seed: Record<string, string> = {};
-    for (const h of heights) {
-      const v = editing?.pwpPricesByHeight?.[h];
-      seed[h] = v == null ? '' : (v / 100).toFixed(2);
-    }
-    return seed;
-  });
+  // The base price on this page is the SELLING price (Chairman 2026-06-02 — show
+  // 卖家 base, not cost); PWP (换购) is Phase 2, and a blank one means the engine
+  // never overrides the normal price at that height. Both are kept as typed, by
+  // height. A height is a key here once it has had a price, so its row stays
+  // while someone clears it.
+  const [prices, setPrices] = useState(() => typedPrices(editing?.sellingPricesByHeight));
+  const [pwpPrices, setPwpPrices] = useState(() => typedPrices(editing?.pwpPricesByHeight));
+  const [showAllHeights, setShowAllHeights] = useState(false);
+  const offers = heightsOf(baseModel) ?? [];
+  const allHeights = [...new Set([...heights, ...offers, ...Object.keys(prices), ...Object.keys(pwpPrices)])].sort(byHeight);
+  // No list on the Model: a new combo gets them all, an old one its own.
+  const usualHeights = offers.length > 0 || editing ? offers : allHeights;
+  const shownHeights = allHeights.filter((h) =>
+    showAllHeights || usualHeights.includes(h) || h in prices || h in pwpPrices);
   const [notes, setNotes] = useState(editing?.notes ?? '');
 
   // Ordered positional slots (Hookka-style), each an OR-set of codes. A slot
@@ -544,30 +598,16 @@ function ComposerModal({
     // with pieces is never left to be named after its modules alone.
     const savedLabel = label || (piecesText ? `${buildComboLabel(orderedModules)} + ${piecesText}` : null);
 
-    // The base grid IS the SELLING price (Chairman 2026-06-02). Cost is never
-    // entered here — the server auto-detects it (Σ module SKU costs) on create,
-    // and an edit preserves the existing cost unchanged.
-    const sellingPricesByHeight: Record<string, number | null> = {};
-    for (const h of heights) {
-      const raw = (prices[h] ?? '').trim();
-      if (!raw) sellingPricesByHeight[h] = null;
-      else {
-        const n = Number(raw);
-        if (!Number.isFinite(n) || n < 0) return alert(`Bad price at ${h}".`);
-        sellingPricesByHeight[h] = Math.round(n * 100);
-      }
-    }
-
-    // PWP (换购) selling price per height (Phase 2). Blank → null (no PWP override).
-    const pwpPricesByHeight: Record<string, number | null> = {};
-    for (const h of heights) {
-      const raw = (pwpPrices[h] ?? '').trim();
-      if (!raw) pwpPricesByHeight[h] = null;
-      else {
-        const n = Number(raw);
-        if (!Number.isFinite(n) || n < 0) return alert(`Bad PWP price at ${h}".`);
-        pwpPricesByHeight[h] = Math.round(n * 100);
-      }
+    // These ARE the SELLING prices (Chairman 2026-06-02). Cost is never entered
+    // here — the server auto-detects it (Σ module SKU costs) on create, and an
+    // edit preserves the existing cost unchanged. A blank is sent as null.
+    const sellingPricesByHeight: HeightPrices = {};
+    const pwpPricesByHeight: HeightPrices = {};
+    for (const h of allHeights) {
+      sellingPricesByHeight[h] = toSen(prices[h]);
+      pwpPricesByHeight[h] = toSen(pwpPrices[h]);
+      if (Number.isNaN(sellingPricesByHeight[h])) return alert(`Check the selling price at ${heightLabel(h)}.`);
+      if (Number.isNaN(pwpPricesByHeight[h])) return alert(`Check the PWP price at ${heightLabel(h)}.`);
     }
 
     try {
@@ -787,44 +827,55 @@ function ComposerModal({
           </Field>
         )}
 
-        <Field label="Selling price by seat height (RM)">
-          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${heights.length}, 1fr)`, gap: 8 }}>
-            {heights.map((h) => (
-              <div key={h}>
-                <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', textAlign: 'center' }}>{h}{/^\d/.test(h) ? '"' : ''}</div>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={prices[h] ?? ''}
-                  onChange={(e) => setPrices((cur) => ({ ...cur, [h]: e.target.value }))}
-                  placeholder="—"
-                  style={{ ...inputStyle, textAlign: 'right', fontFamily: 'var(--font-mono)' }}
-                />
+        <Field group label="Prices by seat height (RM)">
+          {!baseModel ? (
+            <div style={noteStyle}>Choose a model first. Its seat heights show here.</div>
+          ) : (
+            <>
+              <div style={priceTableStyle}>
+                <span />
+                <span style={priceHeadStyle}>Selling price</span>
+                <span style={priceHeadStyle}>PWP 换购 price (blank = no PWP)</span>
+                {shownHeights.map((h) => (
+                  <Fragment key={h}>
+                    <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-15)', fontWeight: 600, color: 'var(--c-ink)' }}>
+                      {heightLabel(h)}
+                      {offers.length > 0 && !offers.includes(h) && (
+                        <div style={{ ...noteStyle, fontWeight: 400 }}>not sold by {modelName(baseModel)}</div>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      aria-label={`Selling price at ${heightLabel(h)}`}
+                      value={prices[h] ?? ''}
+                      onChange={(e) => setPrices((cur) => ({ ...cur, [h]: e.target.value }))}
+                      placeholder="—"
+                      style={priceInputStyle}
+                    />
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      aria-label={`PWP price at ${heightLabel(h)}`}
+                      value={pwpPrices[h] ?? ''}
+                      onChange={(e) => setPwpPrices((cur) => ({ ...cur, [h]: e.target.value }))}
+                      placeholder="—"
+                      style={priceInputStyle}
+                    />
+                  </Fragment>
+                ))}
               </div>
-            ))}
-          </div>
-        </Field>
-
-        {/* PWP (换购) price per height — Phase 2. Blank = no PWP price for that
-            height → the engine charges the normal price. POS / selling-side only. */}
-        <Field label="PWP 换购 price by seat height (RM) — blank = no PWP">
-          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${heights.length}, 1fr)`, gap: 8 }}>
-            {heights.map((h) => (
-              <div key={h}>
-                <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', textAlign: 'center' }}>{h}{/^\d/.test(h) ? '"' : ''}</div>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={pwpPrices[h] ?? ''}
-                  onChange={(e) => setPwpPrices((cur) => ({ ...cur, [h]: e.target.value }))}
-                  placeholder="—"
-                  style={{ ...inputStyle, textAlign: 'right', fontFamily: 'var(--font-mono)' }}
-                />
-              </div>
-            ))}
-          </div>
+              {(showAllHeights || shownHeights.length < allHeights.length) && (
+                <div>
+                  <Button variant="ghost" size="sm" onClick={() => setShowAllHeights((all) => !all)}>
+                    {showAllHeights
+                      ? `Show only ${modelName(baseModel)}'s seat heights`
+                      : `Show all ${allHeights.length} seat heights`}
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
         </Field>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 12 }}>
@@ -868,12 +919,13 @@ function ComposerModal({
 
 // ─── History modal ────────────────────────────────────────────────────
 
-function HistoryModal({ rule, modelName, pieces, heights, onClose }: {
+function HistoryModal({ rule, modelName, pieces, offers, onClose }: {
   rule: SofaComboRule;
   modelName: string;
   /** The sofa accessories its price covers; '' = modules only. */
   pieces: string;
-  heights: string[];
+  /** The seat heights the Model sells. */
+  offers: string[] | undefined;
   onClose: () => void;
 }) {
   const historyQ = useSofaComboHistory({
@@ -900,15 +952,8 @@ function HistoryModal({ rule, modelName, pieces, heights, onClose }: {
                 <strong>Effective {fmtDate(r.effectiveFrom)}</strong>
                 {r.deletedAt && <span style={statusPillPending}>Deleted</span>}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${heights.length}, 1fr)`, gap: 4, marginTop: 6 }}>
-                {heights.map((h) => (
-                  <div key={h} style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)' }}>{h}</div>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-12)' }}>
-                      {fmtRm(r.sellingPricesByHeight?.[h] ?? null)}
-                    </div>
-                  </div>
-                ))}
+              <div style={{ marginTop: 6 }}>
+                <PriceCells offers={offers} prices={r.sellingPricesByHeight} />
               </div>
               {r.notes && (
                 <div style={{ marginTop: 6, fontSize: 'var(--fs-12)', color: 'var(--fg-soft)' }}>
@@ -1077,6 +1122,29 @@ const noteStyle: CSSProperties = {
   fontFamily: 'var(--font-sans)',
   fontSize: 'var(--fs-12)',
   color: 'var(--fg-soft)',
+};
+
+const priceTableStyle: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '88px minmax(0, 1fr) minmax(0, 1fr)',
+  columnGap: 8,
+  rowGap: 8,
+  alignItems: 'center',
+};
+
+const priceHeadStyle: CSSProperties = {
+  ...noteStyle,
+  alignSelf: 'end',
+  textAlign: 'right',
+};
+
+const priceInputStyle: CSSProperties = {
+  ...inputStyle,
+  height: 44,
+  padding: '0 10px',
+  textAlign: 'right',
+  fontFamily: 'var(--font-mono)',
+  fontSize: 'var(--fs-16)',
 };
 
 const stepBtnStyle: CSSProperties = {
