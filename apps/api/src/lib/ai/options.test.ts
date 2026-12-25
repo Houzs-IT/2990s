@@ -2,11 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app, instead, screen, seen, start, writes } from '../../../test/connector';
 
 vi.mock('@supabase/supabase-js', async () => (await import('../../../test/connector')).supabase);
-beforeEach(async () => {
-  await start();
-  const [{ TOOLS }, { OPTION_TOOLS }] = await Promise.all([import('../ai-tools'), import('./options')]);
-  if (!TOOLS.includes(OPTION_TOOLS[0]!)) TOOLS.push(...OPTION_TOOLS);
-});
+beforeEach(() => start());
 afterEach(() => { vi.unstubAllGlobals(); });
 
 const inDays = (n: number): string => new Date(Date.now() + 8 * 3_600_000 + n * 86_400_000).toISOString().slice(0, 10);

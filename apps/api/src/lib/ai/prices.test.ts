@@ -4,8 +4,6 @@ import { app, instead, screen, seen, start, writes } from '../../../test/connect
 vi.mock('@supabase/supabase-js', async () => (await import('../../../test/connector')).supabase);
 beforeEach(async () => {
   await start();
-  const [{ TOOLS }, { PRICE_TOOLS }] = await Promise.all([import('../ai-tools'), import('./prices')]);
-  if (!TOOLS.includes(PRICE_TOOLS[0]!)) TOOLS.push(...PRICE_TOOLS);
   instead['GET /upgrade-prices'] = () => DATED;
 });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -49,6 +47,18 @@ describe('looking at SKU prices', () => {
     expect(flat.skus[0]).toEqual({ code: 'AKKA-FIRM MATT (K)', name: '2990 AKKA-FIRM MATTRESS (183X190X31CM)', category: 'Mattress', size: 'King', on_the_pos: 'Yes', branding: '2990', selling_price: 'RM 2,990' });
     expect((await boss.look('sku_prices', { search: 'ARIA' })).skus[0]).toMatchObject({ pwp_price: 'RM 1,490' });
     expect((await boss.look('sku_prices', { category: 'Rockets' })).refused).toMatch(/No category matches "Rockets".*Mattress/);
+  });
+
+  it('reads a long list page by page, to its end', async () => {
+    const boss = await app('boss');
+    const { products } = await screen('GET', '/mfg-products');
+    instead['GET /mfg-products'] = () => ({ products: Array.from({ length: 130 }, (_, i) => ({ ...products[0], id: `s${i}`, code: `S-${i}` })) });
+    const pages = await Promise.all([1, 2, 3].map((page) => boss.look('sku_prices', { page })));
+    expect(pages.map((p) => [p.total, p.skus.length, p.note])).toEqual([
+      [130, 60, 'Page 1 of 3. For the rest, ask for page 2, or narrow it down.'], [130, 60, 'Page 2 of 3. For the rest, ask for page 3, or narrow it down.'], [130, 10, 'Page 3 of 3.'],
+    ]);
+    expect(new Set(pages.flatMap((p) => p.skus.map((s: any) => s.code))).size).toBe(130);
+    expect((await boss.look('sku_prices', { page: 4 })).refused).toBe('There are 3 pages only.');
   });
 
   it('shows who supplies one, as the truck beside it does', async () => {

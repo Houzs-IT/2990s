@@ -6,12 +6,7 @@ vi.mock('@supabase/supabase-js', async () => (await import('../../../test/connec
 const inDays = (n: number): string => new Date(Date.now() + 8 * 3_600_000 + n * 86_400_000).toISOString().slice(0, 10);
 const combosNow = async (): Promise<any[]> => (await screen('GET', '/pos-pools/sofa-combos')).rules;
 const lastWrite = (): any => writes().at(-1);
-beforeEach(async () => {
-  await start();
-  const { TOOLS } = await import('../ai-tools');
-  const { COMBO_TOOLS } = await import('./combos');
-  if (!TOOLS.includes(COMBO_TOOLS[0]!)) TOOLS.push(...COMBO_TOOLS);
-});
+beforeEach(() => start());
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('combo prices', () => {

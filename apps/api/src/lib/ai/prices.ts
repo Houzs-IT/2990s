@@ -200,7 +200,14 @@ async function deleteAll(d: Doing, list: Array<{ called: string; path: string }>
   if (kept.length === list.length) throw new Refusal(kept.join(' '));
   if (kept.length) return `Not deleted: ${kept.join(' ')}`;
 }
-const tenOrMore = (n: number, what: string): string | undefined => (n > 60 ? `Only the first 60 of ${n} ${what} are here. Narrow it down.` : undefined);
+const PAGE = 60;
+const pageArg = z.number().int().min(1).max(500).optional().describe(`A long list comes ${PAGE} at a time: which page. The first if left out`);
+/** One page of a long list, and how to get on. */
+function paged<T>(list: T[], page = 1): { on: T[]; note?: string } {
+  const pages = Math.max(1, Math.ceil(list.length / PAGE));
+  if (page > pages) throw new Refusal(`There ${pages === 1 ? 'is one page' : `are ${pages} pages`} only.`);
+  return { on: list.slice((page - 1) * PAGE, page * PAGE), ...(pages > 1 ? { note: `Page ${page} of ${pages}.${page < pages ? ` For the rest, ask for page ${page + 1}, or narrow it down.` : ''}` } : {}) };
+}
 
 /* ── the tools ────────────────────────────────────────────────────────────── */
 
@@ -208,10 +215,10 @@ export const PRICE_TOOLS: Tool[] = [
   read({
     name: 'sku_prices', title: 'See SKU prices', area: 'Prices', who: MAINTAIN, may: opensMaintain,
     about: 'SKU Master: every SKU with its selling price, PWP price, branding and whether it is on the POS. A sofa has a price for each seat size at Price 1 to 4; a blank one says whose price it sells at.',
-    hint: `${TIER}. Name a product or search: it lists 60 SKUs at most.`,
+    hint: `${TIER}. To export them all, read every page.`,
     args: {
       search: words(100, 'Part of a code, a name or a product').optional(), category: words(40, 'e.g. Sofa, Mattress, Accessory').optional(), seat_size: words(20, 'Sofa: only this seat size').optional(), fabric_price: z.enum(TIER_NAMES).optional().describe('Sofa: only this one'),
-      without_price: z.boolean().optional().describe('true: only SKUs with nothing to sell at'), suppliers: z.boolean().optional().describe('true: also who supplies each, for five SKUs or fewer'),
+      without_price: z.boolean().optional().describe('true: only SKUs with nothing to sell at'), suppliers: z.boolean().optional().describe('true: also who supplies each, for five SKUs or fewer'), page: pageArg,
     },
     run: async (k, a) => {
       const sh = await shop(k);
@@ -226,10 +233,10 @@ export const PRICE_TOOLS: Tool[] = [
       const sellsAtNothing = (s: Sku): boolean => (isSofa(s) ? seatsOf(s).some((seat) => !sh.soldAt(s, seat, a.fabric_price ? tiers[0]! : ORDINARY_SOFA_TIER)) : !s.sell_price_sen);
       const found = sh.skus.filter((s) => (!q || `${s.code} ${s.name} ${modelName(sh, s)}`.toLowerCase().includes(q)) && (!category || s.category === category) && (!a.without_price || sellsAtNothing(s)));
       if (a.suppliers && found.length > 5) throw new Refusal(`That is ${found.length} SKUs. Ask for the suppliers of five or fewer.`);
-      const shown = found.slice(0, 60);
+      const { on: shown, note } = paged(found, a.page);
       const who = a.suppliers ? new Map(await Promise.all(shown.map(async (s) => [s.id, (await k.houzs<{ suppliers?: Array<Record<string, unknown> & { suppliers?: { name?: string; phone?: string | null } | null }> }>(`/mfg-products/${encodeURIComponent(s.id)}/suppliers`)).suppliers ?? []] as const))) : null;
       return filled({
-        total: found.length, note: tenOrMore(found.length, 'SKUs'),
+        total: found.length, note,
         skus: shown.map((s) => {
           const sold = seatsSold(sh, s);
           return filled({
@@ -342,8 +349,8 @@ export const PRICE_TOOLS: Tool[] = [
   read({
     name: 'fabric_prices', title: 'See fabrics and their prices', area: 'Prices', who: MAINTAIN, may: opensMaintain,
     about: 'Which Price 1 to 4 sofas sell at in each fabric, and the Fabric Add-on: its amounts, the series that carry one, products and compartments with amounts of their own, and changes that start on a later day.',
-    hint: 'Name a series, or search, to see its fabrics one by one.',
-    args: { search: words(100, 'Part of a fabric code, a description or a series').optional() },
+    hint: 'Name a series, search, or ask for a page to see the fabrics one by one.',
+    args: { search: words(100, 'Part of a fabric code, a description or a series').optional(), page: pageArg },
     run: async (k, a) => {
       const q = a.search?.toLowerCase();
       const [rows, series, amounts, byModel, byCompartment, changes] = await Promise.all([fabricRows(k), addonSeries(k), amountsNow(k), modelsWithOwn(k), compartmentsWithOwn(k), namedChanges(k)]);
@@ -351,10 +358,11 @@ export const PRICE_TOOLS: Tool[] = [
       const names = [...new Set(found.map((f) => f.series ?? NO_SERIES))].sort((x, y) => x.localeCompare(y));
       const level = (g: (typeof series)[number], field: 'sofaTier' | 'bedframeTier') => counted(g.fabrics.map((f) => levelName(f[field])));
       const coming = changes.filter((c) => c.startsOn > today());
+      const one = q || a.page ? paged(found, a.page) : null;
       return filled({
         series: names.map((s) => { const of = found.filter((f) => (f.series ?? NO_SERIES) === s); return { series: s, fabrics: of.length, sofas_sell_at: counted(of.map((f) => SOFA_TIER_NAME[sellsAt(f)])) }; }),
-        note: q ? tenOrMore(found.length, 'fabrics') : undefined,
-        fabrics: q ? found.slice(0, 60).map((f) => filled({ code: f.fabric_code, description: f.fabric_description, series: f.series, supplier_code: f.supplier_code, sofas_sell_at: SOFA_TIER_NAME[sellsAt(f)], bedframe_cost: costTier(f) })) : [],
+        note: one?.note,
+        fabrics: one ? one.on.map((f) => filled({ code: f.fabric_code, description: f.fabric_description, series: f.series, supplier_code: f.supplier_code, sofas_sell_at: SOFA_TIER_NAME[sellsAt(f)], bedframe_cost: costTier(f) })) : [],
         add_on_amounts: Object.fromEntries((Object.keys(AMOUNT) as Array<keyof Amounts>).map((f) => [AMOUNT[f], `+${myr(amounts[f])}`])),
         series_add_on: series.filter((g) => !q || g.label.toLowerCase().includes(q) || g.fabrics.some((f) => f.id.toLowerCase().includes(q))).map((g) => ({ series: g.label, sofa: level(g, 'sofaTier'), bedframe: level(g, 'bedframeTier') })),
         products_with_their_own: byModel.map((m) => ({ product: m.modelName ?? m.modelId, add_on_a: ownAmount(m.tier2Delta), add_on_b: ownAmount(m.tier3Delta) })), compartments_with_their_own: byCompartment.map((c) => ({ compartment: c.compartmentId, add_on_a: ownAmount(c.tier2Delta), add_on_b: ownAmount(c.tier3Delta) })),

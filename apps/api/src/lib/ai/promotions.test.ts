@@ -8,8 +8,6 @@ const CAMPAIGN = { id: '11111111-1111-4111-8111-111111111111', name: 'RM 50 Home
 const USED = { id: '22222222-2222-4222-8222-222222222222', campaign_id: CAMPAIGN.id, status: 'APPLIED', applied_centi: 5000, so_doc_no: 'DEMO-SO-0000', customer_name: 'Demo Customer', customer_phone: '+60120000000', redeemed_by_name: 'Tan', release_reason: null, created_at: '2026-12-20T03:00:00Z' };
 const HELD = { ...USED, id: '33333333-3333-4333-8333-333333333333', status: 'RESERVED', so_doc_no: null, customer_name: null };
 beforeEach(async () => {
-  const [{ TOOLS }, { PROMOTION_TOOLS }] = await Promise.all([import('../ai-tools'), import('./promotions')]);
-  if (!TOOLS.includes(PROMOTION_TOOLS[0]!)) TOOLS.push(...PROMOTION_TOOLS);
   await start({ campaign_promos: [{ ...CAMPAIGN }], campaign_promo_redemptions: [{ ...USED }, { ...HELD }] });
 });
 afterEach(() => { vi.unstubAllGlobals(); });

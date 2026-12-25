@@ -2,7 +2,6 @@ import { centerCellsWithin, edgeContacts, type Cell } from '@2990s/shared';
 import { cellsFromComboModules } from '@2990s/shared/pos/sofa-combo-cells';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app, db, instead, seen, start } from '../../../test/connector';
-import { ANALYSIS_TOOLS } from './analysis';
 
 vi.mock('@supabase/supabase-js', async () => (await import('../../../test/connector')).supabase);
 
@@ -75,8 +74,6 @@ beforeEach(async () => {
       return id;
     },
   });
-  const { TOOLS } = await import('../ai-tools');
-  if (!TOOLS.includes(ANALYSIS_TOOLS[0]!)) TOOLS.push(...ANALYSIS_TOOLS);
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
