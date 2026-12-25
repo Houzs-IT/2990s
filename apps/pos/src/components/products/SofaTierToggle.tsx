@@ -38,13 +38,3 @@ export function SofaTierHint({ value }: { value: SofaPriceTier }) {
     </span>
   );
 }
-
-/** The toggle over a list of prices, and when the tier it shows is used. */
-export function SofaTierBar(props: Parameters<typeof SofaTierToggle>[0]) {
-  return (
-    <div className={styles.bar}>
-      <SofaTierToggle {...props} />
-      <SofaTierHint value={props.value} />
-    </div>
-  );
-}
