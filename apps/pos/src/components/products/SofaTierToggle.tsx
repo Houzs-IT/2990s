@@ -28,17 +28,14 @@ export function SofaTierToggle({ value, onChange }: {
   );
 }
 
-/** The toggle over a list of prices, and when the tier it shows is used. */
-export function SofaTierBar(props: Parameters<typeof SofaTierToggle>[0]) {
+/** When the tier picked is used. */
+export function SofaTierHint({ value }: { value: SofaPriceTier }) {
   return (
-    <div className={styles.bar}>
-      <SofaTierToggle {...props} />
-      <span className={styles.hint}>
-        {props.value === ORDINARY_SOFA_TIER
-          ? 'The ordinary price, used for every fabric until you set a price in the fabric’s own tier.'
-          : `Used when the fabric is set to ${SOFA_TIER_NAME[props.value]} in Fabrics.`}
-        {' Grey = no price here yet, so it sells at the one shown.'}
-      </span>
-    </div>
+    <span className={styles.hint}>
+      {value === ORDINARY_SOFA_TIER
+        ? 'The ordinary price, used for every fabric until you set a price in the fabric’s own tier.'
+        : `Used when the fabric is set to ${SOFA_TIER_NAME[value]} in Fabrics.`}
+      {' Grey = no price here yet, so it sells at the one shown.'}
+    </span>
   );
 }

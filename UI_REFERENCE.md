@@ -192,11 +192,14 @@ Owner requested that a sofa have a selling price of its own for each fabric tier
 this" of the Houzs ERP's TIER toggle, and that Fabric Pricing become an add-on on top of
 it. SKU Master's Sofa view and Combo Pricing carry a P1 | P2 | P3 (HL) | P4 (FL) toggle
 over their existing price grids, and open on P2, the ordinary fabrics' price; a figure in
-grey is not a price of its own but what the module or combo sells at there. The combo form has the same toggle over its price
-table. Fabrics gains a Sofa price select, one colour at a time or a whole series. Fabric
-Pricing is renamed Fabric Add-on, and its levels read No add-on / Add-on A / Add-on B. On
-a sofa's fabric chips the amount is what choosing that fabric changes on the total: its
-add-on plus the difference in the sofa's own price.
+grey is not a price of its own but what the module or combo sells at there. On both, the
+toggle sits at the right end of the row that picks the Model, and what the tier is for sits
+under it, beside the count, so neither takes a row of its own; on a narrow screen they go
+under the Model. The combo form has the same toggle over its price table. Fabrics gains a
+Sofa price select, one colour at a time or a whole series. Fabric Pricing is renamed Fabric
+Add-on, and its levels read No add-on / Add-on A / Add-on B. On a sofa's fabric chips the
+amount is what choosing that fabric changes on the total: its add-on plus the difference in
+the sofa's own price.
 
 ### Sofa accessories · lumbar pillow, and one switch · 25 December 2026
 

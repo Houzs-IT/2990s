@@ -75,6 +75,48 @@
   gap: var(--space-2);
 }
 
+/* SKU Master, over the table: the Models with the sofa price tier at the right,
+   then the count with what the tier is for at the right, under it. */
+.listHead {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.filterRow,
+.countRow {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3) var(--space-5);
+}
+
+.filterRow {
+  justify-content: flex-end;
+}
+
+.countRow {
+  justify-content: space-between;
+  text-align: right;
+}
+
+.countRow > .eyebrow {
+  flex: none;
+}
+
+/* No room side by side: the tier and what it is for go under the Models. */
+@media (max-width: 767px) {
+  .filterRow {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .countRow {
+    flex-direction: column-reverse;
+    align-items: flex-start;
+    text-align: left;
+  }
+}
+
 .searchBox {
   position: relative;
   display: flex;
