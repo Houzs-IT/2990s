@@ -404,7 +404,10 @@ or signs in: about 1.5 s, once per deploy. `apps/pos/src/lib/app-update.ts`, use
   waits for running mutations and while offline, and skips Back, which returns to a place
   in a list.
 - 🔑 **Tapping inside one screen (an order's drawer, a price grid) does not update it.** What
-  is unsaved there is not known from outside; the next screen does it.
+  is unsaved there is not known from outside; the next screen does it. A page with tabs needs
+  each tab in its ADDRESS for this: Products kept them in state, so a page left open there
+  never updated, and the owner looked for a new button on yesterday's version. Its tabs are
+  `/products/<tab>` now.
 - 🔑 **Don't go back to `virtual:pwa-register` / `useRegisterSW`.** Once one tab takes the new
   version, it reloads every open tab, half-filled handovers included.
 - 🔑 **The seconds around a deploy:** Cloudflare answers a script it does not have yet with
@@ -845,6 +848,9 @@ label and none in the combo, so the set would have charged them on top. The card
 "Includes …" line is the real content. Modules and pieces are fixed at create (Houzs's PUT
 keeps the original's); to change them, create a new combo and delete the old one. Delete
 retires one version, so an edited combo's earlier version comes back until it is deleted too.
+Prices are asked for only at the **seat heights the Model sells** (Modular › sizes), plus any
+that already has one, marked "not sold by …": Maintenance lists 14, and a price at a height
+the Model does not sell never applies (8212's went in under Flat while it sells DEFAULT).
 
 Global and personal Quick Picks carry `layout: { cells, accessories }` alongside
 legacy modules/depth. Restore stable cell/piece identities, positions and colours;

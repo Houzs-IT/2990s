@@ -247,6 +247,11 @@ to set one before the combo applies. The combo card names its pieces on an Inclu
 History and Edit show them too, read-only in Edit. Tapping text inside the Modules field
 no longer removes Module 1.
 
+The same day the owner could not read the price being typed: 14 seat heights shared one
+row. Prices are a table now, one row a seat height, selling price and PWP price side by
+side in 44px boxes with 16px figures. It lists the heights the chosen model sells, and
+Show all opens the rest. The combo cards and History show those heights only.
+
 ### Customize · Add to Combo Price · 30 October 2026
 
 Owner requested an Add to Combo Price action beside Save as Quick Pick for
