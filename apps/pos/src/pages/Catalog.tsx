@@ -30,7 +30,7 @@ import { useStaff, isPosSalesRole } from '../lib/staff';
 import { useHrAccess, useMaintainAccess, useMarketingAccess } from '../lib/houzs-perms';
 import { useMarketingState } from '../lib/marketing-api';
 import { useStories } from '../lib/product-story-api';
-import { isReady, storyModels } from '../components/story/story-model';
+import { LOOK, isReady, seriesName, storyModels, type Series } from '../components/story/story-model';
 import { authedFetchRaw, IS_HOUZS } from '../lib/apiClient';
 import { useCart, cartHasSofa, cartHasMainNonSofa, type FlatConfigSnapshot } from '../state/cart';
 import { fmtAccessoryPrice } from '../lib/sofa-accessories';
@@ -253,6 +253,11 @@ export const Catalog = () => {
     [stories.data],
   );
   const missingStories = stories.data ? storyModels(models.data ?? []).filter((m) => !storied.has(m.id)).length : 0;
+  /* A card's badge is the product's series (owner 2026-12-25), or its brand when it
+     is in none. None at all until the series are in: a badge must not change in
+     front of a customer. When they cannot load, every card shows its brand. */
+  const seriesOf = stories.data?.seriesOf;
+  const seriesList = stories.data?.series;
   useMfgCatalogRealtime();
   const allCategories = useCategoriesAll();
 
@@ -363,16 +368,18 @@ export const Catalog = () => {
       }
       if (activeBranding !== 'all' && p.branding !== activeBranding) return false;
       if (q) {
+        const series = seriesOf?.[p.modelKey];
         const hit =
           p.name.toLowerCase().includes(q) ||
           p.skuCodes.some((s) => s.toLowerCase().includes(q)) ||
+          (!!series && seriesName(seriesList, series).toLowerCase().includes(q)) ||
           (p.description?.toLowerCase().includes(q) ?? false) ||
           (p.branding?.toLowerCase().includes(q) ?? false);
         if (!hit) return false;
       }
       return true;
     });
-  }, [cards, activeCat, activeBranding, query, liveCats]);
+  }, [cards, activeCat, activeBranding, query, liveCats, seriesOf, seriesList]);
 
   const brandGroups = useMemo(() => groupByBranding(filtered), [filtered]);
 
@@ -709,10 +716,13 @@ export const Catalog = () => {
                     </span>
                   </header>
                   <div className={styles.grid}>
-                    {items.map((p, itemIndex) => (
-                      <ProductCard
+                    {items.map((p, itemIndex) => {
+                      const series = seriesOf?.[p.modelKey] ?? 0;
+                      return <ProductCard
                         key={p.modelKey}
                         p={p}
+                        series={series}
+                        badge={stories.isLoading ? null : series ? seriesName(seriesList, series) : p.branding}
                         eagerPhoto={groupIndex === 0 && itemIndex < 4}
                         blocked={
                           (p.categoryId === 'sofa' && hasMainNonSofa) ||
@@ -721,8 +731,8 @@ export const Catalog = () => {
                         addToOrder={addToOrderParam}
                         story={storied.has(p.modelKey)}
                         canEditStory={canUseMarketing}
-                      />
-                    ))}
+                      />;
+                    })}
                   </div>
                 </section>
               ))
@@ -738,7 +748,7 @@ export const Catalog = () => {
   );
 };
 
-interface SellingCardProps { p: CatalogCard; blocked?: boolean; addToOrder?: string; eagerPhoto: boolean }
+interface SellingCardProps { p: CatalogCard; /** 0 = none: the badge is the brand. */ series: Series; badge: string | null; blocked?: boolean; addToOrder?: string; eagerPhoto: boolean }
 
 /** A product with a story keeps its card exactly as it was, with a row under it
  *  that opens the story. */
@@ -755,7 +765,7 @@ const ProductCard = memo(function ProductCard({ story, canEditStory, ...card }: 
   );
 });
 
-function SellingCard({ p, blocked = false, addToOrder, eagerPhoto }: SellingCardProps) {
+function SellingCard({ p, series, badge, blocked = false, addToOrder, eagerPhoto }: SellingCardProps) {
   // PR — Commander wanted a "Configure" affordance even when SKUs are not
   // wired into the production configurator yet. For now the card links to
   // the Configurator route using the lead SKU's id; the Configurator will
@@ -815,8 +825,9 @@ function SellingCard({ p, blocked = false, addToOrder, eagerPhoto }: SellingCard
         {!p.photoUrl && (
           <span className={styles.photoFallback}>{productInitial(p.name)}</span>
         )}
-        {p.branding && (
-          <span className={styles.photoBadge} data-brand={p.branding.toLowerCase()}>{p.branding}</span>
+        {badge && (series
+          ? <span className={styles.photoBadge} style={{ background: LOOK[series].bg, color: LOOK[series].series }}>{badge}</span>
+          : <span className={styles.photoBadge} data-brand={badge.toLowerCase()}>{badge}</span>
         )}
         {!p.photoUrl && (
           // PR — show a small "no photo" hint on the placeholder so commander
