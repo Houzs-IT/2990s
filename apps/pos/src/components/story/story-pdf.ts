@@ -4,7 +4,7 @@
 
 import { mediaUrl } from '../../lib/product-story-api';
 import {
-  LOOK, MARK, SANS, SERIF, VEIL, coverOf, filledItems, fitTitle, homeCaption, leadOf, money, pageSections, seriesName, visibleHomes,
+  LOOK, MARK, SANS, SERIF, VEIL, coverOf, filledItems, fitTitle, fullName, homeCaption, isPlain, leadOf, money, pageSections, visibleHomes,
   type Look, type PageSection, type StoryMedia, type StoryView,
 } from './story-model';
 
@@ -69,6 +69,7 @@ export const pdfName = (modelName: string): string => `${modelName.replace(/[\\/
 export async function storyPdf(view: StoryView): Promise<Blob> {
   const { series, content, modelName, price } = view;
   const k: Look = LOOK[series];
+  const sig = isPlain(series);
   const [{ jsPDF }] = await Promise.all([
     import('jspdf'),
     ...[`${k.weight} 40px Merriweather`, '400 20px Merriweather', '400 18px Poppins', '500 18px Poppins', '900 30px Archivo'].map((f) => document.fonts.load(f).catch(() => [])),
@@ -153,7 +154,7 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
   const tall = (n: number, s: Style) => n * s.size * s.lead;
 
   /* The cover. */
-  const H = series === 1 ? 860 : 820;
+  const H = sig ? 860 : 820;
   const hero = await load(coverOf(content));
   page(H, k.slot, (g) => {
     cover(g, hero, 0, 0, W, H);
@@ -172,16 +173,16 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
     g.fillText('S', PAD + mark + 2, 45);
     g.font = `400 20px ${SERIF}`;
     g.fillStyle = k.series;
-    g.fillText(seriesName(series), PAD + mark + 26, 56);
-    const size = fitTitle(lead, series === 3 ? 140 : 56, series === 1 ? 480 : 1000);
+    g.fillText(view.seriesName, PAD + mark + 26, 56);
+    const size = fitTitle(lead, series === 3 ? 140 : 56, sig ? 480 : 1000);
     const name: Style = { font: `${k.weight} ${size}px ${SERIF}`, color: k.fg, lead: series === 3 ? 1 : 1.2, size };
-    const ls = balanced(lead, name, series === 1 ? 480 : 1036);
-    if (series === 1) {
+    const ls = balanced(lead, name, sig ? 480 : 1036);
+    if (sig) {
       write(g, ls, name, PAD, 120);
       if (lead !== modelName) {
         const small: Style = { font: `600 15px ${SANS}`, color: k.fg, lead: 1.5, size: 15 };
         const say: Style = { font: `400 18px ${SANS}`, color: k.fg, lead: 1.65, size: 18 };
-        write(g, lines(`Signature ${modelName}`, small, 480).slice(0, 1), small, PAD, 94);
+        write(g, lines(fullName(view), small, 480).slice(0, 1), small, PAD, 94);
         write(g, lines(filledItems(content)[0]?.t ?? '', say, 480), say, PAD, 120 + tall(ls.length, name) + 22);
       }
     } else {

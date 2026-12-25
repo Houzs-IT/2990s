@@ -1,10 +1,12 @@
-// Marketing → Product story: every product, and whether it has its story yet.
+// Marketing → Product story: 2990's Collection, then every product with the
+// series it is in and whether it has its story yet.
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router';
 import { resolvePhotoUrl } from '../../lib/queries';
 import type { ProductModelRow } from '../../lib/products/product-models-queries';
-import type { Story } from '../../lib/product-story-api';
+import { useSetSeries, type StoriesState } from '../../lib/product-story-api';
+import { SeriesCards } from './SeriesCards';
 import { Icon, Pic } from './parts';
 import { field, label } from './editor-parts';
 import { LOOK, SANS, SERIES, categoryLabel, categoryPlural, coverOf, isReady, seriesName, storyCategories, type Series } from './story-model';
@@ -13,8 +15,6 @@ import css from './story.module.css';
 type Status = 'all' | 'none' | 'draft' | 'ready';
 const STATE: Record<Exclude<Status, 'all'>, [string, string]> = { none: ['No info yet', '#8A5300'], draft: ['Draft', '#5C5455'], ready: ['Ready for sales', '#2F5D4F'] };
 const btn: CSSProperties = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, boxSizing: 'border-box', padding: '0 18px', borderRadius: 999, fontSize: 14, fontWeight: 600, textDecoration: 'none', whiteSpace: 'nowrap' };
-/** A series as staff know it: its price and its name. */
-const fullSeries = (n: Series) => `${n * 1000 + 1990} ${seriesName(n)}`;
 
 /** One filter: its name, and what is chosen, opening to the list. A long list can be searched. */
 const Drop = <T extends string | number>({ name, value, options, onChange, search = false, end = false }: {
@@ -68,48 +68,64 @@ const ModelPhoto = ({ raw, name }: { raw: string | null; name: string }) => {
     : <span style={{ fontSize: 12, color: '#5C5455' }}>No photo yet</span>;
 };
 
-export const StoryListTab = ({ models, stories }: { models: ProductModelRow[]; stories: Story[] }) => {
+export const StoryListTab = ({ models, state, toast }: { models: ProductModelRow[]; state: StoriesState; toast: (t: string) => void }) => {
   const [status, setStatus] = useState<Status>('all');
-  const [series, setSeries] = useState<Series | 0>(0);
+  const [series, setSeries] = useState<Series | 'all'>('all');
   const [cat, setCat] = useState(lastCategory);
   const [model, setModel] = useState('');
   const pickCat = (c: string) => { lastCategory = c; setCat(c); setModel(''); };
-  const byModel = new Map(stories.map((s) => [s.modelId, s]));
-  const inCat = models.filter((m) => (m.active !== false || byModel.has(m.id)) && (!cat || categoryLabel(m.category) === cat));
+  const byModel = new Map(state.stories.map((s) => [s.modelId, s]));
+  const seriesOf = (m: ProductModelRow): Series => state.seriesOf[m.id] ?? 0;
+  const nameOf = (n: Series) => seriesName(state.series, n);
+  const all = models.filter((m) => m.active !== false || byModel.has(m.id));
+  const inCat = all.filter((m) => !cat || categoryLabel(m.category) === cat);
   const rows = inCat.filter((m) => !model || m.id === model).map((m) => {
     const story = byModel.get(m.id) ?? null;
-    return { m, story, cover: story && coverOf(story.content), is: (story?.content.draft ? 'draft' : story && isReady(story.content) ? 'ready' : 'none') as Exclude<Status, 'all'> };
+    return { m, of: seriesOf(m), story, cover: story && coverOf(story.content), is: (story?.content.draft ? 'draft' : story && isReady(story.content) ? 'ready' : 'none') as Exclude<Status, 'all'> };
   }).sort((a, b) => Number(!!b.story) - Number(!!a.story) || a.m.name.localeCompare(b.m.name));
   const count = (s: Status) => rows.filter((r) => r.is === s).length;
-  const shown = rows.filter((r) => (status === 'all' || r.is === status) && (!series || r.story?.series === series));
+  const shown = rows.filter((r) => (status === 'all' || r.is === status) && (series === 'all' || r.of === series));
   const none = !rows.length ? (cat ? `No ${categoryPlural(cat)} yet.` : 'No products yet.')
     : status === 'draft' ? 'No drafts here.'
-    : status === 'none' ? (series ? 'Every product in this series has its info.' : cat ? 'Every product here has its info.' : 'Every product has its info.')
-      : series ? 'No product in this series yet.' : cat ? 'No product here has its info yet.' : 'No product has its info yet.';
+    : status === 'none' ? (series !== 'all' ? 'Every product in this series has its info.' : cat ? 'Every product here has its info.' : 'Every product has its info.')
+      : status === 'all' && series === 0 ? 'Every product here is in a series.'
+      : series !== 'all' ? 'No product in this series yet.' : cat ? 'No product here has its info yet.' : 'No product has its info yet.';
+
+  const save = useSetSeries();
+  const put = async (m: ProductModelRow, to: Series) => {
+    try {
+      await save.mutateAsync({ modelId: m.id, modelName: m.name, series: to });
+      toast(`${m.name} is now in ${nameOf(to)}`);
+    } catch (e) { toast(`${m.name} was not changed. ${e instanceof Error ? e.message : 'Please try again.'}`); }
+  };
 
   return (
     <div className={css.root} style={{ color: '#221F20' }}>
+      <SeriesCards list={state.series} count={(n) => all.filter((m) => seriesOf(m) === n).length} toast={toast} />
       <div className={css.drops}>
         <Drop name="Category" value={cat} onChange={pickCat} options={[['', 'All categories'], ...storyCategories(models).map((t): [string, string] => [t, t])]} />
         <Drop name="Model" value={model} onChange={setModel} search options={[['', 'All models'], ...[...inCat].sort((a, b) => a.name.localeCompare(b.name)).map((m): [string, string] => [m.id, m.name])]} />
         <Drop name="Status" value={status} onChange={setStatus} options={[['all', `All (${rows.length})`], ['none', `No info yet (${count('none')})`], ['draft', `Draft (${count('draft')})`], ['ready', `Ready (${count('ready')})`]]} />
-        <Drop<Series | 0> name="Series" value={series} onChange={setSeries} end options={[[0, 'All series'], ...SERIES.map(([n]): [Series, string] => [n, `${fullSeries(n)} (${rows.filter((x) => x.story?.series === n).length})`])]} />
+        <Drop<Series | 'all'> name="Series" value={series} onChange={setSeries} end options={[['all', 'All series'], ...SERIES.map((n): [Series, string] => [n, `${nameOf(n)} (${rows.filter((x) => x.of === n).length})`])]} />
       </div>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, background: '#FFFFFF', border: '1px solid #E4DCCB', borderRadius: 16, overflow: 'hidden' }}>
-        {shown.map(({ m, story, cover, is }) => (
+        {shown.map(({ m, of, cover, is }) => (
           <li key={m.id} className={css.storyRow}>
-            <div style={{ position: 'relative', height: 62, borderRadius: 10, background: story ? LOOK[story.series].slot : '#ECEAE5', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div className={css.storyRowPhoto} style={{ position: 'relative', height: 62, borderRadius: 10, background: cover ? LOOK[of].slot : '#ECEAE5', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               {cover ? <Pic m={cover} alt={m.name} still />
                 : <ModelPhoto raw={m.photo_url} name={m.name} />}
             </div>
-            <div style={{ minWidth: 0 }}>
+            <div className={css.storyRowName}>
               <div style={{ fontSize: 16, fontWeight: 600, overflowWrap: 'anywhere' }}>{m.name}</div>
               <div style={{ fontSize: 14, color: '#5C5455' }}>{categoryLabel(m.category)}</div>
             </div>
-            <div className={css.storyRowState}>
-              {story && <div style={{ fontSize: 15, fontWeight: 600 }}>{fullSeries(story.series)}</div>}
-              <div style={{ fontSize: 14, fontWeight: 500, color: STATE[is][1] }}>{STATE[is][0]}</div>
+            <div className={css.storyRowSeries}>
+              <select aria-label={`Series of ${m.name}`} value={of} onChange={(e) => void put(m, Number(e.target.value) as Series)}
+                style={{ ...field, padding: '0 10px', cursor: 'pointer', ...(of ? { fontWeight: 600 } : { color: '#5C5455' }) }}>
+                {SERIES.map((n) => <option key={n} value={n}>{nameOf(n)}</option>)}
+              </select>
             </div>
+            <div className={css.storyRowState} style={{ fontSize: 14, fontWeight: 500, color: STATE[is][1] }}>{STATE[is][0]}</div>
             <div className={css.storyRowActions}>
               {is === 'ready' && <Link to={`/product-story/${m.id}`} style={{ ...btn, border: '1.5px solid #CFC4AE', color: '#221F20' }}>Sales view</Link>}
               <Link to={`/marketing/story/${m.id}`} style={is !== 'none' ? { ...btn, border: '1.5px solid #A6471E', color: '#A6471E' } : { ...btn, background: '#A6471E', color: '#FFF9EB' }}>{is !== 'none' ? 'Edit info' : 'Add info'}</Link>

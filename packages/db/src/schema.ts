@@ -13,7 +13,7 @@
 // ----------------------------------------------------------------------------
 
 import {
-  pgTable, pgEnum, uuid, text, integer, numeric, boolean, timestamp, date, jsonb, serial,
+  pgTable, pgEnum, uuid, text, integer, smallint, numeric, boolean, timestamp, date, jsonb, serial,
   primaryKey, index, check, uniqueIndex, type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
@@ -3439,3 +3439,31 @@ export const marketingSofaOptions = pgTable('marketing_sofa_options', {
     .on(sql`coalesce(${t.parentId}, '00000000-0000-0000-0000-000000000000'::uuid)`, sql`lower(btrim(${t.name}))`)
     .where(sql`${t.archivedAt} IS NULL`),
 }));
+
+/** The four series of Marketing › Product story (0236, owner 2026-12-25), as
+ *  Marketing words them. The number is fixed: 1 / 2 / 3 each have a design of
+ *  their own in the story screens, 0 is Non-series. */
+export const productSeries = pgTable('product_series', {
+  series:        smallint('series').primaryKey(),
+  name:          text('name').notNull(),
+  description:   text('description').notNull().default(''),
+  tone:          text('tone').notNull().default(''),
+  features:      text('features').notNull().default(''),
+  updatedBy:     text('updated_by'),
+  updatedByName: text('updated_by_name'),
+  updatedAt:     timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  seriesChk: check('product_series_series_chk', sql`${t.series} IN (0, 1, 2, 3)`),
+  nameChk:   check('product_series_name_chk', sql`btrim(${t.name}) <> ''`),
+}));
+
+/** Which series a product is in; no row = Non-series. model_id is a Houzs
+ *  product_models id in another database: opaque, with its name beside it. */
+export const productSeriesModels = pgTable('product_series_models', {
+  modelId:       text('model_id').primaryKey(),
+  modelName:     text('model_name').notNull(),
+  series:        smallint('series').notNull().references(() => productSeries.series),
+  updatedBy:     text('updated_by'),
+  updatedByName: text('updated_by_name'),
+  updatedAt:     timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});

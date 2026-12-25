@@ -3,14 +3,14 @@
 
 import { useState, type CSSProperties } from 'react';
 import { Brand, Fade, ICON, Pic, Positions, Price, Stage, outlined, see, solid } from './parts';
-import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, homeCaption, homeSpan, leadOf, same, visibleHomes, type StoryView } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, fullName, homeCaption, homeSpan, isPlain, leadOf, same, visibleHomes, type StoryView } from './story-model';
 
 export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, onEdit }: {
   view: StoryView; startId?: string | null; onBack: () => void; onPhoto: () => void; onFull: () => void; onChoose?: () => void; onEdit?: () => void;
 }) => {
   const { series, content, modelName } = view;
   const k = LOOK[series];
-  const sig = series === 1;
+  const sig = isPlain(series);
   const items = filledItems(content);
   const cover = coverOf(content);
   const homes = visibleHomes(content);
@@ -67,7 +67,7 @@ export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, 
         </>
       )}
       <header style={{ position: 'absolute', left: 48, right: 48, top: 18, minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', pointerEvents: 'none' }}>
-        <span style={{ pointerEvents: 'auto' }}><Brand series={series} onBack={read ? () => setReading(false) : onBack} /></span>
+        <span style={{ pointerEvents: 'auto' }}><Brand series={series} name={view.seriesName} onBack={read ? () => setReading(false) : onBack} /></span>
         {onEdit && (
           <button type="button" onClick={onEdit} style={{ pointerEvents: 'auto', minHeight: sig ? 46 : 44, cursor: 'pointer', color: k.fg, font: `500 15px ${SANS}`, whiteSpace: 'nowrap', ...(sig ? { padding: '0 14px', border: '1px solid #DAD8D3', borderRadius: 999, background: '#FFFFFF' } : { padding: 0, border: 0, background: 'transparent' }) }}>Edit info</button>
         )}
@@ -77,7 +77,7 @@ export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, 
         {sig ? (
           <>
             <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 16 }}>
-              <div style={{ minWidth: 0, fontSize: 15, fontWeight: 600, overflowWrap: 'anywhere' }}>Signature {modelName}</div>
+              <div style={{ minWidth: 0, fontSize: 15, fontWeight: 600, overflowWrap: 'anywhere' }}>{fullName(view)}</div>
               <Price series={series} amount={view.price} />
             </div>
             <h1 style={{ margin: '6px 0 0', fontFamily: SERIF, fontWeight: 400, fontSize: fitTitle(lead, 42, width), lineHeight: 1.2, letterSpacing: '-.01em', textWrap: 'balance', overflowWrap: 'anywhere' }}>{lead}</h1>
