@@ -24,8 +24,9 @@ import { buildDeliveryFeeCartInputs, cartLinesToSoItems, resolveItemCodes } from
 import { planVoucher, type VoucherCartLine } from '@2990s/shared/pos/voucher-apply';
 import { z } from 'zod';
 import { baseOf, comboRows, comboVersions, openChoices, rowsOf, type ComboWire } from './catalogue';
-import { configure, itemShape, lineKey, sumOf, type Reward, type Voucher } from './configure';
-import { Refusal, name, pick, ringgit, rm, sen, words, type Doing, type Kit, type Line } from './kit';
+import { codeVoucher, configure, itemShape, lineKey, sumOf, type Reward, type Voucher } from './configure';
+import { Refusal, name, pick, ringgit, rm, same, sen, words, type Doing, type Kit, type Line } from './kit';
+import { forward } from './layout';
 import { deliveryFees, orderAddons } from './lists';
 import { freeCampaign } from './orders';
 
@@ -42,8 +43,12 @@ export type AskedLine = z.infer<typeof lineArg>;
 
 /* ── what a line is, to the rules ─────────────────────────────────────────── */
 
-type Loose = { modelId?: string | null; category?: string; sizeId?: string; cells?: Array<{ id?: string; moduleId?: string }>; accessories?: Array<{ id: string; modelId: string; cellId: string }>; isFreeGift?: boolean; pwpCode?: string };
+type Loose = {
+  modelId?: string | null; category?: string; sizeId?: string; cells?: Array<{ id?: string; moduleId?: string }>; accessories?: Array<{ id: string; modelId: string; cellId: string }>; isFreeGift?: boolean; pwpCode?: string;
+  specialIds?: string[]; specialLabels?: string[]; specialChoices?: Record<string, string[]>; extraAddonNote?: string | null; extraAddonAmountRM?: number | null; remark?: string;
+};
 const loose = (c: CartConfig): Loose => c as Loose;
+const codeOf = (l: CartLine): string => (isPwpReward(l.config) ? loose(l.config).pwpCode ?? '' : '');
 const isGift = (l: CartLine): boolean => loose(l.config).isFreeGift === true;
 const modulesOf = (l: CartLine): string[] => (loose(l.config).cells ?? []).map((c) => String(c.moduleId ?? '')).filter(Boolean);
 const facts = (l: CartLine) => {
@@ -62,6 +67,12 @@ export interface Basket {
   spare: Grant[];
   /** Whatever may earn one, for Houzs to say. */
   mayEarn: (l: CartLine) => boolean;
+  /** Vouchers the customer brings from an earlier order. */
+  brought: Set<string>;
+  /** Items at a voucher's price whose voucher is gone, with no other to take its place. */
+  lapsed: CartLine[];
+  /** The lines of a cart or a quote there is already: the vouchers they earned are kept for it. */
+  old: Set<string>;
 }
 
 /* ── PWP and promo vouchers ───────────────────────────────────────────────── */
@@ -75,12 +86,34 @@ export const pwpRules = async (k: Kit): Promise<PwpRule[]> => (await k.houzs<{ r
 interface Grant { rule: PwpRule; by: string; left: number }
 /** One voucher an item here earned and another here is bought with. */
 interface Spent { rule: string; by: string; pays: string }
+/** The vouchers Houzs holds for this person's carts and quotes. */
+const heldCodes = async (k: Kit): Promise<Array<{ code: string; ruleId: string | null; cartLineKey: string | null }>> =>
+  (await k.houzs<{ codes?: Array<{ code: string; ruleId: string | null; cartLineKey: string | null }> }>('/pwp-codes/mine')).codes ?? [];
 /** The ones already on lines that exist: a cart, a quote. */
 export async function spentOn(k: Kit, lines: CartLine[]): Promise<Spent[]> {
-  const rewards = lines.filter((l) => isPwpReward(l.config) && loose(l.config).pwpCode);
+  const rewards = lines.filter(codeOf);
   if (!rewards.length) return [];
-  const mine = (await k.houzs<{ codes?: Array<{ code: string; ruleId: string | null; cartLineKey: string | null }> }>('/pwp-codes/mine')).codes ?? [];
-  return rewards.flatMap((l) => { const c = mine.find((x) => x.code === loose(l.config).pwpCode); return c?.cartLineKey ? [{ rule: c.ruleId ?? '', by: c.cartLineKey, pays: l.key }] : []; });
+  const held = new Map((await heldCodes(k)).map((c) => [c.code, c]));
+  const spent: Spent[] = [];
+  for (const l of rewards) {
+    const c = held.get(codeOf(l));
+    // One voucher pays for one item.
+    if (!c || !lines.some((x) => x.key === c.cartLineKey) || !held.delete(c.code)) continue;
+    spent.push({ rule: c.ruleId ?? '', by: c.cartLineKey!, pays: l.key });
+  }
+  return spent;
+}
+/** What a line may be bought with a voucher as: a sofa, as each combo it is made of. */
+const rewardsOf = (l: CartLine, combos: ComboWire[]): Reward[] => {
+  const f = facts(l);
+  return f.category !== 'SOFA' ? [{ rewardCategory: f.category, rewardModelId: f.modelId, sizeCode: f.sizeCode }]
+    : combos.filter((c) => matchComboBuild({ modules: f.builtCompartments } as Parameters<typeof matchComboBuild>[0], c)).map((c) => ({ rewardCategory: 'SOFA', rewardComboId: c.id }));
+};
+/** Is this a voucher from an earlier order that still pays for the item? One held for a cart is not. */
+async function brings(k: Kit, code: string, rewards: Reward[]): Promise<boolean> {
+  if ((await heldCodes(k)).some((c) => c.code === code)) return false;
+  for (const q of rewards) if ((await codeVoucher(k, code).covers(q)).valid) return true;
+  return false;
 }
 const leftOf = (grants: Grant[], spent: Spent[]): Grant[] => grants.map((g) => ({ ...g, left: g.left - spent.filter((s) => s.rule === g.rule.id && s.by === g.by).length }));
 
@@ -125,13 +158,27 @@ async function withGifts(k: Kit, lines: CartLine[], combos: ComboWire[]): Promis
 }
 
 /** Lines that exist already: a cart, a quote. */
-export async function basketOf(k: Kit, lines: CartLine[], rules?: PwpRule[], spent?: Spent[]): Promise<Basket> {
+export async function basketOf(k: Kit, lines: CartLine[], rules?: PwpRule[], spent?: Spent[], old = lines): Promise<Basket> {
   const [all, combos, used] = await Promise.all([rules ?? pwpRules(k), comboRows(k), spent ?? spentOn(k, lines)]);
   const filled = await withGifts(k, lines, combos);
   const rows = await rowsFor(k, filled.map((l) => l.config.productId));
   const earned = await Promise.all(filled.map((l) => earns(k, all, l, rows.get(l.config.productId), combos)));
   const spare = leftOf(earned.flat(), used).filter((g) => g.left > 0);
-  return { lines: filled, rows, combos, spare, mayEarn: (l) => all.some((r) => mayStart(r, l)) };
+  const brought = new Set<string>();
+  const lapsed: CartLine[] = [];
+  for (const l of filled.filter((x) => isPwpReward(x.config) && !used.some((s) => s.pays === x.key))) {
+    const [code, rewards] = [codeOf(l), rewardsOf(l, combos)];
+    if (code && !brought.has(code) && await brings(k, code, rewards)) { brought.add(code); continue; }
+    // Its voucher was used, given back, or is on another item. Another one earned here takes its place, as on the tablet.
+    const g = spare.find((x) => x.left > 0 && rewards.some((q) => pays(x.rule, q)));
+    if (g) g.left -= 1; else lapsed.push(l);
+  }
+  return { lines: filled, rows, combos, spare: spare.filter((g) => g.left > 0), mayEarn: (l) => all.some((r) => mayStart(r, l)), brought, lapsed, old: new Set(old.map((l) => l.key)) };
+}
+/** Nothing is sold at a voucher's price without the voucher. */
+export function vouchersHold(b: Basket, fix: string): Basket {
+  if (b.lapsed.length) throw new Refusal(`${b.lapsed.map((l) => titleOf(b, l)).join(', ')} ${b.lapsed.length === 1 ? 'is' : 'are'} at a voucher's price, and the voucher does not hold any more: it was used, given back, or is on another item. ${fix}`);
+  return b;
 }
 
 /** Items chosen in words, after those already there. */
@@ -145,6 +192,7 @@ export async function fill(k: Kit, asked: AskedLine[], already: CartLine[] = [])
   const add = async (a: AskedLine): Promise<void> => {
     const { at_voucher_price, free_under, houzs_price_rm, ...rest } = a;
     if (at_voucher_price && rest.pwp_code) throw new Refusal('Give a voucher code, or say it is bought with a voucher from this same list, not both.');
+    if (rest.pwp_code && lines.some((l) => same(codeOf(l), rest.pwp_code!))) throw new Refusal(`Voucher ${rest.pwp_code.toUpperCase()} is on another item here already. One voucher pays for one item.`);
     let hit: Grant | undefined;
     const own: Voucher | null = at_voucher_price ? {
       code: '', covers: async (q) => { hit = grants.find((g) => g.left > 0 && pays(g.rule, q)); return hit ? { valid: true, type: hit.rule.type } : { valid: false, reason: 'not_earned' }; },
@@ -162,8 +210,9 @@ export async function fill(k: Kit, asked: AskedLine[], already: CartLine[] = [])
     grants.push(...await earns(k, rules, main, item.card.row, combos));
   };
   for (const a of asked.filter((x) => !x.at_voucher_price)) await add(a);
-  for (const a of asked.filter((x) => x.at_voucher_price)) await add(a);
-  return basketOf(k, lines, rules, spent);
+  // One voucher for each: two of them are two items.
+  for (const a of asked.filter((x) => x.at_voucher_price)) for (let i = 0; i < (a.quantity ?? 1); i += 1) await add({ ...a, quantity: 1 });
+  return basketOf(k, lines, rules, spent, already);
 }
 
 /** A line given free, as the cart's Make free button does it: what is over the campaign's most stays paid for. */
@@ -186,14 +235,27 @@ export const titleOf = (b: Pick<Basket, 'rows'>, l: CartLine): string => {
   const row = b.rows.get(l.config.productId);
   return cartLineTitle(l.config, { modelName: l.config.kind === 'flat' ? row?.name : modelOf(row)?.name });
 };
-/** One line of a basket: the same words as the tablet's cart. */
-export function sayLine(b: Pick<Basket, 'rows'>, l: CartLine): string {
-  const c = l.config as Loose & { freeItemCampaign?: string | null; freeGiftCampaign?: string | null; remark?: string };
+/** What an item other than a sofa carries beside its choices. The tablet's own line leaves these out, and they are part of what is agreed to. */
+function extrasOf(l: CartLine): string[] {
+  const c = loose(l.config);
+  if (l.config.kind === 'sofa') return [];
+  const addons = (c.specialLabels ?? []).filter((label) => !l.config.summary.includes(label)).map((label) => {
+    const picked = (c.specialChoices?.[c.specialIds?.[c.specialLabels!.indexOf(label)] ?? ''] ?? []).filter(Boolean);
+    return `${label}${picked.length ? ` (${picked.join(', ')})` : ''}`;
+  });
+  return [...addons, ...(c.extraAddonNote ? [`${c.extraAddonNote}${c.extraAddonAmountRM ? ` +RM ${c.extraAddonAmountRM}` : ''}`] : [])];
+}
+/** One line of a basket: the words of the tablet's cart, and what they leave out. */
+export function sayLine(b: Pick<Basket, 'rows' | 'brought'>, l: CartLine): string {
+  const c = l.config as Loose & { freeItemCampaign?: string | null; freeGiftCampaign?: string | null };
   const cost = isGift(l) ? `free gift${c.freeGiftCampaign ? ` (${c.freeGiftCampaign})` : ''}` : isFreeItemLine(l.config) ? `free under ${c.freeItemCampaign ?? 'a campaign'}`
     : (l.config as { accessoryIncludedInCombo?: boolean }).accessoryIncludedInCombo ? 'in the combo price' : rm(Math.round(l.config.total * 100) * l.qty);
-  const detail = isGift(l) || l.config.summary === 'Flat price' ? '' : cartSummary(l.config);
+  const detail = [
+    isGift(l) || l.config.summary === 'Flat price' ? '' : cartSummary(l.config), ...extrasOf(l), l.config.kind === 'sofa' ? forward(l.config.cells ?? []) : '',
+  ].filter(Boolean).join(', ');
   const remark = l.config.kind !== 'sofa' && c.remark ? `. Remark: ${c.remark}` : '';
-  return `${l.qty} × ${titleOf(b, l)}${detail ? `, ${detail}` : ''}${isPwpReward(l.config) ? ' (PWP price)' : ''}${remark}: ${cost}`;
+  const pwp = isPwpReward(l.config) ? ` (PWP price${b.brought.has(codeOf(l)) ? `, with voucher ${codeOf(l)}` : ''})` : '';
+  return `${l.qty} × ${titleOf(b, l)}${detail ? `, ${detail}` : ''}${pwp}${remark}: ${cost}`;
 }
 export const sayAll = (b: Basket): Line[] => b.lines.map((l, i) => ({ what: `Item ${i + 1}`, from: '', to: sayLine(b, l) }));
 const CATEGORY: Record<string, string> = { SOFA: 'a sofa', MATTRESS: 'a mattress', BEDFRAME: 'a bedframe', ACCESSORY: 'an accessory' };
@@ -298,6 +360,8 @@ const reservePath = (key: string): string => `/pwp-codes/reserve?cartLineKey=${e
 export const giveBack = async (d: Doing, lines: CartLine[]): Promise<void> => {
   for (const l of lines) await d.send({ to: 'houzs', method: 'DELETE', path: reservePath(l.key) }).catch(() => undefined);
 };
+/** The items that earn vouchers and are not from a cart or a quote: only theirs are given back when nothing comes of it. */
+export const newOnes = (b: Basket): CartLine[] => b.lines.filter((l) => b.mayEarn(l) && !b.old.has(l.key));
 /** Have Houzs hand out the vouchers these items earn, and put them on the items bought with one. */
 export async function withCodes(k: Kit, d: Doing, b: Basket): Promise<CartLine[]> {
   const starters = b.lines.filter(b.mayEarn);
@@ -317,18 +381,24 @@ export async function withCodes(k: Kit, d: Doing, b: Basket): Promise<CartLine[]
     });
     codes.push(...(r.codes ?? []));
   }
-  const taken = new Set(b.lines.map((l) => loose(l.config).pwpCode).filter(Boolean));
+  const fits = (c: Code, l: CartLine): boolean => rewardsOf(l, b.combos).some((q) => c.rewardCategory.toUpperCase() === q.rewardCategory
+    && (q.rewardCategory === 'SOFA' ? !!c.rewardComboIds?.includes(q.rewardComboId!) : inList(q.rewardModelId, c.eligibleRewardModelIds)));
+  // A voucher that still holds stays where it is. One that Houzs gave away meanwhile gives its place to another.
+  const taken = new Set<string>();
+  const holds = new Set(b.lines.filter((l) => {
+    const code = codeOf(l);
+    if (!code || taken.has(code) || !(b.brought.has(code) || codes.some((c) => c.code === code && fits(c, l)))) return false;
+    return !!taken.add(code);
+  }).map((l) => l.key));
   const out = b.lines.map((l) => {
-    if (!isPwpReward(l.config) || loose(l.config).pwpCode) return l;
-    const f = facts(l);
-    const covered = b.combos.filter((c) => f.category === 'SOFA' && matchComboBuild({ modules: f.builtCompartments } as Parameters<typeof matchComboBuild>[0], c)).map((c) => c.id);
-    const hit = codes.find((c) => !taken.has(c.code) && c.rewardCategory.toUpperCase() === f.category && (f.category === 'SOFA' ? covered.some((id) => c.rewardComboIds?.includes(id)) : inList(f.modelId, c.eligibleRewardModelIds)));
+    if (!isPwpReward(l.config) || holds.has(l.key)) return l;
+    const hit = codes.find((c) => !taken.has(c.code) && fits(c, l));
     if (hit) taken.add(hit.code);
-    return hit ? { ...l, config: { ...l.config, pwpCode: hit.code } as CartConfig } : l;
+    return { ...l, config: { ...l.config, pwpCode: hit?.code ?? '' } as CartConfig };
   });
-  const without = out.find((l) => isPwpReward(l.config) && !loose(l.config).pwpCode);
+  const without = out.find((l) => isPwpReward(l.config) && !codeOf(l));
   if (without) {
-    await giveBack(d, starters);
+    await giveBack(d, newOnes(b));
     throw new Refusal(`Houzs gave no voucher that covers ${titleOf(b, without)}, so nothing was saved.`);
   }
   return out;

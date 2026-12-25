@@ -699,7 +699,8 @@ the page is POS › System › AI Connector.
 - **What only a person does:** a customer's signature (an order placed here is printed and signed
   afterwards), a PIN or a password, and who may use the connector.
 - What Houzs says about a person is asked again when it is more than ten minutes old. Without a
-  session there it holds fourteen days, and then the app is told to have them open the POS.
+  session there it holds an hour, and then the app is told to have them open the POS. When Houzs ends
+  the session (a changed password, signed out everywhere) their apps end too, and have to be allowed again.
 - Levels: a person's own, else the default (Off). Managers (Houzs `*`: Owner and Super Admin)
   start at Can change. The Tools tab switches one tool, or all look-ups or all changes of a part.
 - Both protocols are served at the one address: 2026-07-28, and `initialize` for older apps. Only

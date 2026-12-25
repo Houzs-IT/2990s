@@ -439,13 +439,13 @@ describe('who may do what', () => {
     await Promise.all(['get_series', 'get_story', 'list_products'].map((t) => asStaff('boss', 'PUT', `/ai-connector/tools/${t}`, { on: false })));
     expect((db.tables.ai_connector_settings![0]!.tools_off as string[]).sort()).toEqual(['get_series', 'get_story', 'list_products']);
   });
-  it('asks for the POS again after fourteen days, and forgets a permission Houzs took away', async () => {
+  it('asks for the POS after an hour without a session in Houzs, and forgets a permission Houzs took away', async () => {
     await setLevel(2, 'change');
     const { access_token: k } = await connected('mkt');
     const person = db.tables.ai_connector_people!.find((r) => r.user_id === 2)!;
-    person.facts_at = ago(13 * 24 * 60);
+    person.facts_at = ago(50);
     expect((await call(k, 'get_series')).isError).toBeUndefined();
-    person.facts_at = ago(15 * 24 * 60);
+    person.facts_at = ago(70);
     expect(said(await call(k, 'get_series'))).toContain('open the POS');
     STAFF.mkt = { ...people().mkt!, position_name: 'Sales Executive' };
     await asStaff('mkt', 'GET', '/ai-connector/me');

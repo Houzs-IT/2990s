@@ -63,6 +63,14 @@ export function standing(codes: readonly string[], depth: Depth, turned?: End): 
   return cells;
 }
 
+/** Which of its compartments come forward without a corner piece, in words: the list of them does not say. */
+export function forward(cells: ReadonlyArray<{ moduleId?: string; x?: number; rot?: number }>): string {
+  if (cells.some((c) => findModule(c.moduleId ?? '')?.group === 'Corner')) return '';
+  const along = cells.filter((c) => (c.rot ?? 0) % 180 === 0).map((c) => c.x ?? 0);
+  if (!along.length) return '';
+  return cells.filter((c) => (c.rot ?? 0) % 180 !== 0).map((c) => `the ${c.moduleId} comes forward at the ${(c.x ?? 0) <= Math.min(...along) ? ENDS[0] : ENDS[1]}`).join(', ');
+}
+
 /** The ways a set of compartments makes a sofa: in any order, and of those that may be one or another, either. A combo is kept as such a set. */
 export function ways(slots: readonly (readonly string[])[], makes: (codes: string[]) => boolean, most = 6): string[][] {
   const found = new Map<string, string[]>();

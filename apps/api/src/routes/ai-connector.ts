@@ -21,7 +21,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { Env, Variables } from '../env';
 import {
-  LEVELS, allowSignIn, db, endConnection, isManager, levelOf, linkHouzs, logEvent, openSignIn, readConnections, readPeople, readPerson, readSettings,
+  LEVELS, allowSignIn, db, endConnection, freshen, isManager, levelOf, linkHouzs, logEvent, openSignIn, readConnections, readPeople, readPerson, readSettings,
   saveSettings, setLevel, switchTools, unlinkHouzs, vouch,
 } from '../lib/ai-connector';
 import { OTHER_TITLES } from '../lib/ai-run';
@@ -141,8 +141,10 @@ aiConnector.post('/consent', async (c) => {
   if (refused) return c.json({ error: 'wrong_pin', reason: refused }, 403);
   // Before the code exists: it belongs to a person on record.
   await vouch(g.sb, g.caller);
+  // Were their last session over without anyone having noticed, this app would end with the ones before it.
+  const now = person && await freshen(c.env, g.sb, { ...person, vouchedAt: null });
   const code = await allowSignIn(g.sb, request, ask, g.caller.userId);
-  if (code && !person?.houzsKey) await linkHouzs(c.env, g.sb, g.caller.userId, bearerOf(c.req)!);
+  if (code && !now?.houzsKey) await linkHouzs(c.env, g.sb, g.caller.userId, bearerOf(c.req)!);
   return code ? back({ code }) : gone(c, EXPIRED);
 });
 
@@ -187,7 +189,7 @@ aiConnector.get('/people', async (c) => {
   const [settings, people, apps] = await Promise.all([readSettings(g.sb), readPeople(g.sb), readConnections(g.sb)]);
   return c.json({
     paused: settings.paused, defaultLevel: settings.defaultLevel, updatedAt: settings.updatedAt, updatedByName: settings.updatedByName, apps,
-    people: people.map(({ caller, ...p }) => ({ ...p, manager: !!caller && isManager(caller) })),
+    people: people.map(({ userId, name, title, level, setByName, setAt, vouchedAt, caller }) => ({ userId, name, title, level, setByName, setAt, vouchedAt, manager: !!caller && isManager(caller) })),
   });
 });
 

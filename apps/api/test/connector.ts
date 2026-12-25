@@ -82,7 +82,7 @@ const houzs = async (input: string | URL | Request, init: RequestInit = {}): Pro
   const body = typeof raw === 'string' ? JSON.parse(raw) as unknown : raw;
   seen.push({ method, path: `${path}${url.search}`, body, headers });
   const mine = instead[`${method} ${path}`] ?? instead[`${method} ${path}${url.search}`];
-  if (mine) { const out = mine(body, url); return out instanceof Response ? out : Response.json(out); }
+  if (mine) { const out = await mine(body, url); return out instanceof Response ? out : Response.json(out); }
   persona = PERSONA[token.replace(/^ai-/, '')] ?? 'sales';
   return simulation.handleSimulationRequest(url.toString(), init);
 };

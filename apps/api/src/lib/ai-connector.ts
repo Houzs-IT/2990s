@@ -13,16 +13,17 @@
 // ── WHOSE PERMISSIONS ───────────────────────────────────────────────────────
 // The person's, as Houzs last gave them. It is written down (`vouch`) each time they
 // open the POS, and asked again when it is more than ten minutes old (`freshen`), with
-// the session below. Someone who has left, or whose access was taken away, is stopped
-// there; switching them off on the page stops them at once.
+// the session below. Without one it holds for an hour. Someone who has left, or whose
+// access was taken away, is stopped there; switching them off on the page stops them at once.
 //
 // ── THEIR SESSION IN HOUZS ──────────────────────────────────────────────────
 // Orders, products and prices are Houzs's, so an app needs a session there. Houzs gives
 // this connector one of its own for the person (`linkHouzs`, POST /pos/connector-login
 // over there): it opens the POS's own routes only, and it ends with the person's others,
-// when they change their password or sign out everywhere. It is asked for with their own
-// sign-in, at Allow or the next time they open the POS, and kept here locked (AES-GCM,
-// for that person's row only). Cutting off their last app, or switching them off, ends it.
+// when they change their password or sign out everywhere. Their apps end with it then, and
+// have to be allowed again. It is asked for with their own sign-in, at Allow or the next
+// time they open the POS, and kept here locked (AES-GCM, for that person's row only).
+// Cutting off their last app, or switching them off, ends it.
 //
 // ── KEYS ────────────────────────────────────────────────────────────────────
 // Stored as SHA-256 hashes. They open this connector only. An app swaps its refresh
@@ -39,7 +40,7 @@ export const LEVELS = ['off', 'read', 'change'] as const;
 export type Level = (typeof LEVELS)[number];
 
 const DAY = 86_400_000;
-const VOUCHED_FOR = 14 * DAY;
+const VOUCHED_FOR = 3_600_000;
 const FRESH_FOR = 10 * 60_000;
 const ACCESS_FOR = 12 * 3_600_000;
 const REFRESH_FOR = 90 * DAY;
@@ -127,6 +128,8 @@ export interface Person {
   caller: HouzsCaller | null; vouchedAt: string | null;
   /** Their session in Houzs, locked: only `openLock` reads it. */
   houzsKey: string | null;
+  /** Houzs has just said that session is over. */
+  ended?: true;
 }
 const PERSON = 'user_id, name, title, level, set_by_name, set_at, facts, facts_at, houzs_key';
 
@@ -207,9 +210,19 @@ export async function unlinkHouzs(env: Env, sb: SupabaseClient, userId: number):
   if (key) await inHouzs(env, '/auth/logout', key).catch(() => null);
 }
 
-/** Houzs no longer knows the session: forget it, and what was written down about them with it. */
+export const CONNECT_AGAIN = 'Houzs ended the sign-in this app works through, as it does after a changed password. Please connect this app again (its settings in Claude or ChatGPT), then ask again.';
+/** Houzs no longer knows the session: forget it, and what was written down about them with it. It lives as long as
+ *  it is used, so someone ended it, and their apps end too. An app that a colleague connected would otherwise be
+ *  back the next time they open the POS, however often they change their password. */
 export async function houzsEnded(sb: SupabaseClient, p: Pick<Person, 'userId' | 'houzsKey'>): Promise<void> {
-  if (p.houzsKey) must(await sb.from('ai_connector_people').update({ houzs_key: null, houzs_key_at: null, facts: null }).eq('user_id', p.userId).eq('houzs_key', p.houzsKey));
+  if (!p.houzsKey) return;
+  const mine = must(await sb.from('ai_connector_people').update({ houzs_key: null, houzs_key_at: null, facts: null })
+    .eq('user_id', p.userId).eq('houzs_key', p.houzsKey).select('user_id').maybeSingle());
+  // Another call noticed it first, or there is a new session by now.
+  if (!mine) return;
+  for (const c of await readConnections(sb, p.userId)) {
+    if (await endConnection(sb, c.id, 'Houzs')) await logEvent(sb, c, 'disconnect', 'their sign-in in Houzs ended');
+  }
 }
 
 /** This person, with what Houzs says of them no more than ten minutes old, where there is a session to ask with. */
@@ -221,7 +234,7 @@ export async function freshen(env: Env, sb: SupabaseClient, p: Person | null): P
   if (r && !r.ok && r.status === 503) return p;
   if (!r?.ok || r.caller.userId !== p.userId) {
     await houzsEnded(sb, p);
-    return { ...p, houzsKey: null, caller: null };
+    return { ...p, houzsKey: null, caller: null, ended: true };
   }
   await vouch(sb, r.caller);
   return { ...p, name: r.caller.name || p.name, title: r.caller.positionName, caller: r.caller, vouchedAt: iso(Date.now()) };
@@ -240,6 +253,7 @@ export const levelOf = (s: Settings, own: Level | null, caller: HouzsCaller): Le
 /** What an AI app may do for this person right now, and if nothing, why, in words for them. */
 export function standing(s: Settings, p: Person | null, now: number): { level: Level; caller: HouzsCaller; why: null } | { level: 'off'; why: string } {
   if (s.paused) return { level: 'off', why: 'The AI Connector is paused. Whoever manages it can switch it back on in the POS, under AI Connector.' };
+  if (p?.ended) return { level: 'off', why: CONNECT_AGAIN };
   if (!p?.caller || !p.vouchedAt || now - Date.parse(p.vouchedAt) > VOUCHED_FOR) {
     return { level: 'off', why: 'Please open the POS (pos.2990shome.com), signed in as yourself, then ask again. This app works through that sign-in.' };
   }

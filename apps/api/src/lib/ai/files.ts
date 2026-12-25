@@ -17,13 +17,13 @@ const LASTS = 30 * 60_000;
 const KEPT = 2 * 86_400_000;
 const AT = 'ai-uploads/';
 
-/** What a link can be for. A picture is made smaller in the browser before it is sent. */
+/** What a link can be for. A picture is made smaller in the browser before it is sent: Houzs takes 2 MB for a product's photo and 5 MB for a slip. */
 export const KINDS = ['photo', 'payment slip or document', 'video'] as const;
 export type Kind = (typeof KINDS)[number];
 const PICTURES = ['image/jpeg', 'image/png', 'image/webp'];
 const TAKES: Record<Kind, { types: string[]; accept: string; most: number }> = {
   photo: { types: PICTURES, accept: 'image/*', most: 3 * MB },
-  'payment slip or document': { types: [...PICTURES, 'application/pdf'], accept: 'image/*,application/pdf', most: 10 * MB },
+  'payment slip or document': { types: [...PICTURES, 'application/pdf'], accept: 'image/*,application/pdf', most: 5 * MB },
   video: { types: ['video/mp4', 'video/quicktime', 'video/webm'], accept: 'video/*', most: 80 * MB },
 };
 
@@ -139,7 +139,7 @@ const smaller = async (f) => {
   const img = await createImageBitmap(f, { imageOrientation: 'from-image' }), k = Math.min(1, 2000 / Math.max(img.width, img.height)), c = document.createElement('canvas');
   c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-  for (const q of [.86, .7, .5]) { const b = await new Promise((r) => c.toBlob(r, 'image/jpeg', q)); if (b && b.size <= Math.min(MOST, 2.8 * 1048576)) return b; }
+  for (const q of [.86, .7, .5]) { const b = await new Promise((r) => c.toBlob(r, 'image/jpeg', q)); if (b && b.size <= Math.min(MOST, 1.9 * 1048576)) return b; }
   throw new Error('too large');
 };
 el('file').onchange = async () => {

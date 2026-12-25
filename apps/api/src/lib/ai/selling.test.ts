@@ -53,6 +53,35 @@ describe('looking at products and prices', () => {
     expect((await boss.look('price_check', { items: [{ product: 'AKKA-FIRM', size: 'King', pwp_code: 'PWP-DEMO-BED' }] })).refused).toBe('That voucher cannot be used for this item.');
   });
 
+  it('takes one voucher for one item', async () => {
+    const boss = await app('boss');
+    const bed = { product: 'ARIA', size: 'King', pwp_code: 'PWP-DEMO-BED' };
+    expect((await boss.look('price_check', { items: [bed, { ...bed, pwp_code: 'pwp-demo-bed', size: 'Queen' }] })).refused).toMatch(/Voucher PWP-DEMO-BED is on another item here already/);
+    expect((await boss.look('price_check', { items: [{ ...bed, quantity: 2 }] })).refused).toMatch(/A voucher pays for one item/);
+    // Two bought with the vouchers of two are two items, each with its own.
+    const two = await boss.look('price_check', { items: [{ product: 'AKKA-FIRM', size: 'King', quantity: 2 }, { product: 'ARIA', size: 'King', at_voucher_price: true, quantity: 2 }] });
+    expect(two.items.filter((x: string) => x.includes('ARIA'))).toEqual(['1 × ARIA, King · Fabric to confirm (PWP price): RM 1,490', '1 × ARIA, King · Fabric to confirm (PWP price): RM 1,490']);
+    expect((await boss.look('price_check', { items: [{ product: 'AKKA-FIRM', size: 'King' }, { product: 'ARIA', size: 'King', at_voucher_price: true, quantity: 2 }] })).refused).toMatch(/earns a voucher/);
+  });
+
+  it('says all that an item carries, also what the tablet\'s own line leaves out', async () => {
+    const boss = await app('boss');
+    const said = async (item: object): Promise<string> => (await boss.look('price_check', { items: [item] })).items[0];
+    expect(await said({ product: 'AKKA-FIRM', size: 'King', extra_charge_rm: 700, extra_charge_note: 'Express handling', remark: 'Third floor' })).toBe('1 × AKKA-FIRM, King, Express handling +RM 700. Remark: Third floor: RM 3,690');
+    expect(await said({ product: 'ARIA', size: 'King', pwp_code: 'PWP-DEMO-BED' })).toContain('(PWP price, with voucher PWP-DEMO-BED)');
+    // Which way a sofa of two lengths turns is not in the list of its compartments.
+    const linea = { product: 'LINEA', layout: '7FT + 6FT', seat_size: '24' };
+    const [straight, turned] = [await said(linea), await said({ ...linea, turned: 'right end' })];
+    expect(straight).not.toMatch(/comes forward/);
+    expect(turned).toContain('the 6FT comes forward at the right end');
+    expect(await said({ ...linea, turned: 'left end' })).toContain('the 7FT comes forward at the left end');
+    await (await boss.propose('change_cart', { add: [{ product: 'AKKA-FIRM', size: 'King' }] })).yes();
+    const { lines } = await screen('GET', '/pos-cart');
+    Object.assign(lines[0].config, { specialIds: ['TOP'], specialLabels: ['Firmer top'], specialChoices: { TOP: ['Both sides'] } });
+    await screen('PUT', '/pos-cart', { lines, sourceQuoteId: null });
+    expect((await boss.look('see_cart')).items[0]).toBe('1. 1 × AKKA-FIRM, King, Firmer top (Both sides): RM 2,990');
+  });
+
   it('prices a sofa with its pieces, fabric, legs and add-ons', async () => {
     const boss = await app('boss');
     const r = await boss.look('price_check', { items: [{ ...SOFA, sofa_accessories: [{ name: 'Back cushion', quantity: 2 }], special_add_ons: [{ name: 'Sofa Full Fabric' }], extra_charge_rm: 80, extra_charge_note: 'Longer legs', remark: 'Call first' }] });
@@ -145,6 +174,65 @@ describe('the cart and quotes', () => {
     await (await boss.propose('change_cart', { empty: true })).yes();
     expect((await screen('GET', '/pos-cart')).lines).toEqual([]);
     expect((await screen('GET', '/pwp-codes/mine')).codes).toEqual([]);
+  });
+
+  it('puts a voucher that still holds in the place of one that is gone, as the tablet does', async () => {
+    const boss = await app('boss');
+    const both = [{ product: 'AKKA-FIRM', size: 'King' }, { product: 'ARIA', size: 'King', at_voucher_price: true }];
+    const pay = async () => ({ ...NEW, payments: [cash(3000, await boss.file())] });
+    const code = async (): Promise<unknown> => (await screen('GET', '/pos-cart')).lines.find((l: any) => l.config.pwp)?.config.pwpCode;
+    const live = async (): Promise<string[]> => (await screen('GET', '/pwp-codes/mine')).codes.map((c: any) => c.code);
+
+    // An order from the cart that Houzs refuses leaves the cart, and its voucher, as they were.
+    await (await boss.propose('change_cart', { add: both })).yes();
+    const before = await code();
+    instead['POST /mfg-sales-orders'] = () => Response.json({ error: 'pricing_drift', itemCode: 'X', client: 1, server: 2 }, { status: 400 });
+    expect(await (await boss.propose('create_order', { ...await pay(), from_cart: true })).yes()).toMatch(/^Nothing was changed/);
+    expect(await live()).toEqual([before]);
+    delete instead['POST /mfg-sales-orders'];
+
+    // A quote and the cart it was loaded into share their vouchers: emptying the cart leaves the quote whole.
+    await (await boss.propose('save_quote', { customer_name: 'Lim', from_cart: true })).yes();
+    await (await boss.propose('change_cart', { load_quote: 'Lim' })).yes();
+    await (await boss.propose('change_cart', { empty: true })).yes();
+    expect(await live()).toEqual([before]);
+    // Even when it was given back by somebody else meanwhile.
+    const [mattress] = (await screen('GET', '/quotes')).quotes[0].cart;
+    await screen('DELETE', `/pwp-codes/reserve?cartLineKey=${mattress.key}`);
+    expect(await live()).toEqual([]);
+    expect(await (await boss.propose('create_order', { ...await pay(), quote: 'Lim' })).yes()).toMatch(/Order .* is placed/);
+    const [paid] = orders().at(-1)!.items.filter((i) => i.item_group === 'bedframe');
+    expect(paid.variants.pwpCode).not.toBe(before);
+  });
+
+  it('keeps the voucher of the item that stays when there are fewer that earn one', async () => {
+    const boss = await app('boss');
+    await (await boss.propose('change_cart', { add: [{ product: 'AKKA-FIRM', size: 'King', quantity: 2 }, { product: 'ARIA', size: 'King', at_voucher_price: true, quantity: 2 }] })).yes();
+    await (await boss.propose('change_cart', { remove: ['2'], set_quantity: [{ item: 'AKKA-FIRM', quantity: 1 }] })).yes();
+    const { lines } = await screen('GET', '/pos-cart');
+    expect((await screen('GET', '/pwp-codes/mine')).codes.map((c: any) => c.code)).toEqual([lines.find((l: any) => l.config.pwp).config.pwpCode]);
+  });
+
+  it('counts how many vouchers one item earns', async () => {
+    const boss = await app('boss');
+    const { rules } = await screen('GET', '/pwp-rules');
+    instead['GET /pwp-rules'] = () => ({ rules: rules.map((r: any) => ({ ...r, qtyPerTrigger: 2 })) });
+    // Houzs gives two for one mattress under this rule. The simulation gives one for each asked for.
+    instead['POST /pwp-codes/reserve'] = (body) => (body.productId.includes('akka') ? screen('POST', '/pwp-codes/reserve', { ...body, qty: body.qty * 2 }) : { codes: [] });
+    await (await boss.propose('change_cart', { add: [{ product: 'AKKA-FIRM', size: 'King' }, { product: 'ARIA', size: 'King', at_voucher_price: true, quantity: 2 }] })).yes();
+    expect((await boss.propose('change_cart', { add: [{ product: 'Contour pillow' }] })).shown).toContain('Contour pillow');
+    expect(await boss.refused('change_cart', { remove: ['AKKA-FIRM'] })).toMatch(/is bought with the voucher that AKKA-FIRM earns/);
+  });
+
+  it('sells nothing at a voucher\'s price once the voucher is gone and there is no other', async () => {
+    const boss = await app('boss');
+    await (await boss.propose('change_cart', { add: [{ product: 'ARIA', size: 'King', pwp_code: 'PWP-DEMO-BED' }] })).yes();
+    instead['GET /pwp-codes/PWP-DEMO-BED'] = () => ({ valid: false, reason: 'already_used' });
+    expect(await boss.look('see_cart')).toMatchObject({ voucher_does_not_hold_any_more: ['ARIA'] });
+    expect((await boss.look('price_check', { from_cart: true })).refused).toMatch(/^ARIA is at a voucher's price, and the voucher does not hold any more.*Take it out of the cart with change_cart/);
+    expect(await boss.refused('change_cart', { add: [{ product: 'Contour pillow' }] })).toMatch(/Take it out in the same change/);
+    await (await boss.propose('change_cart', { remove: ['ARIA'], add: [{ product: 'ARIA', size: 'King' }] })).yes();
+    expect(await boss.look('see_cart')).toMatchObject({ subtotal: 'RM 2,990' });
   });
 
   it('saves a quote, changes it, loads it and deletes it', async () => {
@@ -251,6 +339,23 @@ describe('placing an order', () => {
     // Then the person may take the price Houzs gave, as the tablet offers. Never a lower one.
     expect(await boss.look('price_check', { items: [{ ...items[0], houzs_price_rm: 3190 }] })).toMatchObject({ products: 'RM 3,190' });
     expect((await boss.look('price_check', { items: [{ ...items[0], houzs_price_rm: 2000 }] })).refused).toMatch(/only be taken when it is higher/);
+  });
+
+  it('says so when Houzs placed the order and could not book the payment', async () => {
+    const boss = await app('boss');
+    instead['POST /mfg-sales-orders'] = () => ({ docNo: '2990-SO-2612-900', paymentErrors: ['The deposit of RM 1,700.00 (cash) was NOT recorded: busy.'] });
+    const said = await (await boss.propose('create_order', { ...NEW, items: [{ product: 'AKKA-FIRM', size: 'King' }], payments: [cash(1700, await boss.file())] })).yes();
+    expect(said).toMatch(/Order 2990-SO-2612-900 is placed\. The deposit of RM 1,700\.00 \(cash\) was NOT recorded: busy\. Record it again with record_payment\./);
+  });
+
+  it('lists the customers of a name, and gives the details of one', async () => {
+    const sales = await app('sales');
+    const c = (name: string, phone: string) => ({ debtorName: name, phone, email: `${name}@x.com`, address1: 'Jalan 1', birthday: '1990-01-01', race: 'Chinese', lastDocNo: 'SO-1', lastOrderAt: '2026-11-02T02:00:00Z' });
+    instead['GET /mfg-sales-orders/customer-search'] = () => ({ customers: [c('Tan Ah', '+60123456789'), c('Tan Be', '+60198765432')] });
+    const all = await sales.look('find_customers', { name: 'Tan' });
+    expect(all.customers).toEqual([{ name: 'Tan Ah', phone: '+60123456789', last_order: 'SO-1', last_ordered: '2026-11-02' }, { name: 'Tan Be', phone: '+60198765432', last_order: 'SO-1', last_ordered: '2026-11-02' }]);
+    expect(all.note).toMatch(/Give the phone/);
+    expect((await sales.look('find_customers', { name: 'Tan', phone: '019-876 5432' })).customers).toMatchObject([{ name: 'Tan Be', address: 'Jalan 1', birthday: '1990-01-01' }]);
   });
 
   it('is not for the marketing account, and only the office starts an empty one', async () => {

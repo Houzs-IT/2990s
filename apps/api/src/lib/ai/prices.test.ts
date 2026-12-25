@@ -245,6 +245,7 @@ describe('the Fabric Add-on', () => {
     instead['POST /upgrade-prices'] = () => ({ ok: true });
     const starts_on = inDays(12);
     const ask = await boss.propose('set_fabric_add_on', { starts_on, sofa_add_on_a_rm: 200, series: [{ series: 'CG', sofa: 'No add-on' }], own_amounts: [{ product: 'BOOQIT', add_on_a_rm: 400 }] });
+    expect(await boss.refused('set_fabric_add_on', { own_amounts: [{ product: 'BOOQIT', add_on_a_rm: 400 }, { product: 'booqit', add_on_b_rm: 500 }] })).toMatch(/BOOQIT is in own_amounts twice/);
     // By then Add-on A is RM 150 already, and CG carries it.
     expect(ask.shown).toContain('Sofa, Add-on A: +RM 150 → +RM 200');
     expect(ask.shown).toContain('CG, sofa: Add-on A → No add-on');

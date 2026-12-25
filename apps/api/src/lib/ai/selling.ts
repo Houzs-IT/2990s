@@ -20,7 +20,7 @@ import { sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { makeSofaQuickPickLayout, priceSofaQuickPickLayout, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
 import { z } from 'zod';
 import { SO_FOR_OTHERS, callerHas } from '../houzs-identity';
-import { addonArg, basketOf, billOf, earliestDelivery, fill, giveBack, lineArg, openPicks, sayAll, sayLine, saySpare, spentOn, titleOf, withCodes, type AskedLine, type Basket } from './basket';
+import { addonArg, basketOf, billOf, earliestDelivery, fill, giveBack, lineArg, newOnes, openPicks, pwpRules, sayAll, sayLine, saySpare, spentOn, titleOf, vouchersHold, withCodes, type AskedLine, type Basket } from './basket';
 import { CATEGORY_NAME, SIZE_NAME, baseOf, cards, fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, rowsOf, type Product, type QuickPick } from './catalogue';
 import { atSeat, comboLaid, comesWith, depthOf, depthsOf, itemShape, laidOut, pricingOf, seatName, sumOf, waysOf, type Sofa } from './configure';
 import {
@@ -106,7 +106,8 @@ interface Quote { id: string; customer_name: string; customer_phone: string | nu
 const quotesNow = async (k: Kit): Promise<Quote[]> => (await k.houzs<{ quotes?: Quote[] }>('/quotes')).quotes ?? [];
 const pickQuote = async (k: Kit, asked: string): Promise<Quote> => pick(await quotesNow(k), asked, (q) => [q.id, q.customer_name], 'saved quote');
 const quoteBody = (lines: CartLine[]) => { const total = Math.round(cartSubtotal(lines)); return { cart: lines, subtotal: total, total }; };
-const RELOAD = 'If the POS is open on a tablet, go to another screen there first and come back: what is open there replaces this when it is changed.';
+/** The tablet reads its cart when it is opened, and not again. */
+const RELOAD = 'If the POS is open on a tablet, close it there and open it again. Until then it shows the cart as it was, and a change made there replaces this one.';
 
 const editShape = {
   add: z.array(lineArg).max(30).optional(), remove: z.array(name('An item, by its name or its number in the list')).max(30).optional(),
@@ -131,10 +132,12 @@ async function edited(k: Kit, now: CartLine[], a: Edits): Promise<{ basket: Bask
   }));
   // What an item earned a voucher for cannot stay without it.
   const paying = (await spentOn(k, now)).filter((v) => !gone.some((g) => g.key === v.pays));
+  const each = new Map((await pwpRules(k)).map((r) => [r.id, Math.max(1, Math.floor(r.qtyPerTrigger || 1))]));
   for (const l of was.lines) {
     const pays = paying.filter((v) => v.by === l.key);
     const left = gone.includes(l) ? 0 : sizes.get(l.key) ?? l.qty;
-    const on = pays.length > left && was.lines.find((x) => x.key === pays[0]!.pays);
+    const over = pays.find((v) => pays.filter((x) => x.rule === v.rule).length > left * (each.get(v.rule) ?? 1));
+    const on = over && was.lines.find((x) => x.key === over.pays);
     if (on) throw new Refusal(`${titleOf(was, on)} is bought with the voucher that ${titleOf(was, l)} earns. Take it out too.`);
   }
   const kept = was.lines.filter((l) => !gone.some((g) => g.key === l.key || g.key === accessoryOfKey(l.config))).map((l) => {
@@ -143,7 +146,7 @@ async function edited(k: Kit, now: CartLine[], a: Edits): Promise<{ basket: Bask
     const per = (l.config as { accessoryPerSofa?: number }).accessoryPerSofa ?? 1;
     return by ? { ...l, qty: by } : sofa && sizes.has(sofa) ? { ...l, qty: per * sizes.get(sofa)! } : l;
   });
-  const basket = await fill(k, a.add ?? [], kept);
+  const basket = vouchersHold(await fill(k, a.add ?? [], kept), 'Take it out in the same change, and add it again if it is still wanted.');
   const before = new Map(was.lines.map((l) => [l.key, sayLine(was, l)]));
   const after = new Map(basket.lines.map((l) => [l.key, sayLine(basket, l)]));
   const lines = [
@@ -155,18 +158,18 @@ async function edited(k: Kit, now: CartLine[], a: Edits): Promise<{ basket: Bask
 }
 async function shown(k: Kit, lines: CartLine[]): Promise<Record<string, unknown>> {
   const b = await basketOf(k, lines);
-  return filled({ items: b.lines.map((l, i) => `${i + 1}. ${sayLine(b, l)}`), subtotal: rm(sumOf(b.lines)), still_to_confirm: await openPicks(k, b), vouchers_it_earns: saySpare(b) });
+  return filled({ items: b.lines.map((l, i) => `${i + 1}. ${sayLine(b, l)}`), subtotal: rm(sumOf(b.lines)), still_to_confirm: await openPicks(k, b), vouchers_it_earns: saySpare(b), voucher_does_not_hold_any_more: b.lapsed.map((l) => titleOf(b, l)) });
 }
 
 /** What is being bought: items in words, a saved quote or the cart. */
 const source = { items: z.array(lineArg).min(1).max(30).optional(), quote: words(120, 'Or a saved quote, by its customer\'s name or its number').optional(), from_cart: z.boolean().optional().describe('Or what is in the cart of this person\'s tablet') };
 async function bought(k: Kit, a: { items?: AskedLine[]; quote?: string; from_cart?: boolean }): Promise<{ basket: Basket; quote: Quote | null; cart: boolean }> {
   if ([a.items, a.quote, a.from_cart].filter(Boolean).length !== 1) throw new Refusal('Say what is bought in one way: items, a saved quote, or from_cart.');
-  if (a.items) return { basket: await fill(k, a.items), quote: null, cart: false };
-  if (a.quote) { const quote = await pickQuote(k, a.quote); return { basket: await basketOf(k, quote.cart), quote, cart: false }; }
+  if (a.items) return { basket: vouchersHold(await fill(k, a.items), 'Give another voucher, or leave it out.'), quote: null, cart: false };
+  if (a.quote) { const quote = await pickQuote(k, a.quote); return { basket: vouchersHold(await basketOf(k, quote.cart), 'Take it out of the quote with edit_quote, and add it again.'), quote, cart: false }; }
   const cart = await cartNow(k);
   if (!cart.lines.length) throw new Refusal('The cart is empty.');
-  return { basket: await basketOf(k, cart.lines), quote: cart.sourceQuoteId ? (await quotesNow(k)).find((q) => q.id === cart.sourceQuoteId) ?? null : null, cart: true };
+  return { basket: vouchersHold(await basketOf(k, cart.lines), 'Take it out of the cart with change_cart, and add it again.'), quote: cart.sourceQuoteId ? (await quotesNow(k)).find((q) => q.id === cart.sourceQuoteId) ?? null : null, cart: true };
 }
 const extras = {
   order_add_ons: addonArg, additional_delivery_fee_rm: z.number().int().min(0).max(100_000).optional().describe('On top of the delivery fee, in whole RM: outstation, urgent or oversized'),
@@ -257,7 +260,11 @@ export const SELLING_TOOLS: Tool[] = [
       if ([a.empty, a.load_quote, a.add || a.remove || a.set_quantity].filter(Boolean).length !== 1) throw new Refusal('Say one thing: empty the cart, load a quote, or change its items.');
       if (a.empty) {
         const was = await basketOf(k, cart.lines);
-        return { title: 'Empty the cart', lines: mustChange(was.lines.map((l) => ({ what: 'Taken out', from: sayLine(was, l), to: '' })), 'The cart is empty already.'), run: async (d) => { await giveBack(d, was.lines.filter(was.mayEarn)); await d.send({ to: 'houzs', method: 'PUT', path: '/pos-cart', body: { lines: [], sourceQuoteId: null } }); } };
+        return { title: 'Empty the cart', lines: mustChange(was.lines.map((l) => ({ what: 'Taken out', from: sayLine(was, l), to: '' })), 'The cart is empty already.'), run: async (d) => {
+          // A cart that came from a saved quote shares its vouchers with it.
+          if (!cart.sourceQuoteId) await giveBack(d, was.lines.filter(was.mayEarn));
+          await d.send({ to: 'houzs', method: 'PUT', path: '/pos-cart', body: { lines: [], sourceQuoteId: null } });
+        } };
       }
       if (a.load_quote) {
         const q = await pickQuote(k, a.load_quote);
@@ -298,7 +305,7 @@ export const SELLING_TOOLS: Tool[] = [
       const phone = a.phone ? phoneOf(a.phone) : null;
       const open = await openPicks(k, basket);
       return {
-        title: `Save a quote for ${a.customer_name}`, note: [open.length ? `Still to confirm: ${open.join('; ')}.` : '', cart ? 'The cart is emptied, as it is on the tablet.' : ''].filter(Boolean).join(' ') || undefined,
+        title: `Save a quote for ${a.customer_name}`, note: [open.length ? `Still to confirm: ${open.join('; ')}.` : '', cart ? `The cart is emptied, as it is on the tablet. ${RELOAD}` : ''].filter(Boolean).join(' ') || undefined,
         lines: [...changed([{ what: 'Phone', from: '', to: phone ?? '' }, { what: 'Email', from: '', to: a.email ?? '' }]), ...sayAll(basket), { what: 'Total', from: '', to: rm(sumOf(basket.lines)) }],
         run: async (d) => {
           const lines = await withCodes(k, d, basket);
@@ -341,13 +348,21 @@ export const SELLING_TOOLS: Tool[] = [
   read({
     name: 'find_customers', title: 'Find a customer', area: 'Selling', who: SELLERS, may: sells,
     about: 'Customers who ordered before, with the details of their last order, to fill in a new one.',
-    args: { name: z.string().trim().min(2).max(120).describe('Part of their name') },
-    run: async (k, a) => ({
-      customers: (await customersCalled(k, a.name)).map((h) => filled({
-        name: h.debtorName, phone: h.phone, email: h.email, address: [h.address1, h.address2, h.postcode, h.city, h.customerState].filter(Boolean).join(', '), building_type: h.buildingType, race: h.race, birthday: h.birthday, gender: h.gender,
-        emergency_contact: [h.emergencyContactName, h.emergencyContactRelationship, h.emergencyContactPhone].filter(Boolean).join(', '), last_order: h.lastDocNo, last_ordered: dayOf(h.lastOrderAt),
-      })),
-    }),
+    args: { name: z.string().trim().min(2).max(120).describe('Part of their name'), phone: words(40, 'Their phone, when more than one customer has that name').optional() },
+    run: async (k, a) => {
+      const end = (s: string | null | undefined): string => (s ?? '').replace(/\D/g, '').slice(-8);
+      const found = (await customersCalled(k, a.name)).filter((h) => !a.phone || end(h.phone) === end(a.phone));
+      // As on the tablet: a list of names and phones, and the rest of the one that is chosen.
+      const one = found.length === 1;
+      return {
+        customers: found.map((h) => filled({
+          name: h.debtorName, phone: h.phone, last_order: h.lastDocNo, last_ordered: dayOf(h.lastOrderAt), ...(one ? {
+            email: h.email, address: [h.address1, h.address2, h.postcode, h.city, h.customerState].filter(Boolean).join(', '), building_type: h.buildingType, race: h.race, birthday: h.birthday, gender: h.gender,
+            emergency_contact: [h.emergencyContactName, h.emergencyContactRelationship, h.emergencyContactPhone].filter(Boolean).join(', '),
+          } : {}),
+        })), ...(found.length > 1 ? { note: 'Give the phone as well for the details of one of them.' } : {}),
+      };
+    },
   }),
   change({
     name: 'create_order', title: 'Place an order', area: 'Selling', who: SELLERS, may: sells,
@@ -499,7 +514,7 @@ async function placeIt(k: Kit, d: Doing, p: Placing): Promise<string> {
   const slips: string[] = [];
   for (const x of pays) slips.push(await sendSlip(k, d, x.slip));
   const lines = await withCodes(k, d, basket);
-  const undo = (): Promise<void> => giveBack(d, basket.lines.filter(basket.mayEarn));
+  const undo = (): Promise<void> => giveBack(d, newOnes(basket));
   const held = bill.voucher ? await d.send<{ redemptionId: string }>({ method: 'POST', path: `/campaign-promos/${bill.voucher.id}/claim`, body: { appliedCenti: bill.voucher.applied, redeemedByName: k.caller.name } }).catch(async (e) => { await undo(); throw e; }) : null;
 
   const money = pays.map((x, i) => {
@@ -520,10 +535,12 @@ async function placeIt(k: Kit, d: Doing, p: Placing): Promise<string> {
     items,
   };
   let doc: string;
+  let unpaid: string[] = [];
   try {
-    const r = await d.send<{ docNo?: string }>({ to: 'houzs', method: 'POST', path: '/mfg-sales-orders', headers: { 'Idempotency-Key': d.id }, body: payload });
+    const r = await d.send<{ docNo?: string; paymentErrors?: string[] }>({ to: 'houzs', method: 'POST', path: '/mfg-sales-orders', headers: { 'Idempotency-Key': d.id }, body: payload });
     if (!r.docNo) throw new Error('Houzs gave no order number.');
     doc = r.docNo;
+    unpaid = r.paymentErrors ?? [];
   } catch (e) {
     // Only a clear no is undone: an order that may have landed keeps its vouchers.
     if (e instanceof Refusal) {
@@ -533,13 +550,13 @@ async function placeIt(k: Kit, d: Doing, p: Placing): Promise<string> {
     throw e;
   }
   d.did(`Order ${doc} is placed.`);
-  const said = [`Order ${doc} is placed.`];
+  const said = [`Order ${doc} is placed.`, ...(unpaid.length ? [...unpaid, 'Record it again with record_payment.'] : [])];
   if (held) {
     await d.send({ method: 'POST', path: `/campaign-promos/redemptions/${held.redemptionId}/confirm`, body: { soDocNo: doc, customerName: f.name, customerPhone: f.phone } })
       .catch(() => said.push(`Its home voucher ${bill.voucher!.name} still shows as held: release and check it in Campaign Promos.`));
   }
   if (p.quote) await d.send({ to: 'houzs', method: 'PATCH', path: `/quotes/${encodeURIComponent(p.quote.id)}/cancel` }).catch(() => said.push('The quote is still on the list: delete it with delete_quote.'));
-  if (p.cart) await d.send({ to: 'houzs', method: 'PUT', path: '/pos-cart', body: { lines: [], sourceQuoteId: null } }).catch(() => said.push('The cart could not be emptied.'));
+  if (p.cart) await d.send({ to: 'houzs', method: 'PUT', path: '/pos-cart', body: { lines: [], sourceQuoteId: null } }).then(() => said.push('Before the next sale, close the POS on the tablet and open it again: until then it still shows this cart.'), () => said.push('The cart could not be emptied, so empty it on the tablet.'));
   const codes = await k.houzs<{ codes?: Array<{ code: string; status: string; type: string; rewardCategory: string }> }>(`/pwp-codes/by-so/${encodeURIComponent(doc)}`).then((r) => r.codes ?? [], () => []);
   const earned = codes.filter((c) => c.status === 'AVAILABLE');
   if (earned.length) said.push(`The customer has earned: ${earned.map((c) => `${c.code} (${c.type === 'promo' ? 'promo' : 'PWP'}, for a ${c.rewardCategory.toLowerCase()})`).join(', ')}.`);

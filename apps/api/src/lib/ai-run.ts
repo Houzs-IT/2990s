@@ -246,7 +246,12 @@ async function run(env: Env, c: Connection, name: string, raw: Record<string, un
     const yes = how.state === undefined ? name === CONFIRM : how.answer === 'yes';
     const note = yes ? null : how.answer === 'none' ? 'Not answered' : 'The person said no';
     if (!kept || !fits || !(await decide(sb, id, yes ? 'running' : 'cancelled', note))) {
-      return refused('Nothing is waiting under that id. It was answered already, or it waited more than 15 minutes. This call changed nothing: propose it again if it is still wanted.');
+      const past = await became(sb, c, id);
+      if (past) {
+        await log({ status: 'refused', note: 'Answered already. Nothing was done twice' });
+        return past.done ? { text: past.text } : refuse(past.text);
+      }
+      return refused('Nothing is waiting under that id for this call: it waited more than 15 minutes, the person said no, or it was asked for something else. This call changed nothing. Propose it again if it is still wanted.');
     }
     if (!yes) {
       return { text: how.answer === 'none' ? 'The question was not answered, so nothing was changed. Ask the person whether they still want it.' : 'The person said no. Nothing was changed.' };
@@ -314,14 +319,31 @@ async function run(env: Env, c: Connection, name: string, raw: Record<string, un
   }
 }
 
+const CALL_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** A plan of theirs that is still waiting for an answer. */
 async function waiting(sb: SupabaseClient, c: Connection, id: string): Promise<{ tool: string; plan: Kept } | null> {
-  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return null;
+  if (!CALL_ID.test(id)) return null;
   const { data, error } = await sb.from('ai_connector_calls').select('tool, change')
     .eq('id', id).eq('connection_id', c.id).eq('user_id', c.userId).eq('status', 'waiting').gt('expires_at', new Date().toISOString()).maybeSingle();
   if (error) throw new Error(error.message);
   const r = data as { tool: string; change: Kept } | null;
   return r && { tool: r.tool, plan: r.change };
+}
+
+/** What became of a change of theirs that somebody said yes to. An app that missed the answer sends its yes again,
+ *  and must not be told to propose it again: that is how a customer gets a second order. */
+async function became(sb: SupabaseClient, c: Connection, id: string): Promise<{ text: string; done: boolean } | null> {
+  if (!CALL_ID.test(id)) return null;
+  const { data, error } = await sb.from('ai_connector_calls').select('what, status, note, decided_at')
+    .eq('id', id).eq('connection_id', c.id).eq('user_id', c.userId).eq('kind', 'change').maybeSingle();
+  if (error) throw new Error(error.message);
+  const r = data as { what: string; status: string; note: string | null; decided_at: string | null } | null;
+  if (!r?.decided_at) return null;
+  const note = r.note ? ` ${r.note}` : '';
+  if (r.status === 'done') return { done: true, text: `This was done already, once: ${r.what}.${note} Do not propose it again.` };
+  if (r.status === 'failed') return { done: false, text: `This was tried already: ${r.what}.${note}` };
+  if (r.status !== 'running') return null;
+  return { done: false, text: `This was agreed to, and ${Date.now() - Date.parse(r.decided_at) < 5 * 60_000 ? 'is being done right now' : 'how it ended was not written down'}: ${r.what}. Look it up first. Do not propose it again before that.` };
 }
 
 /** Take the answer, once. The write itself is the check: of two answers at the same moment, one wins. */

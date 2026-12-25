@@ -62,9 +62,10 @@ export const AiConnect = () => {
                       <li>Everything it does is written down, and you can disconnect it at any time, in the POS under AI Connector.</li>
                       {d.paused && <li>The AI Connector is paused right now, so it will not work until it is switched on again.</li>}
                     </ul>
-                    {['localhost', '127.0.0.1'].includes(d.returnsTo)
-                      ? <p className={o.notice}>This goes back to a program on this computer. Allow it only if you have just started it yourself.</p>
-                      : <p className={a.soft}>After this you go back to <strong>{d.returnsTo}</strong>.</p>}
+                    <p className={o.notice}>
+                      Allow it only if you have just started this yourself. After this you go back to{' '}
+                      {['localhost', '127.0.0.1'].includes(d.returnsTo) ? 'a program on this computer' : <strong>{d.returnsTo}</strong>}.
+                    </p>
                     {d.proof === 'pin' && (
                       <label className={a.pin}>
                         Enter your PIN to allow it

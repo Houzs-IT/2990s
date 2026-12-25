@@ -236,7 +236,9 @@ describe('the option lists', () => {
     const cfg = await lists();
     instead['GET /maintenance-config/resolved'] = () => ({ data: { ...cfg, brandings: [] }, effectiveFrom: '2026-01-01', pendingEffectiveFrom: null });
     instead['POST /maintenance-config/changes'] = () => ({ ok: true });
-    await (await boss.propose('edit_option_list', { list: 'Brandings', add: [{ name: 'HILTON' }] })).yes();
+    const ask = await boss.propose('edit_option_list', { list: 'Brandings', add: [{ name: 'HILTON' }] });
+    expect(ask.shown).toContain('The list was empty, so the brands that products have go into it first: 2990.');
+    await ask.yes();
     expect(saved().config.brandings).toEqual(['2990', 'HILTON']);
   });
 });

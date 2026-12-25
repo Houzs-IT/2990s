@@ -188,7 +188,7 @@ const INSTRUCTIONS = [
 const DECISION = {
   type: 'object', required: ['decision'],
   properties: {
-    decision: { type: 'string', title: 'Make this change?', oneOf: [{ const: 'yes', title: 'Yes, make this change' }, { const: 'no', title: 'No, leave it as it is' }], default: 'yes' },
+    decision: { type: 'string', title: 'Make this change?', oneOf: [{ const: 'yes', title: 'Yes, make this change' }, { const: 'no', title: 'No, leave it as it is' }] },
   },
 };
 
@@ -257,7 +257,10 @@ async function answer(c: Ctx, who: Connection, m: unknown): Promise<Out> {
   const args = params.arguments ?? {};
   if (typeof params.name !== 'string' || !isObj(args)) return fault(id, -32602, 'A call needs the name of a tool and its arguments.');
   const how: How = { canAsk: asks, site: siteOf(c), ...(modern && typeof params.requestState === 'string' ? { state: params.requestState, answer: answerIn(params) } : {}) };
-  const reply = await callTool(c.env, who, params.name, args, how);
+  const work = callTool(c.env, who, params.name, args, how);
+  // An app that hangs up must not cut a change off half way.
+  later(c, work);
+  const reply = await work;
   if (!reply) return fault(id, -32602, `Unknown tool: ${params.name}`);
   if ('ask' in reply) {
     return done({

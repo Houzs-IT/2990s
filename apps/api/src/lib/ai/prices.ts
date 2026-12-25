@@ -478,6 +478,7 @@ export const PRICE_TOOLS: Tool[] = [
           for (const f of moving) save(`${g.label} for ${kind}s`, { to: 'houzs', method: 'PATCH', path: `/fabric-library/${encodeURIComponent(f.id)}/tier`, body: { field, tier } }, 'series', f.id, { [field]: tier });
         }
       }
+      const owned = new Set<string>();
       for (const x of a.own_amounts ?? []) {
         if (!!x.product === !!x.compartment) throw new Refusal('An amount of its own is for a product or for a compartment. Say one of them.');
         const model = x.product ? pick((await modelsOf(k)).filter((m) => ['SOFA', 'BEDFRAME'].includes(m.category)), x.product, (m) => [m.name, m.model_code], 'sofa or bedframe') : null;
@@ -486,6 +487,8 @@ export const PRICE_TOOLS: Tool[] = [
         const drop = (n: 'Add-on A' | 'Add-on B') => x.back_to_standard?.includes(n);
         const next: Own = { tier2Delta: drop('Add-on A') ? null : x.add_on_a_rm ?? was?.tier2Delta ?? null, tier3Delta: drop('Add-on B') ? null : x.add_on_b_rm ?? was?.tier3Delta ?? null };
         const label = model?.name ?? part!;
+        if (owned.has(label)) throw new Refusal(`${label} is in own_amounts twice. Put both of its amounts in one.`);
+        owned.add(label);
         const moved = changed([{ what: `${label}, Add-on A`, from: ownAmount(was?.tier2Delta), to: ownAmount(next.tier2Delta) }, { what: `${label}, Add-on B`, from: ownAmount(was?.tier3Delta), to: ownAmount(next.tier3Delta) }]);
         if (!moved.length) continue;
         lines.push(...moved);

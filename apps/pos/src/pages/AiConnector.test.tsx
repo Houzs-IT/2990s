@@ -248,7 +248,7 @@ describe('"Allow?"', () => {
     expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
     cleanup();
     open('/ai-connect?request=code');
-    expect(await screen.findByText(/only if you have just started it yourself/)).toBeInTheDocument();
+    expect(await screen.findByText(/only if you have just started this yourself.*a program on this computer/)).toBeInTheDocument();
     cleanup();
     open('/ai-connect?request=gone');
     expect(await screen.findByText('This request has ended.')).toBeInTheDocument();

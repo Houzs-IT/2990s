@@ -5,7 +5,8 @@
 // ----------------------------------------------------------------------------
 
 import { fabricTierAddon, isValidMalaysianPhone, normalizePhone, splitSofaCode, type FabricTier, type FreeItemCampaign } from '@2990s/shared';
-import { PROCEED_PAID_THRESHOLD, meetsProceedGate } from '@2990s/shared/order-rules';
+import { ALLOWED_SLIP_MIMES, MAX_SLIP_SIZE_BYTES } from '@2990s/shared/schemas';
+import { PROCEED_PAID_THRESHOLD, meetsProceedGate, meetsProcessingDatePaymentGate } from '@2990s/shared/order-rules';
 import { PAYMENT_METHOD_DEFAULT_LABELS, type PaymentMethodCode } from '@2990s/shared/payment-methods';
 import { modelOf, sizeIdToMfgCode } from '@2990s/shared/pos/catalogue';
 import { readMoney, readPaidTotal } from '@2990s/shared/pos/houzs-money-keys';
@@ -17,8 +18,8 @@ import { sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { sofaBuildCompartments, specialSelSurchargeRM } from '@2990s/shared/pos/special-addons';
 import { groupSoLinesForDisplay, sortSoLinesByGroupRank } from '@2990s/shared/so-line-display';
 import { z } from 'zod';
-import { fabricAddons, fabrics, openChoices, overrideFor, pickCard, pickFabric, productOf, rowsOf, type Card, type Product } from './catalogue';
-import { configure, itemShape, sofaItem, type Item } from './configure';
+import { fabricAddons, fabrics, openChoices, overrideFor, pickCard, pickFabric, productOf, rowsOf, specialAddons, type Card, type Product } from './catalogue';
+import { codeVoucher, configure, itemShape, sofaItem, type Item, type Voucher } from './configure';
 import {
   EVERYONE, MOVES_BACK, Refusal, SELLERS, anyone, change, changed, day, dayOf, filled, movesBack, mustChange, name, pick, read, rm, same, sells, sen, today, words,
   type Doing, type Kit, type Line, type Tool,
@@ -132,11 +133,34 @@ export const emailArg = () => z.string().trim().max(200).regex(/^[^\s@]+@[^\s@]+
 const header = (so: Row, next: Partial<Record<Field, string>> = {}): Row =>
   Object.fromEntries((Object.keys(FIELDS) as Field[]).map((f) => [FIELDS[f], (next[f] ?? text(so[COLUMN[f]])).trim() || null]));
 
+/** What may be changed on an order now: the tablet's own rule. */
+const scopeOf = (o: Order) => getSoEditScope({ status: text(o.so.status), proceededAt: (o.so.proceeded_at as string | null) ?? null, processingDate: processingOf(o.so) || null });
+/** The customer, the address and payments: until it is delivered. */
 const notDelivered = (o: Order): void => {
-  const scope = getSoEditScope({ status: text(o.so.status), proceededAt: (o.so.proceeded_at as string | null) ?? null, processingDate: processingOf(o.so) || null });
-  if (scope.isDeliveredLane) throw new Refusal(`${o.doc} is ${stageOf(o.so).toLowerCase()}, so it is closed to changes. A payment can still be recorded.`);
   if (o.so.status === 'CANCELLED') throw new Refusal(`${o.doc} is cancelled.`);
+  if (scopeOf(o).isDeliveredLane) throw new Refusal(`${o.doc} is ${stageOf(o.so).toLowerCase()}, so it is closed to changes here. The office looks after it in Houzs ERP.`);
 };
+/** Its items and dates: only until it proceeds. Production works from them. */
+const notProceeded = (o: Order): void => {
+  notDelivered(o);
+  if (scopeOf(o).editablePlaced) return;
+  const [stage, date] = [stageOf(o.so), processingOf(o.so)];
+  throw new Refusal(`${o.doc} ${stage.startsWith('Proceeded') ? 'has proceeded already' : `is ${stage.toLowerCase()}`}${date ? `, with processing date ${date}` : ''}, so its items and dates are locked. ${date && date >= today() ? 'Whoever may can move it back first, with move_order_back.' : 'The office handles a change to it.'}`);
+};
+/** Both dates, as Houzs takes them: together, in order, and with nothing left to confirm. A processing date sends the order to production. */
+function checkDates(o: Order, delivery: string, processing: string): void {
+  if (!delivery || !processing) throw new Refusal('The delivery date and the processing date go together, so give both. A processing date sends the order to production.');
+  if (processing < today()) throw new Refusal('That processing date has passed already.');
+  if (delivery !== ymd(o.so.customer_delivery_date)) checkDelivery(o.so, delivery);
+  if (processing > delivery) throw new Refusal(`The processing date cannot be after the delivery date (${delivery}).`);
+  const open = itemsOf(o).filter((i) => openOf(i).length);
+  if (open.length) throw new Refusal(`Some items still have choices to confirm: ${open.map((i) => `${i.name} needs ${openOf(i).join(', ')}`).join('; ')}. Fill them in with edit_order_item first.`);
+}
+/** What the customer has paid so far, in sen. */
+const paidOn = async (k: Kit, o: Order): Promise<number> => ((await k.houzs<{ payments?: Row[] }>(at(o.doc, '/payments'))).payments ?? []).reduce((n, p) => n + readMoney(p, 'amount'), 0);
+/** This person's own entry in the list of staff. */
+const ownStaffId = async (k: Kit): Promise<string | undefined> =>
+  ((await k.houzs<{ staff?: Array<{ id: string; userId?: number | null }> }>('/staff/pickable')).staff ?? []).find((s) => s.userId === k.caller.userId)?.id;
 
 /** Houzs lets one person at a time change the items of an order: take the turn, work, give it back. */
 async function withTurn<T>(d: Doing, o: Order, work: (headers: Record<string, string>) => Promise<T>): Promise<T> {
@@ -189,6 +213,8 @@ export async function payment(k: Kit, p: Pay, onNewOrder = false): Promise<{ met
   if (!p.slip_file) throw new Refusal('A payment is saved with a photo of its slip or receipt. Get a link with upload_link, ask the person to send it there, then call this again with its file_id as slip_file.');
   if (method !== 'cash' && !p.approval_code) throw new Refusal('Give the approval code or bank reference on the slip.');
   const slip = await k.file(p.slip_file);
+  if (!(ALLOWED_SLIP_MIMES as readonly string[]).includes(slip.type)) throw new Refusal('A slip is a photo or a PDF.');
+  if (slip.size > MAX_SLIP_SIZE_BYTES) throw new Refusal(`That slip is larger than ${MAX_SLIP_SIZE_BYTES / 1024 / 1024} MB. Ask for a photo of it instead.`);
   const months = p.installment_months ?? null;
   if (method === 'installment' && !months) throw new Refusal(`Say over how many months: ${(await choices(k, 'installment_plan')).map((o) => o.label || o.value).join(', ')}.`);
   const fields: Row = {
@@ -310,8 +336,8 @@ export const ORDER_TOOLS: Tool[] = [
 
   change({
     name: 'edit_order', title: 'Change an order\'s customer or dates', area: 'My orders', who: EVERYONE, may: anyone,
-    about: 'Changes the customer\'s name, phone, email or address, or the delivery and processing dates of an order.',
-    hint: 'Send only what should change. For the first processing date use proceed_order.',
+    about: 'Changes the customer\'s name, phone, email or address on an order, or sets its delivery and processing dates before it proceeds.',
+    hint: 'Send only what should change. The two dates go together, and at least 30% has to be paid for them. A processing date sends the order to production, as proceed_order does.',
     args: {
       order: orderArg, name: name('The customer\'s name').optional(), phone: words(40).optional(), email: emailArg().optional(), ...addressArgs,
       delivery_date: day().optional(), processing_date: day('When production starts, on or before the delivery date').optional(),
@@ -320,23 +346,31 @@ export const ORDER_TOOLS: Tool[] = [
       const o = await openOrder(k, a.order);
       notDelivered(o);
       const { so } = o;
+      const dated = a.delivery_date !== undefined || a.processing_date !== undefined;
+      if (dated) notProceeded(o);
+      if (!scopeOf(o).canEditControlledAddress && [a.postcode, a.city, a.state].some((x) => x !== undefined)) throw new Refusal(`The processing date of ${o.doc} has passed, so its postcode, city and state are locked. The rest of the address can still change.`);
       const was = { postcode: text(so.postcode), city: text(so.city), state: text(so.customer_state) };
       const next: Partial<Record<Field, string>> = {
         ...await placeOf(k, was, a), ...(a.name ? { name: a.name } : {}), ...(a.phone ? { phone: phoneOf(a.phone) } : {}), ...(a.email ? { email: a.email } : {}),
         ...(a.address !== undefined ? { address: a.address } : {}), ...(a.address_line_2 !== undefined ? { address_line_2: a.address_line_2 } : {}),
       };
       const [delivery, processing] = [ymd(so.customer_delivery_date), processingOf(so)];
-      if (a.processing_date && !processing) throw new Refusal('This order has not proceeded yet. Its first processing date sends it on to production: use proceed_order.');
       const [toDelivery, toProcessing] = [a.delivery_date ?? delivery, a.processing_date ?? processing];
-      if (a.delivery_date && a.delivery_date !== delivery) checkDelivery(so, a.delivery_date);
-      if (toProcessing && toDelivery && toProcessing > toDelivery) throw new Refusal(`The processing date (${toProcessing}) cannot be after the delivery date (${toDelivery}).`);
+      if (dated) {
+        checkDates(o, toDelivery, toProcessing);
+        const paid = await paidOn(k, o);
+        if (!meetsProcessingDatePaymentGate(paid, totalOf(so))) throw new Refusal(`A processing date needs at least 30% of the order paid. ${rm(paid)} of ${rm(totalOf(so))} is paid.`);
+      }
       const lines = mustChange([
         ...(Object.keys(FIELDS) as Field[]).map((f) => ({ what: LABEL[f], from: text(so[COLUMN[f]]), to: next[f] ?? text(so[COLUMN[f]]) })),
         { what: 'Delivery date', from: delivery, to: toDelivery }, { what: 'Processing date', from: processing, to: toProcessing },
       ]);
       return {
         title: `Change ${o.doc} for ${customerOf(so)}`, lines,
-        note: lines.some((l) => ['Name', 'Phone'].includes(l.what)) ? 'Houzs looks the customer up again by the new name and phone, and works the delivery fee out again.' : undefined,
+        note: [
+          lines.some((l) => ['Name', 'Phone'].includes(l.what)) ? 'Houzs looks the customer up again by the new name and phone, and works the delivery fee out again.' : '',
+          toProcessing !== processing ? 'With a processing date it goes to production, and its items and dates are locked from then on.' : '',
+        ].filter(Boolean).join(' ') || undefined,
         calls: [{
           to: 'houzs', method: 'PATCH', path: at(o.doc), body: {
             ...header(so, next), ...(toDelivery !== delivery ? { customerDeliveryDate: toDelivery } : {}), ...(toProcessing !== processing ? soProcessingDatePayload(toProcessing) : {}), recustomer: true, version: Number(so.version),
@@ -352,23 +386,18 @@ export const ORDER_TOOLS: Tool[] = [
     args: { order: orderArg, processing_date: day('When production starts, on or before the delivery date'), delivery_date: day('Only if it is not set yet, or changes').optional() },
     plan: async (k, a) => {
       const o = await openOrder(k, a.order);
-      notDelivered(o);
+      notProceeded(o);
       const { so } = o;
-      if (processingOf(so)) throw new Refusal(`${o.doc} has proceeded already, with processing date ${processingOf(so)}. To move the date, use edit_order.`);
       const delivery = a.delivery_date ?? ymd(so.customer_delivery_date);
-      const { payments } = await k.houzs<{ payments?: Row[] }>(at(o.doc, '/payments'));
-      const paid = (payments ?? []).reduce((n, p) => n + readMoney(p, 'amount'), 0);
+      const paid = await paidOn(k, o);
       const total = totalOf(so);
       const ready = meetsProceedGate({
         hasCustomerName: !!text(so.debtor_name).trim(), hasEmail: !!text(so.email).trim(), hasAddress: !!text(so.address1).trim(), hasPostcode: !!text(so.postcode).trim(), hasDeliveryDate: !!delivery, paid, total,
       });
       if (!ready) throw new Refusal(`${o.doc} cannot proceed yet. It still needs ${needsBeforeProceed({ ...so, paid_sen_total: paid }, { delivery }).join(', ')}.`);
-      const open = itemsOf(o).filter((i) => openOf(i).length);
-      if (open.length) throw new Refusal(`Some items still have choices to confirm: ${open.map((i) => `${i.name} needs ${openOf(i).join(', ')}`).join('; ')}. Fill them in with edit_order_item first.`);
-      if (a.delivery_date && a.delivery_date !== ymd(so.customer_delivery_date)) checkDelivery(so, a.delivery_date);
-      if (a.processing_date > delivery) throw new Refusal(`The processing date cannot be after the delivery date (${delivery}).`);
+      checkDates(o, delivery, a.processing_date);
       return {
-        title: `Proceed ${o.doc} for ${customerOf(so)}`, note: 'It goes to production. Only a Super Admin can take the processing date off again.',
+        title: `Proceed ${o.doc} for ${customerOf(so)}`, note: 'It goes to production, and its items and dates are locked from then on. Only a Super Admin can take the processing date off again.',
         lines: changed([{ what: 'Processing date', from: '', to: a.processing_date }, { what: 'Delivery date', from: ymd(so.customer_delivery_date), to: delivery }]),
         calls: [{ to: 'houzs', method: 'PATCH', path: at(o.doc), body: { ...header(so), ...(a.delivery_date ? { customerDeliveryDate: a.delivery_date } : {}), ...soProcessingDatePayload(a.processing_date), version: Number(so.version) } }],
       };
@@ -382,6 +411,7 @@ export const ORDER_TOOLS: Tool[] = [
       const o = await openOrder(k, a.order);
       const date = processingOf(o.so);
       if (!date) throw new Refusal(`${o.doc} has no processing date to take off.`);
+      if (!['CONFIRMED', 'IN_PRODUCTION'].includes(text(o.so.status))) throw new Refusal(`${o.doc} is ${stageOf(o.so).replace('Proceeded: ', '').toLowerCase()}, so it cannot be moved back.`);
       if (date < today()) throw new Refusal(`The processing date (${date}) has passed, so ${o.doc} stays as it is.`);
       return {
         title: `Move ${o.doc} for ${customerOf(o.so)} back to editing`, // Houzs keeps the two dates together: with one gone it clears the other.
@@ -398,21 +428,22 @@ export const ORDER_TOOLS: Tool[] = [
     args: { order: orderArg, ...payShape, paid_on: day('The day on the slip. Today if left out').optional(), reason: words(500, 'Only for an account Houzs asks a reason of').optional() },
     plan: async (k, a) => {
       const o = await openOrder(k, a.order);
-      if (o.so.status === 'CANCELLED') throw new Refusal(`${o.doc} is cancelled.`);
+      notDelivered(o);
       const { order: _o, paid_on, reason, ...pay } = a;
-      const p = await payment(k, pay);
-      const { payments } = await k.houzs<{ payments?: Row[] }>(at(o.doc, '/payments'));
-      const paid = (payments ?? []).reduce((n, x) => n + readMoney(x, 'amount'), 0);
+      if (paid_on && paid_on > today()) throw new Refusal('The day on the slip cannot be in the future.');
+      const paid = await paidOn(k, o);
       const total = totalOf(o.so);
+      if (paid >= total) throw new Refusal(`${o.doc} is fully paid already: ${rm(paid)} of ${rm(total)}.`);
+      const [p, collectedBy] = await Promise.all([payment(k, pay), ownStaffId(k)]);
       const after = paid + sen(a.amount_rm);
       return {
         title: `Record a payment on ${o.doc} for ${customerOf(o.so)}`, note: after > total ? `That is ${rm(after - total)} more than the order's total of ${rm(total)}.` : undefined,
-        lines: [{ what: 'Payment', from: '', to: `${p.said}, on ${paid_on ?? today()}` }, { what: 'Paid so far', from: `${rm(paid)} of ${rm(total)}`, to: `${rm(after)} of ${rm(total)}` }],
+        lines: [{ what: 'Payment', from: '', to: `${p.said}, on ${paid_on ?? today()}` }, { what: 'Paid so far', from: `${rm(paid)} of ${rm(total)}`, to: `${rm(after)} of ${rm(total)}` }, ...(reason ? [{ what: 'Reason', from: '', to: reason }] : [])],
         run: async (d) => {
           const uploadSessionId = await sendSlip(k, d, p.slip);
           await d.send({
             to: 'houzs', method: 'POST', path: at(o.doc, '/payments'), headers: { 'Idempotency-Key': d.id },
-            body: { paidAt: paid_on ?? today(), method: p.method, ...soMoneyPayload('amount', sen(a.amount_rm)), ...p.fields, uploadSessionId, ...(reason ? { reason } : {}) },
+            body: { paidAt: paid_on ?? today(), method: p.method, ...soMoneyPayload('amount', sen(a.amount_rm)), ...p.fields, ...(collectedBy ? { collectedBy } : {}), uploadSessionId, ...(reason ? { reason } : {}) },
           });
           return total > after ? `${rm(total - after)} is still to collect.` : 'The order is fully paid.';
         },
@@ -427,7 +458,7 @@ export const ORDER_TOOLS: Tool[] = [
     args: { order: orderArg, item: name('The item_id get_order gives, or the item\'s name'), fabric: itemShape.fabric, colour: itemShape.colour, leg_height: itemShape.leg_height, gap: itemShape.gap, divan_height: itemShape.divan_height, special_add_ons: itemShape.special_add_ons, extra_charge_rm: itemShape.extra_charge_rm, extra_charge_note: itemShape.extra_charge_note },
     plan: async (k, a) => {
       const o = await openOrder(k, a.order);
-      notDelivered(o);
+      notProceeded(o);
       const i = pickItem(o, a.item);
       const p = await productOfLine(k, i.line);
       const v = i.line.variants ?? {};
@@ -472,14 +503,16 @@ export const ORDER_TOOLS: Tool[] = [
       option(a.divan_height, 'divan height', 'divanHeight', bed('divan_height'), (to) => ({ divanHeight: to, divanHeightLabel: to }));
       if (a.special_add_ons) {
         const modules = i.isSofa ? sofaBuildCompartments(cellsOf(i)) : null;
-        const { specials } = p;
+        // Those on the item already count at today's price, switched off since or not: Houzs works the difference out that way.
+        const [all, had] = [await specialAddons(k), (v.specialIds as string[] | undefined) ?? []];
+        const offered = [...p.specials, ...all.filter((x) => had.includes(x.code) && !p.specials.some((s) => s.code === x.code))];
         const now = a.special_add_ons.map((want) => {
-          const addon = pick(specials, want.name, (x) => [x.label, x.code], `Special Add-on for ${i.name}`);
+          const addon = pick(offered, want.name, (x) => [x.label, x.code], `Special Add-on for ${i.name}`);
           const picked = addon.optionGroups.map((g, n) => (want.choices?.[n] ? pick(g.choices, want.choices[n], (c) => [c.label], `answer to "${g.label}"`).label : g.required ? ask(addon.label, g) : ''));
           return { id: addon.code, label: addon.label, choices: picked, cost: specialSelSurchargeRM(addon, picked, modules) };
         });
-        const before = ((v.specialIds as string[] | undefined) ?? []).map((id, n) => {
-          const addon = specials.find((x) => x.code === id);
+        const before = had.map((id, n) => {
+          const addon = all.find((x) => x.code === id);
           const picked = (v.specialChoices as Record<string, string[]> | undefined)?.[id] ?? [];
           return { label: addon?.label ?? (v.specialLabels as string[] | undefined)?.[n] ?? id, choices: picked, cost: addon ? specialSelSurchargeRM(addon, picked, modules) : 0 };
         });
@@ -513,7 +546,7 @@ export const ORDER_TOOLS: Tool[] = [
     args: { order: orderArg, item: name('The item_id get_order gives, or the item\'s name'), new_product: name('The new product, by its name or code'), size: itemShape.size },
     plan: async (k, a) => {
       const o = await openOrder(k, a.order);
-      notDelivered(o);
+      notProceeded(o);
       const i = pickItem(o, a.item);
       if (i.isSofa) throw new Refusal('This is a sofa. Exchange it with swap_order_sofa.');
       const code = text(i.line.variants?.pwpCode).trim();
@@ -545,7 +578,7 @@ export const ORDER_TOOLS: Tool[] = [
     plan: async (k, a) => {
       const { order, item, ...asked } = a;
       const o = await openOrder(k, order);
-      notDelivered(o);
+      notProceeded(o);
       const i = pickItem(o, item);
       if (!i.isSofa) throw new Refusal('This is not a sofa. Exchange it with swap_order_item.');
       const pieces = o.lines.filter((l) => text(l.item_group).toLowerCase() === 'fabric_accessory').map((l) => ({ code: l.item_code, description: text(l.description), qty: Number(l.qty ?? 1) }));
@@ -564,23 +597,30 @@ export const ORDER_TOOLS: Tool[] = [
   }),
   change({
     name: 'add_order_item', title: 'Add an item to an order', area: 'My orders', who: SELLERS, may: sells,
-    about: 'Adds a product to an order that is placed and has not gone to production, at today\'s price.',
-    args: { order: orderArg, ...itemShape, free_under: words(120, 'Give it free under this free item campaign').optional() },
+    about: 'Adds a product to an order that is placed and has not proceeded, at today\'s price. Where a voucher the order earned pays for it, that is used.',
+    args: {
+      order: orderArg, ...itemShape, free_under: words(120, 'Give it free under this free item campaign').optional(),
+      at_full_price: z.boolean().optional().describe('true: keep a voucher this order earned for another time'),
+    },
     plan: async (k, a) => {
-      const { order, free_under, ...asked } = a;
+      const { order, free_under, at_full_price, ...asked } = a;
       const o = await openOrder(k, order);
-      if (o.so.status !== 'CONFIRMED') throw new Refusal(`${o.doc} is ${stageOf(o.so).toLowerCase()}. Items can only be added while it is confirmed.`);
-      const date = processingOf(o.so);
-      if (date && date < today()) throw new Refusal(`The processing date (${date}) has passed, so nothing more can be added to ${o.doc}.`);
+      notProceeded(o);
       if (o.so.has_children) throw new Refusal(`${o.doc} already has a delivery order or an invoice, so nothing more can be added.`);
-      const made = await configure(k, asked);
+      const own = asked.pwp_code || free_under || at_full_price ? null : await earnedOn(k, o.doc);
+      const several = (asked.quantity ?? 1) > 1;
+      const made = own && !several ? await configure(k, asked, own) : await configure(k, asked);
+      if (own && several) await configure(k, { ...asked, quantity: 1 }, own);
       if (made.lines.length > 1) throw new Refusal('A sofa with Sofa Accessories on it cannot be added to an order that is placed. Make a new order for it.');
-      if (date && made.open.length) throw new Refusal(`This order has a processing date already, so ${made.card.name} needs ${made.open.join(', ')} now.`);
       const free = free_under ? await freeCampaign(k, free_under, asked.pwp_code) : null;
       const body = await asItem(k, made);
       const price = free ? 0 : made.total;
       return {
-        title: `Add ${made.card.name} to ${o.doc} for ${customerOf(o.so)}`, note: made.open.length ? `Still to confirm: ${made.open.join(', ')}.` : undefined,
+        title: `Add ${made.card.name} to ${o.doc} for ${customerOf(o.so)}`,
+        note: [
+          made.open.length ? `Still to confirm: ${made.open.join(', ')}.` : '',
+          own?.code ? (several ? `This order earned voucher ${own.code}, which pays for one of them: add one by itself to use it.` : `This order earned that voucher.`) : '',
+        ].filter(Boolean).join(' ') || undefined,
         lines: [
           { what: 'Item', from: '', to: `${made.lines[0]!.qty} × ${made.card.name}${made.said.length ? `: ${made.said.join('; ')}` : ''}` }, { what: 'Price', from: '', to: free ? `Free under ${free.name}` : rm(price) },
           { what: 'Order total', from: rm(totalOf(o.so)), to: `${rm(totalOf(o.so) + price)}, before any change to the delivery fee` },
@@ -591,6 +631,17 @@ export const ORDER_TOOLS: Tool[] = [
   }),
 ];
 
+/** The vouchers this order earned and has not used, for the item that one of them pays for. The tablet puts it on by itself. */
+async function earnedOn(k: Kit, doc: string): Promise<Voucher | null> {
+  const free = ((await k.houzs<{ codes?: Array<{ code: string; status: string }> }>(`/pwp-codes/by-so/${encodeURIComponent(doc)}`)).codes ?? []).filter((c) => c.status === 'AVAILABLE');
+  const own: Voucher = {
+    code: '', ifItFits: true, covers: async (q) => {
+      for (const { code } of free) { const r = await codeVoucher(k, code).covers(q); if (r.valid) { own.code = code; return r; } }
+      return { valid: false };
+    },
+  };
+  return free.length ? own : null;
+}
 function ask(addon: string, g: { label: string; choices: Array<{ label: string }> }): never {
   throw new Refusal(`${addon} asks "${g.label}": ${g.choices.map((c) => c.label).join(', ')}. Say which.`);
 }

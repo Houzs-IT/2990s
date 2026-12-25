@@ -438,11 +438,12 @@ export const OPTION_TOOLS: Tool[] = [
       const l = q.list;
       const { key, priced, sized } = infoOf(l);
       const was = structuredClone(cfg);
-      if (l === 'Brandings' && !maintValues(cfg.brandings).some((b) => b.trim())) cfg.brandings = await brandsInUse(k);
+      const unlisted = l === 'Brandings' && !maintValues(cfg.brandings).some((b) => b.trim());
+      if (unlisted) cfg.brandings = await brandsInUse(k);
       let xs = [...entriesOf(cfg, l)];
       const free = (v: string): void => { const twin = xs.find((e) => same(valueOf(e), v)); if (twin) throw new Refusal(`${l} already has ${valueOf(twin)}${maintEntryActive(twin as MaintPoolEntry) ? '' : ', switched off: switch it on instead'}.`); };
       const lines: Line[] = [];
-      const notes: string[] = [];
+      const notes: string[] = unlisted && xs.length ? [`The list was empty, so the brands that products have go into it first: ${xs.map(valueOf).join(', ')}.`] : [];
       const renames: Array<{ from: string; to: string }> = [];
       const measured: string[] = [];
 

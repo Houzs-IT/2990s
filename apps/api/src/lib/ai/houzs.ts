@@ -12,9 +12,12 @@
 
 import { REQUIRED_VARIANT_AXES_BY_CATEGORY } from '@2990s/shared/so-variant-rule';
 import type { Env } from '../../env';
+import { CONNECT_AGAIN } from '../ai-connector';
 import { Refusal, rm, type Call, type Picture } from './kit';
 
 export const OPEN_THE_POS = 'Please open the POS (pos.2990shome.com), signed in as yourself, then ask again. This app works through that sign-in, and it has none right now.';
+/** A no that does not say whether it was saved. */
+const UNSURE = new Set<unknown>(['idempotency_in_flight', 'idempotency_key_reused']);
 const LOOK_FOR = 30_000;
 const SAVE_FOR = 60_000;
 
@@ -46,10 +49,10 @@ export function houzsAs(env: Env, key: () => Promise<string>, ended: () => Promi
     if (res.ok) return res;
     if (res.status === 401) {
       await ended();
-      throw new Refusal(OPEN_THE_POS, 'houzs_signed_out');
+      throw new Refusal(CONNECT_AGAIN, 'houzs_signed_out');
     }
     const said = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (res.status >= 500 && method !== 'GET') throw new Error(`Houzs answered ${res.status} to ${method} ${path}: ${JSON.stringify(said).slice(0, 300)}`);
+    if ((res.status >= 500 || UNSURE.has(said.error)) && method !== 'GET') throw new Error(`Houzs answered ${res.status} to ${method} ${path}: ${JSON.stringify(said).slice(0, 300)}`);
     throw new Refusal(inWords(res.status, said), typeof said.error === 'string' ? said.error : undefined, said);
   };
   return {
@@ -88,8 +91,6 @@ const KNOWN: Record<string, string> = {
   pwp_reward_sofa_revert_unsupported: 'The voucher this item gave has paid for a sofa, so the coordinator handles the exchange.',
   sofa_set_not_priced_in_fabric: 'This sofa was sold as a set, and the set has no price in that fabric. Set one in Combo Pricing, or choose a fabric at the same price.',
   discount_exceeds_new_price: 'The discount on this sofa is more than its price in that fabric. The coordinator handles this change.',
-  idempotency_in_flight: 'This is still being saved. Wait a moment and look at the order list. Do not send it again.',
-  idempotency_outcome_unknown: 'It is not certain whether this was saved. Look at the order list before anything else, and do not send it again.',
   unknown_item_code: 'Houzs has no product under that code.', pos_ai_session_scope: 'The connector may not do that in Houzs.',
 };
 const FIELDS: Record<string, string> = {

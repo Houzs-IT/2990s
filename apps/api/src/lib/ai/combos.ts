@@ -423,6 +423,7 @@ const ON_TOP: Tool[] = [
     },
     plan: async (k, a) => {
       const all = await orderAddons(k) as Service[];
+      const listed = (code: string | null): string | undefined => (code ? `${code} goes into the product list as a service, if it is not there yet.` : undefined);
       const mint = (code: string, label: string) => ({ to: 'houzs' as const, method: 'POST' as const, path: '/mfg-products', body: { code, name: label, category: 'SERVICE' } });
       const saved = (code: string | null, label: string, call: NonNullable<Plan['calls']>[number]): Plan['run'] => async (d) => {
         // The code is a service in the product list first. One that is there already is used as it is.
@@ -437,7 +438,7 @@ const ON_TOP: Tool[] = [
         const price = a.price_rm === undefined || a.price_rm === rateOf(r) ? {} : r.kind === 'floors_items' ? { perFloorItem: a.price_rm } : { price: a.price_rm };
         const moved = code !== (r.serviceSku ?? null);
         return {
-          title: `Change the order add-on ${r.label}`, lines,
+          title: `Change the order add-on ${r.label}`, lines, note: listed(moved ? code : null),
           run: saved(moved ? code : null, r.label, { to: 'houzs', method: 'PATCH', path: `/addons/${encodeURIComponent(r.id)}`, body: { ...price, ...(moved ? { serviceSku: code } : {}), ...(a.on === undefined || a.on === r.enabled ? {} : { enabled: a.on, showAtHandover: a.on }) } }),
         };
       }
@@ -450,7 +451,7 @@ const ON_TOP: Tool[] = [
       const kind = CHARGED[a.charged ?? 'for each piece'];
       const code = a.service_code || null;
       return {
-        title: `Create the order add-on ${a.name}`,
+        title: `Create the order add-on ${a.name}`, note: listed(code),
         lines: changed([{ what: 'Name', from: '', to: a.name }, { what: 'About', from: '', to: a.about ?? '' }, { what: 'Price', from: '', to: `${myr(a.price_rm)} ${a.charged ?? 'for each piece'}${a.unit && kind !== 'flat' ? ` (${a.unit})` : ''}` }, { what: 'Service code', from: '', to: code ?? GENERAL_CODE }, { what: 'Switched', from: '', to: onOff(a.on ?? true) }]),
         run: saved(code, a.name, {
           to: 'houzs', method: 'POST', path: '/addons',
