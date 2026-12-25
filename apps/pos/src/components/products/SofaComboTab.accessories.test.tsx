@@ -118,6 +118,22 @@ describe('New combo with sofa accessories', () => {
     expect(alerted).toEqual([]);
   });
 
+  it('can price the set with its pieces for one fabric tier', async () => {
+    openNewCombo('8212');
+    addModule('6FT');
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sofa Accessory' }));
+    fireEvent.click(accessoryCard().getByRole('button', { name: 'One more SB03' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'P4 (FL)' }).at(-1)!); // the form's own toggle
+    fireEvent.change(screen.getByLabelText('Selling price at DEFAULT'), { target: { value: '5990' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+    expect(mocks.create.mock.calls[0]![0]).toMatchObject({
+      accessories: [{ modelId: 'sb03', qty: 1 }],
+      sellingPricesByHeight: { DEFAULT: null },
+      tierPrices: { PRICE_4: { sellingPricesByHeight: { DEFAULT: 599000 } } },
+    });
+  });
+
   it('keeps a label that was typed, and sends no accessories for a bare set', async () => {
     openNewCombo('8212');
     addModule('6FT');
@@ -227,7 +243,7 @@ describe('a combo that includes sofa accessories', () => {
 
     const card = within(screen.getByText('Straight set').closest('div')!.parentElement!);
     fireEvent.click(card.getByRole('button', { name: 'History' }));
-    expect(screen.getByText('8212 · 6FT + 7FT + BC07-MF × 3 · SB03 × 3 · PRICE_1')).toBeInTheDocument();
+    expect(screen.getByText('8212 · 6FT + 7FT + BC07-MF × 3 · SB03 × 3')).toBeInTheDocument();
   });
 
   it('shows the pieces read-only in Edit, and an edit leaves them alone', async () => {

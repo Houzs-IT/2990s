@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SeatHeightPrice } from './mfg-products-queries';
 import {
-  SOFA_SELL_TIER,
   sellingForHeightTier,
   upsertHeightTierSelling,
 } from './seat-height-selling';
@@ -12,7 +11,7 @@ import {
    drops the slot" would be silently reverted in production with no error on
    either side. See the module header. */
 
-const P1 = SOFA_SELL_TIER;
+const P1 = 'PRICE_1';
 
 describe('upsertHeightTierSelling', () => {
   it('creates a selling-only slot on an empty grid', () => {
@@ -64,6 +63,17 @@ describe('upsertHeightTierSelling', () => {
     const next = upsertHeightTierSelling(arr, '24', P1, 120000);
     expect(next[1]).toEqual(arr[1]);
     expect(next[2]).toEqual(arr[2]);
+  });
+
+  it('keeps each fabric tier its own price at the same size', () => {
+    const p1 = upsertHeightTierSelling(null, '24', P1, 99000);
+    const both = upsertHeightTierSelling(p1, '24', 'PRICE_4', 250000);
+    expect(both).toEqual([
+      { height: '24', tier: P1, sellingPriceSen: 99000 },
+      { height: '24', tier: 'PRICE_4', sellingPriceSen: 250000 },
+    ]);
+    expect(sellingForHeightTier(both, '24', 'PRICE_4')).toBe(250000);
+    expect(sellingForHeightTier(both, '24', 'PRICE_3')).toBeNull();
   });
 
   it('treats a tier-less legacy slot as PRICE_2, so a P1 write appends', () => {

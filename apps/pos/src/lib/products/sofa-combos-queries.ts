@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SofaPriceTier } from '@2990s/shared';
 
 import { authedFetch, IS_HOUZS } from '../apiClient';
+import type { ComboTierPricesWire } from '../sofa-price-tiers';
 
 /* On Houzs the POS's combos live in their own table (scm.pos_sofa_combos) behind
    /pos-pools/sofa-combos, which only this POS writes. Owner 2026-09-26: Houzs's
@@ -30,6 +31,8 @@ export type SofaComboRule = {
   sellingPricesByHeight: Record<string, number | null>;
   /** PWP (换购) selling price per height (Phase 2). {} = unset. POS-only. */
   pwpPricesByHeight?: Record<string, number | null>;
+  /** The combo's prices for fabrics of other tiers than `tier` (owner 2026-12-25). */
+  tierPrices?: ComboTierPricesWire;
   /** 0170 — accessory free gifts granted when this combo is the cart's sofa build (trigger by combo, D9). */
   defaultFreeGifts?: { giftProductId: string; qty: number; campaignName?: string | null }[];
   label: string | null;
@@ -55,6 +58,7 @@ export type NewSofaCombo = {
   /** Optional COST override — normally omitted so the server auto-detects it. */
   pricesByHeight?: Record<string, number | null>;
   pwpPricesByHeight?: Record<string, number | null>;
+  tierPrices?: ComboTierPricesWire;
   defaultFreeGifts?: { giftProductId: string; qty: number; campaignName?: string | null }[];
   label?: string | null;
   effectiveFrom: string;
@@ -135,7 +139,7 @@ export function useUpdateSofaCombo() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({
-      id, pricesByHeight, sellingPricesByHeight, pwpPricesByHeight, defaultFreeGifts, label, effectiveFrom, notes,
+      id, pricesByHeight, sellingPricesByHeight, pwpPricesByHeight, tierPrices, defaultFreeGifts, label, effectiveFrom, notes,
     }: {
       id: string;
       /** Existing COST, passed back UNCHANGED (the PUT requires the field) so an
@@ -143,6 +147,8 @@ export function useUpdateSofaCombo() {
       pricesByHeight: Record<string, number | null>;
       sellingPricesByHeight?: Record<string, number | null>;
       pwpPricesByHeight?: Record<string, number | null>;
+      /** Omitted = the saved ones stay. */
+      tierPrices?: ComboTierPricesWire;
       defaultFreeGifts?: { giftProductId: string; qty: number; campaignName?: string | null }[];
       label?: string | null;
       effectiveFrom: string;
@@ -154,6 +160,7 @@ export function useUpdateSofaCombo() {
           pricesByHeight, label, effectiveFrom, notes,
           ...(sellingPricesByHeight !== undefined ? { sellingPricesByHeight } : {}),
           ...(pwpPricesByHeight !== undefined ? { pwpPricesByHeight } : {}),
+          ...(tierPrices !== undefined ? { tierPrices } : {}),
           ...(defaultFreeGifts !== undefined ? { defaultFreeGifts } : {}),
         }),
       }),

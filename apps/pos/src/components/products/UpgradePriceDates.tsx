@@ -1,9 +1,10 @@
-// When an upgrade price starts, and what changed when: shared by Fabric Pricing
+// When an upgrade price starts, and what changed when: shared by Fabric Add-on
 // and Special Add-ons (owner 2026-12-15: a price set the evening before moved
 // the commission of every order already sold).
 import { useState } from 'react';
 import { fmtDate, todayMY } from '@2990s/shared';
 import { useCancelUpgradePrice } from '../../lib/queries';
+import { FABRIC_ADDON_LEVEL } from '../../lib/sofa-price-tiers';
 import { useUpgradePrices, type DatedUpgradePrices, type UpgradePriceChange, type UpgradePriceKind } from '../../lib/upgrade-prices';
 
 const muted = { fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' };
@@ -42,17 +43,17 @@ export function StartsFromField({ startsOn, onChange, whenLater }: {
 
 const sen = (v: number) => `${v < 0 ? '−' : '+'}RM ${(Math.abs(v) / 100).toLocaleString('en-MY')}`;
 const ringgit = (v: unknown) => (v === null ? 'standard' : `+RM ${String(v)}`);
-const tier = (v: unknown) => `Price ${String(v ?? 'PRICE_1').replace('PRICE_', '')}`;
+const level = (v: unknown) => FABRIC_ADDON_LEVEL[(v ?? 'PRICE_1') as keyof typeof FABRIC_ADDON_LEVEL] ?? String(v);
 type Addon = DatedUpgradePrices['specialAddons'][number];
 const FIELDS: Record<string, [label: string, show: (v: unknown) => string]> = {
-  sofaTier2Delta: ['Sofa Price 2', ringgit],
-  sofaTier3Delta: ['Sofa Price 3', ringgit],
-  bedframeTier2Delta: ['Bedframe Price 2', ringgit],
-  bedframeTier3Delta: ['Bedframe Price 3', ringgit],
-  sofaTier: ['Sofa', tier],
-  bedframeTier: ['Bedframe', tier],
-  tier2Delta: ['Price 2', ringgit],
-  tier3Delta: ['Price 3', ringgit],
+  sofaTier2Delta: ['Sofa Add-on A', ringgit],
+  sofaTier3Delta: ['Sofa Add-on B', ringgit],
+  bedframeTier2Delta: ['Bedframe Add-on A', ringgit],
+  bedframeTier3Delta: ['Bedframe Add-on B', ringgit],
+  sofaTier: ['Sofa', level],
+  bedframeTier: ['Bedframe', level],
+  tier2Delta: ['Add-on A', ringgit],
+  tier3Delta: ['Add-on B', ringgit],
   sellingPriceSen: ['Base price', (v) => sen(Number(v ?? 0))],
   compartmentPrices: ['By compartment', (v) => ((v ?? []) as Addon['compartmentPrices'])
     .map((p) => `${p.compartment} ${sen(p.sellingPriceSen)}`).join(', ') || 'none'],

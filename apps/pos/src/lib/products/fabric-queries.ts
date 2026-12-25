@@ -8,6 +8,7 @@
 // live aggregation in the API route.
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import type { SofaPriceTier } from '@2990s/shared';
 import { authedFetch } from '../apiClient';
 
 // Converter writes affect the display grouping as well as the selling library.
@@ -20,7 +21,7 @@ const invalidateFabricCatalog = (qc: QueryClient) => Promise.all([
 ]);
 
 export type FabricCategoryValue = 'B.M-FABR' | 'S-FABR' | 'S.M-FABR' | 'LINING' | 'WEBBING';
-export type FabricTier = 'PRICE_1' | 'PRICE_2' | 'PRICE_3';
+export type FabricTier = SofaPriceTier;
 export type FabricTierField = 'sofaPriceTier' | 'bedframePriceTier';
 
 export type FabricTrackingRow = {
@@ -29,7 +30,11 @@ export type FabricTrackingRow = {
   fabric_description: string | null;
   fabric_category: FabricCategoryValue | null;
   price_tier: FabricTier | null;
+  /** COST tier: what Houzs pays the supplier for a sofa in this fabric. */
   sofa_price_tier: FabricTier | null;
+  /** The Price 1-4 a sofa in this fabric SELLS at (owner 2026-12-25). Unset =
+   *  it follows the cost tier: fabricSofaTier. */
+  pos_sofa_price_tier?: FabricTier | null;
   bedframe_price_tier: FabricTier | null;
   price_sen: number;
   soh_sen: number;
@@ -67,6 +72,25 @@ export function useFabricTrackings(opts?: {
     staleTime: 30_000,
     retry: 1,
     retryDelay: 800,
+  });
+}
+
+/** The tier a sofa in this fabric sells at, as Houzs's order re-price reads it
+ *  (its scm/lib/sofa-fabric-tiers.ts). */
+export const fabricSofaTier = (row: Pick<FabricTrackingRow, 'sofa_price_tier' | 'pos_sofa_price_tier'>): SofaPriceTier =>
+  row.pos_sofa_price_tier ?? row.sofa_price_tier ?? 'PRICE_1';
+
+/** Sets the Price 1-4 sofas in these fabrics sell at. Houzs's cost tier is a
+ *  column of its own and stays as it is. */
+export function useSetFabricSofaTier() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { ids: string[]; tier: SofaPriceTier }) =>
+      authedFetch<{ ok: true; updated: number }>('/fabric-tracking/pos-sofa-tier', {
+        method: 'PATCH',
+        body: JSON.stringify(args),
+      }),
+    onSuccess: () => invalidateFabricCatalog(qc),
   });
 }
 
