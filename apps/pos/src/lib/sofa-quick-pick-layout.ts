@@ -1,4 +1,4 @@
-import { cellBbox, cellEdges, cellsBbox, computeSofaPrice, edgeContacts, findModule, mirrorCode, mirrorModules, type Cell, type Depth, type SofaProductPricing } from '@2990s/shared';
+import { cellBbox, cellEdges, cellsBbox, computeSofaPrice, edgeContacts, findModule, mirrorCode, mirrorModules, sofaTierWalk, type Cell, type Depth, type SofaPriceTier, type SofaProductPricing } from '@2990s/shared';
 import { cellsFromComboModules } from './sofa-combo-cells';
 import { accessoriesTotalSen, pricedAccessories, type PlacedAccessory, type SofaAccessoryOption } from './sofa-accessories';
 
@@ -80,6 +80,27 @@ export function priceSofaQuickPickLayout(
   const includedAccessoryIds = new Set(sofaPrice.groups.flatMap((group) => group.comboMatchedAccessoryIds ?? []));
   const accessoryPriceSen = accessoriesTotalSen(layout.accessories.filter((piece) => !includedAccessoryIds.has(piece.id)), options);
   return { sofaPrice, includedAccessoryIds, accessoryPriceSen, totalSen: sofaPrice.total + accessoryPriceSen };
+}
+
+/** What this layout costs more, in RM, in a fabric of each Price 1-4 than in
+ *  Price 1 — for the fabric chips. Without a layout: 0 while the Model sells at
+ *  one price in every fabric, null once a tier has prices of its own. */
+export function sofaTierExtras(
+  layout: SofaQuickPickLayout,
+  depth: Depth,
+  pricing: SofaProductPricing,
+  options: ReadonlyMap<string, SofaAccessoryOption>,
+): (tier: SofaPriceTier) => number | null {
+  const totalSen = (fabricTier: SofaPriceTier) => priceSofaQuickPickLayout(layout, depth, { ...pricing, fabricTier }, options).totalSen;
+  const pricedAt = (tier: SofaPriceTier) => tier !== 'PRICE_1'
+    && (pricing.compartments.some((c) => c.tierPricesSen?.[tier]) || (pricing.combos ?? []).some((c) => c.tierPrices?.[tier]));
+  const extras = new Map<SofaPriceTier, number | null>();
+  return (tier) => {
+    if (!sofaTierWalk(tier).some(pricedAt)) return 0;
+    if (layout.cells.length === 0) return null;
+    if (!extras.has(tier)) extras.set(tier, (totalSen(tier) - totalSen('PRICE_1')) / 100);
+    return extras.get(tier) ?? null;
+  };
 }
 
 /** Legacy rows have only modules. New rows retain their exact geometry and IDs. */

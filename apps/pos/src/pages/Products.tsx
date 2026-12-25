@@ -109,7 +109,6 @@ import {
 // module because a DB trigger enforces its clear-writes-explicit-null contract
 // — see the header there before changing either function.
 import {
-  SOFA_SELL_TIER,
   sellingForHeightTier,
   upsertHeightTierSelling,
 } from '../lib/products/seat-height-selling';
@@ -127,7 +126,7 @@ import {
 import { modularChipPools, seedModularOptions } from '../lib/products/modular-options';
 import { DrawerShell } from '../components/products/DrawerShell';
 import { ModularBulkDrawer, ModularCategoryMenu } from '../components/products/ModularBulkDrawer';
-import { FabricsTable } from '../components/products/FabricsTable';
+import { FabricsTable, SeriesSofaPrice } from '../components/products/FabricsTable';
 import { groupFabricPricingSeries, groupFabricSeries } from '../lib/fabric-series-groups';
 import { useFabricSeriesNames } from '../lib/fabric-series-queries';
 import { FabricSeriesTierTable } from '../components/products/FabricSeriesTierTable';
@@ -135,6 +134,8 @@ import { StartsFromField, UpgradePriceChanges } from '../components/products/Upg
 import { upgradePricesOn, useUpgradePrices, type UpgradePriceChange } from '../lib/upgrade-prices';
 import { FabricAllowedSection } from '../components/products/FabricAllowedSection';
 import { SofaComboTab } from '../components/products/SofaComboTab';
+import { SofaTierBar } from '../components/products/SofaTierToggle';
+import { sofaModuleCharges } from '../lib/products/sofa-tier-charges';
 import { PwpRulesTab } from '../components/products/PwpRulesTab';
 import { CampaignPromosTab } from '../components/products/CampaignPromosTab';
 import { RuleTargetPicker, finalizeRuleTargets } from '../components/products/RuleTargetPicker';
@@ -376,7 +377,7 @@ export const Products = () => {
               Special Add-ons
             </button>
             {/* Fabrics (Chairman 2026-06-02) — the former Maintenance "Common"
-                section (Fabrics + Fabric Pricing) lifted to its own top tab. */}
+                section (Fabrics + Fabric Add-on) lifted to its own top tab. */}
             <button
               type="button"
               role="tab"
@@ -1781,7 +1782,7 @@ const fmtUnit = (milli: number): string =>
   (milli / 1000).toFixed(3);
 
 
-const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
+export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const [category, setCategory] = useState<MfgCategory | 'all'>('all');
   const [search, setSearch] = useState('');
   const [editModeRaw, setEditMode] = useState(false);
@@ -1798,6 +1799,9 @@ const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const editMode = canEdit ? editModeRaw : false;
   // Keep the SKU's base_model as the filter key; display the saved Model name.
   const [modelFilter, setModelFilter] = useState<string>('all');
+  // Which of the sofa's four selling prices the grid shows and edits (owner
+  // 2026-12-25: the fabric chosen decides which one a sofa is sold at).
+  const [sofaTier, setSofaTier] = useState<SofaPriceTier>('PRICE_1');
 
   const { data: products, isLoading, error } = useMfgProducts({
     category: category === 'all' ? undefined : category,
@@ -1816,6 +1820,8 @@ const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const allRows = useMemo(() => products ?? [], [products]);
   const isSofaView = category === 'SOFA';
   const isMattressView = category === 'MATTRESS';
+  // A blank Price 2-4 cell shows what the module sells at instead.
+  const sofaCharges = useMemo(() => sofaModuleCharges(everyProduct ?? []), [everyProduct]);
   const sofaSizes = config.data?.data?.sofaSizes
     ? maintValues(config.data.data.sofaSizes)
     : ['24', '26', '28', '30', '32', '35'];
@@ -2057,6 +2063,8 @@ const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
         />
       )}
 
+      {isSofaView && <SofaTierBar value={sofaTier} onChange={setSofaTier} />}
+
       <p className={styles.eyebrow}>
         {isLoading
           ? 'Loading products…'
@@ -2142,6 +2150,8 @@ const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
                   isSofaView={isSofaView}
                   isMattressView={isMattressView}
                   sofaSizes={sofaSizes}
+                  sofaTier={sofaTier}
+                  sofaCharges={sofaCharges}
                   /* Suppliers drawer + bulk-delete checkbox + truck icon are
                      admin-only (canEdit). sales_director / view roles see
                      selling prices but never the supplier purchase-cost data. */
@@ -2200,7 +2210,7 @@ const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
 };
 
 const ProductRow = ({
-  row, editMode, isSofaView, isMattressView, sofaSizes, onOpenSuppliers,
+  row, editMode, isSofaView, isMattressView, sofaSizes, sofaTier, sofaCharges, onOpenSuppliers,
   showSelectCol = true, selected, onToggleSelected,
 }: {
   row: MfgProductRow;
@@ -2208,6 +2218,8 @@ const ProductRow = ({
   isSofaView: boolean;
   isMattressView: boolean;
   sofaSizes: string[];
+  sofaTier: SofaPriceTier;
+  sofaCharges: ReturnType<typeof sofaModuleCharges>;
   onOpenSuppliers?: (row: MfgProductRow) => void;
   /** Render the leading select checkbox column (admin/full mode only).
       add-only + view tiers don't have a bulk-delete affordance so the
@@ -2233,10 +2245,10 @@ const ProductRow = ({
   // The effective array we read from — draft if mid-edit, else the server row.
   const seatArr = draftSeat ?? row.seat_height_prices ?? [];
 
-  // POS writes the buyer SELLING price at the default (P1) tier, preserving any
-  // Backend-owned cost on the entry (Chairman 2026-06-01: run at P1).
+  // POS writes the buyer SELLING price at the tier shown, preserving any
+  // Backend-owned cost on the entry.
   const updateSofaCell = (size: string, newSellingSen: number | null) => {
-    const next = upsertHeightTierSelling(seatArr, size, SOFA_SELL_TIER, newSellingSen);
+    const next = upsertHeightTierSelling(seatArr, size, sofaTier, newSellingSen);
     setDraftSeat(next);
     update.mutate({ id: row.id, seatHeightPrices: next });
   };
@@ -2340,16 +2352,21 @@ const ProductRow = ({
             {row.model_name || row.base_model || '—'}
           </td>
           {sofaSizes.map((s) => {
-            // Buyer SELLING price at the default (P1) tier — what the POS grid
-            // authors and the configurator/server charge (Chairman 2026-06-01).
-            const sen = sellingForHeightTier(seatArr, s, SOFA_SELL_TIER);
+            const sen = sellingForHeightTier(seatArr, s, sofaTier);
+            const lowerSen = sen == null && sofaTier !== 'PRICE_1' ? sofaCharges(row, s, sofaTier) : null;
             return (
               <td key={s} className={sen ? styles.price : styles.priceEmpty}>
                 {editMode ? (
                   <PriceInput
+                    // One input per tier: it keeps what was typed, which must
+                    // never be saved into the next tier shown.
+                    key={sofaTier}
                     valueSen={sen}
+                    placeholderSen={lowerSen}
                     onCommit={(v) => updateSofaCell(s, v)}
                   />
+                ) : lowerSen != null ? (
+                  <span style={{ color: 'var(--fg-soft)' }}>{fmtRm(lowerSen)}</span>
                 ) : (
                   fmtRm(sen)
                 )}
@@ -2491,13 +2508,12 @@ const BrandingInput = ({
 const PriceInput = ({
   valueSen,
   onCommit,
-  baselineSen,
+  placeholderSen,
 }: {
   valueSen: number | null;
   onCommit: (v: number | null) => void;
-  /** P2-tier baseline to surface as placeholder when P1/P3 cell is empty —
-      shows what the default price would be so user knows the reference. */
-  baselineSen?: number | null;
+  /** What it sells at while left blank. */
+  placeholderSen?: number | null;
 }) => {
   const [local, setLocal] = useState<string>(
     valueSen == null ? '' : (valueSen / 100).toFixed(2),
@@ -2506,7 +2522,8 @@ const PriceInput = ({
   const commit = () => {
     const trimmed = local.trim();
     if (trimmed === '') {
-      onCommit(null);
+      // Leaving a blank cell blank saves nothing.
+      if (valueSen != null) onCommit(null);
       return;
     }
     const parsed = Number(trimmed);
@@ -2514,9 +2531,7 @@ const PriceInput = ({
     onCommit(Math.round(parsed * 100));
   };
 
-  const placeholder = baselineSen && baselineSen > 0
-    ? `P2: ${(baselineSen / 100).toFixed(2)}`
-    : undefined;
+  const placeholder = placeholderSen ? (placeholderSen / 100).toFixed(2) : undefined;
 
   return (
     <input
@@ -2850,8 +2865,8 @@ const MAINTENANCE_TABS: {
   { key: 'orderAddons', label: 'Order Add-ons', description: 'Whole-order one-time fees (Dispose old mattress/bedframe, Lift access). Picked at checkout, not bound to a Model.', priced: false, section: 'Order Add-ons' },
 
   // ── Common (cross-category single pool) ─────────────────────────────────
-  { key: 'fabrics', label: 'Fabrics', description: 'Procurement fabric tiers (cost side, read-only reference).', priced: false, section: 'Common' },
-  { key: 'fabricPricing', label: 'Fabric Pricing', description: 'POS selling fabric-tier add-on — set the +RM for Price 2 / Price 3 (sofa & bedframe) and assign each fabric its tier.', priced: false, section: 'Common' },
+  { key: 'fabrics', label: 'Fabrics', description: 'Every fabric colour, and which price a sofa in it sells at: Price 1 to 4, set per sofa in SKU Master and Combo Pricing.', priced: false, section: 'Common' },
+  { key: 'fabricPricing', label: 'Fabric Add-on', description: 'An extra amount on top of the sofa or bedframe price — set Add-on A and B, and which fabrics carry one.', priced: false, section: 'Common' },
 
   // ── Products Maintenance (cross-category, drives Model "+ Add Codes") ──
   // PR #74 (Commander 2026-05-26): bedframeSizes / mattressSizes / sofaCompartments
@@ -4980,10 +4995,11 @@ const CodeFormatPanel = ({
 };
 
 /* ════════════════════════════════════════════════════════════════════════
-   Fabric Pricing (migration 0124) — POS selling fabric-tier add-on.
-   Master Admin sets the 4 tier Δ amounts (sofa P2/P3, bedframe P2/P3) + assigns
-   each fabric's SELLING tier. The Δ is added per item to the order total (like
-   the delivery fee); the cost/procurement side (fabric_trackings) is untouched.
+   Fabric Add-on (migration 0124; called Fabric Pricing until 2026-12-25).
+   Master Admin sets the 4 amounts (sofa + bedframe, Add-on A + B) and which
+   fabrics carry one. It is added per item on top of the product's own selling
+   price (like the delivery fee); a sofa's own price by fabric is Price 1-4, in
+   SKU Master. The cost/procurement side (fabric_trackings) is untouched.
    ════════════════════════════════════════════════════════════════════════ */
 export const FabricPricingPanel = () => {
   const canEdit   = useProductsMode() === 'full';
@@ -5104,17 +5120,17 @@ export const FabricPricingPanel = () => {
   return (
     <div style={{ padding: 'var(--space-5)', maxWidth: 820 }}>
       <p style={{ fontSize: 'var(--fs-13)', color: 'var(--fg-muted)', marginBottom: 'var(--space-4)' }}>
-        每件 sofa / bedframe 选到高一级的布，整单 on-top 加这里设定的金额（每件各加一次，像 delivery fee）。
-        Price 1 = base（加 0）。改这里只动 POS 卖价，不动成本 / 采购。
+        选到有 add-on 的布，每件 sofa / bedframe 在它自己的卖价上再加这里的金额（每件各加一次，像 delivery fee）。
+        沙发本身按布料卖哪个价（Price 1–4），在 Fabrics 里选。改这里只动 POS 卖价，不动成本 / 采购。
       </p>
 
       {canEdit && <StartsFromField startsOn={startsOn} onChange={(day) => { setStartsOn(day); setSuccess(null); }} whenLater="下面是那天的价，在这一页改的都等到那天才变。" />}
 
       <div style={{ display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
-        {numField('ft-s2', 'Sofa · Price 2 (+RM)', 'Added once when a sofa uses a Price-2 fabric.', 'sofaTier2Delta')}
-        {numField('ft-s3', 'Sofa · Price 3 (+RM)', 'Added once when a sofa uses a Price-3 fabric.', 'sofaTier3Delta')}
-        {numField('ft-b2', 'Bedframe · Price 2 (+RM)', 'Added once when a bedframe uses a Price-2 fabric.', 'bedframeTier2Delta')}
-        {numField('ft-b3', 'Bedframe · Price 3 (+RM)', 'Added once when a bedframe uses a Price-3 fabric.', 'bedframeTier3Delta')}
+        {numField('ft-s2', 'Sofa · Add-on A (+RM)', 'Added once when a sofa uses an Add-on A fabric.', 'sofaTier2Delta')}
+        {numField('ft-s3', 'Sofa · Add-on B (+RM)', 'Added once when a sofa uses an Add-on B fabric.', 'sofaTier3Delta')}
+        {numField('ft-b2', 'Bedframe · Add-on A (+RM)', 'Added once when a bedframe uses an Add-on A fabric.', 'bedframeTier2Delta')}
+        {numField('ft-b3', 'Bedframe · Add-on B (+RM)', 'Added once when a bedframe uses an Add-on B fabric.', 'bedframeTier3Delta')}
       </div>
 
       {error && <div style={{ color: 'var(--c-burnt, #A6471E)', fontSize: 'var(--fs-13)', marginBottom: 'var(--space-3)' }} role="alert">{error}</div>}
@@ -5127,9 +5143,9 @@ export const FabricPricingPanel = () => {
 
       <FabricSeriesTierTable canEdit={canEdit} later={later ? { startsOn, fabrics: onDay?.fabrics ?? [] } : null} />
 
-      <h3 style={{ fontSize: 'var(--fs-15)', fontWeight: 600, margin: 'var(--space-6) 0 var(--space-1)' }}>Per-model special prices</h3>
+      <h3 style={{ fontSize: 'var(--fs-15)', fontWeight: 600, margin: 'var(--space-6) 0 var(--space-1)' }}>Per-model special add-ons</h3>
       <p style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)', marginBottom: 'var(--space-3)' }}>
-        给个别 Model 设特别的 fabric-tier 加价（大套）。留空 = 沿用上面的标准；填 0 = 该 Model 该档免费。其他 Model 不建行就走标准。
+        给个别 Model 设特别的 fabric add-on（大套）。留空 = 沿用上面的标准；填 0 = 该 Model 该档免费。其他 Model 不建行就走标准。
       </p>
 
       {canEdit && (
@@ -5148,7 +5164,7 @@ export const FabricPricingPanel = () => {
               </select>
             </div>
             <div style={{ minWidth: 150, flex: '1 1 150px' }}>
-              <label htmlFor="ov-p2" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Price 2 (+RM)</label>
+              <label htmlFor="ov-p2" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Add-on A (+RM)</label>
               <input
                 id="ov-p2" type="number" min={0} step={1} value={ovP2}
                 onChange={(e) => setOvP2(e.target.value === '' ? '' : Math.max(0, Math.floor(Number(e.target.value))))}
@@ -5156,7 +5172,7 @@ export const FabricPricingPanel = () => {
               />
             </div>
             <div style={{ minWidth: 150, flex: '1 1 150px' }}>
-              <label htmlFor="ov-p3" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Price 3 (+RM)</label>
+              <label htmlFor="ov-p3" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Add-on B (+RM)</label>
               <input
                 id="ov-p3" type="number" min={0} step={1} value={ovP3}
                 onChange={(e) => setOvP3(e.target.value === '' ? '' : Math.max(0, Math.floor(Number(e.target.value))))}
@@ -5182,8 +5198,8 @@ export const FabricPricingPanel = () => {
             <tr style={{ textAlign: 'left', fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
               <th style={{ padding: '6px 8px' }}>Model</th>
               <th style={{ padding: '6px 8px' }}>Category</th>
-              <th style={{ padding: '6px 8px' }}>Price 2</th>
-              <th style={{ padding: '6px 8px' }}>Price 3</th>
+              <th style={{ padding: '6px 8px' }}>Add-on A</th>
+              <th style={{ padding: '6px 8px' }}>Add-on B</th>
               {canEdit && <th style={{ padding: '6px 8px' }} />}
             </tr>
           </thead>
@@ -5211,9 +5227,9 @@ export const FabricPricingPanel = () => {
         </table>
       )}
 
-      <h3 style={{ fontSize: 'var(--fs-15)', fontWeight: 600, margin: 'var(--space-6) 0 var(--space-1)' }}>Per-compartment special prices</h3>
+      <h3 style={{ fontSize: 'var(--fs-15)', fontWeight: 600, margin: 'var(--space-6) 0 var(--space-1)' }}>Per-compartment special add-ons</h3>
       <p style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)', marginBottom: 'var(--space-3)' }}>
-        给个别部件（compartment）设特别的 fabric-tier 加价，只在 custom build 命中该部件时生效。留空 = 沿用上面的标准；填 0 = 该部件该档免费。
+        给个别部件（compartment）设特别的 fabric add-on，只在 custom build 命中该部件时生效。留空 = 沿用上面的标准；填 0 = 该部件该档免费。
       </p>
       <p style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)', marginBottom: 'var(--space-3)' }}>
         取最高 — 一张沙发同时命中型号和部件（或多个部件）时,用最贵的那个;设 0(免费)只在没有更贵的特别价时生效。
@@ -5235,7 +5251,7 @@ export const FabricPricingPanel = () => {
               </select>
             </div>
             <div style={{ minWidth: 150, flex: '1 1 150px' }}>
-              <label htmlFor="cmp-ov-p2" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Price 2 (+RM)</label>
+              <label htmlFor="cmp-ov-p2" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Add-on A (+RM)</label>
               <input
                 id="cmp-ov-p2" type="number" min={0} step={1} value={cmpP2}
                 onChange={(e) => setCmpP2(e.target.value === '' ? '' : Math.max(0, Math.floor(Number(e.target.value))))}
@@ -5243,7 +5259,7 @@ export const FabricPricingPanel = () => {
               />
             </div>
             <div style={{ minWidth: 150, flex: '1 1 150px' }}>
-              <label htmlFor="cmp-ov-p3" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Price 3 (+RM)</label>
+              <label htmlFor="cmp-ov-p3" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Add-on B (+RM)</label>
               <input
                 id="cmp-ov-p3" type="number" min={0} step={1} value={cmpP3}
                 onChange={(e) => setCmpP3(e.target.value === '' ? '' : Math.max(0, Math.floor(Number(e.target.value))))}
@@ -5268,8 +5284,8 @@ export const FabricPricingPanel = () => {
           <thead>
             <tr style={{ textAlign: 'left', fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
               <th style={{ padding: '6px 8px' }}>Compartment</th>
-              <th style={{ padding: '6px 8px' }}>Price 2</th>
-              <th style={{ padding: '6px 8px' }}>Price 3</th>
+              <th style={{ padding: '6px 8px' }}>Add-on A</th>
+              <th style={{ padding: '6px 8px' }}>Add-on B</th>
               {canEdit && <th style={{ padding: '6px 8px' }} />}
             </tr>
           </thead>
@@ -5897,6 +5913,7 @@ const FabricsMaintenancePanel = () => {
     search: search.trim() || undefined,
   });
   const rows = data ?? [];
+  const { data: everyFabric } = useFabricTrackings();
   /* POS port: read the role here so the table renders inert when the user
      can't write. FabricsTable supports a readonly prop that wraps the
      whole card with pointer-events:none. Fabrics editing is admin-only
@@ -5933,6 +5950,7 @@ const FabricsMaintenancePanel = () => {
         {/* /fabric-tracking lives on Backend — POS doesn't have it. Hide the
             link entirely to avoid 404s from sales-side staff who click. */}
       </div>
+      {!readonly && <SeriesSofaPrice rows={everyFabric ?? []} />}
       <FabricsTable rows={rows} isLoading={isLoading} error={error} readonly={readonly} />
     </div>
   );

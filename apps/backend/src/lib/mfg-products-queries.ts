@@ -9,7 +9,7 @@
 // ----------------------------------------------------------------------------
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { MaintPoolEntry } from '@2990s/shared';
+import type { MaintPoolEntry, SofaPriceTier } from '@2990s/shared';
 import { fmtCenti } from '@2990s/shared';
 import { supabase } from './supabase';
 import { authedFetch, humanApiError } from './authed-fetch';
@@ -27,7 +27,7 @@ if (!API_URL) {
 
 export type MfgCategory = 'BEDFRAME' | 'SOFA' | 'ACCESSORY' | 'MATTRESS' | 'SERVICE';
 
-export type SofaPriceTier = 'PRICE_1' | 'PRICE_2' | 'PRICE_3';
+export type { SofaPriceTier };
 
 export type SeatHeightPrice = {
   height: string;

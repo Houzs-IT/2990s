@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Link, useBeforeUnload, useBlocker, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowLeft, Hourglass, X, Plus, Minus, Package, Trash2, FlipHorizontal2, Gift } from 'lucide-react';
 import { Button, IconButton, PriceTag } from '@2990s/design-system';
-import { fmtRM, BUNDLES, analyzeSofa, findModule, moduleFootprint, cellsBbox, buildComboLabel, computeSofaPrice, sofaModuleSellingPricesFromSkus, mirrorModules, canMirror, fabricTierAddon, resolveFabricTierOverride, matchComboBuild, comboChargedPrices, orderSofaCellsLeftToRight, campaignsCoveringLine, type BundleDef, type Cell, type Depth, type SofaProductPricing, type FabricTier } from '@2990s/shared';
+import { fmtRM, BUNDLES, analyzeSofa, findModule, moduleFootprint, cellsBbox, buildComboLabel, computeSofaPrice, sofaCompartmentsFromPriceBook, sofaModulePriceBookFromSkus, sofaModulePricesAtTier, mirrorModules, canMirror, fabricTierAddon, resolveFabricTierOverride, matchComboBuild, comboAtPwpPrices, orderSofaCellsLeftToRight, campaignsCoveringLine, type BundleDef, type Cell, type Depth, type SofaProductPricing, type FabricTier } from '@2990s/shared';
 import { resolvePwp, type PwpLineInput } from '@2990s/shared/pwp';
 import { usePwpRules, useMyReservedPwpCodes, validatePwpCode } from '../lib/products/pwp-queries';
 import {
@@ -41,7 +41,8 @@ import { useStaff, isGlobalCurator } from '../lib/staff';
 import { useMyQuickPicks, useDeletePersonalQuickPick } from '../lib/personal-quick-picks';
 import { cellsFromComboModules } from '../lib/sofa-combo-cells';
 import { planSwapSeed, clampDepth, reflowOnDepthChange, type SwapCellIn } from '../lib/sofa-swap-seed';
-import { priceSofaQuickPickLayout, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
+import { priceSofaQuickPickLayout, resolveSofaQuickPickLayout, sofaTierExtras, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
+import { sofaTierOfFabric } from '../lib/sofa-price-tiers';
 import {
   useCart,
   sofaAccessoryConfig,
@@ -1061,26 +1062,28 @@ export const Configurator = () => {
       productFabrics.data, sofaCustomizer.data, fabricLib.data, productId, derivedFabricRows,
       sofaCombosQ.data, product.data]);
 
-  // Depth-aware per-Model module SELLING map (sen) at the current seat depth,
-  // tier P1 (SOFA-SELLING Phase B; Chairman 2026-06-01: run at P1 — the default
-  // — with no fabric-tier variation yet; the global Δ2/Δ3 tier add is a later
-  // change). Prefers each SKU's per-(depth,P1) seat_height_prices[].sellingPriceSen
-  // (what the POS Edit-Price grid writes), falls back to flat sell_price_sen.
-  // Built from the SAME raw rows + same (depth, P1) the server recompute uses, so
-  // the drift gate can't diverge. Re-derives when the user toggles seat depth.
-  const depthSellingMap = useMemo(
-    () => sofaModuleSellingPricesFromSkus(
+  // The Model's module SELLING prices (sen) at the current seat depth, for every
+  // fabric tier. Prefers each SKU's per-(depth,tier) seat_height_prices[]
+  // .sellingPriceSen (what the POS Edit-Price grid writes), falls back to flat
+  // sell_price_sen for Price 1. Built from the SAME raw rows by the SAME function
+  // as the server recompute, so the drift gate can't diverge. Re-derives when the
+  // user toggles seat depth.
+  const sofaPriceBook = useMemo(
+    () => sofaModulePriceBookFromSkus(
       sofaCustomizer.data?.sellingRows ?? [],
       sofaCustomizer.data?.modelCode,
       activeDepth,
-      'PRICE_1',
     ),
     [sofaCustomizer.data?.sellingRows, sofaCustomizer.data?.modelCode, activeDepth],
   );
+  // The Price 1-4 the chosen fabric sells this sofa at (owner 2026-12-25); no
+  // fabric yet = Price 1.
+  const sofaFabricTier = sofaTierOfFabric(fabricSel, fabricLib.data, fabricColours.data) ?? 'PRICE_1';
+  const depthSellingMap = useMemo(() => sofaModulePricesAtTier(sofaPriceBook, sofaFabricTier), [sofaPriceBook, sofaFabricTier]);
   // The modelCustomizer the Customize palette renders, with each compartment's
-  // displayed price overridden to the depth-aware P1 selling (so the palette card
-  // shows exactly what the live total + server charge). Falls back to the flat
-  // query price when a module isn't in the depth map.
+  // displayed price overridden to its selling price at this depth and fabric (so
+  // the palette card shows exactly what the live total + server charge). Falls
+  // back to the flat query price when a module isn't in the depth map.
   const modelCustomizerForDepth = useMemo(() => {
     const base = sofaCustomizer.data;
     if (!base) return null;
@@ -1103,51 +1106,24 @@ export const Configurator = () => {
     /* mfg products have no product_compartments rows (UUID FK), so the legacy
        hook returns []. Without this fallback computeSofaPrice would price every
        module at 0 → a custom (non-combo) build totals RM 0. Derive the
-       per-compartment SELLING price from the Model's per-module SKU prices
+       per-compartment SELLING prices from the Model's per-module SKU prices
        (SOFA-SELLING-PLAN, Chairman 2026-05-31: each module = its own mfg SKU
-       sell_price_sen; a custom build SUMS them, a matched Combo overrides) —
-       depth-aware P1 selling from modelCustomizerForDepth.compartments[].priceSen.
-       compartmentId = normalizedCode so it matches a laid-out cell.moduleId. The
-       server selling recompute builds the SAME map from the same SKUs at the same
-       (depth, P1), so its drift-reject can't diverge. */
+       sell_price_sen; a custom build SUMS them, a matched Combo overrides). The
+       server selling recompute builds the SAME price book from the same SKUs at
+       the same depth, so its drift-reject can't diverge. */
     /* UNITS (2026-08-17): SofaProductPricing is SEN throughout, ported from
        Houzs's 2026-08-14 change so both copies of sofa-build.ts agree and the
        drift gate cannot diverge. The two SOURCES here are in different units:
          · legacy retail pools (product_compartments / product_bundles /
            recliner_upgrade_price) are whole-MYR int columns → ×100 here.
-         · the mfg module map is ALREADY sen → carried through untouched. It
-           used to be `Math.round(cc.priceSen / 100)`, which silently discarded
-           the sen on any part-ringgit module price. */
-    /* UNPRICED MODULES MUST BE ABSENT, NOT ZERO (2026-08-17).
-       groupPrice resolves a module it cannot find to its mirror:
-         compRow(id) ?? compRow(mirrorCode(id))
-       so a Model that prices only one hand still prices the other. `??` falls
-       through on undefined ONLY — a row that EXISTS with priceSen 0 satisfies
-       it and the mirror never fires.
-       The server's map drops unpriced modules (`if (sen <= 0) continue` in
-       sofaModuleSellingPricesFromSkus), but the POS palette lists every ALLOWED
-       module and stamps `modulePrices[norm] ?? 0` (queries.ts), so unpriced ones
-       arrived here as present-and-zero. Same shared function, different input
-       shape, different answer:
-         UBORR L(LHF)+STOOL+L(RHF), only L(LHF) priced at RM 990
-           POS     990 + 0 + 0   = RM   990   ← mirror blocked by the 0 row
-           server  990 + 0 + 990 = RM 1,980   ← mirror fires
-       That is the `pricing_drift` refusal on this build, and no amount of
-       refreshing fixed it because the tablet recomputed the same 990 every
-       time. Filtering to priced rows makes the POS feed the engine exactly what
-       the server feeds it. */
-    compartments: ((compartments.data && compartments.data.length > 0)
+         · the mfg price book is ALREADY sen → carried through untouched. */
+    compartments: (compartments.data && compartments.data.length > 0)
       ? compartments.data.map((c) => ({
           compartmentId: c.compartmentId,
           active: c.active,
           priceSen: Math.round(c.price * 100),
         }))
-      : (modelCustomizerForDepth?.compartments ?? []).map((cc) => ({
-          compartmentId: cc.normalizedCode,
-          active: true,
-          priceSen: cc.priceSen,
-        }))
-    ).filter((c) => c.priceSen > 0),
+      : sofaCompartmentsFromPriceBook(sofaPriceBook),
     bundles: (bundles.data ?? []).map((b) => ({
       bundleId: b.bundleId,
       active: b.active,
@@ -1157,15 +1133,10 @@ export const Configurator = () => {
     seatUpgradeLabel: product.data?.seat_upgrade_label ?? null,
     seatUpgradeFootrest: product.data?.seat_upgrade_footrest ?? true,
     combos: sofaCombosQ.data ?? [],
-    /* Combo + seat-base lookup tier. Chairman 2026-06-01: the whole sofa runs
-       at P1 — the module seat-height SELLING map is built at PRICE_1 (see
-       depthSellingMap above) and EVERY sofa_combo_pricing row is authored at
-       PRICE_1, so the combo match MUST query PRICE_1 too or no combo ever
-       applies (the bug: combos were queried at PRICE_2 and silently never
-       matched → 1A-only Quick Picks priced RM0). The fabric-tier difference is
-       a separate flat add-on (PR #407), NOT a base-tier switch, so this stays
-       fixed at PRICE_1. */
-    fabricTier: 'PRICE_1',
+    /* Modules and combos are charged at the chosen fabric's tier, else at the
+       nearest cheaper one with a price. The flat fabric add-on (PR #407) goes
+       on top, by levels of its own. */
+    fabricTier: sofaFabricTier,
     comboHeight: activeDepth,
     /* Empty = wildcard match. The combos fed in are ALREADY scoped to this
        Model by useSofaCombos(base_model), and the server drift gate
@@ -1173,7 +1144,7 @@ export const Configurator = () => {
        live price and the server recompute never diverge (Phase 5 review). */
     baseModel: '',
   }), [
-    compartments.data, bundles.data, modelCustomizerForDepth,
+    compartments.data, bundles.data, sofaPriceBook, sofaFabricTier,
     product.data?.recliner_upgrade_price,
     product.data?.seat_upgrade_label,
     product.data?.seat_upgrade_footrest,
@@ -1192,7 +1163,7 @@ export const Configurator = () => {
     return {
       ...sofaPricing,
       combos: (sofaPricing.combos ?? []).map((c) =>
-        set.has(c.id) ? { ...c, pricesByHeight: comboChargedPrices(c.pwpPricesByHeight, c.pricesByHeight) } : c,
+        set.has(c.id) ? comboAtPwpPrices(c) : c,
       ),
     };
   }, [sofaPricing, sofaPwpComboIds]);
@@ -1247,6 +1218,10 @@ export const Configurator = () => {
   const qpCells = qpLayout.cells;
   const qpPrice = useMemo(
     () => priceSofaQuickPickLayout(qpLayout, activeDepth, effectiveSofaPricing, sofaAccessoryOptions),
+    [qpLayout, activeDepth, effectiveSofaPricing, sofaAccessoryOptions],
+  );
+  const qpTierExtraRM = useMemo(
+    () => sofaTierExtras(qpLayout, activeDepth, effectiveSofaPricing, sofaAccessoryOptions),
     [qpLayout, activeDepth, effectiveSofaPricing, sofaAccessoryOptions],
   );
   const qpAccessoriesInvalid = qpLayout.accessories.some((piece) => !sofaAccessoryOptions.has(piece.modelId))
@@ -2085,7 +2060,7 @@ export const Configurator = () => {
   // before its initial prices or required-accessory rules have arrived.
   const sofaSellingDataReady = sofaCustomizer.data !== undefined
     && sofaCombosQ.data !== undefined
-    && (!fabricSel || (addonCfgQ.data !== undefined
+    && (!fabricSel || (addonCfgQ.data !== undefined && fabricColours.data !== undefined
       && modelOverridesQ.data !== undefined && compartmentOverridesQ.data !== undefined));
   const canAddSofa = sofaSellingDataReady &&
     ((pickedSofaRow != null && pickedSofaRow.active && pickedSofaRow.price != null) ||
@@ -2677,6 +2652,7 @@ export const Configurator = () => {
                 category="SOFA"
                 addonConfig={addonCfgQ.data ?? null}
                 modelOverride={sofaModelFabricOverride}
+                sofaTierExtraRM={qpTierExtraRM}
                 enabledColourIds={productId?.startsWith('mfg-') ? sofaFabricCodes : null}
                 optional
                 onClear={() => setFabricSel(null)}

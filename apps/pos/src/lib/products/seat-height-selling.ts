@@ -1,5 +1,6 @@
 // ----------------------------------------------------------------------------
-// The POS SKU Master sofa grid's read/write pair for the RETAIL price.
+// The POS SKU Master sofa grid's read/write pair for the RETAIL price, at the
+// Price 1-4 the grid is showing (owner 2026-12-25).
 //
 // Lifted out of pages/Products.tsx on 2026-09-20 so it can be unit-tested on its
 // own: these two functions are the client half of a contract the DATABASE now
@@ -40,13 +41,6 @@
 // ----------------------------------------------------------------------------
 
 import type { SeatHeightPrice, SofaPriceTier } from './mfg-products-queries';
-
-/** The POS sofa Edit-Price grid authors the buyer SELLING price at the default
- *  (P1) tier (Chairman 2026-06-01: run at P1; the per-fabric P2/P3 upcharge is a
- *  later GLOBAL change, like delivery fee, so it is NOT a per-size grid cell).
- *  Cost (priceSen) stays Backend-owned — these helpers only touch
- *  sellingPriceSen and PRESERVE any cost already on the entry. */
-export const SOFA_SELL_TIER: SofaPriceTier = 'PRICE_1';
 
 /** Read the SELLING price for a (height, tier) slot. A missing slot, a missing
  *  key and an explicit null all read the same: null, rendered "—". */

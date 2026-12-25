@@ -1,9 +1,10 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { sofaModulePricesFromSkus, normalizeCompartmentCode, representativeArtCode } from '@2990s/shared/sofa-build';
-import { comboChargedPrices, maintActiveValues, type MfgSeatHeightPrice, type DefaultFreeGift, type FreeItemEligibility, type FreeItemCampaign, type RuleTarget } from '@2990s/shared';
+import { comboChargedPrices, maintActiveValues, type MfgSeatHeightPrice, type DefaultFreeGift, type FreeItemEligibility, type FreeItemCampaign, type RuleTarget, type SofaComboTierPrices, type SofaPriceTier } from '@2990s/shared';
 import { authedFetch, authedFetchRaw, API_URL, IS_HOUZS, HOUZS_COMPANY_ID, houzsApiRoot, posApiBase } from './apiClient';
 import { useMaintenanceConfig, type MaintenanceResolved } from './products/mfg-products-queries';
 import { placeParams, type SalesPlaceEntry } from './sales-place';
+import { comboTierPricesOf, type ComboTierPricesWire } from './sofa-price-tiers';
 import { fetchPairedPos, isPosDeviceRequiredError } from './pos-device';
 import {
   DEFAULT_ARM_WIDTH_CM,
@@ -524,10 +525,13 @@ export interface FabricLibraryRow {
   defaultSurcharge: number;
   active: boolean;
   sortOrder: number;
-  // SELLING tiers (migration 0124) — PRICE_1/2/3 per context; drive the
-  // fabric-tier add-on. Distinct from the display `tier` ('standard'/'premium').
+  // The fabric ADD-ON's level per context (migration 0124), PRICE_1/2/3.
+  // Distinct from the display `tier` ('standard'/'premium').
   sofaTier: string | null;
   bedframeTier: string | null;
+  /** The Price 1-4 a sofa in this series sells at while its colour is open
+   *  (owner 2026-12-25). null = Price 1. */
+  sofaPriceTier?: SofaPriceTier | null;
 }
 export interface FabricColourRow {
   fabricId: string;
@@ -539,6 +543,9 @@ export interface FabricColourRow {
    *  from a Houzs that does not send it yet. */
   cardName?: string | null;
   swatchHex: string | null;
+  /** The Price 1-4 a sofa in this colour sells at (owner 2026-12-25). null =
+   *  Price 1. */
+  sofaPriceTier?: SofaPriceTier | null;
   active: boolean;
   sortOrder: number;
 }
@@ -563,6 +570,7 @@ export const useFabricLibrary = () =>
           id: r.id, label: r.label, tier: r.tier, defaultSurcharge: r.defaultSurcharge,
           active: r.active, sortOrder: r.sortOrder,
           sofaTier: r.sofaTier ?? null, bedframeTier: r.bedframeTier ?? null,
+          sofaPriceTier: r.sofaPriceTier ?? null,
         }));
     },
   });
@@ -580,7 +588,7 @@ export const useFabricColours = () =>
         .sort((a, b) => a.sortOrder - b.sortOrder)
         .map((r) => ({
           fabricId: r.fabricId, colourId: r.colourId, label: r.label,
-          cardName: r.cardName ?? null,
+          cardName: r.cardName ?? null, sofaPriceTier: r.sofaPriceTier ?? null,
           swatchHex: r.swatchHex, active: r.active, sortOrder: r.sortOrder,
         }));
     },
@@ -1239,10 +1247,10 @@ export interface SofaCustomizerData {
    *  compartment pool. Each row carries the resolved photo + price + label. */
   compartments: ResolvedSofaCompartment[];
   /** Raw per-module SELLING rows for this Model (code + flat sell_price_sen +
-   *  per-(size,tier) seat_height_prices). The Configurator builds a depth-aware
-   *  P1 selling map from these (sofaModuleSellingPricesFromSkus) so the grid's
-   *  per-seat-size price reaches the live total + palette; the query itself
-   *  stays depth-agnostic. */
+   *  per-(size,tier) seat_height_prices). The Configurator builds the price book
+   *  of one seat size from these (sofaModulePriceBookFromSkus) so the grid's
+   *  prices reach the live total + palette; the query itself stays
+   *  depth-agnostic. */
   sellingRows: Array<{
     code: string;
     sellPriceSen: number | null;
@@ -1364,10 +1372,9 @@ export const useSofaCustomizerData = (leadSkuId: string | undefined) => {
       if (!modelData) return null;
       const { model, skuPriceRows, accessoryRows } = modelData;
       // Raw per-module SELLING rows. The flat `modulePrices` (depth/tier-agnostic
-      // sell_price_sen) is the fallback; the Configurator rebuilds a depth-aware
-      // P1 selling map from `sellingRows` so the per-seat-size grid price reaches
-      // the live total + palette (SOFA-SELLING Phase B; Chairman 2026-06-01: run
-      // at P1, no fabric-tier variation yet).
+      // sell_price_sen) is the fallback; the Configurator rebuilds the price book
+      // of one seat size from `sellingRows`, every fabric tier in it, so the
+      // grid's prices reach the live total + palette.
       //
       // ⚠️ A module the catalogue prices as null contributes RM 0 to the build,
       // so Models with unpriced modules quote LOW here and are then refused by
@@ -2323,8 +2330,6 @@ export const useSalesStats = (
    card per combo (combo.label + the price for the active seat height).
    ────────────────────────────────────────────────────────────────────── */
 
-export type SofaPriceTier = 'PRICE_1' | 'PRICE_2' | 'PRICE_3';
-
 export interface SofaComboRow {
   id: string;
   baseModel: string;
@@ -2340,6 +2345,9 @@ export interface SofaComboRow {
   /** PWP (换购) selling price per height (Phase 2). Charged instead of selling
    *  when a sofa-reward line redeems a valid PWP code. {} = unset. POS-only. */
   pwpPricesByHeight?: Record<string, number | null>;
+  /** The combo's prices for fabrics dearer than its own `tier` (owner
+   *  2026-12-25), in the engine's shape. */
+  tierPrices?: SofaComboTierPrices;
   label: string | null;
   effectiveFrom: string;
   deletedAt: string | null;
@@ -2385,13 +2393,14 @@ export const useSofaCombos = (baseModel?: string | null, opts?: { enabled?: bool
         return [];
       }
       if (!res.ok) return [];
-      const body = (await res.json()) as { rules: SofaComboRow[] };
+      const body = (await res.json()) as { rules: Array<Omit<SofaComboRow, 'tierPrices'> & { tierPrices?: ComboTierPricesWire }> };
       // The engine's pricesByHeight is the CHARGED (selling) price: selling wins
       // per height, falling back to cost. Same merge the server gate uses, so
       // POS live total and server recompute price from one source.
       return (body.rules ?? []).map((r) => ({
         ...r,
         pricesByHeight: comboChargedPrices(r.sellingPricesByHeight, r.pricesByHeight),
+        tierPrices: comboTierPricesOf(r.tierPrices),
       }));
     },
     staleTime: 30_000,
@@ -2418,6 +2427,8 @@ export const useCreateSofaCombo = () => {
       sellingPricesByHeight?: Record<string, number | null>;  // centi (SELLING)
       /** PWP (换购) selling per height (centi) — Phase 2. {} = unset. */
       pwpPricesByHeight?: Record<string, number | null>;
+      /** Its prices for fabrics of other tiers. */
+      tierPrices?: ComboTierPricesWire;
       label?: string | null;
       effectiveFrom: string;   // 'YYYY-MM-DD'
       notes?: string | null;
@@ -2436,6 +2447,7 @@ export const useCreateSofaCombo = () => {
           ...(body.pricesByHeight !== undefined ? { pricesByHeight: body.pricesByHeight } : {}),
           ...(body.sellingPricesByHeight !== undefined ? { sellingPricesByHeight: body.sellingPricesByHeight } : {}),
           ...(body.pwpPricesByHeight !== undefined ? { pwpPricesByHeight: body.pwpPricesByHeight } : {}),
+          ...(body.tierPrices !== undefined ? { tierPrices: body.tierPrices } : {}),
           label: body.label ?? null,
           effectiveFrom: body.effectiveFrom,
           notes: body.notes ?? null,

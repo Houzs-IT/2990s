@@ -31,6 +31,7 @@ import {
   type Depth,
   type Rot,
   type SofaModuleSpec,
+  type SofaPriceTier,
   type SofaProductPricing,
 } from '@2990s/shared';
 import { buildSeamlessRun, renderSeamlessSofa, renderSeamlessGroup, isFunctionalSeat, SOFA_BAND, SOFA_INK, type SeamlessRun } from '../lib/sofa-seamless';
@@ -42,7 +43,8 @@ import { useSofaCombos } from '../lib/products/sofa-combos-queries';
 import { useStaff, isGlobalCurator } from '../lib/staff';
 import { useMaintainAccess } from '../lib/houzs-perms';
 import { useAddPersonalQuickPick } from '../lib/personal-quick-picks';
-import { makeSofaQuickPickLayout, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
+import { makeSofaQuickPickLayout, sofaTierExtras, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
+import { SOFA_TIER_NAME } from '../lib/sofa-price-tiers';
 import { FabricColourPicker, type FabricSelection } from '../components/FabricColourPicker';
 import { SpecialAddonsPicker, sofaBuildCompartments, specialSelsSurchargeFor, type SpecialSel } from '../components/SpecialAddonsPicker';
 import { renderCornerSofa, cornerCompositeFromCells, type CornerGeo } from '../lib/sofa-corner';
@@ -1227,6 +1229,10 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
   const sofaFabricDelta = fabricSel && addonCfgQ.data
     ? fabricTierAddon('SOFA', fabricSel.sofaTier as FabricTier | null, addonCfgQ.data, modelFabricOverride)
     : 0;
+  const tierExtraRM = useMemo(
+    () => sofaTierExtras({ cells, accessories }, depth, pricing, accessoryById),
+    [cells, accessories, depth, pricing, accessoryById],
+  );
   // Fabric is OPTIONAL at Add-to-Cart (Loo 2026-06-11) — some customers can't
   // confirm it yet. The SO-side rule still demands fabricCode before a
   // Processing date / Proceed (shared so-variant-rule, API 409), so the order
@@ -1544,7 +1550,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                     // Both sources are SEN now (2026-08-17), so both divide.
                     const priceRm = customRow?.priceSen != null && customRow.priceSen > 0
                       ? Math.round(customRow.priceSen / 100)
-                      : legacyRow != null ? legacyRow.priceSen / 100 : null;
+                      : legacyRow != null && legacyRow.priceSen > 0 ? legacyRow.priceSen / 100 : null;
                     return (
                       <button
                         key={m.id}
@@ -1631,6 +1637,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             category="SOFA"
             addonConfig={addonCfgQ.data ?? null}
             modelOverride={modelFabricOverride}
+            sofaTierExtraRM={tierExtraRM}
             enabledColourIds={productId?.startsWith('mfg-') ? fabricCodes : null}
             optional
             onClear={() => { setFabricSel(null); onFabricChange?.(null); }}
@@ -2473,6 +2480,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                price field. It was fed the whole-ringgit total before this port,
                so a build showing RM 3,800 seeded the new combo at RM 38. */
             currentPriceCenti={priceResultSen.total + Math.round(accessoriesRm * 100) - priceResultSen.groups.reduce((sum, group) => sum + group.reclinerExtra, 0)}
+            priceTier={priceResultSen.priceTier}
             baseModel={baseModel ?? ''}
             onClose={() => setCreateComboOpen(false)}
             onSaved={() => setCreateComboOpen(false)}
@@ -2662,7 +2670,7 @@ function SaveQuickPickModal({
 /* Save the current sofa as a POS selling-price rule. Its module set is fixed
    by the canvas; blank sizes continue to use their normal module prices. */
 function CreateComboModal({
-  modules, accessories, accessorySummary, depth, currentPriceCenti, baseModel, onClose, onSaved,
+  modules, accessories, accessorySummary, depth, currentPriceCenti, priceTier, baseModel, onClose, onSaved,
 }: {
   modules: string[];
   accessories: { modelId: string; qty: number }[];
@@ -2670,6 +2678,9 @@ function CreateComboModal({
   depth: string;
   /** Base sofa price in sen, excluding upgrades charged separately. */
   currentPriceCenti: number;
+  /** The Price 1-4 that price came from: the combo is saved at the same one, so
+   *  a leather sofa's price never becomes the ordinary fabric's. */
+  priceTier: SofaPriceTier;
   baseModel: string;
   onClose: () => void;
   onSaved: () => void;
@@ -2707,7 +2718,7 @@ function CreateComboModal({
     // version (append-only table). Warn + stop, and steer to editing instead.
     const dup = findDuplicateCombo(baseModel, modules.map((m) => [m]), existingCombosQ.data ?? [], accessories);
     if (dup) {
-      setError(`This combo already exists for ${baseModel}. Edit it in Products → Combo Price.`);
+      setError(`This combo already exists for ${baseModel}. Edit it in Products → Combo Pricing.`);
       return;
     }
     const sellingPricesByHeight: Record<string, number | null> = {};
@@ -2732,10 +2743,13 @@ function CreateComboModal({
         // Concrete build → each module is its own singleton OR-set slot.
         modules: modules.map((m) => [m]),
         accessories,
-        tier: 'PRICE_1',   // base tier — fabric tier is a separate flat add-on
+        tier: 'PRICE_1',
         // SELLING price per seat height (centi). COST is auto-detected
         // server-side (Σ module SKU costs). Blank heights = null → base price.
-        sellingPricesByHeight,
+        ...(priceTier === 'PRICE_1' ? { sellingPricesByHeight } : {
+          sellingPricesByHeight: {},
+          tierPrices: { [priceTier]: { sellingPricesByHeight, pwpPricesByHeight: {} } },
+        }),
         label: accessories.length ? `${modules.join(' + ')} + ${accessorySummary}` : null,
         effectiveFrom: today,
         notes: 'Combo created from POS Customize',
@@ -2763,8 +2777,13 @@ function CreateComboModal({
         <p style={{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
           Sets a fixed selling price for this {modules.length}-compartment set at each
           seat height. It applies when a build includes these modules{accessorySummary ? ' and sofa accessories' : ''}.
-          Leave a size blank to use its normal module prices. Fabric, legs and
-          other add-ons are charged separately.
+          Leave a size blank to use its normal module prices. Fabric add-on, legs
+          and other add-ons are charged separately.
+        </p>
+        <p style={{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
+          {priceTier === 'PRICE_1'
+            ? 'Saved as Price 1: used for every fabric. Set a price for dearer fabrics in Products → Combo Pricing.'
+            : `Saved as ${SOFA_TIER_NAME[priceTier]}: used only for fabrics of that price or above. Set the other prices in Products → Combo Pricing.`}
         </p>
         {accessorySummary && <p style={{ margin: 0 }}>These sofa accessories are covered by the combo price. Extra pieces are charged separately.</p>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

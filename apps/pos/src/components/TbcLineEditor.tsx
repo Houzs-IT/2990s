@@ -24,6 +24,8 @@ import {
   useModelAllowedFabricCodes,
   useModelAllowedSpecials,
   useBedframeCustomizerData,
+  useSofaCombos,
+  useSofaCustomizerData,
   useSofaLegHeights,
   useSpecialAddons,
   useFabricTierAddonConfig,
@@ -34,6 +36,8 @@ import {
 } from '../lib/queries';
 import { FabricColourPicker, type FabricSelection } from './FabricColourPicker';
 import { OptionSelect } from './BedframeOptions';
+import { sofaTierOfFabric } from '../lib/sofa-price-tiers';
+import { orderedSofaPrices } from '../lib/sofa-fabric-change';
 import { SpecialAddonsPicker, sofaBuildCompartments, specialSelSurchargeRM, specialSelsSurchargeFor, type SpecialSel } from './SpecialAddonsPicker';
 import { Button } from '@2990s/design-system';
 import styles from './TbcLineEditor.module.css';
@@ -209,6 +213,10 @@ const friendlyError = (payload: Record<string, unknown>): string => {
     return 'The voucher this item triggered paid for a sofa reward — the coordinator handles the exchange.';
   }
   if (err === 'pwp_reward_unpriced') return 'That item has no PWP price yet — ask an admin to set it in the SKU Master.';
+  if (err === 'sofa_set_not_priced_in_fabric') {
+    return 'This sofa was sold as a set with its accessories, and the set has no price in this fabric. Ask an admin to set one in Combo Pricing, or choose a fabric of the same price.';
+  }
+  if (err === 'discount_exceeds_new_price') return 'The discount on this sofa is more than its price in this fabric — the coordinator handles this change.';
   if (err === 'product_unpriced') return 'That product has no selling price yet — ask an admin to price it first.';
   if (err === 'so_sofa_no_other_main') return 'A sofa cannot share a sales order with a bedframe or mattress.';
   if (err === 'so_has_children') return 'This order already has a delivery or invoice — lines are locked.';
@@ -300,6 +308,26 @@ export const TbcLineEditor = ({ docNo, target, onSaved, onClose }: {
   const fabricDeltaRM = category && addonCfgQ.data && fabricTouched
     ? fabricTierAddon(category, tierOf(fabricSel?.fabricId ?? null), addonCfgQ.data, modelFabricOverride)
       - fabricTierAddon(category, tierOf((v.fabricId as string | undefined) ?? null), addonCfgQ.data, modelFabricOverride)
+    : 0;
+  // The sofa's own price in the new fabric (owner 2026-12-25), on top of the
+  // add-on's difference above.
+  const sofaModelQ = useSofaCustomizerData(category === 'SOFA' ? productId : undefined);
+  const sofaCombosQ = useSofaCombos(product.data?.base_model, { enabled: category === 'SOFA' && !!product.data?.base_model });
+  const sofaPrices = useMemo(
+    () => (category === 'SOFA' && sofaModelQ.data && sofaCombosQ.data
+      ? orderedSofaPrices(
+        { itemCode: target.itemCode, variants: v, isPwp: target.isPwp, ...(target.buildCells ? { buildCells: target.buildCells } : {}) },
+        sofaModelQ.data, sofaCombosQ.data,
+      )
+      : null),
+    [category, sofaModelQ.data, sofaCombosQ.data, target.itemCode, target.isPwp, target.buildCells, v],
+  );
+  const sofaPricesLoading = category === 'SOFA' && fabricTouched && (sofaModelQ.isLoading || sofaCombosQ.isLoading);
+  const sofaTierDeltaRM = fabricTouched && sofaPrices
+    ? sofaPrices.changeRM(
+      sofaTierOfFabric({ fabricId: v.fabricId as string | undefined, colourId: v.colourId as string | undefined }, fabricLib.data, fabricColours.data) ?? 'PRICE_1',
+      sofaTierOfFabric(fabricSel, fabricLib.data, fabricColours.data) ?? 'PRICE_1',
+    )
     : 0;
 
   /* ── Sofa leg height ──────────────────────────────────────────────── */
@@ -395,7 +423,7 @@ export const TbcLineEditor = ({ docNo, target, onSaved, onClose }: {
   const touched = fabricTouched || sofaLeg !== undefined || bfGap !== undefined
     || bfLeg !== undefined || bfDivan !== undefined || specialSel !== undefined
     || extraTouched;
-  const deltaRM = fabricDeltaRM + sofaLegDeltaRM + bfDeltaRM + specialsDeltaRM + extraDeltaRM;
+  const deltaRM = fabricDeltaRM + sofaTierDeltaRM + sofaLegDeltaRM + bfDeltaRM + specialsDeltaRM + extraDeltaRM;
   const belowFloor = deltaRM < 0;
 
   /* ── Save (variants delta) ────────────────────────────────────────── */
@@ -520,6 +548,7 @@ export const TbcLineEditor = ({ docNo, target, onSaved, onClose }: {
           category={category ?? 'SOFA'}
           addonConfig={isAccessory ? null : addonCfgQ.data ?? null}
           modelOverride={isAccessory ? null : modelFabricOverride}
+          {...(sofaPrices ? { sofaTierExtraRM: sofaPrices.extraRM } : {})}
           enabledColourIds={allowedFabricCodes}
           optional
           onClear={() => setFabricSel(null)}
@@ -590,7 +619,7 @@ export const TbcLineEditor = ({ docNo, target, onSaved, onClose }: {
           authoritative; a negative delta can't be saved (floor rule). */}
       {touched && (
         <div className={`${styles.deltaNote} ${belowFloor ? styles.deltaNoteBad : ''}`}>
-          {deltaRM > 0
+          {sofaPricesLoading ? 'Working out the price…' : deltaRM > 0
             ? `Adds ${fmtRM(deltaRM)}${target.qty > 1 ? ` × ${target.qty}` : ''} to the bill`
             : deltaRM === 0
               ? 'No price change'
@@ -616,7 +645,7 @@ export const TbcLineEditor = ({ docNo, target, onSaved, onClose }: {
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
         <Button
           variant="primary"
-          disabled={!touched || belowFloor || save.isPending}
+          disabled={!touched || belowFloor || sofaPricesLoading || save.isPending}
           onClick={() => { setError(null); save.mutate(); }}
         >
           {save.isPending ? 'Saving…' : 'Save changes'}

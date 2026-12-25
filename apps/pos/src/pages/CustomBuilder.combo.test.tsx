@@ -201,6 +201,32 @@ describe('Customize · Add to Combo Price', () => {
     expect(within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' })).toHaveValue(3152.63);
   });
 
+  it('saves a leather sofa’s price for leather only, not as every fabric’s combo price', async () => {
+    const leather = (over: Partial<SofaProductPricing>) => mount({
+      pricing: {
+        ...PRICING, fabricTier: 'PRICE_4',
+        compartments: PRICING.compartments.map((row) => ({ ...row, tierPricesSen: { PRICE_4: 400_000 } })), ...over,
+      },
+    }).open();
+    let dialog = leather({});
+    expect(within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' })).toHaveValue(8000);
+    expect(dialog).toHaveTextContent('Saved as Price 4 (FL)');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create combo' }));
+    await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+    expect(state.create.mock.calls[0]![0]).toMatchObject({
+      tier: 'PRICE_1', sellingPricesByHeight: {},
+      tierPrices: { PRICE_4: { sellingPricesByHeight: { '24': 800_000, '28': null }, pwpPricesByHeight: {} } },
+    });
+    cleanup();
+    // The same fabric on a Model with no leather price sells at Price 1, so that is what is saved.
+    dialog = leather({ compartments: PRICING.compartments });
+    expect(dialog).toHaveTextContent('Saved as Price 1');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create combo' }));
+    await waitFor(() => expect(state.create).toHaveBeenCalledTimes(2));
+    expect(state.create.mock.calls[1]![0]).toMatchObject({ sellingPricesByHeight: { '24': 315_263 } });
+    expect(state.create.mock.calls[1]![0]).not.toHaveProperty('tierPrices');
+  });
+
   it('saves the current modules and entered selling amount in sen, then closes', async () => {
     const dialog = mount().open();
     const price = within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' });

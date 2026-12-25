@@ -17,15 +17,16 @@
 // Layout:
 //   header   — "Sofa Combo Pricing" + subtitle + "+ New Combo"
 //   filters  — Model dropdown (Model names; base_model codes as values) + "N rules"
+//   tier     — which Price 1-4 the cards show (owner 2026-12-25)
 //   list     — grouped by base model; each combo card has the module
-//              composition + tier + per-seat-height prices + Effective date
+//              composition + per-seat-height prices + Effective date
 //              + Edit/History/Delete actions.
 // ----------------------------------------------------------------------------
 
 import { useMemo, useState, type CSSProperties } from 'react';
 import { Plus, Pencil, Trash2, History, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { SOFA_MODULES, normalizeCompartmentCode, buildComboLabel, findDuplicateCombo, maintValues } from '@2990s/shared';
+import { SOFA_MODULES, SOFA_PRICE_TIERS, normalizeCompartmentCode, buildComboLabel, findDuplicateCombo, maintValues, type SofaPriceTier } from '@2990s/shared';
 import {
   useSofaCombos,
   useCreateSofaCombo,
@@ -35,15 +36,25 @@ import {
   type SofaComboRule,
 } from '../../lib/products/sofa-combos-queries';
 import { useMfgProducts, useMaintenanceConfig } from '../../lib/products/mfg-products-queries';
+import { sofaComboCharges } from '../../lib/products/sofa-tier-charges';
+import { SOFA_TIER_NAME, SOFA_TIER_SHORT, type ComboTierPricesWire } from '../../lib/sofa-price-tiers';
+import { SofaTierBar, SofaTierToggle } from './SofaTierToggle';
 
 // Seat-height columns mirror the live Maintenance pool (Products → Maintenance
 // → Sofa → Sizes; config key `sofaSizes`). This fallback only shows if that
 // config fails to load — same default the rest of the app uses.
 const HEIGHTS_FALLBACK = ['24', '26', '28', '30', '32', '35'];
-// Combos always run at the base tier (PRICE_1). Chairman 2026-06-02: the sofa
-// has ONE base price; the fabric Price 1/2/3 difference is a separate flat
-// add-on, NOT a combo-base switch — so the combo carries no tier choice.
+// The tier a combo's own price grid is for; its other prices are in tierPrices.
 const COMBO_TIER = 'PRICE_1' as const;
+
+type HeightPrices = Record<string, number | null>;
+
+/** A combo's prices at one tier; undefined = not priced there. */
+const pricesAt = (rule: SofaComboRule | undefined, tier: SofaPriceTier): { selling?: HeightPrices; pwp?: HeightPrices } => {
+  if (tier === (rule?.tier ?? COMBO_TIER)) return { selling: rule?.sellingPricesByHeight, pwp: rule?.pwpPricesByHeight };
+  const at = rule?.tierPrices?.[tier];
+  return { selling: at?.sellingPricesByHeight, pwp: at?.pwpPricesByHeight };
+};
 
 const ICON_PROPS = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -86,6 +97,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
   const canAdd  = effectiveMode !== 'view';
   const canEdit = effectiveMode === 'full';
   const [baseModelFilter, setBaseModelFilter] = useState<string>('');
+  const [tier, setTier] = useState<SofaPriceTier>(COMBO_TIER);
   const [composer, setComposer] = useState<{ open: boolean; editing?: SofaComboRule }>({ open: false });
   const [historyFor, setHistoryFor] = useState<SofaComboRule | null>(null);
 
@@ -143,6 +155,8 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
     ));
   }, [combosQ.data, modelNames]);
 
+  const chargedAt = useMemo(() => sofaComboCharges(productsQ.data ?? [], combosQ.data ?? []), [productsQ.data, combosQ.data]);
+
   const total = combosQ.data?.length ?? 0;
 
   const deleteM = useDeleteSofaCombo();
@@ -168,8 +182,8 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
             maxWidth: 720,
           }}>
             Module-set combo deals — a fixed price for a module set, at each seat
-            height. Append-only history; edits = a new row with a fresher effective
-            date. All combos apply to every customer (2990 B2C model).
+            height and fabric tier. Append-only history; edits = a new row with a
+            fresher effective date. All combos apply to every customer (2990 B2C model).
           </p>
         </div>
         {canAdd && (
@@ -201,6 +215,8 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
           {total} {total === 1 ? 'rule' : 'rules'}
         </span>
       </div>
+
+      <SofaTierBar value={tier} onChange={setTier} />
 
       {/* List */}
       {combosQ.isLoading ? (
@@ -240,6 +256,8 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
                   rule={r}
                   modelName={modelName(r.baseModel)}
                   heights={heights}
+                  tier={tier}
+                  chargedAt={chargedAt}
                   /* canEdit gates Edit + Delete on existing cards. add-only
                      viewers see the card but no per-card edit affordances. */
                   canEdit={canEdit}
@@ -263,6 +281,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
           baseModels={baseModels}
           modelName={modelName}
           heights={heights}
+          startTier={tier}
           onClose={() => setComposer({ open: false })}
         />
       )}
@@ -287,11 +306,13 @@ const byModelName = (a: ModelOption, b: ModelOption): number =>
 // ─── Combo card ────────────────────────────────────────────────────────
 
 function ComboCard({
-  rule, modelName, heights, onEdit, onHistory, onDelete, canEdit = true,
+  rule, modelName, heights, tier, chargedAt, onEdit, onHistory, onDelete, canEdit = true,
 }: {
   rule: SofaComboRule;
   modelName: string;
   heights: string[];
+  tier: SofaPriceTier;
+  chargedAt: ReturnType<typeof sofaComboCharges>;
   onEdit: () => void;
   onHistory: () => void;
   onDelete: () => void;
@@ -301,6 +322,7 @@ function ComboCard({
 }) {
   const label = rule.label || buildComboLabel(rule.modules);
   const isActive = rule.effectiveFrom <= todayIso();
+  const { selling } = pricesAt(rule, tier);
   return (
     <div style={{
       background: 'var(--c-paper)',
@@ -337,7 +359,7 @@ function ComboCard({
       {/* Height tiers */}
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${heights.length}, 1fr)`, gap: 4 }}>
         {heights.map((h) => {
-          const v = rule.sellingPricesByHeight?.[h];
+          const v = selling?.[h];
           return (
             <div key={h} style={{
               padding: '4px 6px',
@@ -351,10 +373,10 @@ function ComboCard({
               <div style={{
                 fontFamily: 'var(--font-mono)',
                 fontSize: 'var(--fs-12)',
-                fontWeight: 600,
-                color: v == null ? 'var(--fg-muted)' : 'var(--c-ink)',
+                fontWeight: v == null ? 400 : 600,
+                color: v == null ? 'var(--fg-soft)' : 'var(--c-ink)',
               }}>
-                {fmtRm(v ?? null)}
+                {fmtRm(v ?? (tier === COMBO_TIER ? null : chargedAt(rule, h, tier)))}
               </div>
             </div>
           );
@@ -386,12 +408,14 @@ function ComboCard({
 // ─── Composer modal (New / Edit) ──────────────────────────────────────
 
 function ComposerModal({
-  editing, baseModels, modelName, heights, onClose,
+  editing, baseModels, modelName, heights, startTier, onClose,
 }: {
   editing?: SofaComboRule;
   baseModels: ModelOption[];
   modelName: (code: string) => string;
   heights: string[];
+  /** The tier the page was showing. */
+  startTier: SofaPriceTier;
   onClose: () => void;
 }) {
   const create = useCreateSofaCombo();
@@ -418,26 +442,20 @@ function ComposerModal({
   const [modules, setModules] = useState<string[][]>(editing?.modules ?? []);
   const [label, setLabel] = useState(editing?.label ?? '');
   const [effectiveFrom, setEffectiveFrom] = useState(editing?.effectiveFrom ?? todayIso());
-  // The base grid on this page is the SELLING price (Chairman 2026-06-02 — show
-  // 卖家 base, not cost). Seeded from the combo's sellingPricesByHeight.
-  const [prices, setPrices] = useState<Record<string, string>>(() => {
-    const seed: Record<string, string> = {};
-    for (const h of heights) {
-      const v = editing?.sellingPricesByHeight?.[h];
-      seed[h] = v == null ? '' : (v / 100).toFixed(2);
-    }
-    return seed;
+  // What is typed, per fabric tier. `selling` is what the customer pays (Chairman
+  // 2026-06-02 — show 卖家 base, not cost); `pwp` is the PWP (换购) price (Phase 2),
+  // blank = no PWP price → the engine never overrides the normal one there.
+  const [tier, setTier] = useState(startTier);
+  const [typed, setTyped] = useState<Record<SofaPriceTier, Record<'selling' | 'pwp', Record<string, string>>>>(() => {
+    const seed = (prices: HeightPrices | undefined) => Object.fromEntries(heights.map((h) => {
+      const v = prices?.[h];
+      return [h, v == null ? '' : (v / 100).toFixed(2)];
+    }));
+    const at = (t: SofaPriceTier) => ({ selling: seed(pricesAt(editing, t).selling), pwp: seed(pricesAt(editing, t).pwp) });
+    return { PRICE_1: at('PRICE_1'), PRICE_2: at('PRICE_2'), PRICE_3: at('PRICE_3'), PRICE_4: at('PRICE_4') };
   });
-  // PWP (换购) selling price per height (Phase 2). Blank = no PWP price → the
-  // engine never overrides the normal price for that height.
-  const [pwpPrices, setPwpPrices] = useState<Record<string, string>>(() => {
-    const seed: Record<string, string> = {};
-    for (const h of heights) {
-      const v = editing?.pwpPricesByHeight?.[h];
-      seed[h] = v == null ? '' : (v / 100).toFixed(2);
-    }
-    return seed;
-  });
+  const type = (kind: 'selling' | 'pwp', h: string, value: string) =>
+    setTyped((cur) => ({ ...cur, [tier]: { ...cur[tier], [kind]: { ...cur[tier][kind], [h]: value } } }));
   const [notes, setNotes] = useState(editing?.notes ?? '');
 
   // Ordered positional slots (Hookka-style), each an OR-set of codes. A slot
@@ -462,31 +480,25 @@ function ComposerModal({
       .filter((slot) => slot.length > 0);
     if (orderedModules.length === 0) return alert('Add at least one module slot.');
 
-    // The base grid IS the SELLING price (Chairman 2026-06-02). Cost is never
-    // entered here — the server auto-detects it (Σ module SKU costs) on create,
-    // and an edit preserves the existing cost unchanged.
-    const sellingPricesByHeight: Record<string, number | null> = {};
-    for (const h of heights) {
-      const raw = (prices[h] ?? '').trim();
-      if (!raw) sellingPricesByHeight[h] = null;
-      else {
-        const n = Number(raw);
-        if (!Number.isFinite(n) || n < 0) return alert(`Bad price at ${h}".`);
-        sellingPricesByHeight[h] = Math.round(n * 100);
+    // Every tier's grids are saved together. Cost is never entered here — the
+    // server auto-detects it (Σ module SKU costs) on create, and an edit
+    // preserves the existing cost unchanged.
+    const saved: Partial<Record<SofaPriceTier, { sellingPricesByHeight: HeightPrices; pwpPricesByHeight: HeightPrices }>> = {};
+    for (const t of SOFA_PRICE_TIERS) {
+      const at = { sellingPricesByHeight: {} as HeightPrices, pwpPricesByHeight: {} as HeightPrices };
+      for (const h of heights) {
+        for (const [kind, into, name] of [['selling', at.sellingPricesByHeight, 'price'], ['pwp', at.pwpPricesByHeight, 'PWP price']] as const) {
+          const raw = typed[t][kind][h]?.trim() ?? '';
+          const n = Number(raw);
+          if (raw && (!Number.isFinite(n) || n < 0)) return alert(`Bad ${name} at ${h}", ${SOFA_TIER_NAME[t]}.`);
+          into[h] = raw ? Math.round(n * 100) : null;
+        }
       }
+      saved[t] = at;
     }
-
-    // PWP (换购) selling price per height (Phase 2). Blank → null (no PWP override).
-    const pwpPricesByHeight: Record<string, number | null> = {};
-    for (const h of heights) {
-      const raw = (pwpPrices[h] ?? '').trim();
-      if (!raw) pwpPricesByHeight[h] = null;
-      else {
-        const n = Number(raw);
-        if (!Number.isFinite(n) || n < 0) return alert(`Bad PWP price at ${h}".`);
-        pwpPricesByHeight[h] = Math.round(n * 100);
-      }
-    }
+    const ownTier = editing?.tier ?? COMBO_TIER;
+    const { [ownTier]: own, ...others } = saved;
+    const tierPrices: ComboTierPricesWire = others;
 
     try {
       if (editing) {
@@ -495,8 +507,8 @@ function ComposerModal({
           // Preserve the existing COST untouched (a backend/PO concept — not
           // linked to selling); only update the SELLING + PWP prices.
           pricesByHeight: editing.pricesByHeight ?? {},
-          sellingPricesByHeight,
-          pwpPricesByHeight,
+          ...own,
+          tierPrices,
           label: label || null,
           effectiveFrom,
           notes: notes || null,
@@ -512,12 +524,13 @@ function ComposerModal({
         await create.mutateAsync({
           baseModel,
           modules: orderedModules,
-          tier: COMBO_TIER,  // base tier — fabric tier is a separate flat add-on
+          tier: COMBO_TIER,
           customerId: null,  // B2C: always null = applies to all customers
           // Send SELLING only; omitting pricesByHeight makes the server
           // auto-detect COST from module SKUs, so selling and cost stay decoupled.
-          sellingPricesByHeight,
-          pwpPricesByHeight,
+          sellingPricesByHeight: own?.sellingPricesByHeight ?? {},
+          pwpPricesByHeight: own?.pwpPricesByHeight,
+          tierPrices,
           label: label || null,
           effectiveFrom,
           notes: notes || null,
@@ -621,6 +634,15 @@ function ComposerModal({
           )}
         </Field>
 
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px' }}>
+          <SofaTierToggle value={tier} onChange={setTier} />
+          <span style={{ fontSize: 'var(--fs-13)', color: 'var(--fg-muted)' }}>
+            {tier === 'PRICE_1'
+              ? 'For every fabric, unless it has a price in its own tier.'
+              : `For ${SOFA_TIER_NAME[tier]} fabrics. Leave it blank and the card shows in grey what it sells at.`}
+          </span>
+        </div>
+
         <Field label="Selling price by seat height (RM)">
           <div style={{ display: 'grid', gridTemplateColumns: `repeat(${heights.length}, 1fr)`, gap: 8 }}>
             {heights.map((h) => (
@@ -630,8 +652,9 @@ function ComposerModal({
                   type="number"
                   step="0.01"
                   min="0"
-                  value={prices[h] ?? ''}
-                  onChange={(e) => setPrices((cur) => ({ ...cur, [h]: e.target.value }))}
+                  aria-label={`Selling price at ${h}`}
+                  value={typed[tier].selling[h] ?? ''}
+                  onChange={(e) => type('selling', h, e.target.value)}
                   placeholder="—"
                   style={{ ...inputStyle, textAlign: 'right', fontFamily: 'var(--font-mono)' }}
                 />
@@ -651,8 +674,9 @@ function ComposerModal({
                   type="number"
                   step="0.01"
                   min="0"
-                  value={pwpPrices[h] ?? ''}
-                  onChange={(e) => setPwpPrices((cur) => ({ ...cur, [h]: e.target.value }))}
+                  aria-label={`PWP price at ${h}`}
+                  value={typed[tier].pwp[h] ?? ''}
+                  onChange={(e) => type('pwp', h, e.target.value)}
                   placeholder="—"
                   style={{ ...inputStyle, textAlign: 'right', fontFamily: 'var(--font-mono)' }}
                 />
@@ -719,7 +743,7 @@ function HistoryModal({ rule, modelName, heights, onClose }: {
   return (
     <ModalShell title="Combo history" onClose={onClose}>
       <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
-        {modelName} · {buildComboLabel(rule.modules)}{rule.tier ? ` · ${rule.tier}` : ''}
+        {modelName} · {buildComboLabel(rule.modules)}
       </div>
       {historyQ.isLoading ? <p>Loading…</p> : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -732,16 +756,19 @@ function HistoryModal({ rule, modelName, heights, onClose }: {
                 <strong>Effective {fmtDate(r.effectiveFrom)}</strong>
                 {r.deletedAt && <span style={statusPillPending}>Deleted</span>}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${heights.length}, 1fr)`, gap: 4, marginTop: 6 }}>
-                {heights.map((h) => (
-                  <div key={h} style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)' }}>{h}</div>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-12)' }}>
-                      {fmtRm(r.sellingPricesByHeight?.[h] ?? null)}
+              {SOFA_PRICE_TIERS.filter((t) => t === (r.tier ?? COMBO_TIER) || r.tierPrices?.[t]).map((t) => (
+                <div key={t} style={{ display: 'grid', gridTemplateColumns: `56px repeat(${heights.length}, 1fr)`, alignItems: 'center', gap: 4, marginTop: 6 }}>
+                  <span style={{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>{SOFA_TIER_SHORT[t]}</span>
+                  {heights.map((h) => (
+                    <div key={h} style={{ textAlign: 'center' }}>
+                      <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)' }}>{h}</div>
+                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-12)' }}>
+                        {fmtRm(pricesAt(r, t).selling?.[h] ?? null)}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              ))}
               {r.notes && (
                 <div style={{ marginTop: 6, fontSize: 'var(--fs-12)', color: 'var(--fg-soft)' }}>
                   {r.notes}

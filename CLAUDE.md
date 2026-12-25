@@ -926,6 +926,36 @@ RM 800 on a sofa with a corner. Products › Special Add-ons › an add-on with 
   Houzs's office SO editor (`SoLineCard`) previews a split module line at the base — the
   server's figure for that line too; office users type their price anyway.
 
+## Sofa price by fabric — Price 1–4 (2026-12-25)
+
+Owner 2026-12-25: a sofa has a selling price of its own for each fabric tier (ordinary
+fabric, HL half leather, FL full leather), and the fabric chosen decides which one the
+whole sofa sells at. What was called Fabric Pricing is now the **Fabric Add-on**: an amount
+on top of that price, with levels of its own (No add-on / Add-on A / Add-on B).
+
+- 🔑 **Three fields on a fabric look alike.** `scm.fabric_trackings.pos_sofa_price_tier` =
+  the price it SELLS at, set in Products › Fabrics › Sofa price (one colour or a whole
+  series). `sofa_price_tier` beside it is Houzs's COST tier: neither side may move the
+  other's price (ruling 2026-09-26); a fabric nobody set on the POS follows it.
+  `fabric_library.sofa_tier` is only the add-on's level, still stored as `PRICE_1`–`3`.
+- The prices: modules in SKU Master under the TIER toggle (`seat_height_prices`
+  `sellingPriceSen` per height + tier); combos in Combo Pricing (`tier_prices` on the
+  combo's own row: vouchers, gifts and delivery rules name a combo by its id, so a tier is
+  never a second row).
+- 🔑 **The rule** (`sofaTierWalk` + `groupPrice`, the same in Houzs's copies): the fabric's
+  own tier, else each cheaper one, never a dearer one. A module with a price at a nearer
+  tier can't join a cheaper tier's combo, so a leather sofa is never sold at the ordinary
+  combo price. Colour KIV = the series' dearest colour. Nothing entered at P2–P4 = every
+  price as before. On 2026-12-25 every ordinary fabric was P2 and only Price 1 was filled.
+- The grey figures in SKU Master and Combo Pricing are the engine's answer for a blank cell
+  (`lib/products/sofa-tier-charges.ts`), not a guess: keep them that way.
+- An order line keeps the tier it was sold at (`variants.sofaPriceTier`, written by Houzs;
+  absent = Price 1). A new fabric in My Orders moves the sofa by the difference between
+  today's prices at the two tiers, and not at all within one tier
+  (`lib/sofa-fabric-change.ts` shows what Houzs's `tbc-update` books). Read the tier of a
+  chosen fabric live (`sofaTierOfFabric`); never store it in the cart.
+- Bedframes have no price per tier: only the add-on.
+
 ## Sofa combos — the POS's own table inside Houzs (since 2026-09-26)
 
 **Owner ruling 2026-09-26: Houzs's combos are Houzs's COST; ours are the POS's
@@ -954,8 +984,8 @@ so selling = cost) overrode ours on the tablet, because the newest
 - ⚠️ `created_by` on any Houzs combo row is the pinned system staff
   `00000000-0000-4000-8000-000000000001` ("Houzs ERP") for EVERY writer since
   late July, POS included. It cannot answer "who did it" — use the audit table.
-- The POS authors combos at `PRICE_1` only, and both the tablet and the server
-  match at `PRICE_1`.
+- A combo row is always `tier = PRICE_1`; its Price 2–4 are in `tier_prices` on the same
+  row (since 2026-12-25, see "Sofa price by fabric").
 
 ---
 
@@ -992,7 +1022,7 @@ are two grids, each writing a different one:
 | Grid | Writes | Reached by the catalogue? |
 |---|---|---|
 | **Houzs Backend** → SKU "Edit Prices" (`frontend/src/pages/scm-v2/Products.tsx`, `upsertHeightTier`) | `priceSen` = **COST** | ❌ no — `stripSeatHeightCost` deletes it before responding |
-| **our POS** → `/products` SKU pricing (`apps/pos/src/pages/Products.tsx`, `upsertHeightTierSelling`) | `sellingPriceSen` at `PRICE_1` = **SELLING** | ✅ yes |
+| **our POS** → `/products` SKU pricing (`apps/pos/src/pages/Products.tsx`, `upsertHeightTierSelling`) | `sellingPriceSen` at the TIER shown = **SELLING** | ✅ yes |
 
 The 2026-08-13 attempt used the Houzs grid. It saved correctly — into COST. Every
 selling read then ignored it, because `resolveSeatHeightSelling`
@@ -1001,9 +1031,8 @@ cost-only entries. Hence "the schedule row saved, the catalogue kept serving
 null": both halves were true and there was no contradiction to explain.
 
 **So: to price an unpriced module, use OUR POS `/products` grid, not the Houzs
-one.** `SOFA_SELL_TIER` is `PRICE_1`, the same tier every reader queries
-(`sofaModuleSellingPricesFromSkus(..., 'PRICE_1')`), so a value written there is
-live to the catalogue within the 30s refetch. Untested end-to-end at the time of
+one.** Every fabric tier falls back to Price 1 (`sofaModulePriceBookFromSkus`), so a
+value written there under P1 is live to the catalogue within the 30s refetch. Untested end-to-end at the time of
 writing — price one module and read it back before doing all 62.
 
 (We also DO have Houzs repo access now; the clone is at `Desktop/HouzsERP/Houzs-ERP`.

@@ -9,7 +9,7 @@
 // ----------------------------------------------------------------------------
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { MaintPoolEntry } from '@2990s/shared';
+import type { MaintPoolEntry, SofaPriceTier } from '@2990s/shared';
 import { authedFetch } from '../apiClient';
 
 /* ────────────────────────── Types ────────────────────────────────────── */
@@ -23,7 +23,7 @@ export type MfgCategory =
   | 'BEDLINES' | 'DINING' | 'DIFFUSER' | 'CARPET' | 'SERVICE'
   | (string & {});
 
-export type SofaPriceTier = 'PRICE_1' | 'PRICE_2' | 'PRICE_3';
+export type { SofaPriceTier };
 
 export type SeatHeightPrice = {
   height: string;

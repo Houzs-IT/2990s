@@ -69,10 +69,10 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe('Fabric Pricing', () => {
+describe('Fabric Add-on', () => {
   it('saves at once when nothing is picked', async () => {
     show(<FabricPricingPanel />);
-    const price2 = screen.getByLabelText('Sofa · Price 2 (+RM)');
+    const price2 = screen.getByLabelText('Sofa · Add-on A (+RM)');
     await waitFor(() => expect(price2).toHaveValue(100));
     fireEvent.change(price2, { target: { value: '120' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save amounts' }));
@@ -80,7 +80,7 @@ describe('Fabric Pricing', () => {
     await pickLater();
     expect(screen.queryByText('Saved.')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Prices start from'), { target: { value: todayMY() } });
-    fireEvent.click(await screen.findByRole('button', { name: 'EMBRACE sofa tier: Price 1' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'EMBRACE sofa add-on: No add-on' }));
     await waitFor(() => expect(writes()).toEqual([
       ['PATCH', '/fabric-tier-addon', { sofaTier2Delta: 120, sofaTier3Delta: 200, bedframeTier2Delta: 0, bedframeTier3Delta: 0 }],
       ['PATCH', '/fabric-library/EM/tier', { field: 'sofaTier', tier: 'PRICE_2' }],
@@ -89,15 +89,15 @@ describe('Fabric Pricing', () => {
 
   it('shows a later day as it will be, keeps what was typed, and hands every change to that day', async () => {
     show(<FabricPricingPanel />);
-    const price3 = screen.getByLabelText('Sofa · Price 3 (+RM)');
+    const price3 = screen.getByLabelText('Sofa · Add-on B (+RM)');
     await waitFor(() => expect(price3).toHaveValue(200));
     fireEvent.change(price3, { target: { value: '250' } });
     await pickLater();
-    expect(screen.getByLabelText('Sofa · Price 2 (+RM)')).toHaveValue(150);
+    expect(screen.getByLabelText('Sofa · Add-on A (+RM)')).toHaveValue(150);
     expect(price3).toHaveValue(250);
     fireEvent.click(screen.getByRole('button', { name: 'Save amounts' }));
     expect(await screen.findByText('Saved. Starts on 01/01/2099.')).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'EMBRACE sofa tier: Price 2' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'EMBRACE sofa add-on: Add-on A' }));
     await waitFor(() => expect(api.write).toHaveBeenCalledTimes(2));
     const clear = screen.getByRole('button', { name: 'Clear' });
     await waitFor(() => expect(clear).toBeEnabled());
@@ -125,8 +125,8 @@ describe('Fabric Pricing', () => {
     show(<FabricPricingPanel />);
     const row = (await screen.findByText('EMBRACE (EM)')).closest('tr')!;
     expect(row).toHaveTextContent('01/01/2099');
-    expect(row).toHaveTextContent('Sofa: Price 1 → Price 2');
-    expect(screen.getByText('Sofa Price 2: +RM 100 → +RM 150')).toBeInTheDocument();
+    expect(row).toHaveTextContent('Sofa: No add-on → Add-on A');
+    expect(screen.getByText('Sofa Add-on A: +RM 100 → +RM 150')).toBeInTheDocument();
     expect(screen.queryByText(/By compartment/)).not.toBeInTheDocument();
     fireEvent.click(within(row).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(writes()).toEqual([['DELETE', '/upgrade-prices/w2', undefined]]));
@@ -140,7 +140,7 @@ describe('Fabric Pricing', () => {
     show(<FabricPricingPanel />);
     expect(await screen.findByText(/a price saved now starts today: not there/)).toBeInTheDocument();
     expect(screen.getByLabelText('Prices start from')).toBeDisabled();
-    await waitFor(() => expect(screen.getByLabelText('Sofa · Price 2 (+RM)')).toHaveValue(100));
+    await waitFor(() => expect(screen.getByLabelText('Sofa · Add-on A (+RM)')).toHaveValue(100));
     fireEvent.click(screen.getByRole('button', { name: 'Save amounts' }));
     await waitFor(() => expect(writes()[0]?.slice(0, 2)).toEqual(['PATCH', '/fabric-tier-addon']));
   });
@@ -183,6 +183,6 @@ describe('Special add-ons', () => {
   it('lists the add-on changes only', async () => {
     show(<SpecialAddonsManager />);
     expect(await screen.findByText('By compartment: CNR +RM 800 → CNR +RM 900')).toBeInTheDocument();
-    expect(screen.queryByText(/Sofa Price 2/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Sofa Add-on A/)).not.toBeInTheDocument();
   });
 });

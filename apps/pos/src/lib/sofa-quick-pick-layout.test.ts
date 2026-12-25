@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeSofaQuickPickLayout, priceSofaQuickPickLayout, resolveSofaQuickPickLayout } from './sofa-quick-pick-layout';
+import { makeSofaQuickPickLayout, priceSofaQuickPickLayout, resolveSofaQuickPickLayout, sofaTierExtras } from './sofa-quick-pick-layout';
 import type { PlacedAccessory, SofaAccessoryOption } from './sofa-accessories';
 import { groupSofas, type Cell, type SofaProductPricing } from '@2990s/shared';
 import { accessoryLines } from './sofa-accessories';
@@ -104,5 +104,26 @@ describe('saved Quick Pick accessory layout', () => {
     }, options);
     expect(price.includedAccessoryIds.size).toBe(0);
     expect(price.totalSen).toBe(125000);
+  });
+});
+
+describe('what a dearer fabric adds to a layout (owner 2026-12-25)', () => {
+  const pricing = (tierPricesSen?: Partial<Record<'PRICE_4', number>>): SofaProductPricing => ({
+    compartments: [{ compartmentId: '1NA', active: true, priceSen: 100_050, ...(tierPricesSen ? { tierPricesSen } : {}) }],
+    bundles: [], reclinerUpgradeSen: 0,
+  });
+
+  it('is the difference from Price 1, and nothing at a tier with no price of its own', () => {
+    const extra = sofaTierExtras({ cells, accessories: [] }, '24', pricing({ PRICE_4: 250_000 }), options);
+    expect(extra('PRICE_4')).toBe(2_999);
+    expect(extra('PRICE_3')).toBe(0);
+    expect(extra('PRICE_1')).toBe(0);
+  });
+
+  it('is unknown without a layout only where the Model has its own price', () => {
+    const none = { cells: [], accessories: [] };
+    expect(sofaTierExtras(none, '24', pricing({ PRICE_4: 250_000 }), options)('PRICE_4')).toBeNull();
+    expect(sofaTierExtras(none, '24', pricing({ PRICE_4: 250_000 }), options)('PRICE_2')).toBe(0);
+    expect(sofaTierExtras(none, '24', pricing(), options)('PRICE_4')).toBe(0);
   });
 });
