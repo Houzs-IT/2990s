@@ -805,6 +805,28 @@ customer pays 3,780, products 3,530, service 250. Commission and every target us
 - ⚠️ A product / category KPI rule takes its item out of commission goods, so the share of the
   fee on that item would not reduce commission. No such rule was active on 2026-12-23.
 
+## Handover › Salesperson — who may book for a colleague (2026-12-25)
+
+Owner 2026-12-25: open it, so they can book an order for another salesperson. The list is
+open to whoever holds Houzs's `scm.so.attribute_other` (Owner, Super Admin and Managing
+Director hold everything; the IT Admin roles have the key) and everyone else is kept on
+their own name, the owner's rule since 2026-06-05.
+
+- 🔑 **Without that key Houzs ignores the pick and says nothing**: the order, its commission
+  and its target go to the signed-in person. So the list must never be wider than the key.
+  To let a Sales Director or a Sales Manager do it, tick "Attribute SO to another rep" on
+  their role in Houzs ERP (Team › Roles & Permissions); the tablet follows.
+- 🔑 **No screen may go by `staff.role`.** The owner's Title is not in Houzs's role map, so
+  they read as `sales`, which locked them out of one screen after another. Ask `lib/houzs-perms.ts`:
+  `useHasPerm(key)` for one action, `useMaintainAccess`, `useCanViewAllSales`. A test there
+  lists the only files that may compare the role.
+- The list is salespeople only (`/staff/pickable?onlySales=1`), as in Houzs's own order form.
+  The full roster has the office, the drivers and the lorries' own logins in it.
+- The venue does not follow the colleague: it is picked by hand, as it is on most orders.
+- My Orders › "Move back to edit" asks `scm.so.remove_processing_date` the same way. Houzs has
+  let everyone clear a Processing Date before that day since 2026-12-04, but the tablets still
+  offer it to key holders only.
+
 ## OPEX › Commission — delivery fees not collected on old orders (2026-12-23)
 
 Owner 2026-12-23: 13 old orders (RM 3,000) were sold without collecting the delivery fee. It

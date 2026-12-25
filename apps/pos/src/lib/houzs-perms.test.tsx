@@ -37,7 +37,7 @@ vi.mock('./apiClient', () => ({
   houzsApiRoot: () => 'https://erp.houzscentury.test/api',
 }));
 
-import { useMaintainAccess, useCanViewAllSales, useCanChangePin } from './houzs-perms';
+import { useMaintainAccess, useCanViewAllSales, useCanChangePin, useHasPerm, SO_REMOVE_PROCESSING_DATE } from './houzs-perms';
 
 /** Stub /auth/me with the body Houzs would return for this caller — pass
  *  `permissions`, `scm_config_writer` and/or `capabilities` as Houzs would. */
@@ -114,6 +114,45 @@ describe('useMaintainAccess — a Houzs Title rename must not switch Maintain of
       .filter(([file, text]) => !file.includes('.test.') && /import\s*\{[^}]*\bisGlobalCurator\b/.test(text))
       .map(([file]) => file);
     expect(importers).toEqual(['./houzs-perms.ts']);
+  });
+
+  // The handover and My Orders compared the role themselves, and locked the owner out again
+  // (2026-12-25). Products and SO Maintenance ask useMaintainAccess as well. A new name in
+  // this list is a screen to move onto houzs-perms, not a name to add.
+  it('leaves no other screen that goes by the POS role', () => {
+    const files = import.meta.glob<string>('../**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true });
+    const asking = Object.entries(files)
+      .filter(([file, text]) => !file.includes('.test.')
+        && /\brole\s*[!=]==?\s*'(sales|sales_executive|sales_director|outlet_manager|admin|super_admin)'/.test(text))
+      .map(([file]) => file);
+    expect(asking.sort()).toEqual(['../pages/Products.tsx', '../pages/SalesOrderMaintenance.tsx', './houzs-perms.ts', './staff.ts']);
+  });
+});
+
+/* My Orders › "Move back to edit". The handover's Salesperson asks the same way and has its
+   own tests (CustomerStep.salesperson.test.tsx). */
+describe('useHasPerm — one Houzs key, whatever the POS role says', () => {
+  const ask = () => renderHook(() => useHasPerm(SO_REMOVE_PROCESSING_DATE), { wrapper });
+
+  it('is yes for the owner, whose role reads "sales" and who holds everything', async () => {
+    stubMe({ permissions: ['*'] });
+    const { result } = ask();
+    await waitFor(() => expect(result.current).toBe(true));
+  });
+
+  it('is yes for whoever holds that key', async () => {
+    stubMe({ permissions: ['scm.access', 'scm.so.remove_processing_date'] });
+    const { result } = ask();
+    await waitFor(() => expect(result.current).toBe(true));
+  });
+
+  it('is no for a role that sounds senior without the key', async () => {
+    staffResult.data = { role: 'super_admin' };
+    stubMe({ permissions: ['scm.access', 'scm.so.attribute_other'] });
+    const { result } = ask();
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    await new Promise((done) => setTimeout(done, 20)); // past the answer
+    expect(result.current).toBe(false);
   });
 });
 

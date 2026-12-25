@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { todayLocalIso, type HandoverForm } from '../../lib/handover-helpers';
-import { useAllStaff, useStaff } from '../../lib/staff';
+import { useAllStaff } from '../../lib/staff';
+import { SO_ATTRIBUTE_OTHER, useHasPerm } from '../../lib/houzs-perms';
 import { useSoDropdownValues } from '../../lib/so-maintenance/so-dropdown-options-queries';
 import { useVenues, useActiveVenue } from '../../lib/so-maintenance/venues-queries';
 import { Field } from './Field';
@@ -27,14 +28,11 @@ export const CustomerStep = ({
   form: HandoverForm;
   update: <K extends keyof HandoverForm>(k: K, v: HandoverForm[K]) => void;
 }) => {
-  const staff = useAllStaff();
-  const me = useStaff();
+  const staff = useAllStaff({ onlySales: true });
   const customerTypes = useSoDropdownValues('customer_type', CUSTOMER_TYPE_FALLBACK);
-  /* Loo 2026-06-05 — a salesperson can only create orders under their own
-     account: the select is locked to self for the `sales` role (the server
-     enforces the same on POST /mfg-sales-orders). Leads/managers/admins keep
-     the full picker (entering an order on behalf of someone is their job). */
-  const lockedToSelf = me.data?.role === 'sales';
+  /* Loo 2026-06-05 — a salesperson can only create orders under their own account.
+     Whoever Houzs lets book for a colleague gets the list (owner 2026-12-25). */
+  const lockedToSelf = !useHasPerm(SO_ATTRIBUTE_OTHER);
 
   /* Returning-customer pick (Loo 2026-06-06) — autofill EVERYTHING the
      snapshot carries: contact here, plus the Address step's fields and the

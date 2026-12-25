@@ -40,8 +40,8 @@ vi.mock('../../lib/so-maintenance/venues-queries', () => ({
 }));
 vi.mock('../../lib/staff', () => ({
   useAllStaff: () => ({ data: [{ id: 'u1', name: 'Adrian' }], isLoading: false }),
-  useStaff: () => ({ data: { role: 'sales' } }),
 }));
+vi.mock('../../lib/houzs-perms', () => ({ SO_ATTRIBUTE_OTHER: '', useHasPerm: () => false }));
 vi.mock('../../lib/so-maintenance/so-dropdown-options-queries', () => ({
   useSoDropdownValues: (_k: string, fallback: unknown) => fallback,
 }));

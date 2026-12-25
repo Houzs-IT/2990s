@@ -55,6 +55,20 @@ describe('isolated mobile POS simulation', () => {
     }
   });
 
+  it('books an order under the colleague picked only for whoever may, as Houzs does', async () => {
+    const soldBy = async () => {
+      const { docNo } = await (await send('/mfg-sales-orders', 'POST', { ...validOrder(), salespersonId: 'demo-sales-2' })).json();
+      return (await (await send(`/mfg-sales-orders/${docNo}`)).json()).salesOrder.salesperson_id;
+    };
+    expect(await soldBy()).toBe('demo-sales');
+    localStorage.setItem('2990:simulation:persona', 'director');
+    try {
+      expect(await soldBy()).toBe('demo-sales-2');
+    } finally {
+      localStorage.removeItem('2990:simulation:persona');
+    }
+  });
+
   it('keeps combos made in Combo Pricing by Houzs\'s rules: a set is its modules and sofa accessories', async () => {
     const live = async () => (await (await send('/pos-pools/sofa-combos?baseModel=LINEA')).json()).rules as Array<Record<string, any>>;
     const pieces = [{ modelId: 'demo-model-back-cushion', qty: 3 }];

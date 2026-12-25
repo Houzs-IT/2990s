@@ -64,7 +64,7 @@ import {
   useSoDropdownValues,
 } from '../lib/so-maintenance/so-dropdown-options-queries';
 import { useStaff, useSalesStaff } from '../lib/staff';
-import { useCanViewAllSales } from '../lib/houzs-perms';
+import { SO_REMOVE_PROCESSING_DATE, useCanViewAllSales, useHasPerm } from '../lib/houzs-perms';
 import { salespersonPicker } from '../lib/salesperson-picker';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { launchHouzsSso, canLaunchHouzs } from '../lib/houzs-sso';
@@ -752,10 +752,11 @@ const LANES: ReadonlyArray<LaneDef> = [
  *  never disagree in Houzs's favour. Drop the fallback once nothing serves it. */
 /** Houzs (2026-08-18): setting a Processing Date moves CONFIRMED → IN_PRODUCTION,
  *  clearing it moves IN_PRODUCTION back. So "Move back" is offered on IN_PRODUCTION
- *  until the date passes; the server still 409s if a DO/SI exists. Clearing the
- *  date is Super Admin only on the server, so anyone else would just be refused. */
-export const canMoveBackToEdit = (status: string, processingPassed: boolean, isSuperAdmin: boolean): boolean =>
-  isSuperAdmin && status === 'IN_PRODUCTION' && !processingPassed;
+ *  until the date passes; the server still 409s if a DO/SI exists. `mayClear` is who
+ *  holds the key for clearing the date. Houzs has let everyone clear it before that day
+ *  since 2026-12-04; the tablets still offer it to key holders only. */
+export const canMoveBackToEdit = (status: string, processingPassed: boolean, mayClear: boolean): boolean =>
+  mayClear && status === 'IN_PRODUCTION' && !processingPassed;
 
 export const soIsProceeded = (o: Pick<MyOrderRow, 'processingDate' | 'proceededAt'>): boolean =>
   Boolean(o.processingDate ?? o.proceededAt);
@@ -1658,8 +1659,8 @@ const OrderDetail = ({ order, onClose }: {
      SHIPPED) keep the lock. */
   const processingPassed =
     !!order.processingDate && order.processingDate.slice(0, 10) < todayMY;
-  const isSuperAdmin = useStaff().data?.role === 'super_admin'; // same check as the Backend SalesOrderDetail
-  const canUnproceed = canMoveBackToEdit(order.status, processingPassed, isSuperAdmin);
+  const mayClearDate = useHasPerm(SO_REMOVE_PROCESSING_DATE);
+  const canUnproceed = canMoveBackToEdit(order.status, processingPassed, mayClearDate);
 
   // Cascading dropdowns (state → city → postcode) sourced from my_localities.
   const localities = useLocalities();
