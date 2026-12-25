@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { cellsBbox, findModule, moduleFootprint, groupSofas, isAccessoryModule, analyzeSofa, detectBundle, isWideArmSeat, type Cell, type Depth } from '@2990s/shared';
 import { measureArtBbox, getCachedArtBbox, ART_BBOX_FALLBACK } from '../lib/sofa-art';
 import { renderCornerSofa, cornerCompositeFromCells } from '../lib/sofa-corner';
-import { buildSeamlessRun, renderSeamlessSofa, renderSeamlessGroup, isFunctionalSeat } from '../lib/sofa-seamless';
+import { buildSeamlessRun, renderSeamlessSofa, renderSeamlessGroup, isDrawnAsGroup, isFunctionalSeat } from '../lib/sofa-seamless';
 import { layoutDimParts } from '../lib/sofa-dim-parts';
 import { accessoryRects, boundsWithArms, type PlacedAccessory, type SofaAccessoryOption, type SofaAccessoryRole } from '../lib/sofa-accessories';
 import styles from './SofaCellsPreview.module.css';
@@ -139,7 +139,7 @@ export const SofaCellsPreview = ({ cells, depth, className, showDims, anchorAspe
   // (which leave seam gaps). renderSeamlessGroup draws CNR backed edges as
   // wrapped band (Loo 2026-06-04, "should be link together"). Single
   // contiguous group only, so disjoint layouts still tile (matches the canvas).
-  const group = !corner && !seamless && !closedPlainBundle && cells.length >= 2 && groupSofas(cells, depth).length === 1
+  const group = !corner && !seamless && !closedPlainBundle && isDrawnAsGroup(cells) && groupSofas(cells, depth).length === 1
     // The L-Shape chaise now joins too — renderSeamlessGroup draws its outer arm
     // from the lCap edge (Loo 2026-06-09), so a group with one no longer falls
     // back to detached per-module art. (Matches the canvas.)

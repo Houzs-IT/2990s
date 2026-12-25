@@ -178,6 +178,13 @@ has a price of its own. It opens a dialog that says what stays and what those fa
 at next, with two choices: this tier only, or the combo with every price. A combo saved from
 the form at a tier the page is not on moves the page to that tier.
 
+### Custom build · the base with round corners · 25 December 2026
+
+Owner requested a drawing of 8212's CURVE to use, 230cm long. It is a bare base like the
+ones sold by length, with four round corners and the seam round its seat as a dashed line, drawn from
+the product photo in the approved plan-view colours and strokes. It keeps its round corners
+beside another base, and its back cushions sit between them. It is listed under By length.
+
 ### Custom build · two bases make an L · 25 December 2026
 
 Owner approved that a 7FT with a 6FT turned against it (8212) is one sofa on the

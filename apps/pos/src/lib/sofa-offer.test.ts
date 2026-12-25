@@ -49,8 +49,8 @@ describe('sofaOffer · what the Custom build may offer at one seat size', () => 
   it('a combo that cannot be finished with what is on brings nothing', () => {
     // The combo needs a 2A and no 2A is on.
     expect(shown(sofaOffer(['1A(LHF)', '1A(RHF)', '2S'], '36', pricing({ '2S': 2990 }, [combo(ONE_TWO, { 36: 3990 })])))).toEqual({ '2S': 299_000 });
-    // CURVE is on, but the canvas cannot draw it.
-    expect(shown(sofaOffer(['6FT', 'CURVE'], '36', pricing({}, [combo([['6FT'], ['CURVE']], { 36: 4990 })])))).toEqual({});
+    // WEDGE is on, but the canvas cannot draw it.
+    expect(shown(sofaOffer(['6FT', 'WEDGE'], '36', pricing({}, [combo([['6FT'], ['WEDGE']], { 36: 4990 })])))).toEqual({});
   });
 
   it('a combo that is deleted, not in force yet or at RM 0 brings nothing', () => {

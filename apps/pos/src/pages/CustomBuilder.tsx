@@ -36,7 +36,7 @@ import {
   type SofaPriceTier,
   type SofaProductPricing,
 } from '@2990s/shared';
-import { buildSeamlessRun, renderSeamlessSofa, renderSeamlessGroup, isFunctionalSeat, SOFA_BAND, SOFA_INK, type SeamlessRun } from '../lib/sofa-seamless';
+import { buildSeamlessRun, renderSeamlessSofa, renderSeamlessGroup, isDrawnAsGroup, isFunctionalSeat, SOFA_BAND, SOFA_INK, type SeamlessRun } from '../lib/sofa-seamless';
 import { canonicalConversion, canonicalMatchesCells } from '../lib/sofa-canonical';
 import { useCart, type SofaConfigSnapshot } from '../state/cart';
 import { useProductFabrics, useFabricLibrary, useFabricColours, useFabricTierAddonConfig, useModelFabricTierOverrides, useCompartmentFabricTierOverrides, useCreateSofaCombo, useCreateSofaQuickPick, type SofaCustomizerData, type ProductFabricRow, type SpecialAddonRow } from '../lib/queries';
@@ -1493,7 +1493,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     //    per-module tiling that left gaps at the seams. rot:0 — each cell's
     //    rotation is baked in.
     const bbGroup = cellsBbox(runFilter, depth);
-    if (runCells.length >= 2 && bbGroup) {
+    if (isDrawnAsGroup(runCells) && bbGroup) {
       return [{ kind: 'group' as const, key: i, bb: bbGroup, rot: 0 as Rot, cells: runFilter, ids: runIds }];
     }
     return [];

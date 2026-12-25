@@ -17,7 +17,8 @@ const fabricCodes = {
 export const fabricSofaTier = (code: string): SofaPriceTier =>
   code.startsWith('LFL') ? 'PRICE_4' : code.startsWith('LHL') ? 'PRICE_3' : 'PRICE_2';
 export const moduleCodes = ['1A(LHF)', '1A(RHF)', '1B(LHF)', '1B(RHF)', '1NA', '1S', '2A(LHF)', '2A(RHF)', '2NA', 'CNR', 'STOOL'];
-const lengthCodes = ['7FT', '6FT', '5FT', '4FT'];
+const lengthCodes = ['7FT', '6FT', '5FT', '4FT', 'CURVE'];
+const lengthPrices = [329000, 299000, 259000, 229000, 349000];
 // NORDA is on at three seat sizes and priced unevenly, as 9081 was (owner
 // 2026-12-25, lib/sofa-offer.ts): everything at 30", only the 2S at 36", and at
 // 26" the 1A and 2A only as a set. Its canvas offers just that.
@@ -42,7 +43,8 @@ export const models = [
   { ...commonModel, id: 'demo-model-back-cushion', name: 'Back cushion', model_code: 'DEMO-BC', category: 'FABRIC_ACCESSORY', description: 'Loose back cushion in the sofa fabric', allowed_options: { placement: { role: 'back' } } },
   { ...commonModel, id: 'demo-model-sand-back', name: 'Sand back', model_code: 'DEMO-SB', category: 'FABRIC_ACCESSORY', description: 'Firm support behind a back cushion', allowed_options: { placement: { role: 'back-support' } } },
   { ...commonModel, id: 'demo-model-arm', name: 'Arm rest', model_code: 'DEMO-AR', category: 'FABRIC_ACCESSORY', description: 'Clip-on arm for an armless end', allowed_options: { placement: { role: 'arm', armWidthCm: 20 } } },
-  // A bare base sold by overall length, like 8210 (7FT / 6FT / 5FT / 4FT):
+  // A bare base sold by overall length, like 8210 (7FT / 6FT / 5FT / 4FT) and
+  // 8212, which adds one with round corners (CURVE):
   // no back and no arms of its own — cushions, sand backs and arms are added.
   { ...commonModel, id: 'demo-model-linea', name: 'LINEA', model_code: 'LINEA', category: 'SOFA', description: 'One base, chosen by length.', allowed_options: { compartments: lengthCodes, sizes: ['24', '28'], fabrics: fabricCodes.CG, leg_heights: ['6'], sofa_accessories: ['demo-model-back-cushion', 'demo-model-sand-back', 'demo-model-arm'] } },
   // A Sofa Accessory switched off "On the sofa": sold on its own from the
@@ -79,7 +81,7 @@ export const products = [
   sku('mfg-demo-back-cushion', 'DEMO-BC', 'Back cushion', 'FABRIC_ACCESSORY', 6, 13500),
   sku('mfg-demo-sand-back', 'DEMO-SB', 'Sand back', 'FABRIC_ACCESSORY', 7, 16050),
   sku('mfg-demo-arm', 'DEMO-AR', 'Arm rest', 'FABRIC_ACCESSORY', 8, 8000),
-  ...lengthCodes.map((code, i) => ({ ...sku(`mfg-demo-linea-${i}`, `LINEA-${code}`, `LINEA ${code}`, 'SOFA', 9, [329000, 299000, 259000, 229000][i]!), seat_height_prices: ['24', '28'].map((height) => ({ height, tier: 'PRICE_2', sellingPriceSen: [329000, 299000, 259000, 229000][i]! })) })),
+  ...lengthCodes.map((code, i) => ({ ...sku(`mfg-demo-linea-${i}`, `LINEA-${code}`, `LINEA ${code}`, 'SOFA', 9, lengthPrices[i]!), seat_height_prices: ['24', '28'].map((height) => ({ height, tier: 'PRICE_2', sellingPriceSen: lengthPrices[i]! })) })),
   sku('mfg-demo-square-pillow', 'DEMO-SP', 'Square pillow', 'FABRIC_ACCESSORY', 10, 3950),
   { ...sku('mfg-demo-throw', 'DEMO-TB', 'Throw blanket', 'ACCESSORY', 11, 12900), pos_active: false },
   { ...sku('mfg-demo-long-pillow', 'DEMO-LP', 'Long pillow (12"x24")', 'FABRIC_ACCESSORY', 12, 9500), pos_active: false },

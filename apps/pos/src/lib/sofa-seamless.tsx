@@ -58,6 +58,11 @@ const dashedSections = (m: SofaModuleSpec): number =>
   m.bare ? (m.designLines ?? 0) + 1 : Math.max(1, m.cushions);
 export interface SeamlessRun { totalLen: number; thickness: number; slots: SeamlessSlot[] }
 
+/** Does renderSeamlessGroup draw these cells? Any two pieces that touch, and a
+ *  base with round corners (CURVE) even on its own. */
+export const isDrawnAsGroup = (cells: readonly Cell[]): boolean =>
+  cells.length >= 2 || cells.some((c) => findModule(c.moduleId)?.corner);
+
 /** Analyse a group of cells (sofa modules + any consoles, free stools
  *  excluded) into a contiguous straight run, or null if it isn't one
  *  (overlap, gap, two rows, or a corner/L/stool present). Seats AND consoles
@@ -77,6 +82,8 @@ export const buildSeamlessRun = (cells: Cell[], depth: Depth, rot: Rot): Seamles
     // Corners / L-pieces are non-linear; a console is an allowed interior
     // slot, but any other accessory (free stool) breaks the straight run.
     if (m.group === 'Corner' || m.group === 'L-Shape') return null;
+    // A run is one box with straight sides; renderSeamlessGroup draws this one.
+    if (m.corner) return null;
     if (m.accessory && m.id !== 'Console') return null;
     // 1B / 2B are the WIDE-ARM variants. They now STAY in the run (previously
     // bailed to per-module art): renderSeamlessSofa draws their armed end as a
@@ -337,11 +344,17 @@ export const renderSeamlessGroup = (
       : e === EDGE_N ? { x: r.x, y: r.y, w: r.w, h: d }
         : e === EDGE_E ? { x: r.x + r.w - d, y: r.y, w: d, h: r.h }
           : { x: r.x, y: r.y + r.h - d, w: r.w, h: d };
-  const edgeLine = (r: Bbox, e: EdgeIdx): [number, number, number, number] =>
-    e === EDGE_W ? [r.x, r.y, r.x, r.y + r.h]
-      : e === EDGE_N ? [r.x, r.y, r.x + r.w, r.y]
-        : e === EDGE_E ? [r.x + r.w, r.y, r.x + r.w, r.y + r.h]
-          : [r.x, r.y + r.h, r.x + r.w, r.y + r.h];
+  /** One side of the cell, short of its round corners (`k` cm, 0 = square). */
+  const edgeLine = (r: Bbox, e: EdgeIdx, k: number): [number, number, number, number] =>
+    e === EDGE_W ? [r.x, r.y + k, r.x, r.y + r.h - k]
+      : e === EDGE_N ? [r.x + k, r.y, r.x + r.w - k, r.y]
+        : e === EDGE_E ? [r.x + r.w, r.y + k, r.x + r.w, r.y + r.h - k]
+          : [r.x + k, r.y + r.h, r.x + r.w - k, r.y + r.h];
+  const cornerArcs = ({ x, y, w, h }: Bbox, k: number): string => {
+    const arc = `A ${k} ${k} 0 0 1`;
+    return `M ${x} ${y + k} ${arc} ${x + k} ${y} M ${x + w - k} ${y} ${arc} ${x + w} ${y + k} `
+      + `M ${x + w} ${y + h - k} ${arc} ${x + w - k} ${y + h} M ${x + k} ${y + h} ${arc} ${x} ${y + h - k}`;
+  };
 
   const seat: ReactNode[] = [];
   const band: ReactNode[] = [];
@@ -368,6 +381,7 @@ export const renderSeamlessGroup = (
     const isConsole = m.id === 'Console';
     const isCorner = m.group === 'Corner';
     const wide = isWideArmSeat(m.id);
+    const round = Math.min(m.corner ?? 0, r.w / 2, r.h / 2);
     // L-Shape chaise: its arm lives on the rotation-aware OUTER cap edge, not on
     // an 'arm'-typed edge (the chaise has none — both short ends are 'open').
     // lCapEdgeOf is the SAME source analyzeSofa uses for closure, so the drawn
@@ -406,7 +420,14 @@ export const renderSeamlessGroup = (
         );
       }
     } else {
-      seat.push(<rect key={`seat${i}`} x={r.x} y={r.y} width={r.w} height={r.h} fill={SOFA_SEAT} />);
+      seat.push(<rect key={`seat${i}`} x={r.x} y={r.y} width={r.w} height={r.h} rx={round || undefined} fill={SOFA_SEAT} />);
+    }
+    if (round > 0) {
+      // Round corners are the piece's own, joined or not; the dashed line is the
+      // seam round its seat, as its art has it (sofa-modules/CURVE.svg).
+      const inset = 4;
+      lines.push(<path key={`rc${i}`} d={cornerArcs(r, round)} fill="none" stroke={SOFA_INK} strokeWidth={swOuter} />);
+      seams.push(<rect key={`rs${i}`} x={r.x + inset} y={r.y + inset} width={r.w - 2 * inset} height={r.h - 2 * inset} rx={Math.max(0, round - inset)} fill="none" stroke={SOFA_INK} strokeWidth={swDash} strokeDasharray={dash} />);
     }
 
     for (const e of EDGES) {
@@ -442,7 +463,7 @@ export const renderSeamlessGroup = (
         arms.push(<rect key={`lc${i}-${e}`} x={s.x} y={s.y} width={s.w} height={s.h} fill={SOFA_ARM} stroke={SOFA_INK} strokeWidth={swInner} />);
       }
       // OUTLINE on free (outer) edges (thick); module BOUNDARY on touching edges (thin).
-      const [x1, y1, x2, y2] = edgeLine(r, e);
+      const [x1, y1, x2, y2] = edgeLine(r, e, round);
       lines.push(<line key={`ln${i}-${e}`} x1={x1} y1={y1} x2={x2} y2={y2} stroke={SOFA_INK} strokeWidth={free ? swOuter : swInner} strokeLinecap="round" />);
     }
 

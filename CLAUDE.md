@@ -1244,8 +1244,8 @@ place one. This cannot be fixed from this repo — it needs the module porting
 into Houzs, or the palette entry gating off. Do not assume a headrest build
 prices correctly server-side.
 
-**The length-sold sofas are in BOTH copies (Houzs #6859, 2026-12-25).** `7FT` /
-`6FT` / `5FT` / `4FT` (8210, 8212) are in our `SOFA_MODULES`, and in Houzs's
+**The bare bases are in BOTH copies (Houzs #6859, 2026-12-25).** `7FT` / `6FT` /
+`5FT` / `4FT` (8210, 8212) and `CURVE` (8212) are in our `SOFA_MODULES`, and in Houzs's
 `LENGTH_MODULES`: kept apart there because their `SOFA_MODULES` also fills the
 ERP's pickers and the PO layout drawing, which gives every piece a backrest.
 Until then they were ours only. One piece is priced by its SKU code, so 8210 sold
@@ -1261,8 +1261,11 @@ combo, and refused the order.
   `backend/tests/sofaLengthPieces.test.ts`.
 - `designLines` and the bare rule in `analyzeSofa` are ours only: nothing in
   Houzs draws these or asks whether they are complete.
-- 8212's `CURVE` is in neither copy: the canvas leaves it out until the owner
-  gives its size and shape.
+- **8212's `CURVE`** is one more bare base, 230cm long (owner 2026-12-25), with round
+  corners drawn from its product photo. `corner` is ours only and is drawing only: it joins, measures
+  and prices as its full rectangle, and back cushions stay off the corners. Its picture is
+  to scale, because the canvas does not stretch an SVG: a new size needs a new
+  `sofa-modules/CURVE.svg` + `.png` (`sofa-round-base.test.ts` says so).
 
 **8210 is a BARE BASE** (owner 2026-10-16): no backrest and no arms — back cushions
 (any number), sand backs and arms are Sofa Accessories added on the canvas, and a
