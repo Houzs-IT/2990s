@@ -5,9 +5,9 @@ import type { MfgProductRow } from '../../lib/products/mfg-products-queries';
 import type { ProductModelRow } from '../../lib/products/product-models-queries';
 
 // Owner 2026-12-25: New combo adds sofa accessories as well as modules. The rows
-// are shaped like production's: 8212 ticks two accessories that are not shown in
-// POS yet, and staff had typed them into a combo's label because there was
-// nowhere to put them.
+// are shaped like production's: 8212 ticks two accessories whose SKUs are off the
+// POS shelf (which its canvas does not mind), and staff had typed them into a
+// combo's label because there was nowhere to put them.
 const mocks = vi.hoisted(() => ({
   create: vi.fn(), update: vi.fn(), refetch: vi.fn(),
   combos: [] as SofaComboRule[],
@@ -138,12 +138,13 @@ describe('New combo with sofa accessories', () => {
 
     fireEvent.change(model, { target: { value: '8212' } });
     expect(accessoryCard().queryByText('ARM REST 01')).not.toBeInTheDocument();
-    expect(accessoryCard().getByText('RM 290 each · not shown in POS yet')).toBeInTheDocument();
+    expect(accessoryCard().getByText('RM 290 each')).toBeInTheDocument();
+    // ticked and priced: the sofa can carry it, whatever its shelf flag says
     fireEvent.click(accessoryCard().getByRole('button', { name: 'One more SB03' }));
-    expect(accessoryCard().getByText('This combo applies once its pieces are on sale: turn on Show in POS in Modular for SB03.')).toBeInTheDocument();
+    expect(accessoryCard().queryByText(/applies once its pieces are on sale/)).not.toBeInTheDocument();
     fireEvent.click(accessoryCard().getByRole('button', { name: 'One more SB04' }));
-    expect(accessoryCard().getByText('Price not set · not shown in POS yet')).toBeInTheDocument();
-    expect(accessoryCard().getByText('This combo applies once its pieces are on sale: turn on Show in POS in Modular for SB03, SB04; set a selling price in SKU Master for SB04.')).toBeInTheDocument();
+    expect(accessoryCard().getByText('Price not set')).toBeInTheDocument();
+    expect(accessoryCard().getByText('This combo applies once its pieces are on sale: set a selling price in SKU Master for SB04.')).toBeInTheDocument();
 
     fireEvent.change(model, { target: { value: 'Annsa' } });
     expect(accessoryCard().getByText(/No sofa accessories are ticked for Annsa/)).toBeInTheDocument();

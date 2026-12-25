@@ -1261,7 +1261,7 @@ export interface SofaCustomizerData {
   fabricIds:    string[];
   /** Sofa Accessories this Model offers on the canvas (allowed_options.
    *  sofa_accessories), each resolved to its sellable SKU — lib/sofa-accessories.ts.
-   *  One the catalogue no longer sells (SKU or Model switched off) is left out. */
+   *  One no longer sold (SKU or Model inactive) is left out. */
   accessories:  SofaAccessoryOption[];
   /** The ones that do for what each sofa must carry before it can be ordered:
    *  every piece of `accessories` of a kind ticked in allowed_options.
@@ -1353,9 +1353,9 @@ export const useSofaCustomizerData = (leadSkuId: string | undefined) => {
           // cannot supply these: it omits off-shelf module SKUs.
           const [skuPriceRows, accessoryRows] = await Promise.all([
             fetchMfgCatalog({ baseModel: model.model_code, category: 'SOFA' }, qc),
-            Promise.all(readSofaAccessoryIds(model.allowed_options).map((id) =>
-              fetchMfgCatalog({ modelId: id }, qc).catch(() => []),
-            )),
+            Promise.all(readSofaAccessoryIds(model.allowed_options).map(async (id) => (
+              { id, rows: await fetchMfgCatalog({ modelId: id }, qc).catch(() => null) }
+            ))),
           ]);
           return { model, skuPriceRows, accessoryRows };
         })(),
@@ -1426,12 +1426,19 @@ export const useSofaCustomizerData = (leadSkuId: string | undefined) => {
 
       // Step 3: the Sofa Accessories ticked on this Model (owner 2026-10-16).
       // Each is a Model with one SKU; ?modelId reads it whatever its status, so
-      // keep only what the catalogue would sell — an inactive SKU or Model is
-      // refused by Houzs as unknown_item_code. One switched off "On the sofa"
-      // (owner 2026-10-24) is sold on its own and never goes on a canvas, even
-      // while a sofa Model still ticks it.
-      const accessories: SofaAccessoryOption[] = accessoryRows.flatMap((rows) => {
-        const r = rows.find((x) => x.status === 'ACTIVE' && x.pos_active !== false && x.product_models?.active !== false);
+      // keep only what can be sold — an inactive SKU or Model is refused by
+      // Houzs as unknown_item_code. One switched off "On the sofa" (owner
+      // 2026-10-24) is sold on its own and never goes on a canvas, even while a
+      // sofa Model still ticks it.
+      // The tick is all it takes (owner 2026-12-25). The POS shelf flag is not
+      // read here: Houzs creates every new accessory off the shelf (#4926), so
+      // asking for it too left out pieces the sofa had ticked (8212, 8213).
+      const known = qc.getQueryData<SofaCustomizerData | null>(['sofa-customizer-data', leadSkuId])?.accessories ?? [];
+      const accessories: SofaAccessoryOption[] = accessoryRows.flatMap(({ id, rows }) => {
+        // A read that failed says nothing about the piece. Left out, the ones
+        // already on the canvas would drop off it (pruneAccessories).
+        if (!rows) return known.filter((a) => a.modelId === id);
+        const r = rows.find((x) => x.status === 'ACTIVE' && x.product_models?.active !== false);
         const accModel = r?.product_models;
         if (!r || !accModel || !readAccessoryOnSofa(accModel.allowed_options)) return [];
         const placement = readAccessoryPlacement(accModel.allowed_options);

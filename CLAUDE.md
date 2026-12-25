@@ -762,6 +762,8 @@ Generate SKUs — and the catalogue spine lists only `pos_active` SKUs.
   (its BUG-50: gone from both SKU Masters, POs refused). Off only takes the SKUs off the
   tablet, so the product can still be priced and bought; to retire one, deactivate it in
   Houzs ERP. On re-activates a Model switched off the old way.
+- 🔑 **A Sofa Accessory on the sofa has no such switch** (owner 2026-12-25): the sofas
+  that tick it decide — see Sofa Accessories below.
 - Nothing on the order side reads `pos_active` (Houzs `validateItemCodes` goes by status
   + Model active): an SO in Houzs ERP, a free gift and an Order Add-on's SVC line still
   book a SKU that is off the tablet. The catalogue, the My Orders product swap and Houzs's
@@ -836,10 +838,10 @@ clients, which would otherwise ignore the pieces and misprice the set.
 
 Since 2026-12-25 **New combo** (Products › Combo Pricing) adds the pieces too, not only
 the Custom build's Add to Combo Price: + Add Sofa Accessory lists what the chosen Model
-ticks in Modular › Sofa accessories (`comboAccessoryChoices`), including one not shown in
-POS or not priced yet — it says so, and the combo matches nothing until a sofa can carry
-the piece. A combo's **label is only text**: 8212's first two combos had the pieces typed
-into the label and none in the combo, so the set would have charged them on top. The card's
+ticks in Modular › Sofa accessories (`comboAccessoryChoices`), including one not priced
+yet — it says so, and the combo matches nothing until a sofa can carry the piece. A
+combo's **label is only text**: 8212's first two combos had the pieces typed into the
+label and none in the combo, so the set would have charged them on top. The card's
 "Includes …" line is the real content. Modules and pieces are fixed at create (Houzs's PUT
 keeps the original's); to change them, create a new combo and delete the old one. Delete
 retires one version, so an edited combo's earlier version comes back until it is deleted too.
@@ -862,10 +864,21 @@ Houzs category `FABRIC_ACCESSORY`, shown as "Sofa Accessory" (their #3857). Owne
 catalogue), as pieces that attach to the modules — back cushion (**no limit**, owner
 2026-10-16: a module's usual places first, one a seat, then its back is shared out
 evenly), back support (stacks behind a cushion, one behind each; SB01 "sand back"),
-extra arm (clips onto an armless end; AR01). One switched off "On the sofa" is sold
-on its own instead (2026-10-24, last bullets). Engine + reasons:
+lumbar pillow (owner 2026-12-25: on the front of the seat, in front of its back cushion
+when it has one; no limit either; the 12"×24" long pillow), extra arm (clips onto an
+armless end; AR01). A piece dropped anywhere on a seat takes that seat. One switched off
+"On the sofa" is sold on its own instead (2026-10-24, last bullets). Engine + reasons:
 `apps/pos/src/lib/sofa-accessories.ts`.
 
+- 🔑 **Ticked on a sofa = on that sofa's canvas, with nothing else to switch on** (owner
+  2026-12-25). Houzs creates every accessory off the POS shelf (`pos_active = false`,
+  #4926) and the canvas used to ask for that flag too, so 8212 and 8213 had ticked pieces
+  their palettes never showed. The canvas no longer reads it. On its own card a piece on
+  the sofa names the sofas that tick it, where Show in POS was (`sofasDecide`,
+  `lib/products/show-in-pos.ts`), and "Hidden from POS" on it means no sofa does. A
+  sofa's save — its card or ⋯ › Edit several models — also puts the pieces it offers on
+  the shelf, for the lists that still read it: Marketing's Build components and the KPI
+  item picker.
 - 🔑 **Every piece is its OWN cart line and SO line** — its SKU, its exact
   `sell_price_sen` (or 0 when covered by a verified inclusive combo; never rounded
   — Houzs re-prices from the same field, 0.5% gate),
@@ -875,18 +888,18 @@ on its own instead (2026-10-24, last bullets). Engine + reasons:
   and edits follow the sofa; the cart locks them.
 - Three settings, all in `allowed_options` (Houzs stores unknown keys as sent and its
   screens keep them): the accessory Model's `placement` (`back` / `back-support` /
-  `arm` + `armWidthCm`; until set, guessed from the name), the sofa Model's
-  `sofa_accessories` (accessory **Model ids**, so a Houzs code rename can't strand them),
-  and the sofa Model's `sofa_accessories_needed` — Modular › **Needed to order**,
-  ticked BY KIND (owner 2026-10-16: "by category, not by its SKU"): `arm` / `back` /
-  `back-support`, shown as Arm rest / Back cushion / Back support. Only the kinds of
-  the Sofa accessories ticked above show ("supposed to be synchronized" — unticking the
-  last piece of a kind drops it here). Every sofa must carry each ticked kind: arm
-  rest = an arm at each end (one built in counts, or one of the Model's arm rests
-  clipped on), back cushion / back support = at least one piece of that kind the Model
-  offers — the pieces of a kind are alternatives. Earlier saves still read: #819 stored
-  accessory Model ids (each reads as its piece's kind), #818 a word (`full_set` /
-  `arms` / `back_cushions`).
+  `lumbar` / `arm` + `armWidthCm`; until set, guessed from the name — a "pillow" is a
+  lumbar pillow), the sofa Model's `sofa_accessories` (accessory **Model ids**, so a
+  Houzs code rename can't strand them), and the sofa Model's `sofa_accessories_needed` —
+  Modular › **Needed to order**, ticked BY KIND (owner 2026-10-16: "by category, not by
+  its SKU"): `arm` / `back` / `back-support` / `lumbar`, shown as Arm rest / Back
+  cushion / Back support / Lumbar pillow. Only the kinds of the Sofa accessories ticked
+  above show ("supposed to be synchronized" — unticking the last piece of a kind drops it
+  here). Every sofa must carry each ticked kind: arm rest = an arm at each end (one built
+  in counts, or one of the Model's arm rests clipped on), any other kind = at least one
+  piece of it the Model offers — the pieces of a kind are alternatives. Earlier saves
+  still read: #819 stored accessory Model ids (each reads as its piece's kind), #818 a
+  word (`full_set` / `arms` / `back_cushions`).
 - 🔑 **"Needed to order" is checked on EVERY path that orders a sofa** (owner: "need
   follow as well"), via `accessoriesStillNeeded`: the Custom canvas, **Quick Pick**,
   **Add to this order** and the **sofa exchange** (Confirm Change). Pieces can only be

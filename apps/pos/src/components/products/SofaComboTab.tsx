@@ -525,14 +525,9 @@ function ComposerModal({
   const piecesText = accessoryText(accessories);
   const stepPiece = (modelId: string, by: number) =>
     setPieceQty((cur) => ({ ...cur, [modelId]: Math.max(0, (cur?.[modelId] ?? 0) + by) }));
-  // The Custom build offers a piece once it is shown in POS and priced; until
-  // then no sofa can carry it. What is left to do before the combo can apply:
-  const hidden = chosen.filter((c) => !c.inPos).map((c) => c.code);
+  // The Custom build adds a piece only once it is priced; until then no sofa
+  // can carry it, and the combo cannot apply.
   const unpriced = chosen.filter((c) => !isPriced(c)).map((c) => c.code);
-  const beforeItApplies = [
-    ...(hidden.length > 0 ? [`turn on Show in POS in Modular for ${hidden.join(', ')}`] : []),
-    ...(unpriced.length > 0 ? [`set a selling price in SKU Master for ${unpriced.join(', ')}`] : []),
-  ].join('; ');
 
   const submit = async () => {
     if (!baseModel) return alert('Choose a model.');
@@ -739,7 +734,6 @@ function ComposerModal({
                             <strong>{c.code}</strong>{c.name !== c.code && <> <span>{c.name}</span></>}
                             <div style={noteStyle}>
                               {isPriced(c) ? `${fmtAccessoryPrice(c.priceSen as number)} each` : 'Price not set'}
-                              {c.inPos ? '' : ' · not shown in POS yet'}
                             </div>
                           </div>
                           <button
@@ -764,8 +758,8 @@ function ComposerModal({
                       );
                     })
                   )}
-                  {beforeItApplies && (
-                    <div style={noteStyle}>This combo applies once its pieces are on sale: {beforeItApplies}.</div>
+                  {unpriced.length > 0 && (
+                    <div style={noteStyle}>This combo applies once its pieces are on sale: set a selling price in SKU Master for {unpriced.join(', ')}.</div>
                   )}
                 </div>
               )}

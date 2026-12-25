@@ -919,6 +919,7 @@
 .accessory:active { cursor: grabbing; }
 .accessoryBack { background: #E9DAC1; }
 .accessorySupport { background: #DCC7A6; border-radius: 4px; }
+.accessoryLumbar { background: #D9BC93; border-radius: 8px; }
 .accessoryArm { background: #CDB38D; border-radius: 8px; }
 .accessorySelected {
   outline: 2px solid var(--c-burnt);
