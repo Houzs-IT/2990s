@@ -41,7 +41,7 @@ export function houzsAs(env: Env, key: () => Promise<string>, ended: () => Promi
     } catch (e) {
       if (e instanceof Refusal) throw e;
       if (method === 'GET') throw new Refusal('Houzs ERP did not answer. Please try again in a moment.', 'no_answer');
-      throw new Error(`Houzs did not answer ${method} ${path}: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`Houzs did not answer ${method} ${path}: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     if (res.ok) return res;
     if (res.status === 401) {

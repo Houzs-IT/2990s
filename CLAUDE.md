@@ -691,6 +691,10 @@ the page is POS › System › AI Connector.
 - **Photos.** Apps cannot pass on a picture from a chat, so `upload_link` makes a link the person
   opens to send one file (half an hour, that person's calls only, cleared after two days). Every
   payment needs its slip: Houzs refuses one without, cash too, since 2026-10-13.
+- **A sofa in words** (`ai/layout.ts`): its compartments from the left end to the right; a corner turns
+  it by itself, `turned` brings an end of a 7FT / 6FT sofa forward. A combo is only a set (its
+  slots sorted, either hand), so by its name the tool works out how it can stand and asks when there is
+  more than one way. A combo that has cushions in its price is shown and sold with them on.
 - **What only a person does:** a customer's signature (an order placed here is printed and signed
   afterwards), a PIN or a password, and who may use the connector.
 - What Houzs says about a person is asked again when it is more than ten minutes old. Without a
@@ -1149,6 +1153,10 @@ so selling = cost) overrode ours on the tablet, because the newest
   sells the sofa built either way round. Without it the mirrored sofa pays its usual prices:
   the Uborr and Pllao sets had been made twice by hand, one for each side. A combo's modules
   are fixed once it is made, so an old one-sided combo is made again with Mirror on.
+- ⚠️ **A save gives a combo a new id** (each save is a version of its own). A rule that names a combo keeps
+  the old id: a PWP or promo reward, a delivery fee, a free item and a default gift then stop covering
+  it until the combo is chosen there again; only what EARNS a voucher still counts, in Houzs. No live
+  rule names a combo (checked 2026-12-26), and the connector says so when one would.
 - A set that a combo already sells is refused as a duplicate, **one side of a two-sided
   combo included** (`findDuplicateCombo`): a second row there would price left and right
   apart. Houzs refuses one slot with several codes (`combo_one_piece_set`): a slot is one module.

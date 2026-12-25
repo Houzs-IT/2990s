@@ -298,7 +298,7 @@ export const OPTION_TOOLS: Tool[] = [
       const chips = chipsOf(w, m.category);
       const onSofa = readAccessoryOnSofa(o);
       const [accessory, sofa] = [m.category === 'FABRIC_ACCESSORY', m.category === 'SOFA'];
-      const takes = (TAKES[m.category] ?? []).filter((s) => !accessory || !onSofa);
+      const takes = accessory && onSofa ? [] : TAKES[m.category] ?? [];
       const split = (set: ListedSet) => { const on = ticked(o, set); return filled({ on: on.map((v) => sayValue(w, set, v)), off: chips[set].filter((c) => !on.includes(c.values[0]!)).map((c) => c.name) }); };
       const colour = (on: boolean): string[] => (one?.colours ?? []).filter((c) => ticked(o, 'fabrics').includes(c.colour.colourId) === on).map((c) => c.card);
       const kinds = neededKindsOf(bulkOffered(readSofaAccessoryIds(o), w.ctx));

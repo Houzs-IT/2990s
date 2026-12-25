@@ -4,7 +4,7 @@
 // saved, and what may not be, is the form's own rule (@2990s/shared/pos/promotions).
 // ----------------------------------------------------------------------------
 
-import { buildComboLabel, type DefaultFreeGift, type FreeItemCampaign, type TargetRefinement } from '@2990s/shared';
+import { buildComboLabel, type DefaultFreeGift, type FreeItemCampaign } from '@2990s/shared';
 import { POS_PICKABLE_SIZE_CODES } from '@2990s/shared/pos/catalogue';
 import { cleanGifts, emptyPwpRule, mergeGifts, pwpRuleBody, pwpRuleDraft, pwpRuleProblem, type PwpCategory, type PwpRuleDraft } from '@2990s/shared/pos/promotions';
 import {

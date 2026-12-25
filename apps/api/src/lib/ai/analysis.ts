@@ -6,7 +6,7 @@
 
 import { datasetFromWire, type WireLine } from '@2990s/shared/pos/sales-lines';
 import {
-  NO_CRITERIA, ROSTER_PAGE, SA_AGES, SA_CATS, SA_GENDERS, SA_RACES, customersView, isoToDay, overviewView, presets, productView, rangeLabel,
+  NO_CRITERIA, ROSTER_PAGE, SA_AGES, SA_GENDERS, SA_RACES, customersView, isoToDay, overviewView, presets, productView, rangeLabel,
   type Criteria, type SaCat, type SalesDataset, type SalesFilter,
 } from '@2990s/shared/pos/sales-model';
 import { z } from 'zod';

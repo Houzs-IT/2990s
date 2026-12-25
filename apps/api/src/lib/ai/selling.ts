@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 
 import { GENDER_OPTIONS, RACE_OPTIONS, buildComboLabel, fabricTierAddon, normalizePhone, orderSofaCellsLeftToRight, type DefaultFreeGift, type FabricTier } from '@2990s/shared';
-import { accessoryOfKey, cartSubtotal, isFreeItemLine, isPwpReward, type CartConfig, type CartLine } from '@2990s/shared/pos/cart';
+import { accessoryOfKey, cartSubtotal, isFreeItemLine, isPwpReward, type CartLine } from '@2990s/shared/pos/cart';
 import { matchCustomerIdentity, type CustomerSearchHit } from '@2990s/shared/pos/customer';
 import { deliveryFeeRemovalNote } from '@2990s/shared/pos/delivery-fee-removal';
 import { getStepBlockers, type HandoverForm } from '@2990s/shared/pos/handover-helpers';
@@ -24,11 +24,11 @@ import { addonArg, basketOf, billOf, earliestDelivery, fill, giveBack, lineArg, 
 import { CATEGORY_NAME, SIZE_NAME, baseOf, cards, fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, rowsOf, type Product, type QuickPick } from './catalogue';
 import { atSeat, comboLaid, comesWith, depthOf, depthsOf, itemShape, laidOut, pricingOf, seatName, sumOf, waysOf, type Sofa } from './configure';
 import {
-  EVERYONE, MAINTAIN, Refusal, SELLERS, anyone, but, change, changed, day, dayOf, filled, mustChange, myr, name, opensMaintain, pick, read, ringgit, rm, rmOr, same, sells, sen, today, words,
+  EVERYONE, MAINTAIN, Refusal, SELLERS, anyone, but, change, changed, day, dayOf, filled, mustChange, myr, name, opensMaintain, pick, read, rm, rmOr, same, sells, sen, today, words,
   type Doing, type Kit, type Line, type Tool,
 } from './kit';
 import { labelOf } from './layout';
-import { choiceOf, choices, placeOf, sellers, venues } from './lists';
+import { choiceOf, placeOf, sellers, venues } from './lists';
 import { emailArg, openOrder, payShape, payment, phoneOf, sendSlip } from './orders';
 import { onlyWith } from './targets';
 
