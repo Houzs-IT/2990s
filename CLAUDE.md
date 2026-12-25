@@ -673,8 +673,9 @@ the page is POS › System › AI Connector.
   forms gets an id and `confirm_change`, the one tool marked as writing; it has to send the change's
   own words too, because they are what the app shows the person. At the yes the plan is worked out
   again, and if it is not what they were shown, nothing is made. So every word a tool would change
-  has to be in its `lines`, and anything else that matters to the yes in its `note` (the story is
-  live). Compare them value by value: `jsonb` gives an object's keys back in another order, and
+  has to be in its `lines`, with what Houzs changes by itself (a processing date taken off takes the
+  delivery date with it), and anything else that matters to the yes in its `note` (the story is live;
+  the postcodes are one list for both companies). Compare them value by value: `jsonb` gives an object's keys back in another order, and
   `test/memory-db.ts` does the same on purpose.
 - 🔑 **Its session in Houzs is its own** (Houzs #6868): `POST /pos/connector-login`, asked for with
   the person's sign-in at Allow or the next time they open the POS. It opens the POS's routes and
