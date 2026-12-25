@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import type { ScheduledEvent, ExecutionContext } from '@cloudflare/workers-types';
 import type { Env, Variables } from './env';
 import { health } from './routes/health';
+import { aiConnector } from './routes/ai-connector';
 import { products } from './routes/products';
 import { slipRoutes } from './routes/slips';
 import { quotes } from './routes/quotes';
@@ -18,6 +19,7 @@ import { freeItemCampaigns } from './routes/free-item-campaigns';
 import { campaignPromos } from './routes/campaign-promos';
 import { commission } from './routes/commission';
 import { marketing } from './routes/marketing';
+import { mcp, mcpWellKnown } from './routes/mcp';
 import { productStories } from './routes/product-stories';
 import { pwpRules } from './routes/pwp-rules';
 import { pwpCodes } from './routes/pwp-codes';
@@ -197,6 +199,13 @@ app.route('/marketing', marketing);
 /* /product-stories — POS Marketing › Product story and the public links to it
    (owner 2026-12-21); see routes/product-stories.ts for who may do what. */
 app.route('/product-stories', productStories);
+
+/* The AI Connector (owner 2026-12-25): /mcp is what Claude and ChatGPT connect to,
+   with keys of its own; /ai-connector is the POS page that decides who may, and
+   takes a Houzs session. */
+app.route('/mcp', mcp);
+app.route('/.well-known', mcpWellKnown);
+app.route('/ai-connector', aiConnector);
 app.route('/sales-analysis', salesAnalysis);
 
 // Slip routes need auth; applied at mount because slipRoutes itself has no

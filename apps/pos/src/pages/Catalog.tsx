@@ -20,6 +20,7 @@ import {
   Store,
   Rocket,
   BookOpen,
+  Bot,
   type LucideIcon,
 } from 'lucide-react';
 import { fmtRM } from '@2990s/shared';
@@ -30,6 +31,7 @@ import { useStaff, isPosSalesRole } from '../lib/staff';
 import { useHrAccess, useMaintainAccess, useMarketingAccess } from '../lib/houzs-perms';
 import { useMarketingState } from '../lib/marketing-api';
 import { useStories } from '../lib/product-story-api';
+import { useAiMe } from '../lib/ai-connector-api';
 import { LOOK, isReady, seriesName, storyModels, type Series } from '../components/story/story-model';
 import { authedFetchRaw, IS_HOUZS } from '../lib/apiClient';
 import { useCart, cartHasSofa, cartHasMainNonSofa, type FlatConfigSnapshot } from '../state/cart';
@@ -253,6 +255,8 @@ export const Catalog = () => {
     [stories.data],
   );
   const missingStories = stories.data ? storyModels(models.data ?? []).filter((m) => !storied.has(m.id)).length : 0;
+  /* AI CONNECTOR (owner 2026-12-25): for whoever runs it, and whoever it is open to. */
+  const { data: ai } = useAiMe(catalog.data !== undefined);
   /* A card's badge is the product's series (owner 2026-12-25), or its brand when it
      is in none. None at all until the series are in: a badge must not change in
      front of a customer. When they cannot load, every card shows its brand. */
@@ -515,6 +519,16 @@ export const Catalog = () => {
           <BookOpen size={16} strokeWidth={1.75} />
           <span className={styles.sideLabel}>Product story</span>
           {missingStories > 0 && <span className={styles.sideBadge} aria-label={`${missingStories} products have no info yet`}>{missingStories}</span>}
+        </Link>
+      </>
+    )}
+
+    {ai && (ai.manager || ai.level !== 'off') && (
+      <>
+        <div className={styles.sideHeading}>System</div>
+        <Link to="/ai-connector" className={styles.sideItem}>
+          <Bot size={16} strokeWidth={1.75} />
+          <span className={styles.sideLabel}>AI Connector</span>
         </Link>
       </>
     )}

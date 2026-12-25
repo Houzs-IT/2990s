@@ -16,6 +16,7 @@ import * as fixtures from './fixtures';
 import { marketingDispatch, resetMarketingSimulation, simulationPersona } from './marketing';
 import { productStoriesDispatch, resetProductStories } from './product-stories';
 import { commissionDispatch, commissionOrdersDispatch, resetCommissionSimulation } from './commission';
+import { aiConnectorDispatch, resetAiConnector } from './ai-connector';
 
 // This module never calls fetch. Every response, including failures, is local.
 // The bootstrap intercepts API traffic before importing the actual POS app.
@@ -253,7 +254,7 @@ function catalogPhotos(rows: typeof fixtures.products) {
 async function dispatch(path: string, params: URLSearchParams, method: string, body: Row, headers: Headers, rawBody: string): Promise<Response> {
   const store = getStore();
   if (path === '/simulation/audit') return json(getSimulationAudit());
-  if (path === '/simulation/reset' && method === 'POST') { resetSimulation(); resetMarketingSimulation(); resetCommissionSimulation(); resetProductStories(); return json({ ok: true }); }
+  if (path === '/simulation/reset' && method === 'POST') { resetSimulation(); resetMarketingSimulation(); resetCommissionSimulation(); resetProductStories(); resetAiConnector(); return json({ ok: true }); }
   const persona = simulationPersona();
   if (path === '/auth/me') {
     return json({ user: persona === 'marketing'
@@ -273,6 +274,8 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
   if (marketing) return marketing;
   const stories = productStoriesDispatch(path, method, body, persona !== 'sales');
   if (stories) return stories;
+  const ai = aiConnectorDispatch(path, method, body, params, persona);
+  if (ai) return ai;
   const commission = commissionDispatch(path, method, body, params);
   if (commission) return commission;
   const commissionOrders = commissionOrdersDispatch(path, method, params);

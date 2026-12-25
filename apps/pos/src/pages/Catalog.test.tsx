@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   marketing: vi.fn(() => ({ data: { requests: [{ status: 'pending' }] } })),
   addConfigured: vi.fn(),
   stories: undefined as unknown, storiesLoading: false,
+  ai: undefined as { manager: boolean; level: string } | undefined,
 }));
 
 vi.mock('../lib/queries', () => ({
@@ -28,6 +29,7 @@ vi.mock('../lib/houzs-perms', () => ({
 }));
 vi.mock('../lib/marketing-api', () => ({ useMarketingState: mocks.marketing }));
 vi.mock('../lib/product-story-api', () => ({ useStories: () => ({ data: mocks.stories, isLoading: mocks.storiesLoading }) }));
+vi.mock('../lib/ai-connector-api', () => ({ useAiMe: () => ({ data: mocks.ai }) }));
 vi.mock('../lib/apiClient', () => ({ IS_HOUZS: true, authedFetchRaw: vi.fn() }));
 vi.mock('../lib/configurator-route', () => ({ preloadConfiguratorRoute: vi.fn() }));
 vi.mock('../components/Topbar', () => ({ Topbar: () => null }));
@@ -54,6 +56,7 @@ beforeEach(() => {
   mocks.catalog.isLoading = true;
   mocks.stories = undefined;
   mocks.storiesLoading = false;
+  mocks.ai = undefined;
   mocks.marketing.mockClear();
   mocks.addConfigured.mockClear();
 });
@@ -72,6 +75,13 @@ describe('Catalog loading', () => {
     expect(mocks.marketing).toHaveBeenLastCalledWith(true);
     expect(screen.getByText('ADDA')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Product launching\s*1/ })).toBeInTheDocument();
+  });
+
+  it('links to the AI Connector only for those it is open to', () => {
+    mocks.catalog.data = [row('ADDA')];
+    mocks.catalog.isLoading = false;
+    const linked = (ai: typeof mocks.ai) => { mocks.ai = ai; cleanup(); renderCatalog(); return screen.queryByRole('link', { name: 'AI Connector' }) !== null; };
+    expect([undefined, { manager: false, level: 'off' }, { manager: false, level: 'read' }, { manager: true, level: 'off' }].map(linked)).toEqual([false, false, true, true]);
   });
 
   it('prioritizes the first card photos and lets the browser defer the rest without changing the crop', () => {
