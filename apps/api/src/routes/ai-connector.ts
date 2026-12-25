@@ -21,11 +21,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { Env, Variables } from '../env';
 import {
-  LEVELS, allowSignIn, db, endConnection, isManager, levelOf, logEvent, openSignIn, readConnections, readPeople, readPerson, readSettings,
-  saveSettings, setLevel, switchTool, vouch,
+  LEVELS, allowSignIn, db, endConnection, isManager, levelOf, linkHouzs, logEvent, openSignIn, readConnections, readPeople, readPerson, readSettings,
+  saveSettings, setLevel, switchTools, unlinkHouzs, vouch,
 } from '../lib/ai-connector';
 import { OTHER_TITLES } from '../lib/ai-run';
-import { AREAS, TOOLS, type Line } from '../lib/ai-tools';
+import { AREAS, type Line } from '../lib/ai/kit';
+import { TOOLS } from '../lib/ai-tools';
 import { bearerOf, callerOf, type HouzsCaller } from '../lib/houzs-identity';
 import { backToApp } from './mcp';
 
@@ -42,9 +43,10 @@ async function member(c: Ctx): Promise<Gate> {
   return { ok: true, caller: r.caller, sb: db(c.env), name: r.caller.name || 'Staff' };
 }
 /** The person's own session: not a Super Admin's "view as", nor one opened for a single purpose. */
+const isOwn = (caller: HouzsCaller): boolean => caller.session?.viewedAs === false && [null, 'pos'].includes(caller.session.origin);
 async function own(c: Ctx): Promise<Gate> {
   const g = await member(c);
-  if (!g.ok || (g.caller.session?.viewedAs === false && [null, 'pos'].includes(g.caller.session.origin))) return g;
+  if (!g.ok || isOwn(g.caller)) return g;
   return { ok: false, res: c.json({ error: 'forbidden', reason: 'Sign in as yourself first. This cannot be done while viewing as someone else.' }, 403) };
 }
 async function manager(c: Ctx): Promise<Gate> {
@@ -57,8 +59,9 @@ const gone = (c: Ctx, reason: string) => c.json({ error: 'not_found', reason }, 
 
 /* ── one person ───────────────────────────────────────────────────────────── */
 
-/** Every POS screen that shows the link asks this, so it is also what keeps an
- *  allowed person's permissions up to date for their app (`vouch`). */
+/** Every POS screen that shows the link asks this, so it is also what keeps an allowed person's
+ *  permissions up to date for their app (`vouch`), and gives their app its session in Houzs
+ *  when it has none (`linkHouzs`). */
 aiConnector.get('/me', async (c) => {
   const g = await member(c);
   if (!g.ok) return g.res;
@@ -66,6 +69,7 @@ aiConnector.get('/me', async (c) => {
   const level = levelOf(settings, person?.level ?? null, g.caller);
   // Also for someone now off: what was written down about them before must not outlive it.
   if (level !== 'off' || person?.caller) await vouch(g.sb, g.caller);
+  if (level !== 'off' && apps.length && !person?.houzsKey && isOwn(g.caller)) await linkHouzs(c.env, g.sb, g.caller.userId, bearerOf(c.req)!);
   return c.json({ name: g.name, manager: isManager(g.caller), level, paused: settings.paused, address: `${new URL(c.req.url).origin}/mcp`, apps });
 });
 
@@ -76,6 +80,7 @@ aiConnector.post('/apps/:id{[0-9a-f-]{36}}/disconnect', async (c) => {
   const ended = await endConnection(g.sb, c.req.param('id'), g.name, isManager(g.caller) ? undefined : g.caller.userId);
   if (!ended) return gone(c, 'This app is no longer connected.');
   await logEvent(g.sb, ended, 'disconnect', `by ${g.name}`);
+  if (!(await readConnections(g.sb, ended.userId)).length) await unlinkHouzs(c.env, g.sb, ended.userId);
   return c.json({ ok: true });
 });
 
@@ -137,6 +142,7 @@ aiConnector.post('/consent', async (c) => {
   // Before the code exists: it belongs to a person on record.
   await vouch(g.sb, g.caller);
   const code = await allowSignIn(g.sb, request, ask, g.caller.userId);
+  if (code && !person?.houzsKey) await linkHouzs(c.env, g.sb, g.caller.userId, bearerOf(c.req)!);
   return code ? back({ code }) : gone(c, EXPIRED);
 });
 
@@ -158,7 +164,18 @@ aiConnector.put('/tools/:name{[a-z_]{1,40}}', async (c) => {
   const body = z.object({ on: z.boolean() }).safeParse(await json(c));
   const name = c.req.param('name');
   if (!body.success || !TOOLS.some((t) => t.name === name)) return bad(c, 'There is no tool by that name.');
-  await switchTool(g.sb, name, body.data.on, g.name);
+  await switchTools(g.sb, [name], body.data.on, g.name);
+  return c.json({ ok: true });
+});
+
+/** A whole part of the POS at once: all of its tools, or only the ones that change things. */
+aiConnector.put('/tools', async (c) => {
+  const g = await manager(c);
+  if (!g.ok) return g.res;
+  const body = z.object({ area: z.enum(AREAS), kind: z.enum(['read', 'change']).optional(), on: z.boolean() }).safeParse(await json(c));
+  if (!body.success) return bad(c, 'There is no part by that name.');
+  const { area, kind, on } = body.data;
+  await switchTools(g.sb, TOOLS.filter((t) => t.area === area && (!kind || t.kind === kind)).map((t) => t.name), on, g.name);
   return c.json({ ok: true });
 });
 
@@ -181,7 +198,9 @@ aiConnector.put('/people/:userId{[0-9]{1,9}}', async (c) => {
   if (!g.ok) return g.res;
   const body = z.object({ name: z.string().trim().min(1).max(200), level: level.nullable() }).safeParse(await json(c));
   if (!body.success) return bad(c, 'Choose Default, Off, Read only or Can change.');
-  await setLevel(g.sb, Number(c.req.param('userId')), body.data.name, body.data.level, g.name);
+  const userId = Number(c.req.param('userId'));
+  await setLevel(g.sb, userId, body.data.name, body.data.level, g.name);
+  if (body.data.level === 'off') await unlinkHouzs(c.env, g.sb, userId);
   return c.json({ ok: true });
 });
 

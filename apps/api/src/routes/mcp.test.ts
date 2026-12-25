@@ -58,7 +58,7 @@ beforeEach(() => {
     ai_connector_calls: () => ({ ...row(), what: '', note: null, ms: null, change: null, expires_at: null, decided_at: null }),
     ai_connector_connections: () => ({ ...row(), last_used_at: null, ended_at: null, ended_by_name: null }),
     ai_connector_sign_ins: () => ({ used_at: null }),
-    ai_connector_people: () => ({ title: null, level: null, set_by_name: null, set_at: null, facts: null, facts_at: null }),
+    ai_connector_people: () => ({ title: null, level: null, set_by_name: null, set_at: null, facts: null, facts_at: null, houzs_key: null, houzs_key_at: null }),
     product_stories: () => ({ ...row(), archived_at: null }),
     campaign_promos: () => ({ ...row(), stock_used: 0 }),
   };
