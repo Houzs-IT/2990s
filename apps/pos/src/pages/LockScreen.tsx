@@ -168,7 +168,7 @@ const StaffPicker = ({ staff, selected, onSelect, disabled }: StaffPickerProps) 
               spellCheck={false}
             />
           </div>
-          <ul className={styles.pickerList} id={listId} role="listbox" onKeyDown={onListKeyDown}>
+          <ul className={`${styles.pickerList} listScroll`} id={listId} role="listbox" onKeyDown={onListKeyDown}>
             {matches.length === 0 && (
               <li className={styles.pickerNoMatch}>No one matches “{query.trim()}”.</li>
             )}

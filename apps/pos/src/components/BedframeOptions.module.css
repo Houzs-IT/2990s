@@ -81,6 +81,11 @@
   border-radius: 12px;
   cursor: pointer;
 }
+/* Where select.css can draw the list, it draws the arrow too. */
+@supports (appearance: base-select) {
+  .select { appearance: base-select; padding-right: 12px; }
+  .chevron { display: none; }
+}
 .select:focus {
   outline: none;
   border-color: var(--c-orange);

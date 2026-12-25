@@ -186,6 +186,19 @@ that make no combo, reads Provisional, names the modules and the sets they are p
 and cannot be added to the cart; a Quick Pick like that shows no price. A seat size with
 nothing priced says so in the module list.
 
+### Dropdown lists · 25 December 2026
+
+Owner requested that the lists a dropdown opens "looks nicer, don't be like this plain",
+over a screenshot of the browser's own list. Every `<select>` in the POS keeps its look on
+the page and opens a list like the POS's other menus: a white panel with a 14px radius and
+a soft shadow, rows of 36px (44px by touch) that turn cream under the pointer, the chosen
+one bold with a burnt-orange tick, a slim scroll bar with no arrows, and group names in
+small capitals. The arrow is Lucide's chevron and turns over while the list is open; a
+choice longer than its box fades out before it. SKU Master's "More" list and the staff list
+on the lock screen match. It is still the browser's control (`apps/pos/src/select.css`), so
+the keyboard works as before; a browser that cannot restyle it (Safari on an iPad) shows
+its own list.
+
 ### Sofa price by fabric, and Fabric Add-on · 25 December 2026
 
 Owner requested that a sofa have a selling price of its own for each fabric tier, "like

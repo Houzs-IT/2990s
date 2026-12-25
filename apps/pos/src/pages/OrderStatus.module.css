@@ -429,7 +429,7 @@
 .spSelect {
   border: 0;
   outline: 0;
-  background: transparent;
+  background: inherit;
   font-family: var(--font-button);
   font-size: 14px;
   font-weight: 600;
@@ -1240,6 +1240,10 @@
   background-repeat: no-repeat;
   padding-right: 32px;
   cursor: pointer;
+}
+/* Where select.css can draw the list, it draws the arrow too. */
+@supports (appearance: base-select) {
+  .detailField select { appearance: base-select; background-image: none; padding-right: 12px; }
 }
 .detailField input:focus,
 .detailField select:focus {

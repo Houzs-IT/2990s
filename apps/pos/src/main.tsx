@@ -4,11 +4,13 @@ import { RouterProvider } from 'react-router';
 import { QueryClient, QueryCache, MutationCache, QueryClientProvider } from '@tanstack/react-query';
 import '@2990s/design-system/tokens.css';
 import './main.css';
+import './select.css';
 import { AuthProvider } from './lib/auth';
 import { CartSync } from './lib/cart-sync';
 import { PwpCodeSync } from './lib/pwp-code-sync';
 import { FreeGiftSync } from './lib/free-gift-sync';
 import { watchForUpdates } from './lib/app-update';
+import { keepListKeys } from './lib/select-keys';
 import { isSessionExpiredError, handleSessionExpired } from './lib/session-recovery';
 import { router } from './router';
 
@@ -53,6 +55,7 @@ window.addEventListener('vite:preloadError', (event) => {
 });
 
 void watchForUpdates();
+keepListKeys();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('#root not found in index.html');
