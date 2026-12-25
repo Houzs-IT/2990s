@@ -70,6 +70,43 @@ describe('looking at products and prices', () => {
     expect((await boss.look('price_check', { items: [SOFA, { product: 'AKKA-FIRM', size: 'King' }] })).refused).toMatch(/A sofa goes on an order of its own/);
   });
 
+  it('writes a known sofa in its standard compartments, with its pieces still on it', async () => {
+    const boss = await app('boss');
+    const r = await boss.look('price_check', { items: [{ ...SOFA, layout: '2a-lhf + 1A (rhf)', sofa_accessories: [{ name: 'Back cushion', quantity: 2 }] }] });
+    expect(r.items).toEqual([expect.stringMatching(/1A\(LHF\) \+ 2A\(RHF\)/), '2 × Back cushion, Sofa accessory · EZ / EZ001 Pearl: RM 270']);
+  });
+
+  it('sells a combo by its name, once it is clear how it stands', async () => {
+    const boss = await app('boss');
+    const norda = (more: object) => boss.look('price_check', { items: [{ product: 'NORDA', layout: 'NORDA 1A + 2A', seat_size: '26', ...more }] });
+    expect((await norda({})).refused).toMatch(/is made either way round: 1A\(LHF\) \+ 2A\(RHF\), or 2A\(LHF\) \+ 1A\(RHF\)\. Ask which/);
+    expect((await norda({ mirrored: false })).items).toEqual([expect.stringMatching(/1A\(LHF\) \+ 2A\(RHF\).*RM 3,490$/)]);
+    expect((await norda({ mirrored: true })).items).toEqual([expect.stringMatching(/2A\(LHF\) \+ 1A\(RHF\).*RM 3,490$/)]);
+    // One that has cushions in its price is shown, and sold, with them on.
+    await (await boss.propose('create_combo', { product: 'BOOQIT', layout: '2A(LHF) + CNR + 1A(RHF)', either_way_round: true, name: 'The family corner', includes: [{ name: 'Back cushion', quantity: 3 }], prices: [{ price_rm: 4490 }] })).yes();
+    const { layouts } = await boss.look('product_details', { product: 'BOOQIT', seat_size: '28' });
+    expect(layouts.find((l: any) => l.name === 'The family corner')).toMatchObject({ kind: 'combo', includes: ['3 × Back cushion'], price: { 'seat 28″': 'RM 4,490' } });
+    const corner = (more: object) => boss.look('price_check', { items: [{ product: 'BOOQIT', seat_size: '28', layout: 'the family corner', mirrored: true, ...more }] });
+    expect(await corner({})).toMatchObject({ products: 'RM 4,490', items: [expect.stringMatching(/RM 4,490$/), expect.stringMatching(/^3 × Back cushion.*in the combo price$/)] });
+    // A quantity is what is on the sofa in all: one more than the combo has is paid for.
+    expect(await corner({ sofa_accessories: [{ name: 'Back cushion', quantity: 4 }] })).toMatchObject({ products: 'RM 4,625' });
+  });
+
+  it('counts a voucher a combo earns, also once the combo is saved again', async () => {
+    const boss = await app('boss');
+    const layout = '1A(LHF) + 1NA + 1A(RHF)';
+    const { rules: [rule] } = await screen('GET', '/pwp-rules');
+    const combo = (await screen('GET', '/pos-pools/sofa-combos?baseModel=BOOQIT')).rules.find((c: any) => c.modules.length === 3 && c.modules[1].includes('1NA'));
+    instead['GET /pwp-rules'] = () => ({ rules: [{ ...rule, triggerCategory: 'SOFA', triggerEligibleModelIds: [], triggerComboIds: [combo.id] }] });
+    const earned = async (l: string) => (await boss.look('price_check', { items: [{ ...SOFA, layout: l }] })).vouchers_it_earns;
+    const one = [`BOOQIT · ${layout} earns 1 PWP voucher for a bedframe`];
+    expect(await earned(layout)).toEqual(one);
+    expect(await earned('1A(LHF) + 1A(RHF)')).toBeUndefined();
+    await (await boss.propose('edit_combo', { product: 'BOOQIT', combo: layout, prices: [{ price_rm: 3190 }] })).yes();
+    expect((await screen('GET', '/pos-pools/sofa-combos?baseModel=BOOQIT')).rules.map((c: any) => c.id)).not.toContain(combo.id);
+    expect(await earned(layout)).toEqual(one);
+  });
+
   it('takes a home voucher and the delivery fee off the products', async () => {
     const boss = await app('boss');
     const items = [{ product: 'AKKA-FIRM', size: 'King' }];
@@ -97,7 +134,10 @@ describe('the cart and quotes', () => {
     const codes = (await screen('GET', '/pwp-codes/mine')).codes;
     expect(codes).toMatchObject([{ cartLineKey: cart[0].key, code: cart[1].config.pwpCode }]);
 
-    expect(await boss.refused('change_cart', { remove: ['AKKA-FIRM'] })).toMatch(/ARIA is bought with the voucher that item earns/);
+    expect(await boss.refused('change_cart', { remove: ['AKKA-FIRM'] })).toBe('ARIA is bought with the voucher that AKKA-FIRM earns. Take it out too.');
+    // Its one voucher is spent: a second bedframe has to be bought at its own price.
+    expect(await boss.refused('change_cart', { add: [{ product: 'ARIA', size: 'Queen', at_voucher_price: true }] })).toMatch(/No other item here earns a voucher/);
+    expect((await boss.look('see_cart')).vouchers_it_earns).toBeUndefined();
     expect(await boss.refused('change_cart', { set_quantity: [{ item: 'ARIA', quantity: 2 }] })).toMatch(/one for each/);
     expect(await boss.refused('change_cart', { remove: ['3'] })).toMatch(/free gift: it follows/);
     await (await boss.propose('change_cart', { remove: ['2'], set_quantity: [{ item: 'AKKA-FIRM', quantity: 2 }] })).yes();

@@ -22,15 +22,17 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { isMarketingMember } from '@2990s/shared/marketing-access';
 import { z } from 'zod';
 import type { Env } from '../../env';
-import { HR_MANAGE, HR_READ, callerHas, type HouzsCaller } from '../houzs-identity';
+import { HR_MANAGE, HR_READ, SO_DATE_OFF, callerHas, type HouzsCaller } from '../houzs-identity';
 
 /** Why something cannot be done, in words for the person. `code` and `detail`: as the route itself put it. */
 export class Refusal extends Error {
   constructor(message: string, readonly code?: string, readonly detail: Record<string, unknown> = {}) { super(message); }
 }
 
-/** A photo or a document the person sent for their app (./files.ts). */
-export interface SentFile { name: string; type: string; data: Uint8Array<ArrayBuffer> }
+/** A picture to look at. */
+export interface Picture { name: string; type: string; data: Uint8Array<ArrayBuffer> }
+/** A photo, a document or a video the person sent for their app (./files.ts). It is read when it is wanted, and a video a part at a time: whole, it is too large to hold. */
+export interface SentFile { name: string; type: string; size: number; read: (from?: number, length?: number) => Promise<Uint8Array<ArrayBuffer>> }
 
 export interface Kit {
   env: Env; sb: SupabaseClient; caller: HouzsCaller;
@@ -40,8 +42,8 @@ export interface Kit {
   get: <T>(path: string) => Promise<T>;
   /** Look something up in Houzs, as this person: `/venues` is its /api/scm/venues, `~/pos/sales-stats` its /api/pos/sales-stats. */
   houzs: <T>(path: string) => Promise<T>;
-  /** The bytes behind an address there: a photo. */
-  picture: (path: string, from?: 'houzs') => Promise<SentFile>;
+  /** The photo behind an address there. */
+  picture: (path: string, from?: 'houzs') => Promise<Picture>;
   file: (id: string) => Promise<SentFile>;
 }
 
@@ -89,7 +91,7 @@ export const change = <S extends z.ZodRawShape>(t: Omit<Base, 'args'> & { args: 
   ({ ...t, kind: 'change', args: z.object(t.args).strict() }) as unknown as Tool;
 
 /** What a look-up returns when there are pictures to look at as well as words. */
-export class WithPictures { constructor(readonly found: Record<string, unknown>, readonly pictures: SentFile[]) {} }
+export class WithPictures { constructor(readonly found: Record<string, unknown>, readonly pictures: Picture[]) {} }
 
 /* ── who ──────────────────────────────────────────────────────────────────── */
 
@@ -102,7 +104,7 @@ export const opensMarketing = (c: HouzsCaller): boolean => isMarketingMember(c) 
 export const sells = (c: HouzsCaller): boolean => !isMarketingMember(c);
 export const seesCommission = (c: HouzsCaller): boolean => callerHas(c, HR_READ);
 export const runsCommission = (c: HouzsCaller): boolean => callerHas(c, HR_MANAGE);
-export const isSuperAdmin = (c: HouzsCaller): boolean => c.permissions.includes('*');
+export const movesBack = (c: HouzsCaller): boolean => callerHas(c, SO_DATE_OFF);
 
 export const EVERYONE = 'Everyone allowed';
 export const SELLERS = 'Everyone allowed, except the marketing account';
@@ -110,19 +112,28 @@ export const MARKETING = 'Marketing, and those who can open Maintain';
 export const MAINTAIN = 'Those who can open Maintain';
 export const HR = 'Those who can open Commission';
 export const HR_EDIT = 'Those who can edit Commission';
-export const OWNERS = 'Owner and Super Admin';
+export const MOVES_BACK = 'Owner, Super Admin, and those Houzs lets take a processing date off';
 /** Open to everyone, but for one part of it. */
 export const but = (what: string, who: string): string => `${EVERYONE} (${what}: only ${who})`;
 
 /* ── finding what a person means ──────────────────────────────────────────── */
 
-export const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** As names are compared: capitals, spaces and the several ways the lists write inches (11“, 13'') make no difference. */
+const plain = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, ' ').replace(/''|[“”″]/g, '"');
+export const same = (a: string, b: string): boolean => plain(a) === plain(b);
 
-/** The one thing meant: by its whole name first, then by part of it. Never a guess between two. */
+/** Is this part of that name? A number is that number, and never a part of another: 2 is not in 12". */
+const partOf = (asked: string, n: string): boolean => {
+  const [part, all] = [plain(asked), plain(n)];
+  const number = /^(\d+(?:\.\d+)?)"?$/.exec(part)?.[1];
+  return number ? new RegExp(`(^|[^\\d.])${number.replace('.', '\\.')}(?!\\.?\\d)`).test(all) : all.includes(part);
+};
+
+/** The one thing meant: by its name to the letter, by its name, then by part of it. Never a guess between two. */
 export function pick<T>(list: T[], asked: string, names: (t: T) => Array<string | null | undefined>, kind: string): T {
   const named = (x: T): string[] => names(x).filter((n): n is string => !!n);
-  const whole = list.filter((x) => named(x).some((n) => same(n, asked)));
-  const found = whole.length ? whole : list.filter((x) => named(x).some((n) => n.toLowerCase().includes(asked.trim().toLowerCase())));
+  const by = (is: (n: string) => boolean): T[] => list.filter((x) => named(x).some(is));
+  const found = [(n: string) => n === asked, (n: string) => same(n, asked), (n: string) => partOf(asked, n)].map(by).find((some) => some.length) ?? [];
   if (found.length === 1) return found[0]!;
   const few = (xs: T[]) => [...new Set(xs.map((x) => named(x)[0]))].slice(0, 12).join(', ');
   if (found.length) throw new Refusal(`More than one ${kind} matches "${asked}": ${few(found)}. Say which one.`);
@@ -166,7 +177,7 @@ export const dayOf = (at: unknown): string => (at ? new Date(Date.parse(String(a
 
 /* ── arguments many tools take ────────────────────────────────────────────── */
 
-export const day = (about?: string) => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'write the date as YYYY-MM-DD').describe(about ? `${about}, YYYY-MM-DD` : 'YYYY-MM-DD');
+export const day = (about?: string) => z.string().date('write a real date, as YYYY-MM-DD').describe(about ? `${about}, YYYY-MM-DD` : 'YYYY-MM-DD');
 export const words = (most: number, about?: string) => { const t = z.string().trim().max(most); return about ? t.describe(about) : t; };
 export const name = (about: string, most = 200) => z.string().trim().min(1).max(most).describe(about);
 /** A price as a person says it, in RM. */

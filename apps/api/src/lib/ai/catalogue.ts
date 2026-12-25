@@ -139,6 +139,10 @@ export const COMBOS = '/pos-pools/sofa-combos';
 /** The combos of one sofa Model, or of all. */
 export const comboRows = async (k: Kit, baseModel?: string | null): Promise<ComboWire[]> => (await k.houzs<{ rules?: ComboWire[] }>(
   `${COMBOS}?${new URLSearchParams({ ...(baseModel ? { baseModel } : {}), customerId: '__all__', includeAccessories: '1', ordinaryTier: ORDINARY_SOFA_TIER })}`)).rules ?? [];
+/** Every version there has been of one combo, newest first: a save adds one, with an id of its own. */
+export const comboVersions = async (k: Kit, c: Pick<ComboWire, 'baseModel' | 'modules'> & Partial<ComboWire>): Promise<ComboWire[]> => (await k.houzs<{ rules?: ComboWire[] }>(`${COMBOS}/history?${new URLSearchParams({
+  baseModel: c.baseModel, modules: JSON.stringify(c.modules), ...(c.accessories?.length ? { accessories: JSON.stringify(c.accessories) } : {}), ...(c.tier ? { tier: c.tier } : {}), ...(c.customerId ? { customerId: c.customerId } : {}),
+})}`)).rules ?? [];
 
 /* ── one product, with all it can be ordered with ─────────────────────────── */
 

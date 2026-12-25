@@ -12,7 +12,7 @@
 
 import { REQUIRED_VARIANT_AXES_BY_CATEGORY } from '@2990s/shared/so-variant-rule';
 import type { Env } from '../../env';
-import { Refusal, rm, type Call, type SentFile } from './kit';
+import { Refusal, rm, type Call, type Picture } from './kit';
 
 export const OPEN_THE_POS = 'Please open the POS (pos.2990shome.com), signed in as yourself, then ask again. This app works through that sign-in, and it has none right now.';
 const LOOK_FOR = 30_000;
@@ -23,7 +23,7 @@ const addressOf = (env: Env, path: string): string => (path.startsWith('~/') ? `
 
 export interface Houzs {
   get: <T>(path: string) => Promise<T>;
-  picture: (path: string) => Promise<SentFile>;
+  picture: (path: string) => Promise<Picture>;
   send: <T>(call: Call) => Promise<T>;
 }
 

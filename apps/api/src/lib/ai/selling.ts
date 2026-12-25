@@ -7,27 +7,30 @@
 // The one thing missing is the customer's signature. Nobody can sign through an app.
 // ----------------------------------------------------------------------------
 
-import { GENDER_OPTIONS, RACE_OPTIONS, fabricTierAddon, normalizePhone, orderSofaCellsLeftToRight, type DefaultFreeGift, type FabricTier } from '@2990s/shared';
+import { GENDER_OPTIONS, RACE_OPTIONS, buildComboLabel, fabricTierAddon, normalizePhone, orderSofaCellsLeftToRight, type DefaultFreeGift, type FabricTier } from '@2990s/shared';
 import { accessoryOfKey, cartSubtotal, isFreeItemLine, isPwpReward, type CartConfig, type CartLine } from '@2990s/shared/pos/cart';
 import { matchCustomerIdentity, type CustomerSearchHit } from '@2990s/shared/pos/customer';
 import { deliveryFeeRemovalNote } from '@2990s/shared/pos/delivery-fee-removal';
 import { getStepBlockers, type HandoverForm } from '@2990s/shared/pos/handover-helpers';
 import { cartLinesToSoItems, resolveItemCodes, soMoneyPayload, soProcessingDatePayload, type PosHandoffPayload } from '@2990s/shared/pos/so-items';
 import { SOFA_ACCESSORY_ROLE_LABEL, isPriced } from '@2990s/shared/pos/sofa-accessories';
+import { comboName } from '@2990s/shared/pos/sofa-combo-rule';
 import { sofaOffer } from '@2990s/shared/pos/sofa-offer';
 import { sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { makeSofaQuickPickLayout, priceSofaQuickPickLayout, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
 import { z } from 'zod';
 import { SO_FOR_OTHERS, callerHas } from '../houzs-identity';
-import { addonArg, basketOf, billOf, earliestDelivery, fill, giveBack, lineArg, openPicks, sayAll, sayLine, saySpare, titleOf, withCodes, type AskedLine, type Basket } from './basket';
+import { addonArg, basketOf, billOf, earliestDelivery, fill, giveBack, lineArg, openPicks, sayAll, sayLine, saySpare, spentOn, titleOf, withCodes, type AskedLine, type Basket } from './basket';
 import { CATEGORY_NAME, SIZE_NAME, baseOf, cards, fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, rowsOf, type Product, type QuickPick } from './catalogue';
-import { depthOf, depthsOf, itemShape, labelOf, laidOut, pricingOf, seatName, sumOf, type Sofa } from './configure';
+import { atSeat, comboLaid, comesWith, depthOf, depthsOf, itemShape, laidOut, pricingOf, seatName, sumOf, waysOf, type Sofa } from './configure';
 import {
   EVERYONE, MAINTAIN, Refusal, SELLERS, anyone, but, change, changed, day, dayOf, filled, mustChange, myr, name, opensMaintain, pick, read, ringgit, rm, rmOr, same, sells, sen, today, words,
   type Doing, type Kit, type Line, type Tool,
 } from './kit';
+import { labelOf } from './layout';
 import { choiceOf, choices, placeOf, sellers, venues } from './lists';
 import { emailArg, openOrder, payShape, payment, phoneOf, sendSlip } from './orders';
+import { onlyWith } from './targets';
 
 const text = (v: unknown): string => (v == null ? '' : String(v));
 const link = (doc: string): string => `https://pos.2990shome.com/print/sales-order/${encodeURIComponent(doc)}`;
@@ -45,20 +48,26 @@ async function sofaFacts(k: Kit, p: Sofa, a: { seat_size?: string; fabric?: stri
   const more = (modules: string[]): number => (fabric ? sen(fabricTierAddon('SOFA', fabric.sofaTier as FabricTier | null, add.config, overrideFor(add, p.model.modelId, modules))) : 0);
   const priced = (id: string): boolean => { const o = options.get(id); return !!o && isPriced(o); };
   const offers = new Map(depths.map((d) => [d, sofaOffer(p.model.compartments.map((c) => c.normalizedCode), d, pricingOf(p, d, tier), priced)]));
-  const at = (say: (d: (typeof depths)[number]) => string | null): Record<string, string> => Object.fromEntries(depths.map((d) => [`seat ${seatName(d)}`, say(d)]).filter((x): x is [string, string] => !!x[1]));
+  const at = (say: (d: (typeof depths)[number]) => string | null): Record<string, string> => Object.fromEntries(depths.map((d) => [atSeat(d), say(d)]).filter((x): x is [string, string] => !!x[1]));
 
+  type Built = SofaQuickPickLayout | null;
+  const costs = (build: (d: (typeof depths)[number]) => Built): Record<string, string> => at((d) => {
+    const layout = build(d);
+    if (!layout) return null;
+    const r = priceSofaQuickPickLayout(layout, d, pricingOf(p, d, tier), options);
+    return r.uncharged.length ? 'not sold at this size' : rm(r.totalSen + more(layout.cells.map((c) => c.moduleId)));
+  });
   const saved = [
-    ...p.quickPicks.map((q) => ({ name: q.label ?? labelOf(q.modules), kind: q.mine ? 'your Quick Pick' : 'Quick Pick', modules: q.modules, layout: q.layout as SofaQuickPickLayout | null | undefined, depth: q.depth })),
-    ...p.combos.filter((c) => !p.quickPicks.some((q) => q.label === (c as { label?: string | null }).label)).map((c) => ({ name: (c as { label?: string | null }).label ?? labelOf(c.modules as string[][]), kind: 'combo', modules: c.modules as string[][], layout: null, depth: undefined })),
-  ];
-  const layouts = saved.slice(0, LAYOUTS_SHOWN).map((s) => filled({
-    name: s.name, kind: s.kind, compartments: labelOf(s.modules) === s.name ? '' : labelOf(s.modules),
-    price: at((d) => {
-      const layout = resolveSofaQuickPickLayout(s.modules, s.layout, d, false, options, s.depth as typeof d | undefined);
-      const r = priceSofaQuickPickLayout(layout, d, pricingOf(p, d, tier), options);
-      return r.uncharged.length ? 'not sold at this size' : rm(r.totalSen + more(layout.cells.map((c) => c.moduleId)));
+    ...p.quickPicks.map((q) => {
+      const name = q.label ?? labelOf(q.modules);
+      return { name, kind: q.mine ? 'your Quick Pick' : 'Quick Pick', compartments: labelOf(q.modules), includes: [] as string[], build: (d: (typeof depths)[number]): Built => resolveSofaQuickPickLayout(q.modules, q.layout, d, false, options, q.depth as typeof d) };
     }),
-  }));
+    ...p.combos.filter((c) => !p.quickPicks.some((q) => q.label && q.label === comboName(c))).map((c) => ({
+      name: comboName(c), kind: 'combo', compartments: buildComboLabel(c.modules), includes: comesWith(c, options),
+      build: (d: (typeof depths)[number]): Built => { const [codes] = waysOf(p, c.modules as string[][], d, undefined, 1); return codes ? comboLaid(c, codes, d, options) : null; },
+    })),
+  ];
+  const layouts = saved.slice(0, LAYOUTS_SHOWN).map((s) => { const price = costs(s.build); return filled({ name: s.name, kind: s.kind, compartments: s.compartments === s.name ? '' : s.compartments, includes: s.includes, price: Object.keys(price).length ? price : 'only laid out by hand on the tablet' }); });
   const compartments = p.model.compartments.map((c) => ({ code: c.normalizedCode, ...at((d) => { const offer = offers.get(d)!; const own = offer.prices.get(c.normalizedCode); return own === undefined ? null : own === null ? 'only as part of a combo' : rm(own); }) })).filter((c) => Object.keys(c).length > 1);
   return {
     seat_sizes: depthsOf(p).map(seatName), layouts, ...(saved.length > LAYOUTS_SHOWN ? { more_layouts: saved.length - LAYOUTS_SHOWN } : {}), compartments,
@@ -120,10 +129,14 @@ async function edited(k: Kit, now: CartLine[], a: Edits): Promise<{ basket: Bask
     if (isPwpReward(l.config) || isFreeItemLine(l.config)) throw new Refusal(`${titleOf(was, l)} is ${isPwpReward(l.config) ? 'bought with a voucher, one for each' : 'given free'}, so its quantity stays.`);
     return [l.key, x.quantity] as const;
   }));
-  const moved = new Set([...gone.map((l) => l.key), ...sizes.keys()]);
-  const vouchers = was.lines.some((l) => isPwpReward(l.config)) ? (await k.houzs<{ codes?: Array<{ code: string; cartLineKey: string | null }> }>('/pwp-codes/mine')).codes ?? [] : [];
-  const paidWith = was.lines.find((l) => !moved.has(l.key) && vouchers.some((v) => v.code === (l.config as { pwpCode?: string }).pwpCode && v.cartLineKey && gone.some((g) => g.key === v.cartLineKey)));
-  if (paidWith) throw new Refusal(`${titleOf(was, paidWith)} is bought with the voucher that item earns. Take it out too.`);
+  // What an item earned a voucher for cannot stay without it.
+  const paying = (await spentOn(k, now)).filter((v) => !gone.some((g) => g.key === v.pays));
+  for (const l of was.lines) {
+    const pays = paying.filter((v) => v.by === l.key);
+    const left = gone.includes(l) ? 0 : sizes.get(l.key) ?? l.qty;
+    const on = pays.length > left && was.lines.find((x) => x.key === pays[0]!.pays);
+    if (on) throw new Refusal(`${titleOf(was, on)} is bought with the voucher that ${titleOf(was, l)} earns. Take it out too.`);
+  }
   const kept = was.lines.filter((l) => !gone.some((g) => g.key === l.key || g.key === accessoryOfKey(l.config))).map((l) => {
     const by = sizes.get(l.key);
     const sofa = accessoryOfKey(l.config);
@@ -203,7 +216,8 @@ export const SELLING_TOOLS: Tool[] = [
     run: async (k, a) => {
       const p = await productOf(k, await pickCard(k, a.product));
       const gifts = p.card.modelId ? (await k.houzs<Array<{ modelId: string; gifts: DefaultFreeGift[] }>>('/model-free-gifts')).find((g) => g.modelId === p.card.modelId)?.gifts ?? [] : [];
-      const names = await Promise.all(gifts.map(async (g) => `${g.qty} × ${(await rowsOf(k, { id: g.giftProductId }))[0]?.name ?? 'a gift'}`));
+      const combo = (id: string): string => { const c = p.kind === 'sofa' && p.combos.find((x) => x.id === id); return c ? comboName(c) : 'a combo that is gone'; };
+      const names = await Promise.all(gifts.map(async (g) => { const only = onlyWith(g.condition, combo); return `${g.qty} × ${(await rowsOf(k, { id: g.giftProductId }))[0]?.name ?? 'a gift'}${only ? `, only with ${only}` : ''}`; }));
       const series = 'series' in p ? p.series : [];
       const one = a.fabric ? pick(series, pickFabric(series, a)!.fabricLabel, (s) => [s.label], 'fabric') : null;
       return filled({

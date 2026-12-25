@@ -20,7 +20,7 @@ import { z } from 'zod';
 import { fabricAddons, fabrics, openChoices, overrideFor, pickCard, pickFabric, productOf, rowsOf, type Card, type Product } from './catalogue';
 import { configure, itemShape, sofaItem, type Item } from './configure';
 import {
-  EVERYONE, OWNERS, Refusal, SELLERS, anyone, change, changed, day, dayOf, filled, isSuperAdmin, mustChange, name, pick, read, rm, same, sells, sen, today, words,
+  EVERYONE, MOVES_BACK, Refusal, SELLERS, anyone, change, changed, day, dayOf, filled, movesBack, mustChange, name, pick, read, rm, same, sells, sen, today, words,
   type Doing, type Kit, type Line, type Tool,
 } from './kit';
 import { choices, placeOf, sellers } from './lists';
@@ -201,9 +201,10 @@ export async function payment(k: Kit, p: Pay, onNewOrder = false): Promise<{ met
 /** Hand a slip to Houzs, and get the id it goes on the payment by. */
 export async function sendSlip(k: Kit, d: Doing, fileId: string): Promise<string> {
   const f = await k.file(fileId);
-  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', f.data))].map((b) => b.toString(16).padStart(2, '0')).join('');
-  const { uploadSessionId: id } = await d.send<{ uploadSessionId: string }>({ to: 'houzs', method: 'POST', path: '/slips/init', body: { fileSize: f.data.byteLength, contentType: f.type, contentHash: hash } });
-  await d.send({ to: 'houzs', method: 'POST', path: `/slips/${id}/upload`, body: f.data, headers: { 'content-type': f.type } });
+  const data = await f.read();
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const { uploadSessionId: id } = await d.send<{ uploadSessionId: string }>({ to: 'houzs', method: 'POST', path: '/slips/init', body: { fileSize: data.byteLength, contentType: f.type, contentHash: hash } });
+  await d.send({ to: 'houzs', method: 'POST', path: `/slips/${id}/upload`, body: data, headers: { 'content-type': f.type } });
   await d.send({ to: 'houzs', method: 'POST', path: `/slips/${id}/confirm` });
   return id;
 }
@@ -374,7 +375,7 @@ export const ORDER_TOOLS: Tool[] = [
     },
   }),
   change({
-    name: 'move_order_back', title: 'Move an order back to editing', area: 'My orders', who: OWNERS, may: isSuperAdmin,
+    name: 'move_order_back', title: 'Move an order back to editing', area: 'My orders', who: MOVES_BACK, may: movesBack,
     about: 'Takes the processing date off an order that has proceeded, so that it can be edited again.',
     args: { order: orderArg },
     plan: async (k, a) => {

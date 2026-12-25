@@ -119,6 +119,8 @@ const call = async (key: string, name: string, args: object = {}, more: object =
   ((await (await now(key, 'tools/call', { name, arguments: args, ...more }, o)).json()) as { result: Result }).result;
 const said = (r: Result) => r.content![0]!.text;
 const data = (r: Result) => JSON.parse(said(r)) as Record<string, any>;
+/** The parts of the POS some tools are in. */
+const areas = async (list: string[]) => { const { TOOLS } = await import('../lib/ai-tools'); return [...new Set(TOOLS.filter((t) => list.includes(t.name)).map((t) => t.area as string))]; };
 const names = async (key: string, caps?: object) => (((await (await now(key, 'tools/list', {}, { caps })).json()) as { result: Result }).result.tools ?? []).map((t) => t.name);
 const log = () => db.tables.ai_connector_calls ?? [];
 const setLevel = (id: number, level: string | null) => asStaff('boss', 'PUT', `/ai-connector/people/${id}`, { name: `Person ${id}`, level });
@@ -373,12 +375,24 @@ describe('who may do what', () => {
   it('shows each person only what they can use', async () => {
     await setLevel(3, 'change'); await setLevel(2, 'read');
     const [sales, mkt, boss] = [await connected('sales'), await connected('mkt'), await connected('boss')];
-    expect(await names(sales.access_token)).toEqual(['who_am_i', 'list_products', 'get_series', 'get_story', 'voucher_campaigns']);
-    expect(await names(mkt.access_token)).toEqual(['who_am_i', 'list_products', 'get_series', 'get_story', 'showroom_displays', 'launch_requests', 'voucher_campaigns']);
-    expect(await names(boss.access_token)).toEqual(expect.arrayContaining(['commission_rules', 'set_series', 'write_story', 'create_voucher', 'confirm_change']));
+    const forSales = await names(sales.access_token);
+    expect(forSales).toEqual(expect.arrayContaining(['who_am_i', 'find_orders', 'price_check', 'create_order', 'record_payment', 'upload_link', 'list_products', 'voucher_campaigns', 'confirm_change']));
+    // What sells is theirs. What it costs, how it is set up, the floor plan and commission are not.
+    for (const shut of ['Prices', 'Product options', 'Showrooms and launches', 'Commission']) expect(await areas(forSales), shut).not.toContain(shut);
+    for (const shut of ['create_voucher', 'edit_voucher', 'vouchers_used', 'add_venue', 'set_series', 'move_order_back', 'create_empty_order', 'share_quick_pick']) expect(forSales, shut).not.toContain(shut);
+    // Read only: nothing that changes anything, nor the link that is only of use for a change.
+    const forMarketing = await names(mkt.access_token);
+    expect(forMarketing).toEqual(expect.arrayContaining(['showroom_displays', 'launch_requests', 'find_orders']));
+    const { TOOLS } = await import('../lib/ai-tools');
+    expect(TOOLS.filter((t) => (t.kind === 'change' || t.forChanges) && forMarketing.includes(t.name))).toEqual([]);
+    expect(forMarketing).not.toContain('confirm_change');
+    // An owner has all of them.
+    expect((await names(boss.access_token)).slice(1, -2)).toEqual(TOOLS.map((t) => t.name));
     await setLevel(2, 'change');
-    expect(await names(mkt.access_token)).toEqual(expect.arrayContaining(['set_series', 'write_story', 'edit_display']));
-    expect(await names(mkt.access_token)).not.toContain('create_voucher');
+    const may = await names(mkt.access_token);
+    expect(may).toEqual(expect.arrayContaining(['set_series', 'write_story', 'edit_display', 'save_quote']));
+    // The marketing account walks a sale to its end, and never places it.
+    for (const shut of ['create_order', 'add_order_item', 'find_customers', 'create_voucher']) expect(may, shut).not.toContain(shut);
   });
   it('refuses a tool that was not shown, and writes that down', async () => {
     await setLevel(3, 'change');
@@ -408,7 +422,7 @@ describe('who may do what', () => {
   it('keeps vouchers from someone the POS does not open Maintain to, whatever orders they may see', async () => {
     await setLevel(4, 'change');
     const { access_token: k } = await connected('finance');
-    expect(await names(k)).toEqual(['who_am_i', 'list_products', 'get_series', 'get_story', 'voucher_campaigns']);
+    for (const shut of ['Prices', 'Product options', 'Showrooms and launches']) expect(await areas(await names(k)), shut).not.toContain(shut);
     for (const [tool, args] of [['vouchers_used', {}], ['create_voucher', { name: 'X', value_rm: 5, stock: 1 }], ['edit_voucher', { campaign: 'Home Voucher', stock: 1 }], ['set_series', ELKE_TO_BEYOND]] as const) {
       expect(said(await call(k, tool, args)), tool).toContain('cannot open that part');
     }
@@ -632,7 +646,8 @@ describe('changing things', () => {
     expect(elke()).toBe(2);
     const changes = async (list: Promise<unknown>) => ((await list) as { result: Result }).result.tools!.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name);
     expect(await changes(old(k, 'tools/list'))).toEqual(['confirm_change']);
-    expect(await changes(now(k, 'tools/list').then((r) => r.json()))).toEqual(['set_series', 'edit_series', 'write_story', 'edit_display', 'create_voucher', 'edit_voucher', 'confirm_change']);
+    const { TOOLS } = await import('../lib/ai-tools');
+    expect(await changes(now(k, 'tools/list').then((r) => r.json()))).toEqual([...TOOLS.filter((t) => t.kind === 'change').map((t) => t.name), 'confirm_change']);
     // An app that shows links but no forms is asked in the chat too.
     expect(await call(k, 'set_series', { products: ['hoolu'], series: 'Atelier' }, {}, { caps: { elicitation: { url: {} } } })).toMatchObject({ resultType: 'complete' });
   });
@@ -725,15 +740,15 @@ describe('changing things', () => {
     const { access_token: k } = await connected('boss');
     expect(await change(k, 'write_story', { product: 'elke', items: [{ item_name: 'Material', heading: 'Warm' }, { item_name: 'Free delivery' }] })).toBe('There are no words for Free delivery yet. Give it a heading or a text.');
   });
-  it('sets up a voucher switched off, and never switches one on or changes its value', async () => {
+  it('sets up a voucher switched off, and changes, before a yes, what a voucher is worth', async () => {
     const { access_token: k } = await connected('boss');
     expect(await change(k, 'create_voucher', { name: 'New Year', value_rm: 200, stock: 30 })).toContain('switched off');
     expect(db.tables.campaign_promos!.at(-1)).toMatchObject({ name: 'New Year', value_centi: 20_000, active: false });
-    expect(await change(k, 'edit_voucher', { campaign: 'Home Voucher', stock: 70, switch_off: true })).toContain('Stock: 50 → 70. Campaign: On → Off.');
+    expect(await change(k, 'edit_voucher', { campaign: 'Home Voucher', stock: 70, on: false })).toContain('Stock: 50 → 70. Campaign: On → Off.');
     expect(db.tables.campaign_promos![0]).toMatchObject({ stock_total: 70, active: false, value_centi: 50_000 });
     expect(await change(k, 'edit_voucher', { campaign: 'Home Voucher', stock: 5 })).toContain('10 have been used already');
-    expect(await change(k, 'edit_voucher', { campaign: 'Home Voucher', active: true })).toContain('active');
-    expect(await change(k, 'edit_voucher', { campaign: 'Home Voucher', value_rm: 900 })).toContain('value_rm');
+    expect(await change(k, 'edit_voucher', { campaign: 'Home Voucher', value_rm: 450, on: true })).toContain('RM 500 → RM 450');
+    expect(db.tables.campaign_promos![0]).toMatchObject({ active: true, value_centi: 45_000 });
   });
   it('says how far it got when it was stopped half way', async () => {
     const { access_token: k } = await connected('boss');

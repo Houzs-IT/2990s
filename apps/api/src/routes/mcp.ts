@@ -164,7 +164,7 @@ mcp.post('/upload/:sealed', async (c) => {
   if (!u) return c.json({ error: 'gone', reason: 'This link has ended. Ask your AI app for a new one.' }, 410);
   let name = '';
   try { name = decodeURIComponent(c.req.header('x-file-name') ?? ''); } catch { /* the name is only for show */ }
-  const reason = await keepUpload(c.env, u, name, new Uint8Array(await c.req.arrayBuffer()));
+  const reason = await keepUpload(c.env, u, name, c.req.raw);
   return reason ? c.json({ error: 'refused', reason }, 400) : c.json({ ok: true });
 });
 
@@ -173,7 +173,7 @@ mcp.post('/upload/:sealed', async (c) => {
 const NEW = '2026-07-28';
 /** Newest first: what an app that asks for none of these is offered. */
 const OLD = ['2025-11-25', '2025-06-18', '2025-03-26'];
-const SERVER = { name: '2990s', title: "2990's", version: '1.0.0' };
+const SERVER = { name: '2990s', title: "2990's", version: '2.0.0' };
 const INSTRUCTIONS = [
   "You are connected to 2990's Home, a furniture retailer in Malaysia, as one signed-in member of staff. What you can see and do is what they can in its POS.",
   "Here: customer orders and payments, the catalogue with live prices, carts, quotes and new orders, the price list and product options, promotions and vouchers, product stories, showroom displays and launches, sales figures, commission, the order form's lists and IT support.",

@@ -29,16 +29,17 @@ import {
   AlertTriangle, ChevronDown, ChevronRight, Lock, LockOpen, RefreshCw,
 } from 'lucide-react';
 import { fmtDate } from '@2990s/shared';
+import { lockRangeError, payoutPeriodContaining, unlockRangeError } from '@2990s/shared/hr-commission-carry';
 import {
-  lockRangeError, payoutPeriodContaining, unlockRangeError, type CarriedChange,
-} from '@2990s/shared/hr-commission-carry';
+  KIND_LABEL, closeBody, deliveryFeeCenti, splitsOf, sumReport, type CommissionTotals,
+} from '@2990s/shared/pos/commission-totals';
 import { useClosePayout, useReopenPayout, type PayoutPeriod } from '../../lib/commission-api';
 import {
   useCommissionReport, type CommissionReport, type CommissionReportRow,
 } from '../../lib/commission-engine';
-import { snapshotReport, snapshotRows, storedSplit } from '../../lib/commission-snapshot';
+import { snapshotReport } from '../../lib/commission-snapshot';
 import { useCommissionRevenue } from '../../lib/commission-revenue-queries';
-import { splitForRow, type RevenueSplit, type SalespersonRevenue } from '../../lib/commission-revenue';
+import type { RevenueSplit } from '../../lib/commission-revenue';
 import { hrErrorMessage } from '../../lib/hr-wire';
 import { fmtBps, fmtSen } from '../../lib/commission-format';
 import type { CommissionOrderRow } from '../../lib/commission-order-rows';
@@ -52,36 +53,7 @@ import styles from './Opex.module.css';
 const currentPayoutPeriod = (): { from: string; to: string } =>
   payoutPeriodContaining(new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10));
 
-/** What a row's Products would be without the changes carried from a lock:
- *  the figure this period's own orders reconcile with. */
-const ownProductsCenti = (r: CommissionReportRow): number =>
-  r.carried ? r.personalGoodsCenti - (r.carried.goodsCenti - r.carried.excludedCenti) : r.personalGoodsCenti;
-
-export interface CommissionTotals {
-  /* revenue — what was sold, by this period's own orders */
-  productsCenti: number;
-  /** v5 — product sales the percentage is ALSO paid on this period because an
-   *  order of a closed period changed after its close. Not sold this period, so
-   *  kept out of the revenue card's parts, which add up to Total revenue. */
-  carriedCenti: number;
-  serviceCenti: number;
-  kpiRevenueCenti: number;
-  totalRevenueCenti: number;
-  /* False as soon as ONE person's figure is missing: a column that is the sum of
-     some-but-not-all rows is worse than no column. Split in two because the two
-     halves fail INDEPENDENTLY — a caller who may not see the per-category
-     columns still gets every order's total, so Total revenue survives while
-     Service and KPI item do not. */
-  splitComplete: boolean;
-  totalComplete: boolean;
-  /* payout — what is paid */
-  commissionCenti: number;
-  overrideCenti: number;
-  kpiEarnedCenti: number;
-  payoutCenti: number;
-  people: number;
-  mismatches: number;
-}
+export type { CommissionTotals };
 
 /** The period on screen, as the page shows it, for a host page's own controls
  *  (the ERP's Excel and PDF export, owner 2026-12-15). The POS passes none. */
@@ -95,46 +67,6 @@ export interface CommissionTabView {
   /** The split is still loading, so its columns are not final yet. */
   revenueLoading: boolean;
 }
-
-/** A person's product sales taken off for delivery fees not collected. */
-const deliveryFeeCenti = (r: CommissionReportRow): number =>
-  r.orders.reduce((s, o) => s + (o.deliveryFee?.centi ?? 0), 0);
-
-const NO_SALES: SalespersonRevenue = { totalCenti: 0, goodsCenti: 0, goodsKnown: true, orders: 0 };
-
-const sumReport = (
-  report: CommissionReport,
-  splits: Map<string, RevenueSplit>,
-): CommissionTotals => {
-  const t: CommissionTotals = {
-    productsCenti: 0, carriedCenti: 0, serviceCenti: 0, kpiRevenueCenti: 0, totalRevenueCenti: 0,
-    splitComplete: true, totalComplete: true,
-    commissionCenti: 0, overrideCenti: 0, kpiEarnedCenti: 0, payoutCenti: 0, people: 0, mismatches: 0,
-  };
-  for (const s of report.showrooms) {
-    for (const r of s.rows) {
-      t.productsCenti += ownProductsCenti(r);
-      t.carriedCenti += r.personalGoodsCenti - ownProductsCenti(r);
-      t.commissionCenti += r.personalCommissionCenti;
-      t.overrideCenti += r.overrideCommissionCenti;
-      t.kpiEarnedCenti += r.itemKpiCenti;
-      t.payoutCenti += r.totalCenti;
-      t.people += 1;
-
-      const sp = splits.get(r.staffId);
-      if (sp && sp.serviceCenti !== null && sp.kpiCenti !== null) {
-        t.serviceCenti += sp.serviceCenti;
-        t.kpiRevenueCenti += sp.kpiCenti;
-      } else {
-        t.splitComplete = false;
-      }
-      if (sp && sp.totalCenti !== null) t.totalRevenueCenti += sp.totalCenti;
-      else t.totalComplete = false;
-      if (sp?.mismatch) t.mismatches += 1;
-    }
-  }
-  return t;
-};
 
 export const CommissionTab = ({ canManage, toolbar }: {
   canManage: boolean;
@@ -161,26 +93,11 @@ export const CommissionTab = ({ canManage, toolbar }: {
   const closePayout = useClosePayout();
   const reopenPayout = useReopenPayout();
 
-  /* One split per person, built once. `byStaff` may be absent (still loading, or
-     the fold failed) — splitForRow then reports what it can. A closed period
-     shows the split stored with its close: its orders may have changed since,
-     and today's fold would not match its frozen Products. */
-  const splits = useMemo(() => {
-    const m = new Map<string, RevenueSplit>();
-    if (!data) return m;
-    const by: Map<string, SalespersonRevenue> | undefined = revenue.data?.byStaff;
-    for (const s of data.showrooms) {
-      for (const r of s.rows) {
-        const products = ownProductsCenti(r);
-        /* Absent from a read fold and paid on nothing: they sold nothing, so
-           RM 0, not unknown. As unknown, one listed person with no orders
-           blanked the Total revenue card for everyone. */
-        const fold = by?.get(r.staffId) ?? (by && products === 0 ? NO_SALES : undefined);
-        m.set(r.staffId, closed ? storedSplit(r, products) : splitForRow(products, fold));
-      }
-    }
-    return m;
-  }, [data, closed, revenue.data]);
+  /* One split per person, built once; what `byStaff` cannot say, it says so (splitsOf). */
+  const splits = useMemo(
+    () => (data ? splitsOf(data, !!closed, revenue.data?.byStaff) : new Map<string, RevenueSplit>()),
+    [data, closed, revenue.data],
+  );
 
   const totals = useMemo(() => (data ? sumReport(data, splits) : null), [data, splits]);
   const rangeInvalid = draft.from > draft.to;
@@ -196,17 +113,7 @@ export const CommissionTab = ({ canManage, toolbar }: {
     setActionError(null);
     try {
       if (!live) return;
-      /* The rows are sent WITH the close: commission is computed here, so what
-         is frozen is a record of what the approver was looking at. Sending a
-         bare range would leave the server to recompute from inputs it cannot
-         read. `orders` is what each order put into this payout: the next
-         period pays any later change against it. */
-      await closePayout.mutateAsync({
-        from: applied.from, to: applied.to,
-        totalCenti: live.totalCenti,
-        rows: snapshotRows(live, splits),
-        orders: live.baselines,
-      });
+      await closePayout.mutateAsync(closeBody(live, splits));
     } catch (e) {
       setActionError(hrErrorMessage(e));
     }
@@ -751,12 +658,6 @@ const OrderRows = ({ orders }: { orders: CommissionOrderRow[] }) => {
 };
 
 const signedSen = (centi: number): string => `${centi < 0 ? '-' : '+'}${fmtSen(Math.abs(centi))}`;
-
-const KIND_LABEL: Record<CarriedChange['kind'], string> = {
-  added: 'Added',
-  removed: 'Taken back',
-  changed: 'Changed',
-};
 
 /** The old orders whose delivery fee was not collected (owner's list,
  *  2026-12-23): what each one's product sales were, what came off and why.

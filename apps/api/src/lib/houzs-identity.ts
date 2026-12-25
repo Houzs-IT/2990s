@@ -81,6 +81,8 @@ export const HR_READ = 'scm.hr.read';
 export const HR_MANAGE = 'scm.hr.manage';
 /** Placing an order in another salesperson's name. */
 export const SO_FOR_OTHERS = 'scm.so.attribute_other';
+/** Taking an order that has proceeded back to "Order placed". */
+export const SO_DATE_OFF = 'scm.so.remove_processing_date';
 
 /** Byte-for-byte the rule Houzs applies (services/permissions.ts): the wildcard,
  *  or an EXACT match. No prefix matching — `scm.hr` does not imply

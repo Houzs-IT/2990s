@@ -8,7 +8,7 @@ import { commission } from '../../routes/commission';
 import { marketing } from '../../routes/marketing';
 import { productStories } from '../../routes/product-stories';
 import { actingFor, type HouzsCaller } from '../houzs-identity';
-import { Refusal, type Call, type SentFile } from './kit';
+import { Refusal, type Call, type Picture } from './kit';
 
 const inside = new Hono<{ Bindings: Env; Variables: Variables }>()
   .route('/marketing', marketing).route('/product-stories', productStories)
@@ -34,7 +34,7 @@ async function ask(env: Env, caller: HouzsCaller, { method, path, body, headers 
 export const act = async <T>(env: Env, caller: HouzsCaller, call: Omit<Call, 'method'> & { method: string }): Promise<T> =>
   (await ask(env, caller, call)).json().catch(() => ({})) as Promise<T>;
 
-export async function ownPicture(env: Env, caller: HouzsCaller, path: string): Promise<SentFile> {
+export async function ownPicture(env: Env, caller: HouzsCaller, path: string): Promise<Picture> {
   const res = await ask(env, caller, { method: 'GET', path });
   return { name: path.split('/').at(-1) ?? 'photo', type: res.headers.get('content-type')?.split(';')[0] ?? 'image/jpeg', data: new Uint8Array(await res.arrayBuffer()) };
 }

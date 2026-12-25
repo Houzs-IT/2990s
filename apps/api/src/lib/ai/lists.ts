@@ -29,7 +29,7 @@ export async function choiceOf(k: Kit, category: (typeof LISTS)[ListName], asked
 export interface Venue { id: string; name: string; address: string | null; active: boolean }
 export const venues = async (k: Kit, offToo = false): Promise<Venue[]> => (await k.houzs<{ venues?: Venue[] }>(`/venues${offToo ? '?active=false' : ''}`)).venues ?? [];
 export interface Seller { id: string; name: string; staffCode?: string | null; active?: boolean }
-export const sellers = async (k: Kit): Promise<Seller[]> => ((await k.houzs<{ staff?: Seller[] }>('/staff/pickable')).staff ?? []).filter((s) => s.active !== false);
+export const sellers = async (k: Kit): Promise<Seller[]> => ((await k.houzs<{ staff?: Seller[] }>('/staff/pickable?onlySales=1')).staff ?? []).filter((s) => s.active !== false);
 export interface OrderAddon { id: string; label: string; description: string | null; kind: 'qty' | 'floors_items' | 'flat'; price: number; perFloorItem: number | null; unit: string | null; enabled: boolean; showAtHandover?: boolean; sortOrder: number }
 export const orderAddons = async (k: Kit): Promise<OrderAddon[]> => (await k.houzs<{ addons?: OrderAddon[] }>('/addons')).addons ?? [];
 export interface DeliveryFees { baseFee: number; crossCategoryFee: number; mattressBedframeLeadDays: number; sofaLeadDays: number }

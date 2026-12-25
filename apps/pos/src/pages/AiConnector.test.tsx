@@ -30,9 +30,9 @@ beforeEach(() => {
     '/me': boss,
     '/people': { paused: false, defaultLevel: 'off', updatedByName: null, apps: [app], people: [{ userId: 2, name: 'Mei', title: 'Sales Marketing', level: 'read', setByName: 'Owner', manager: false }, { userId: 9, name: 'Moved away', title: null, level: 'read', setByName: 'Owner', manager: false }] },
     '/tools': { tools: [
-      { name: 'get_story', title: 'Read a product story', area: 'Products and stories', kind: 'read', about: 'One story.', who: 'Everyone allowed', on: true, yours: true },
-      { name: 'commission_rules', title: 'Read the commission rules', area: 'Commission', kind: 'read', about: 'The rates.', who: 'Those who can open Commission', on: true, yours: false },
-      { name: 'set_series', title: 'Put products in a series', area: 'Products and stories', kind: 'change', about: 'Moves products.', who: 'Marketing', on: false, yours: true },
+      { name: 'get_story', title: 'Read a product story', area: 'Products and stories', kind: 'read', removes: false, about: 'One story.', who: 'Everyone allowed', on: true, yours: true },
+      { name: 'commission_rules', title: 'Read the commission rules', area: 'Commission', kind: 'read', removes: false, about: 'The rates.', who: 'Those who can open Commission', on: true, yours: false },
+      { name: 'set_series', title: 'Put products in a series', area: 'Products and stories', kind: 'change', removes: false, about: 'Moves products.', who: 'Marketing', on: false, yours: true },
     ] },
     '/activity?': { more: false, calls: [
       { id: 'c1', at: '2026-12-25T06:00:00Z', name: 'Mei', app: 'Claude', kind: 'change', title: 'Put products in a series', what: 'Put ELKE in Beyond', status: 'done', note: null, planned: true },
@@ -85,9 +85,11 @@ describe('who sees what', () => {
     expect(await screen.findByText('As you, it can look things up. It cannot change anything.')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'People' })).toBeNull();
     fireEvent.click(screen.getByRole('link', { name: 'Tools' }));
-    expect(await screen.findByText('Read a product story')).toBeInTheDocument();
+    fireEvent.click(await screen.findByText('Products and stories'));
+    expect(screen.getByText('Read a product story')).toBeInTheDocument();
     expect(screen.queryByRole('switch')).toBeNull();
-    expect(screen.getByText('Commission · Not open to your account')).toBeInTheDocument();
+    // Commission is not theirs: the part says so, and lists nothing beside its name.
+    expect(screen.getByText('Not open to your account')).toBeInTheDocument();
   });
   it('never shows the next person on a tablet what the last one saw', async () => {
     const { qc, unmount } = open('/ai-connector');
@@ -133,6 +135,25 @@ describe('People', () => {
     fireEvent.change(levelOf('Mei'), { target: { value: 'change' } });
     expect(await screen.findByText(refuse)).toBeInTheDocument();
     await waitFor(() => expect(levelOf('Mei')).toHaveDisplayValue('Read only'));
+  });
+});
+
+describe('Tools', () => {
+  const part = async (name: string) => (await screen.findByText(name)).closest('details')!.parentElement!;
+  it('switches one tool, or half of a part of the POS at once', async () => {
+    server['/tools'].tools.push({ ...server['/tools'].tools[2], name: 'write_story', title: 'Write a product story', on: true });
+    open('/ai-connector/tools');
+    const stories = within(await part('Products and stories'));
+    // One of its two changes is off, so its switch says so, and pressing it switches both on.
+    fireEvent.click(stories.getByRole('switch', { name: 'Products and stories: Change, some are on' }));
+    await waitFor(() => expect(sent).toEqual([['PUT', '/tools', { area: 'Products and stories', kind: 'change', on: true }]]));
+    fireEvent.click(stories.getByRole('switch', { name: 'Products and stories: Look up' }));
+    await waitFor(() => expect(sent.at(-1)).toEqual(['PUT', '/tools', { area: 'Products and stories', kind: 'read', on: false }]));
+    fireEvent.click(await screen.findByText('Products and stories'));
+    fireEvent.click(stories.getByRole('switch', { name: 'Put products in a series' }));
+    await waitFor(() => expect(sent.at(-1)![1]).toBe('/tools/set_series'));
+    // A part that only looks things up has no switch for changes.
+    expect(within(await part('Commission')).queryByRole('switch', { name: /Change/ })).toBeNull();
   });
 });
 

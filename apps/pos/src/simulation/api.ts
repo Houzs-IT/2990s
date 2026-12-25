@@ -2,7 +2,7 @@ import { splitVoucherAcrossLines } from '@2990s/shared/voucher-split';
 import { PAYMENT_METHOD_CODES } from '@2990s/shared/payment-methods';
 import { missingVariantAxes } from '@2990s/shared/so-variant-rule';
 import { buildSpecialsPoolFromAddons, computeMfgLinePrice, type MfgPricingProduct } from '@2990s/shared/mfg-pricing';
-import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode, type SofaPriceTier } from '@2990s/shared';
+import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode, todayMY, type SofaPriceTier } from '@2990s/shared';
 import { meetsProceedGate, meetsProcessingDatePaymentGate } from '@2990s/shared/order-rules';
 import { splitSofaBuildIntoModuleLines } from '@2990s/shared/so-sofa-split';
 import { planVoucher } from '../lib/voucher-apply';
@@ -45,7 +45,7 @@ function applyModelOptions(store: Store) {
 const audit: Array<{ method: string; path: string; status: number }> = [];
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const now = () => new Date().toISOString();
-const today = () => now().slice(0, 10);
+const today = todayMY;
 const uid = (kind: string) => {
   // A same-Wi-Fi HTTP preview is not a secure context, so randomUUID may be
   // absent even though getRandomValues is available. These are fictional

@@ -12,10 +12,31 @@ export const db = memoryDb();
 export const supabase = { createClient: () => db.client() };
 
 const files = new Map<string, { data: Uint8Array; type: string; name: string }>();
+const uploads = new Map<string, { type: string; parts: Uint8Array<ArrayBuffer>[] }>();
+const about = (key: string) => { const f = files.get(key); return f ? { key, httpMetadata: { contentType: f.type }, customMetadata: { name: f.name }, size: f.data.byteLength } : null; };
 const bucket = {
-  head: async (key: string) => (files.has(key) ? {} : null),
-  get: async (key: string) => { const f = files.get(key); return f && { httpMetadata: { contentType: f.type }, customMetadata: { name: f.name }, arrayBuffer: async () => f.data.slice().buffer }; },
-  put: async (key: string, data: Uint8Array, o: { httpMetadata?: { contentType?: string }; customMetadata?: { name?: string } } = {}) => { files.set(key, { data, type: o.httpMetadata?.contentType ?? '', name: o.customMetadata?.name ?? '' }); },
+  head: async (key: string) => about(key),
+  get: async (key: string, o: { range?: { offset: number; length: number } } = {}) => {
+    const it = about(key);
+    if (!it) return null;
+    const { offset, length } = o.range ?? { offset: 0, length: it.size };
+    if (offset + length > it.size) throw new Error('R2 refuses this range');
+    const part = files.get(key)!.data.slice(offset, offset + length);
+    return { ...it, body: part, arrayBuffer: async () => part.buffer };
+  },
+  put: async (key: string, data: Uint8Array<ArrayBuffer> | ArrayBuffer | ReadableStream, o: { httpMetadata?: { contentType?: string }; customMetadata?: { name?: string } } = {}) => { files.set(key, { data: new Uint8Array(await new Response(data).arrayBuffer()), type: o.httpMetadata?.contentType ?? '', name: o.customMetadata?.name ?? '' }); },
+  delete: async (key: string | string[]) => { for (const one of [key].flat()) files.delete(one); },
+  createMultipartUpload: async (key: string, o: { httpMetadata?: { contentType?: string } } = {}) => { const uploadId = crypto.randomUUID(); uploads.set(uploadId, { type: o.httpMetadata?.contentType ?? '', parts: [] }); return { key, uploadId }; },
+  resumeMultipartUpload: (key: string, uploadId: string) => ({
+    uploadPart: async (n: number, data: ArrayBuffer) => { uploads.get(uploadId)!.parts[n - 1] = new Uint8Array(data.slice(0)); return { partNumber: n, etag: `part-${n}` }; },
+    complete: async (done: Array<{ partNumber: number }>) => {
+      const { type, parts } = uploads.get(uploadId)!;
+      const all = done.map((p) => parts[p.partNumber - 1]!);
+      // R2's own rule: every part but the last is one size, and 5 MB or more.
+      if (all.slice(0, -1).some((p) => p.byteLength !== all[0]!.byteLength || p.byteLength < 5 * 1024 * 1024)) throw new Error('R2 refuses these parts');
+      files.set(key, { data: new Uint8Array(await new Blob(all).arrayBuffer()), type, name: '' });
+    },
+  }),
 };
 export const env = {
   SUPABASE_URL: 'https://t.co', SUPABASE_SERVICE_ROLE_KEY: 'k', HOUZS_API_ROOT: 'https://h.test/api', HOUZS_COMPANY_ID: '2',
@@ -52,6 +73,8 @@ const houzs = async (input: string | URL | Request, init: RequestInit = {}): Pro
   if (url.pathname === '/api/auth/me') return who ? Response.json({ user: { ...who, session_origin: token.startsWith('ai-') ? 'pos_ai' : 'pos' } }) : Response.json({}, { status: 401 });
   if (url.pathname === '/api/pos/connector-login') return who ? Response.json({ token: `ai-${token}` }) : Response.json({}, { status: 401 });
   if (url.pathname === '/api/auth/logout') return Response.json({ ok: true });
+  // A Model's photo opens without a sign-in there: it is copied into a story that way.
+  if (!token && /^\/api\/scm\/product-models\/[^/]+\/photo\//.test(url.pathname)) return (instead[`GET ${url.pathname.replace('/api/scm', '')}`]?.(undefined, url) as Response | undefined) ?? new Response('no', { status: 404 });
   if (!who || !token.startsWith('ai-')) return Response.json({ error: 'Your session has expired. Please sign in again.' }, { status: 401 });
   if (!posAiSessionAllows(method, url.pathname)) return Response.json({ error: `Houzs keeps ${method} ${url.pathname} shut`, code: 'pos_ai_session_scope' }, { status: 403 });
   const path = url.pathname.replace(/^\/api\/scm/, '').replace(/^\/api/, '~');
@@ -145,10 +168,15 @@ export async function app(who: string) {
       if (!r.isError) throw new Error(`${name} answered: ${r.text}`);
       return r.text;
     },
+    /** The pictures that come with a look-up's answer. */
+    async pictures(name: string, args: object = {}): Promise<Array<{ data: string; mimeType: string }>> {
+      const r = await call(name, args);
+      return ('ask' in r ? undefined : r.pictures) ?? [];
+    },
     /** A photo the person sent through upload_link. */
-    async file(type: 'image/jpeg' | 'application/pdf' = 'image/jpeg', name = 'slip.jpg'): Promise<string> {
+    async file(type: 'image/jpeg' | 'application/pdf' | 'video/mp4' = 'image/jpeg', name = 'slip.jpg', data = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])): Promise<string> {
       const id = crypto.randomUUID();
-      await bucket.put(`ai-uploads/${me.userId}/${id}`, new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), { httpMetadata: { contentType: type }, customMetadata: { name } });
+      await bucket.put(`ai-uploads/${me.userId}/${id}`, data, { httpMetadata: { contentType: type }, customMetadata: { name } });
       return id;
     },
   };

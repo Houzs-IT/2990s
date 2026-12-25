@@ -33,7 +33,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { POS_MARKETING_CAP, SALES_VIEW_ALL_CAP } from '@2990s/shared/marketing-access';
 import type { Env } from '../env';
-import { HR_MANAGE, HR_READ, SO_FOR_OTHERS, resolveHouzsCaller, type HouzsCaller } from './houzs-identity';
+import { HR_MANAGE, HR_READ, SO_DATE_OFF, SO_FOR_OTHERS, resolveHouzsCaller, type HouzsCaller } from './houzs-identity';
 
 export const LEVELS = ['off', 'read', 'change'] as const;
 export type Level = (typeof LEVELS)[number];
@@ -150,7 +150,7 @@ export const readPeople = async (sb: SupabaseClient): Promise<Person[]> =>
   ((must(await sb.from('ai_connector_people').select(PERSON).order('name')) ?? []) as Row[]).map(personOf);
 
 /** Only what the routes behind the tools ask about. */
-const KEPT_KEYS = ['*', HR_READ, HR_MANAGE, SO_FOR_OTHERS];
+const KEPT_KEYS = ['*', HR_READ, HR_MANAGE, SO_FOR_OTHERS, SO_DATE_OFF];
 const KEPT_CAPS = [POS_MARKETING_CAP, SALES_VIEW_ALL_CAP, 'org.director', 'org.sales.staff'];
 
 /** Write down what Houzs has just said about this person. Their level is not touched. */

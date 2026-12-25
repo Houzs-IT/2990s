@@ -101,6 +101,8 @@ export function memoryDb(): MemoryDb {
       gt(k: string, v: unknown) { filters.push((r) => at(r, k) != null && order(at(r, k), v) > 0); return q; },
       lt(k: string, v: unknown) { filters.push((r) => at(r, k) != null && order(at(r, k), v) < 0); return q; },
       in(k: string, v: unknown[]) { filters.push((r) => v.includes(at(r, k))); return q; },
+      /** `a.eq.1,b.eq.2`: either of them. */
+      or(any: string) { const ways = any.split(',').map((w) => w.split('.eq.')); filters.push((r) => ways.some(([k, v]) => String(at(r, k!)) === v)); return q; },
       order(by: string, opts: { ascending?: boolean } = {}) { sort ??= { by, up: opts.ascending !== false }; return q; },
       limit(n: number) { most = n; return q; },
       single: async () => one(true),

@@ -153,8 +153,8 @@ aiConnector.get('/tools', async (c) => {
   if (!g.ok) return g.res;
   const { toolsOff } = await readSettings(g.sb);
   return c.json({
-    areas: AREAS,
-    tools: TOOLS.map((t) => ({ name: t.name, title: t.title, area: t.area, kind: t.kind, about: t.about, who: t.who, on: !toolsOff.includes(t.name), yours: t.may(g.caller) })),
+    tools: [...TOOLS].sort((x, y) => AREAS.indexOf(x.area) - AREAS.indexOf(y.area))
+      .map((t) => ({ name: t.name, title: t.title, area: t.area, kind: t.kind, removes: t.removes === true, about: t.about, who: t.who, on: !toolsOff.includes(t.name), yours: t.may(g.caller) })),
   });
 });
 

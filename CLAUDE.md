@@ -370,6 +370,7 @@ You don't need to read them top-to-bottom every session, but `UI_REFERENCE.md` M
 ### File scoping
 - Files under `apps/pos/*` and `apps/backend/*` must never directly import each other.
 - Shared types, Zod schemas, pure pricing/order math → `packages/shared/` (exports: `pricing`, `mfg-pricing`, `sofa-build`, `sofa-combo-pricing`, `fabric-tier-addon`, `pwp`, `order-rules`, `format`, `phone`, `schemas`).
+- Rules the tablet and the AI Connector both work by → `packages/shared/src/pos/` (imported as `@2990s/shared/pos/<file>`). A file of the same name under `apps/pos` only passes it on: change the rule in `packages/shared`.
 - Brand tokens + design primitives → `packages/design-system/`.
 - Drizzle schema + migrations + seeds → `packages/db/`.
 
@@ -643,21 +644,30 @@ sign-in). Tables `product_stories`, `product_story_shares`, `product_story_lists
 ## AI Connector — Claude and ChatGPT, working as one signed-in person (2026-12-25)
 
 Owner 2026-12-25: an MCP server for 2990's, with a page to choose who is allowed, see its tools,
-choose read only or can change, and read its activity. Apps connect to
-`https://api.2990shome.com/mcp`; the page is POS › System › AI Connector.
+choose read only or can change, and read its activity. The same day: **every function and every
+button of the POS** has to be possible through it. Apps connect to `https://api.2990shome.com/mcp`;
+the page is POS › System › AI Connector.
 
 | Piece | Where |
 |---|---|
-| The address apps use, and its sign-in (OAuth, no scopes) | `apps/api/src/routes/mcp.ts` |
-| The tools: what each does, for whom, and what is left out on purpose | `apps/api/src/lib/ai-tools.ts` |
+| The address apps use, its sign-in (OAuth, no scopes) and the page a photo is sent through | `apps/api/src/routes/mcp.ts` |
+| The tools, one file to a part of the POS. `kit.ts` says how one is made | `apps/api/src/lib/ai/`, listed in `lib/ai-tools.ts` |
 | One call: may it, log it, ask the person, make the change | `apps/api/src/lib/ai-run.ts` |
-| Settings, people, keys (migration `0237`, `ai_connector_*`) | `apps/api/src/lib/ai-connector.ts` |
+| Settings, people, keys, their session in Houzs (migrations `0237`, `0238`, `ai_connector_*`) | `apps/api/src/lib/ai-connector.ts` |
 | What the POS page and its "Allow?" screen talk to | `apps/api/src/routes/ai-connector.ts` |
 
-- 🔑 **A tool never writes to a table.** It calls the route the screen calls, as that person
-  (`act` → `actingFor` in `houzs-identity.ts`), so the screen's own checks hold. Some routes let in
-  more people than their screen does, so a tool also says who it is for (`may`): whoever the POS
-  opens that screen to (`opensMaintain`, `opensMarketing`).
+- 🔑 **A new button in the POS needs its tool here**, in the file of that part, with a test. If it
+  calls a Houzs route the connector does not use yet, that route is opened in Houzs FIRST
+  (`backend/src/services/posAiSession.ts` over there), then copied into
+  `apps/api/test/houzs-pos-ai.ts`, which refuses everything else in our tests as Houzs does live.
+- 🔑 **A tool never writes to a table.** It calls the route the screen calls, as that person:
+  2990's own through `Kit.get` and a `Call`, Houzs through `Kit.houzs` and `to: 'houzs'`. So the
+  screen's permission, validation, version and price checks hold. Some routes let in more people than
+  their screen does, so a tool also says who it is for (`may`): whoever the POS opens that screen to.
+- 🔑 **A rule lives once, in `packages/shared/src/pos/`.** What the tablet works out (a sofa's
+  price, a combo's match, the delivery fee, what a handover still needs, commission) is pure code
+  there; the tablet's own files of those names only pass it on. Change it there, never in a tool:
+  a second copy is a second price.
 - 🔑 **Changes: a plan, a yes, then the plan again.** A plan waits fifteen minutes in
   `ai_connector_calls`. Claude shows the person a form (MCP 2026-07-28 elicitation). An app without
   forms gets an id and `confirm_change`, the one tool marked as writing; it has to send the change's
@@ -666,23 +676,36 @@ choose read only or can change, and read its activity. Apps connect to
   has to be in its `lines`, and anything else that matters to the yes in its `note` (the story is
   live). Compare them value by value: `jsonb` gives an object's keys back in another order, and
   `test/memory-db.ts` does the same on purpose.
+- 🔑 **Its session in Houzs is its own** (Houzs #6868): `POST /pos/connector-login`, asked for with
+  the person's sign-in at Allow or the next time they open the POS. It opens the POS's routes and
+  nothing else, a price that differs from Houzs's is refused as a tablet's is, and Houzs records what
+  it does as the AI Connector's. It is kept sealed on that person's row, and ended when their last app
+  is disconnected or they are switched off. Nobody has one until they have opened the POS once since
+  0238; until then the app is told to have them open it.
 - 🔑 **Allow is weeks of access, so it asks who is there:** the PIN again after a PIN sign-in, else
   an email sign-in within five minutes, and never a "view as" session. Five, because Houzs says when
   the person last signed in on ANY device, not this session. Until then nothing is stored: what the
   app asked for travels sealed in the link.
-- 🔑 **Sales are given what the POS shows them** (`catalogue` in `ai-tools.ts`): no product that is
+- 🔑 **Sales are given what the POS shows them** (`catalogue` in `ai/stories.ts`): no product that is
   not on the POS yet, no draft or unfinished item, and only the name of a series.
-- 🔑 **It holds no Houzs session.** Houzs refuses to swap one, so what Houzs says about a person is
-  written down when they open the POS (`GET /ai-connector/me`, asked by the Catalog) and holds
-  fourteen days. After that the app is told to have them open the POS.
+- **Photos.** Apps cannot pass on a picture from a chat, so `upload_link` makes a link the person
+  opens to send one file (half an hour, that person's calls only, cleared after two days). Every
+  payment needs its slip: Houzs refuses one without, cash too, since 2026-10-13.
+- **What only a person does:** a customer's signature (an order placed here is printed and signed
+  afterwards), a PIN or a password, and who may use the connector.
+- What Houzs says about a person is asked again when it is more than ten minutes old. Without a
+  session there it holds fourteen days, and then the app is told to have them open the POS.
 - Levels: a person's own, else the default (Off). Managers (Houzs `*`: Owner and Super Admin)
-  start at Can change.
-- **Orders, customers, stock and prices are not here on purpose**: the copies in this database
-  stopped in July 2026. Houzs ERP's own connector has the live ones, under company 2990.
+  start at Can change. The Tools tab switches one tool, or all look-ups or all changes of a part.
 - Both protocols are served at the one address: 2026-07-28, and `initialize` for older apps. Only
-  apps that publish who they are on claude.ai, claude.com or chatgpt.com may connect.
+  apps that publish who they are on claude.ai, claude.com or chatgpt.com may connect. ChatGPT takes
+  128 tools: `ai-tools.test.ts` keeps us below it.
+- **Tests work the tools end to end** (`apps/api/test/connector.ts`): the POS's own simulation stands
+  in for Houzs, behind the copy of its allowlist, and `memory-db` for our database.
+- **Stock, purchasing, deliveries after the order, invoices and accounts are not here on purpose**:
+  the POS does not have them. Houzs ERP's own connector does, under company 2990.
 - `product_directory` is Houzs's product list, and which of them are on the POS, re-read at most
-  every 30 minutes with the session of whoever opens a POS screen. The connector finds products by
+  every 30 minutes with the session of whoever opens a POS screen. The story tools find products by
   name in it; nothing else should.
 - `READ_ONLY_MODE` stops the connector whole, reads and key renewal too: every message is a POST.
 

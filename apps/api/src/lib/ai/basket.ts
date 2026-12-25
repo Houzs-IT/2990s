@@ -23,7 +23,7 @@ import { computeAddonTotal, type AddonSelection } from '@2990s/shared/pos/handov
 import { buildDeliveryFeeCartInputs, cartLinesToSoItems, resolveItemCodes } from '@2990s/shared/pos/so-items';
 import { planVoucher, type VoucherCartLine } from '@2990s/shared/pos/voucher-apply';
 import { z } from 'zod';
-import { baseOf, comboRows, openChoices, rowsOf, type ComboWire } from './catalogue';
+import { baseOf, comboRows, comboVersions, openChoices, rowsOf, type ComboWire } from './catalogue';
 import { configure, itemShape, lineKey, sumOf, type Reward, type Voucher } from './configure';
 import { Refusal, name, pick, ringgit, rm, sen, words, type Doing, type Kit, type Line } from './kit';
 import { deliveryFees, orderAddons } from './lists';
@@ -73,18 +73,29 @@ export interface PwpRule {
 }
 export const pwpRules = async (k: Kit): Promise<PwpRule[]> => (await k.houzs<{ rules?: PwpRule[] }>('/pwp-rules')).rules ?? [];
 interface Grant { rule: PwpRule; by: string; left: number }
+/** One voucher an item here earned and another here is bought with. */
+interface Spent { rule: string; by: string; pays: string }
+/** The ones already on lines that exist: a cart, a quote. */
+export async function spentOn(k: Kit, lines: CartLine[]): Promise<Spent[]> {
+  const rewards = lines.filter((l) => isPwpReward(l.config) && loose(l.config).pwpCode);
+  if (!rewards.length) return [];
+  const mine = (await k.houzs<{ codes?: Array<{ code: string; ruleId: string | null; cartLineKey: string | null }> }>('/pwp-codes/mine')).codes ?? [];
+  return rewards.flatMap((l) => { const c = mine.find((x) => x.code === loose(l.config).pwpCode); return c?.cartLineKey ? [{ rule: c.ruleId ?? '', by: c.cartLineKey, pays: l.key }] : []; });
+}
+const leftOf = (grants: Grant[], spent: Spent[]): Grant[] => grants.map((g) => ({ ...g, left: g.left - spent.filter((s) => s.rule === g.rule.id && s.by === g.by).length }));
 
 const mayStart = (r: PwpRule, l: CartLine): boolean => r.active && !isGift(l) && r.triggerCategory === facts(l).category && !(isPwpReward(l.config) && r.type === 'promo');
-function earns(rules: PwpRule[], l: CartLine, row: MfgCatalogApiRow | undefined, combos: ComboWire[]): Grant[] {
+async function earns(k: Kit, rules: PwpRule[], l: CartLine, row: MfgCatalogApiRow | undefined, combos: ComboWire[]): Promise<Grant[]> {
   const f = facts(l);
-  const fits = (r: PwpRule): boolean => {
-    if (f.category === 'SOFA' && r.triggerComboIds.length) {
-      return combos.some((c) => r.triggerComboIds.includes(c.id) && (!row || c.baseModel === baseOf(row)) && !!matchComboBuild({ modules: f.builtCompartments } as Parameters<typeof matchComboBuild>[0], c));
-    }
-    if (f.category === 'SOFA' && !r.triggerEligibleModelIds.length) return false;
-    return inList(f.modelId, r.triggerEligibleModelIds) && passesRefinementColumns(f, r.triggerSizeCodes, r.triggerCompartments);
-  };
-  return rules.filter((r) => mayStart(r, l) && fits(r)).map((rule) => ({ rule, by: l.key, left: Math.max(1, Math.floor(rule.qtyPerTrigger || 1)) * l.qty }));
+  const able = rules.filter((r) => mayStart(r, l));
+  const byCombo = (r: PwpRule): boolean => f.category === 'SOFA' && r.triggerComboIds.length > 0;
+  const built = able.some(byCombo) ? combos.filter((c) => (!row || c.baseModel === baseOf(row)) && !!matchComboBuild({ modules: f.builtCompartments } as Parameters<typeof matchComboBuild>[0], c)) : [];
+  let made = built.map((c) => c.id);
+  // A rule keeps the combo it was made with. Once the combo is saved again that is an earlier version, and Houzs still earns by it.
+  if (able.some((r) => byCombo(r) && !r.triggerComboIds.some((id) => made.includes(id)))) made = (await Promise.all(built.map((c) => comboVersions(k, c)))).flat().filter((v) => !v.deletedAt).map((v) => v.id);
+  const fits = (r: PwpRule): boolean => (byCombo(r) ? r.triggerComboIds.some((id) => made.includes(id))
+    : (f.category !== 'SOFA' || r.triggerEligibleModelIds.length > 0) && inList(f.modelId, r.triggerEligibleModelIds) && passesRefinementColumns(f, r.triggerSizeCodes, r.triggerCompartments));
+  return able.filter(fits).map((rule) => ({ rule, by: l.key, left: Math.max(1, Math.floor(rule.qtyPerTrigger || 1)) * l.qty }));
 }
 const pays = (r: PwpRule, q: Reward): boolean => r.rewardCategory === q.rewardCategory
   && (q.rewardCategory === 'SOFA' ? !!q.rewardComboId && r.rewardComboIds.includes(q.rewardComboId) : inList(q.rewardModelId, r.eligibleRewardModelIds) && inList(q.sizeCode, r.rewardSizeCodes));
@@ -114,11 +125,12 @@ async function withGifts(k: Kit, lines: CartLine[], combos: ComboWire[]): Promis
 }
 
 /** Lines that exist already: a cart, a quote. */
-export async function basketOf(k: Kit, lines: CartLine[], rules?: PwpRule[], used: Grant[] = []): Promise<Basket> {
-  const [all, combos] = await Promise.all([rules ?? pwpRules(k), comboRows(k)]);
+export async function basketOf(k: Kit, lines: CartLine[], rules?: PwpRule[], spent?: Spent[]): Promise<Basket> {
+  const [all, combos, used] = await Promise.all([rules ?? pwpRules(k), comboRows(k), spent ?? spentOn(k, lines)]);
   const filled = await withGifts(k, lines, combos);
   const rows = await rowsFor(k, filled.map((l) => l.config.productId));
-  const spare = filled.flatMap((l) => earns(all, l, rows.get(l.config.productId), combos)).map((g) => ({ ...g, left: g.left - used.filter((u) => u.rule.id === g.rule.id && u.by === g.by).length })).filter((g) => g.left > 0);
+  const earned = await Promise.all(filled.map((l) => earns(k, all, l, rows.get(l.config.productId), combos)));
+  const spare = leftOf(earned.flat(), used).filter((g) => g.left > 0);
   return { lines: filled, rows, combos, spare, mayEarn: (l) => all.some((r) => mayStart(r, l)) };
 }
 
@@ -126,9 +138,9 @@ export async function basketOf(k: Kit, lines: CartLine[], rules?: PwpRule[], use
 export async function fill(k: Kit, asked: AskedLine[], already: CartLine[] = []): Promise<Basket> {
   const [rules, combos] = await Promise.all([pwpRules(k), comboRows(k)]);
   const lines = already.filter((l) => !isGift(l));
+  const spent = await spentOn(k, lines);
   const grants: Grant[] = [];
-  const used: Grant[] = [];
-  for (const l of lines) grants.push(...earns(rules, l, (await rowsOf(k, { id: l.config.productId }))[0], combos));
+  for (const l of lines) grants.push(...leftOf(await earns(k, rules, l, (await rowsOf(k, { id: l.config.productId }))[0], combos), spent));
 
   const add = async (a: AskedLine): Promise<void> => {
     const { at_voucher_price, free_under, houzs_price_rm, ...rest } = a;
@@ -138,8 +150,8 @@ export async function fill(k: Kit, asked: AskedLine[], already: CartLine[] = [])
       code: '', covers: async (q) => { hit = grants.find((g) => g.left > 0 && pays(g.rule, q)); return hit ? { valid: true, type: hit.rule.type } : { valid: false, reason: 'not_earned' }; },
     } : null;
     const item = own ? await configure(k, rest, own) : await configure(k, rest);
-    if (hit) { hit.left -= 1; used.push({ ...hit, left: 1 }); }
     const main = item.lines[0]!;
+    if (hit) { hit.left -= 1; spent.push({ rule: hit.rule.id, by: hit.by, pays: main.key }); }
     const clash = cartCategoryConflict(lines, main.config);
     if (clash) throw new Refusal('A sofa goes on an order of its own: it cannot share one with a mattress or a bedframe. Make two orders.');
     if (houzs_price_rm !== undefined) {
@@ -147,11 +159,11 @@ export async function fill(k: Kit, asked: AskedLine[], already: CartLine[] = [])
       main.config = { ...main.config, total: houzs_price_rm };
     }
     lines.push(...(free_under ? await free(k, main, free_under, combos, rest.pwp_code || at_voucher_price ? 'pwp' : undefined) : [main]), ...item.lines.slice(1));
-    grants.push(...earns(rules, main, item.card.row, combos));
+    grants.push(...await earns(k, rules, main, item.card.row, combos));
   };
   for (const a of asked.filter((x) => !x.at_voucher_price)) await add(a);
   for (const a of asked.filter((x) => x.at_voucher_price)) await add(a);
-  return basketOf(k, lines, rules, used);
+  return basketOf(k, lines, rules, spent);
 }
 
 /** A line given free, as the cart's Make free button does it: what is over the campaign's most stays paid for. */

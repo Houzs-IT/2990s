@@ -57,8 +57,8 @@ export const AiConnect = () => {
                 ) : (
                   <form onSubmit={allow} style={{ display: 'contents' }}>
                     <ul className={a.askList}>
-                      <li>It can look up what you can open in the POS, such as product stories, showroom displays and vouchers.</li>
-                      <li>{d.level === 'change' ? 'It can make changes. Every change asks you first.' : 'It cannot change anything (Read only).'}</li>
+                      <li>It can look up what you can open in the POS, such as orders and customers, prices and product stories.</li>
+                      <li>{d.level === 'change' ? 'It can make changes, such as an order, a payment or a price. Every change asks you first.' : 'It cannot change anything (Read only).'}</li>
                       <li>Everything it does is written down, and you can disconnect it at any time, in the POS under AI Connector.</li>
                       {d.paused && <li>The AI Connector is paused right now, so it will not work until it is switched on again.</li>}
                     </ul>

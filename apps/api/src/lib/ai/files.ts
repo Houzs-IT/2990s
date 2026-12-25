@@ -55,22 +55,48 @@ export async function openUpload(env: Env, sealed: string): Promise<Upload | nul
 }
 
 /** Keep what was sent, or say in words why not. One link takes one file. */
-export async function keepUpload(env: Env, u: Upload, name: string, data: Uint8Array): Promise<string | null> {
+export async function keepUpload(env: Env, u: Upload, name: string, sent: Request): Promise<string | null> {
   const takes = TAKES[u.kind];
+  const key = keyOf(u.userId, u.id);
+  const files = env.SO_ITEM_PHOTOS;
+  const wrong = u.kind === 'video' ? 'Send a video: MP4, MOV or WebM.' : u.kind === 'photo' ? 'Send a photo: JPG, PNG or WebP.' : 'Send a photo or a PDF.';
+  const large = `The file is larger than ${takes.most / MB} MB.`;
+  if (Number(sent.headers.get('content-length') ?? 0) > takes.most) return large;
+  const customMetadata = { name: name.slice(0, 200) };
+  if (u.kind === 'video') {
+    if (await files.head(key)) return USED;
+    // Straight into R2, which looks at its first bytes afterwards: whole, a video is too large to hold here.
+    const says = sent.headers.get('content-type') ?? '';
+    await files.put(key, sent.body, { httpMetadata: { contentType: takes.types.includes(says) ? says : takes.types[0] }, customMetadata });
+    const start = await files.get(key, { range: { offset: 0, length: 12 } });
+    if (start && takes.types.includes(typeOf(new Uint8Array(await start.arrayBuffer())) ?? '')) return null;
+    await files.delete(key);
+    return wrong;
+  }
+  const data = new Uint8Array(await sent.arrayBuffer());
   if (!data.byteLength) return 'The file is empty.';
-  if (data.byteLength > takes.most) return `The file is larger than ${takes.most / MB} MB.`;
+  if (data.byteLength > takes.most) return large;
   const type = typeOf(data);
-  if (!type || !takes.types.includes(type)) return u.kind === 'video' ? 'Send a video: MP4, MOV or WebM.' : u.kind === 'photo' ? 'Send a photo: JPG, PNG or WebP.' : 'Send a photo or a PDF.';
-  if (await env.SO_ITEM_PHOTOS.head(keyOf(u.userId, u.id))) return 'This link was used already. Ask for a new one.';
-  await env.SO_ITEM_PHOTOS.put(keyOf(u.userId, u.id), data, { httpMetadata: { contentType: type }, customMetadata: { name: name.slice(0, 200) } });
+  if (!type || !takes.types.includes(type)) return wrong;
+  if (await files.head(key)) return USED;
+  await files.put(key, data, { httpMetadata: { contentType: type }, customMetadata });
   return null;
 }
+const USED = 'This link was used already. Ask for a new one.';
 
 /** A file this person sent, by the id its link was given with. */
 export async function sentFile(env: Env, userId: number, id: string): Promise<SentFile> {
-  const obj = /^[0-9a-f-]{36}$/i.test(id) ? await env.SO_ITEM_PHOTOS.get(keyOf(userId, id)) : null;
-  if (!obj) throw new Refusal('No file has arrived under that id. Ask the person to open the link upload_link gave and send the file, then try again.');
-  return { name: obj.customMetadata?.name || 'file', type: obj.httpMetadata?.contentType ?? 'application/octet-stream', data: new Uint8Array(await obj.arrayBuffer()) };
+  const key = keyOf(userId, id);
+  const kept = /^[0-9a-f-]{36}$/i.test(id) ? await env.SO_ITEM_PHOTOS.head(key) : null;
+  if (!kept) throw new Refusal('No file has arrived under that id. Ask the person to open the link upload_link gave and send the file, then try again.');
+  return {
+    name: kept.customMetadata?.name || 'file', type: kept.httpMetadata?.contentType ?? 'application/octet-stream', size: kept.size,
+    read: async (from = 0, length = kept.size - from) => {
+      const part = await env.SO_ITEM_PHOTOS.get(key, { range: { offset: from, length: Math.min(length, kept.size - from) } });
+      if (!part) throw new Refusal('That file is no longer kept. Ask for it again with upload_link.');
+      return new Uint8Array(await part.arrayBuffer());
+    },
+  };
 }
 
 /** Clear away what was sent more than two days ago. */
@@ -128,8 +154,8 @@ el('send').onclick = async () => {
   el('send').disabled = true; say('Sending…');
   try {
     const r = await fetch(location.pathname, { method: 'POST', headers: { 'content-type': blob.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(name) }, body: blob });
-    const o = await r.json();
-    if (!r.ok) throw new Error(o.reason);
+    const o = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(o.reason || '');
     document.querySelector('.pick').hidden = true; el('send').hidden = true; say('Sent. Go back to your AI app and tell it the file is in.');
   } catch (e) { el('send').disabled = false; say(e.message && e.message !== 'Failed to fetch' ? e.message : 'It was not sent. Check the connection and try again.', true); }
 };

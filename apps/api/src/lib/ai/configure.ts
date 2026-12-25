@@ -12,37 +12,38 @@
 // ----------------------------------------------------------------------------
 
 import {
-  analyzeSofa, computeSofaPrice, detectBundle, fabricTierAddon, findModule, groupSofas, normalizeCompartmentCode, sofaCompartmentsFromPriceBook, sofaModulePriceBookFromSkus,
-  summarizeSofaCells, comboAtPwpPrices, type Cell, type Depth, type FabricTier, type SofaProductPricing,
+  analyzeSofa, computeSofaPrice, detectBundle, fabricTierAddon, groupSofas, orderSofaCellsLeftToRight, sofaCompartmentsFromPriceBook, sofaModulePriceBookFromSkus,
+  summarizeSofaCells, comboAtPwpPrices, type Cell, type Depth, type FabricTier, type SofaComboRow, type SofaProductPricing,
 } from '@2990s/shared';
 import {
   sofaAccessoryConfig, sofaAccessoryLine, type BedframeConfigSnapshot, type CartConfig, type CartLine, type SizeConfigSnapshot, type SofaConfigSnapshot,
 } from '@2990s/shared/pos/cart';
 import { sizeIdToMfgCode, type SpecialAddonRow } from '@2990s/shared/pos/catalogue';
 import {
-  accessoriesStillNeeded, accessoryLines, extraArmsOf, isPriced, nextSlotFor, orderHave, orderPiecesByModel, pruneAccessories, unpricedAccessories, type PlacedAccessory, type SofaAccessoryOption,
+  accessoriesStillNeeded, accessoryLines, extraArmsOf, isPriced, nextSlotFor, orderHave, orderPiecesByModel, pruneAccessories, remapAccessories, unpricedAccessories, type PlacedAccessory, type SofaAccessoryOption,
 } from '@2990s/shared/pos/sofa-accessories';
 import { completeWithoutArms } from '@2990s/shared/pos/sofa-arms-optional';
 import { canonicalConversion } from '@2990s/shared/pos/sofa-canonical';
-import { cellsFromComboModules } from '@2990s/shared/pos/sofa-combo-cells';
+import { comboName } from '@2990s/shared/pos/sofa-combo-rule';
 import { describeUncharged, seatInches, sofaOffer, unchargedModules } from '@2990s/shared/pos/sofa-offer';
 import { sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { priceSofaQuickPickLayout, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
 import { sofaBuildCompartments, specialSelSurchargeRM, specialSelsSurcharge, type SpecialSel } from '@2990s/shared/pos/special-addons';
 import { z } from 'zod';
 import { SIZE_NAME, fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, type Card, type Fabric, type Product } from './catalogue';
-import { Refusal, name, pick, rm, words, type Kit } from './kit';
+import { Refusal, name, pick, rm, same, words, type Kit } from './kit';
+import { TURNS, flip, labelOf, modulesIn, newId, standing, turnedArg, ways, type End } from './layout';
 
 /* ── what is asked for ────────────────────────────────────────────────────── */
 
 export const itemShape = {
   product: name('The product, by its name or code in the Catalog'),
   quantity: z.number().int().min(1).max(99).optional().describe('1 if left out'),
-  layout: words(300, 'Sofa: a Quick Pick or a combo by its name, or its compartments from left to right, e.g. "1A(LHF) + 1NA + 2A(RHF)"').optional(),
-  mirrored: z.boolean().optional().describe('Sofa: true flips a Quick Pick or combo left to right'),
+  layout: words(300, 'Sofa: a Quick Pick or a combo by its name, or its compartments from its left end to its right as one faces it, e.g. "1A(LHF) + 1NA + 2A(RHF)" or "2A(LHF) + CNR + 1A(RHF)"').optional(),
+  mirrored: z.boolean().optional().describe('Sofa: true flips the layout left to right'), turned: turnedArg,
   seat_size: words(20, 'Sofa: the seat size, e.g. "28". Needed when the sofa comes in more than one').optional(),
   sofa_accessories: z.array(z.object({ name: name('Its name or code'), quantity: z.number().int().min(1).max(30) }).strict()).max(12).optional()
-    .describe('Sofa: cushions, pillows, back supports and extra arms on it'),
+    .describe('Sofa: how many cushions, pillows, back supports and extra arms are on it in all'),
   size: z.enum(['King', 'Queen', 'Single', 'Super Single']).optional().describe('Mattress and bedframe'),
   fabric: words(120, 'The fabric series, e.g. "EMBRACE". Leave out to confirm it later').optional(),
   colour: words(120, 'The colour, by its code or name. Leave out to confirm it later (KIV)').optional(),
@@ -60,7 +61,6 @@ export interface Item { lines: CartLine[]; said: string[]; unit: number; total: 
 
 /* ── the parts every product shares ───────────────────────────────────────── */
 
-const newId = (): string => crypto.randomUUID().slice(0, 8);
 export const lineKey = (): string => `cfg-${newId()}`;
 
 function specialsFor(asked: Asked['special_add_ons'], offered: SpecialAddonRow[], compartments: string[] | null): SpecialSel[] {
@@ -121,7 +121,8 @@ const voucherSaid = (v: Voucher | null): string[] => (v ? [v.code ? `At its PWP 
 
 export type Sofa = Extract<Product, { kind: 'sofa' }>;
 export const depthsOf = (p: Sofa): Depth[] => (p.model.sizes.length ? [...p.model.sizes].sort((a, b) => parseInt(a, 10) - parseInt(b, 10)) : ['24']);
-export const seatName = (d: string): string => seatInches(d) ?? (d === 'DEFAULT' ? 'its one size' : d);
+export const seatName = (d: string): string => seatInches(d) ?? (d === 'DEFAULT' ? 'one size' : d);
+export const atSeat = (d: string): string => (d === 'DEFAULT' ? 'one size' : `seat ${seatName(d)}`);
 
 export function depthOf(p: Sofa, asked?: string): Depth {
   const all = depthsOf(p);
@@ -130,7 +131,7 @@ export function depthOf(p: Sofa, asked?: string): Depth {
     throw new Refusal(`${p.card.name} comes in seat sizes ${all.map(seatName).join(', ')}. Say which.`);
   }
   const plain = (s: string) => s.replace(/["″\s]|inch(es)?|in$/gi, '').toUpperCase();
-  const hit = all.find((d) => plain(d) === plain(asked));
+  const hit = all.find((d) => plain(d) === plain(asked) || same(seatName(d), asked));
   if (!hit) throw new Refusal(`${p.card.name} does not come in seat size ${asked}. It comes in ${all.map(seatName).join(', ')}.`);
   return hit;
 }
@@ -144,47 +145,28 @@ export function pricingOf(p: Sofa, depth: Depth, tier: SofaProductPricing['fabri
   };
 }
 
-/** "1A(LHF) + 2A(RHF)", however the person spaced it, or null when it is not a list of compartments. */
-export function modulesIn(text: string): string[] | null {
-  const parts = text.split(/\s*(?:\+|,|\bthen\b|→)\s*/i).map((s) => s.trim()).filter(Boolean);
-  const codes = parts.map((s) => normalizeCompartmentCode(s.replace(/\s+/g, '').replace(/[-_]?\(?(LHF|RHF)\)?$/i, (_, hand: string) => `(${hand.toUpperCase()})`)));
-  return codes.length && codes.every((c) => findModule(c)) ? codes : null;
-}
-
-export const labelOf = (modules: string[][]): string => modules.map((slot) => slot[0]).join(' + ');
-/** The sofa asked for: a saved layout by its name, or compartments laid out from left to right. */
-function layoutOf(p: Sofa, a: Asked, depth: Depth, options: ReadonlyMap<string, SofaAccessoryOption>): { layout: SofaQuickPickLayout; label: string; saved: boolean } {
-  if (!a.layout) {
-    const offers = [...p.quickPicks.map((q) => q.label ?? labelOf(q.modules)), ...p.combos.map((c) => (c as { label?: string | null }).label ?? labelOf(c.modules as string[][]))];
-    throw new Refusal(`Say which layout of ${p.card.name}: ${offers.length ? `${[...new Set(offers)].slice(0, 12).join('; ')}, or ` : ''}its compartments from left to right (${p.model.compartments.map((c) => c.normalizedCode).join(', ')}).`);
+type Options = ReadonlyMap<string, SofaAccessoryOption>;
+/** Put so many of one accessory on a sofa, each in the next place it can go. */
+function putOn(placed: PlacedAccessory[], o: SofaAccessoryOption, count: number, cells: Cell[], options: Options, depth: Depth): PlacedAccessory[] {
+  let on = placed;
+  for (let i = 0; i < count; i += 1) {
+    const slot = nextSlotFor(o, cells, on, options, depth);
+    if (!slot) throw new Refusal(`There is no place left on this sofa for ${i ? `${i + 1} of ` : ''}${o.name}.`);
+    on = pruneAccessories([...on, { id: newId(), modelId: o.modelId, ...slot }], cells, options, depth);
   }
-  const codes = modulesIn(a.layout);
-  if (codes) {
-    const ticked = new Set(p.model.compartments.map((c) => c.normalizedCode));
-    const not = codes.filter((c) => !ticked.has(c));
-    if (not.length) throw new Refusal(`${p.card.name} is not made with ${[...new Set(not)].join(', ')}. It is made with ${[...ticked].join(', ')}.`);
-    const layout = resolveSofaQuickPickLayout(codes.map((c) => [c]), null, depth, a.mirrored === true, options);
-    return { layout: { cells: layout.cells.map((c) => ({ ...c, id: newId() })), accessories: [] }, label: codes.join(' + '), saved: false };
-  }
-  type Saved = { label: string | null; modules: string[][]; layout?: SofaQuickPickLayout | null; depth?: string };
-  const saved: Saved[] = [...p.quickPicks, ...p.combos.map((c) => ({ label: (c as { label?: string | null }).label ?? null, modules: c.modules as string[][] }))];
-  const q = pick(saved, a.layout, (x) => [x.label, labelOf(x.modules)], `Quick Pick or combo of ${p.card.name}`);
-  const layout = resolveSofaQuickPickLayout(q.modules, q.layout, depth, a.mirrored === true, options, q.depth as Depth | undefined);
-  return { layout, label: a.mirrored ? labelOf(layout.cells.map((c) => [c.moduleId])) : q.label ?? labelOf(q.modules), saved: true };
+  return on;
 }
-
-function withPieces(layout: SofaQuickPickLayout, a: Asked, options: ReadonlyMap<string, SofaAccessoryOption>, depth: Depth, product: string): PlacedAccessory[] {
-  let placed = [...layout.accessories];
+/** The pieces on a sofa. A quantity is how many there are in all: what a combo or a Quick Pick has on it already is part of that. */
+export function withPieces(layout: SofaQuickPickLayout, a: Pick<Asked, 'sofa_accessories'>, options: Options, depth: Depth, product: string): PlacedAccessory[] {
+  let on = [...layout.accessories];
   for (const want of a.sofa_accessories ?? []) {
     if (!options.size) throw new Refusal(`${product} takes no Sofa Accessories.`);
     const o = pick([...options.values()], want.name, (x) => [x.name, x.code], `Sofa Accessory for ${product}`);
-    for (let i = 0; i < want.quantity; i += 1) {
-      const slot = nextSlotFor(o, layout.cells, placed, options, depth);
-      if (!slot) throw new Refusal(`There is no place left on this sofa for ${i ? `${i + 1} of ` : ''}${o.name}.`);
-      placed = pruneAccessories([...placed, { id: newId(), modelId: o.modelId, ...slot }], layout.cells, options, depth);
-    }
+    const has = on.filter((x) => x.modelId === o.modelId);
+    const over = has.slice(want.quantity);
+    on = over.length ? pruneAccessories(on.filter((x) => !over.includes(x)), layout.cells, options, depth) : putOn(on, o, want.quantity - has.length, layout.cells, options, depth);
   }
-  return placed;
+  return on;
 }
 
 /** Is it one sofa that can be sold? The words of the custom build when it is not. */
@@ -197,10 +179,76 @@ function whyNotWhole(p: Sofa, cells: Cell[], pieces: PlacedAccessory[], options:
   return { why: `This sofa is not complete: ${a.reason ?? 'its ends do not match'}.`, waived: false };
 }
 
+const NO_PIECES: Options = new Map();
+/** The ways these compartments make one whole sofa of this Model. */
+export const waysOf = (p: Sofa, slots: readonly (readonly string[])[], depth: Depth, turned?: End, most?: number): string[][] =>
+  ways(slots, (codes) => { const cells = standing(codes, depth, turned); return !!cells && !whyNotWhole(p, cells, [], NO_PIECES, depth).why; }, most);
+
+/** What a combo comes with, in words. */
+export const comesWith = (c: Pick<SofaComboRow, 'accessories'>, options: Options): string[] => (c.accessories ?? []).map((x) => `${x.qty} × ${options.get(x.modelId)?.name ?? 'an accessory this sofa does not take now'}`);
+/** A combo standing one way, with all that its price includes. */
+export function comboLaid(c: Pick<SofaComboRow, 'accessories'>, codes: string[], depth: Depth, options: Options, turned?: End): SofaQuickPickLayout {
+  const cells = standing(codes, depth, turned)!;
+  const accessories = (c.accessories ?? []).reduce<PlacedAccessory[]>((on, x) => { const o = options.get(x.modelId); return o ? putOn(on, o, x.qty, cells, options, depth) : on; }, []);
+  return { cells, accessories };
+}
+
+interface Picked { layout: SofaQuickPickLayout; label: string; saved: boolean }
+/** Compartments as they were written. */
+function written(p: Sofa, codes: string[], a: Asked, depth: Depth): Picked {
+  const as = (list: string[]): Picked => {
+    const [now, end] = a.mirrored ? flip(list, a.turned) : [list, a.turned];
+    return { layout: { cells: standing(now, depth, end)!, accessories: [] }, label: now.join(' + '), saved: false };
+  };
+  const cells = standing(codes, depth, a.turned);
+  if (!cells) throw new Refusal(TURNS);
+  const { why } = whyNotWhole(p, cells, [], NO_PIECES, depth);
+  if (!why) return as(codes);
+  // Written in another order than they stand in: if they make one sofa only, that is the one meant.
+  const all = waysOf(p, codes.map((c) => [c]), depth, a.turned);
+  if (all.length === 1) return as(all[0]!);
+  if (all.length) throw new Refusal(`${why} These compartments can stand as ${all.map((w) => w.join(' + ')).join(', or ')}. Say which.`);
+  // Whether the extra arms asked for make it whole is seen once they are on it.
+  return as(codes);
+}
+/** A combo by its name. It is kept as a set, so the way it stands may have to be asked. */
+function comboCalled(p: Sofa, c: SofaComboRow, a: Asked, depth: Depth, options: Options): Picked {
+  const all = waysOf(p, c.modules as string[][], depth, a.turned);
+  const said = comboName(c);
+  const extra = comesWith(c, options);
+  const pieces = extra.length ? `, with ${extra.join(' and ')} in sofa_accessories` : '';
+  if (!all.length) throw new Refusal(`The combo ${said} cannot be laid out by its name. Write its compartments from left to right in layout${pieces}.`);
+  const list = all.map((w) => w.join(' + '));
+  const either = all.length === 2 && flip(all[0]!)[0].join(' + ') === list[1] && !a.turned;
+  if (either && a.mirrored === undefined) throw new Refusal(`The combo ${said} is made either way round: ${list[0]}, or ${list[1]}. Ask which, then send mirrored: false for the first or true for the second.`);
+  if (all.length > 1 && !either) throw new Refusal(`The combo ${said} can stand as ${list.join(', or ')}. Ask which, then write that in layout${pieces}.`);
+  const [codes, end] = a.mirrored ? flip(all[0]!, a.turned) : [all[0]!, a.turned];
+  return { layout: comboLaid(c, codes, depth, options, end), label: c.label || codes.join(' + '), saved: true };
+}
+/** The sofa asked for: a saved layout by its name, or compartments from its left end to its right. */
+function layoutOf(p: Sofa, a: Asked, depth: Depth, options: Options): Picked {
+  const has = p.model.compartments.map((c) => c.normalizedCode);
+  // Of two by the same name the first is meant: a Quick Pick everyone sees, then one's own, then a combo.
+  const saved = [...p.quickPicks.map((q) => ({ name: q.label ?? labelOf(q.modules), modules: q.modules, q, c: null })), ...p.combos.map((c) => ({ name: comboName(c), modules: c.modules as string[][], q: null, c }))]
+    .filter((x, i, list) => list.findIndex((y) => same(y.name, x.name)) === i);
+  if (!a.layout) throw new Refusal(`Say which layout of ${p.card.name}: ${saved.length ? `${[...new Set(saved.map((x) => x.name))].slice(0, 12).join('; ')}, or ` : ''}its compartments from left to right (${has.join(', ')}).`);
+  const codes = saved.some((x) => same(x.name, a.layout!)) ? null : modulesIn(a.layout, has);
+  if (codes) {
+    const not = codes.filter((c) => !has.includes(c));
+    if (not.length) throw new Refusal(`${p.card.name} is not made with ${[...new Set(not)].join(', ')}. It is made with ${has.join(', ')}.`);
+    return written(p, codes, a, depth);
+  }
+  const { q, c, name: called } = pick(saved, a.layout, (x) => [x.name, labelOf(x.modules)], `Quick Pick or combo of ${p.card.name}`);
+  if (c) return comboCalled(p, c, a, depth, options);
+  if (a.turned) throw new Refusal('A Quick Pick stands as it was saved. To turn an end, write the layout as its compartments.');
+  const layout = resolveSofaQuickPickLayout(q!.modules, q!.layout, depth, a.mirrored === true, options, q!.depth as Depth | undefined);
+  return { layout, label: a.mirrored ? labelOf(layout.cells.map((x) => [x.moduleId])) : called, saved: true };
+}
+
 /** The sofa asked for, laid out: one whole sofa, with its pieces on it. */
 export function laidOut(p: Sofa, a: Asked) {
   const depth = depthOf(p, a.seat_size);
-  const options = new Map(p.model.accessories.map((o) => [o.modelId, o]));
+  const options: Options = new Map(p.model.accessories.map((o) => [o.modelId, o]));
   const picked = layoutOf(p, a, depth, options);
   const layout = { ...picked.layout, accessories: withPieces(picked.layout, a, options, depth, p.card.name) };
   const { why, waived } = whyNotWhole(p, layout.cells, layout.accessories, options, depth);
@@ -210,7 +258,7 @@ export function laidOut(p: Sofa, a: Asked) {
 
 /** `onOrder`: the accessory pieces an order already has beside this sofa, where the sofa takes the place of another. */
 export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code: string; description: string; qty: number }>, voucher: Voucher | null = null): Promise<Item> {
-  only(a, ['layout', 'mirrored', 'seat_size', 'sofa_accessories', 'fabric', 'colour', 'leg_height', 'special_add_ons', 'extra_charge_rm', 'extra_charge_note'], 'A sofa');
+  only(a, ['layout', 'mirrored', 'turned', 'seat_size', 'sofa_accessories', 'fabric', 'colour', 'leg_height', 'special_add_ons', 'extra_charge_rm', 'extra_charge_note'], 'A sofa');
   const { depth, options, picked, waived, layout: laid } = laidOut(p, a);
   let layout = laid;
   const fabric = pickFabric(p.series, a);
@@ -222,7 +270,7 @@ export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code
     // The custom build writes a known sofa in its standard compartments, where that is the same sofa.
     const bundle = detectBundle(layout.cells.map((c) => c.moduleId));
     const cells = bundle && canonicalConversion(layout.cells, bundle, depth, newId);
-    if (cells && !unchargedModules(computeSofaPrice(cells, depth, pricing).groups, cells, depth, pricing).length) layout = { cells, accessories: pruneAccessories(layout.accessories, cells, options, depth) };
+    if (cells && !unchargedModules(computeSofaPrice(cells, depth, pricing).groups, cells, depth, pricing).length) layout = { cells, accessories: remapAccessories(layout.accessories, layout.cells, cells, options, depth) };
   }
   let price = priceSofaQuickPickLayout(layout, depth, pricing, options);
   let pwp = false;
@@ -272,7 +320,7 @@ export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code
     card: p.card, lines, unit: total * 100, total: sumOf(lines),
     open: [...(fabric ? (fabric.colourId ? [] : ['colour']) : ['fabric and colour']), ...(p.legs.length && !leg ? ['leg height'] : [])],
     said: [
-      `${labelOf(layout.cells.map((c) => [c.moduleId]))}, seat ${seatName(depth)}`, fabricSaid(fabric), ...(leg ? [`Leg ${leg.value}`] : []),
+      `${labelOf(orderSofaCellsLeftToRight(layout.cells, depth).map((c) => [c.moduleId]))}, ${atSeat(depth)}`, fabricSaid(fabric), ...(leg ? [`Leg ${leg.value}`] : []),
       ...pieces.map((x) => `${x.qtyPerSofa} × ${x.name}${x.includedInCombo ? ' (in the combo price)' : ` at ${rm(x.unitPriceSen)}`}`), ...saidSpecials(specials), ...saidExtra(a), ...voucherSaid(voucher),
     ],
   };
