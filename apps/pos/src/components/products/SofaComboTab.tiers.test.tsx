@@ -38,6 +38,15 @@ afterEach(cleanup);
 const pick = (scope: HTMLElement, tier: string) => fireEvent.click(within(scope).getByRole('button', { name: tier }));
 
 describe('Combo Pricing by fabric tier', () => {
+  it('keeps the toggle on the Model filter’s row, and what the tier is for beside the count', () => {
+    const { container } = render(<SofaComboTab mode="full" />);
+    expect(screen.getByRole('group', { name: 'Price tier' }).parentElement).toContainElement(screen.getByLabelText('Model'));
+    const count = screen.getByText('1 rule').parentElement;
+    expect(count).toHaveTextContent('Used for every fabric');
+    pick(container, 'P4 (FL)');
+    expect(count).toHaveTextContent('Used when the fabric is set to Price 4 (FL)');
+  });
+
   it('shows each tier’s price, and what a blank one sells at instead', () => {
     const { container } = render(<SofaComboTab mode="full" />);
     expect(screen.getByText('RM 2,990.00')).toBeInTheDocument();
