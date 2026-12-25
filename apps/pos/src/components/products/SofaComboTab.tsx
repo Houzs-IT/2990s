@@ -28,12 +28,15 @@
 // cushions, sand backs, arm rests), as one saved from the Custom build could
 // already. The engine matches and prices them (shared sofa-combo-pricing); the
 // pieces offered are the ones the Model ticks in Modular.
+//
+// Owner 2026-12-25 — the Custom build's Add to Combo Price is this page's form
+// (ComposerModal with a `draft`), filled in from the canvas. Change it once.
 // ----------------------------------------------------------------------------
 
 import { Fragment, useMemo, useState, type CSSProperties } from 'react';
-import { Plus, Minus, Pencil, Trash2, History, X } from 'lucide-react';
+import { Plus, Minus, Pencil, Trash2, History, X, FlipHorizontal2 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { ORDINARY_SOFA_TIER, SOFA_MODULES, SOFA_PRICE_TIERS, normalizeCompartmentCode, buildComboLabel, findDuplicateCombo, maintValues, sofaTierWalk, type SofaPriceTier } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, SOFA_MODULES, SOFA_PRICE_TIERS, normalizeCompartmentCode, buildComboLabel, comboSlotsKey, findDuplicateCombo, maintValues, mirrorCode, mirrorModules, sofaTierWalk, type SofaPriceTier } from '@2990s/shared';
 import {
   useSofaCombos,
   useCreateSofaCombo,
@@ -107,14 +110,6 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
     customerId: null,
   });
   const productsQ = useMfgProducts({ category: 'SOFA' });
-  // Every seat height there is = the live Maintenance Sizes pool (single source
-  // of truth), so a size added in Maintenance shows up here automatically.
-  const heightsCfgQ = useMaintenanceConfig('master');
-  // ALL values (not just active) — existing combos may be priced on a
-  // deactivated height, and a save sends every height.
-  const heights = heightsCfgQ.data?.data?.sofaSizes
-    ? maintValues(heightsCfgQ.data.data.sofaSizes)
-    : HEIGHTS_FALLBACK;
 
   // Combos are stored against the base_model CODE, so the code stays the key
   // (filter value, grouping, saves). Staff read the Model's live NAME, as in
@@ -303,7 +298,6 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
           baseModels={baseModels}
           modelName={modelName}
           accessoryText={accessoryText}
-          heights={heights}
           heightsOf={heightsOf}
           startTier={tier}
           onSaved={setTier}
@@ -334,9 +328,9 @@ const byModelName = (a: ModelOption, b: ModelOption): number =>
   a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.code.localeCompare(b.code);
 
 /** The sofa Models by base_model code, which combos are stored under. */
-function useSofaModels() {
-  const skus = useMfgProducts({ category: 'SOFA' });
-  const models = useProductModels({ category: 'SOFA' });
+function useSofaModels(enabled = true) {
+  const skus = useMfgProducts({ category: 'SOFA', enabled });
+  const models = useProductModels({ category: 'SOFA', enabled });
   const byCode = useMemo(() => {
     const byId = new Map((models.data ?? []).map((m) => [m.id, m] as const));
     const out = new Map<string, ProductModelRow>();
@@ -473,10 +467,10 @@ function useAccessoryText(): AccessoryText {
 
 /** The accessories a combo of this Model can include, and whether the lists
  *  they are read from have loaded. */
-function useAccessoryChoices(baseModel: string) {
-  const sofas = useSofaModels();
-  const models = useProductModels({ category: 'FABRIC_ACCESSORY' });
-  const skus = useMfgProducts({ category: 'FABRIC_ACCESSORY' });
+function useAccessoryChoices(baseModel: string, enabled: boolean) {
+  const sofas = useSofaModels(enabled);
+  const models = useProductModels({ category: 'FABRIC_ACCESSORY', enabled });
+  const skus = useMfgProducts({ category: 'FABRIC_ACCESSORY', enabled });
   const sofaOptions = sofas.byCode.get(baseModel)?.allowed_options;
   const choices = useMemo(
     () => comboAccessoryChoices(sofaOptions, models.data ?? [], skus.data ?? []),
@@ -658,30 +652,45 @@ function DeleteModal({ rule, modelName, tier, onClose }: {
   );
 }
 
-// ─── Composer modal (New / Edit) ──────────────────────────────────────
+// ─── Composer modal (New / Edit, and Add to Combo Price on the canvas) ─
 
-function ComposerModal({
-  editing, baseModels, modelName, accessoryText, heights, heightsOf, startTier, onSaved, onClose,
+/** The sofa on the Custom build, to be given a price as a set. */
+interface ComboDraft {
+  baseModel: string;
+  modules: string[][];
+  accessories: { modelId: string; qty: number }[];
+  /** Its seat height, and what it sells at now, which is its `startTier` price. */
+  height: string;
+  priceSen: number;
+}
+
+export function ComposerModal({
+  editing, draft, baseModels = [], modelName, accessoryText, heightsOf, startTier, onSaved, onClose,
 }: {
   editing?: SofaComboRule;
-  baseModels: ModelOption[];
+  draft?: ComboDraft;
+  /** The Models New combo picks from. */
+  baseModels?: ModelOption[];
   modelName: (code: string) => string;
   accessoryText: AccessoryText;
-  /** Every seat height there is (Maintenance). */
-  heights: string[];
-  /** The ones a Model sells. */
+  /** The seat heights a Model sells. */
   heightsOf: (code: string) => string[] | undefined;
   /** The tier the page was showing. */
   startTier: SofaPriceTier;
   /** The tier for the page to show next: the same one if the combo is on its list. */
-  onSaved: (tier: SofaPriceTier) => void;
+  onSaved?: (tier: SofaPriceTier) => void;
   onClose: () => void;
 }) {
+  // The modules and pieces are settled: a saved combo's, or the canvas's.
+  const set = editing ?? draft;
   const create = useCreateSofaCombo();
   const update = useUpdateSofaCombo();
-  // All active combos (every Model) — used to block adding a duplicate (same
-  // base model + same module-set) on the create path.
-  const existingCombosQ = useSofaCombos({ customerId: null });
+  const busy = create.isPending || update.isPending;
+  const [error, setError] = useState<string | null>(null);
+  // The active combos — used to block adding a duplicate (same base model + same
+  // module-set) on the create path, so that waits for them.
+  const existingCombosQ = useSofaCombos({ baseModel: draft?.baseModel, customerId: null });
+  const unchecked = !editing && (existingCombosQ.data === undefined || existingCombosQ.isFetching || existingCombosQ.isError);
 
   // Module chips come from the Maintenance Sofa Compartments pool (single source
   // of truth — Chairman 2026-06-01) so adding/removing a compartment in
@@ -694,11 +703,22 @@ function ComposerModal({
     const pool = maintValues(maint.data?.data?.sofaCompartments).map(normalizeCompartmentCode);
     return [...new Set(pool.length ? pool : ALL_MODULE_CODES)].sort();
   }, [maint.data]);
+  // Every seat height there is = the live Maintenance Sizes pool (single source
+  // of truth), so a size added in Maintenance shows up here automatically. ALL
+  // values, not just active: a combo may be priced on a deactivated height, and
+  // a save sends every height.
+  const heights = maint.data?.data?.sofaSizes ? maintValues(maint.data.data.sofaSizes) : HEIGHTS_FALLBACK;
 
-  const [baseModel, setBaseModel] = useState(editing?.baseModel ?? '');
+  const [baseModel, setBaseModel] = useState(set?.baseModel ?? '');
   // OR-set per slot (PR combo-or-per-slot): ordered slots, each a SET of
   // alternative codes joined by OR. e.g. [['2A(LHF)','2A(RHF)'],['L(LHF)','L(RHF)']].
-  const [modules, setModules] = useState<string[][]>(editing?.modules ?? []);
+  const [modules, setModules] = useState<string[][]>(set?.modules ?? []);
+  // Mirror (owner 2026-12-25): the set sells built either way round, so each slot
+  // takes its modules' other hand as well. What was ticked stays as it was.
+  const [mirrored, setMirrored] = useState(false);
+  const slots = mirrored
+    ? modules.map((slot) => [...new Set(slot.flatMap((code) => [code, mirrorCode(code)]))])
+    : modules;
   const [label, setLabel] = useState(editing?.label ?? '');
   const [effectiveFrom, setEffectiveFrom] = useState(editing?.effectiveFrom ?? todayIso());
   // The prices on this page are what the customer pays (Chairman 2026-06-02 —
@@ -708,7 +728,11 @@ function ComposerModal({
   // price, so its row stays while someone clears it.
   const [tier, setTier] = useState(startTier);
   const [typed, setTyped] = useState(() => {
-    const at = (t: SofaPriceTier) => ({ selling: typedPrices(pricesAt(editing, t).selling), pwp: typedPrices(pricesAt(editing, t).pwp) });
+    const now = draft ? { [draft.height]: draft.priceSen || null } : undefined;
+    const at = (t: SofaPriceTier) => ({
+      selling: typedPrices(t === startTier && now ? now : pricesAt(editing, t).selling),
+      pwp: typedPrices(pricesAt(editing, t).pwp),
+    });
     return { PRICE_1: at('PRICE_1'), PRICE_2: at('PRICE_2'), PRICE_3: at('PRICE_3'), PRICE_4: at('PRICE_4') };
   });
   const type = (kind: 'selling' | 'pwp', h: string, value: string) =>
@@ -721,16 +745,17 @@ function ComposerModal({
   const usualHeights = offers.length > 0 || editing ? offers : allHeights;
   const shownHeights = allHeights.filter((h) =>
     showAllHeights || usualHeights.includes(h) || typedHeights.includes(h));
-  const [notes, setNotes] = useState(editing?.notes ?? '');
+  const [notes, setNotes] = useState(editing?.notes ?? (draft ? 'Combo created from POS Customize' : ''));
 
   // Ordered positional slots (Hookka-style), each an OR-set of codes. A slot
   // toggles codes on/off; matching is set-cover + exact count. Empty slots are
   // dropped on save.
   const toggleSlotCode = (idx: number, code: string) => {
+    const codes = mirrored ? [code, mirrorCode(code)] : [code];
     setModules((cur) =>
       cur.map((slot, i) =>
         i === idx
-          ? (slot.includes(code) ? slot.filter((c) => c !== code) : [...slot, code])
+          ? (codes.some((c) => slot.includes(c)) ? slot.filter((c) => !codes.includes(c)) : [...slot, code])
           : slot,
       ),
     );
@@ -742,12 +767,15 @@ function ComposerModal({
   // is closed. Only what the chosen Model offers counts, so changing the Model
   // never saves a piece that is no longer on screen.
   const [pieceQty, setPieceQty] = useState<Record<string, number> | null>(null);
-  const offered = useAccessoryChoices(baseModel);
+  const offered = useAccessoryChoices(baseModel, !set);
   const chosen = offered.choices.filter((c) => (pieceQty?.[c.modelId] ?? 0) > 0);
-  const accessories = editing
-    ? editing.accessories ?? []
+  const accessories = set
+    ? set.accessories ?? []
     : chosen.map((c) => ({ modelId: c.modelId, qty: pieceQty![c.modelId]! }));
   const piecesText = accessoryText(accessories);
+  // On the canvas, Mirror is for a set that comes out different the other way round.
+  // (An arm rest or cushion on the other side is the same set: pieces count, not sides.)
+  const sameMirrored = comboSlotsKey(mirrorModules(modules)) === comboSlotsKey(modules);
   const stepPiece = (modelId: string, by: number) =>
     setPieceQty((cur) => ({ ...cur, [modelId]: Math.max(0, (cur?.[modelId] ?? 0) + by) }));
   // The Custom build adds a piece only once it is priced; until then no sofa
@@ -755,15 +783,21 @@ function ComposerModal({
   const unpriced = chosen.filter((c) => !isPriced(c)).map((c) => c.code);
 
   const submit = async () => {
-    if (!baseModel) return alert('Choose a model.');
-    const orderedModules = modules
+    setError(null);
+    if (!baseModel) return setError('Choose a model.');
+    const orderedModules = slots
       .map((slot) => [...new Set(slot.map((c) => c.trim()).filter(Boolean))])
       .filter((slot) => slot.length > 0);
-    if (orderedModules.length === 0) return alert('Add at least one module slot.');
+    if (orderedModules.length === 0) return setError('Add at least one module slot.');
+    // Houzs refuses it: a slot's codes are alternatives for ONE module, so the
+    // price of the set would be charged for a single piece of it.
+    if (!editing && orderedModules.length === 1 && orderedModules[0]!.length > 1) {
+      return setError(`Each module of a set needs its own slot. With one slot, tick one module only${mirrored ? ' and turn Mirror off' : ''}.`);
+    }
     // An open card with nothing in it would save the bare set at the price
     // meant for the set with its pieces.
     if (pieceQty && accessories.length === 0) {
-      return alert('Add at least one sofa accessory, or remove the Sofa accessories card.');
+      return setError('Add at least one sofa accessory, or remove the Sofa accessories card.');
     }
     // The PWP picker and Sales analysis know a combo by its label, so a set
     // with pieces is never left to be named after its modules alone.
@@ -783,11 +817,13 @@ function ComposerModal({
         const wrong = Number.isNaN(sellingPricesByHeight[h]) ? 'selling' : Number.isNaN(pwpPricesByHeight[h]) ? 'PWP' : null;
         if (wrong) {
           setTier(t);
-          return alert(`Check the ${wrong} price at ${heightLabel(h)}${t === ORDINARY_SOFA_TIER ? '' : `, ${SOFA_TIER_NAME[t]}`}.`);
+          return setError(`Check the ${wrong} price at ${heightLabel(h)}${t === ORDINARY_SOFA_TIER ? '' : `, ${SOFA_TIER_NAME[t]}`}.`);
         }
       }
       saved[t] = { sellingPricesByHeight, pwpPricesByHeight };
     }
+    const sells = SOFA_PRICE_TIERS.filter((t) => hasPrice(saved[t]?.sellingPricesByHeight));
+    if (sells.length === 0) return setError('Enter a selling price for at least one seat height.');
     const { [ownTier(editing)]: own, ...others } = saved;
     const tierPrices: ComboTierPricesWire = others;
 
@@ -810,7 +846,7 @@ function ComposerModal({
         // stop, and point the user to edit the existing combo instead.
         const dup = findDuplicateCombo(baseModel, orderedModules, existingCombosQ.data ?? [], accessories);
         if (dup) {
-          return alert(`A combo for these modules${piecesText ? ' and sofa accessories' : ''} already exists on ${modelName(baseModel)}. Edit that combo instead of adding a duplicate.`);
+          return setError(`A combo for these modules${piecesText ? ' and sofa accessories' : ''} already exists on ${modelName(baseModel)}: ${comboName(dup)}. Edit it in Combo Pricing instead of adding a duplicate.`);
         }
         await create.mutateAsync({
           baseModel,
@@ -828,19 +864,25 @@ function ComposerModal({
           notes: notes || null,
         });
       }
-      const sells = SOFA_PRICE_TIERS.filter((t) => hasPrice(saved[t]?.sellingPricesByHeight));
-      if (sells.length > 0 && !sellsFrom(startTier).some((t) => sells.includes(t))) onSaved(sells.includes(tier) ? tier : sells[0]!);
+      if (!sellsFrom(startTier).some((t) => sells.includes(t))) onSaved?.(sells.includes(tier) ? tier : sells[0]!);
       onClose();
     } catch (e) {
-      alert(`Save failed: ${String(e)}`);
+      setError(`Not saved. ${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
+  const mirrorSwitch = (
+    <button type="button" role="switch" aria-checked={mirrored} onClick={() => setMirrored((on) => !on)} style={mirrored ? mirrorOnStyle : mirrorOffStyle}>
+      <FlipHorizontal2 size={16} strokeWidth={1.75} /> Mirror LHF ↔ RHF
+      <span style={{ minWidth: 24, textAlign: 'left' }}>{mirrored ? 'On' : 'Off'}</span>
+    </button>
+  );
+
   return (
-    <ModalShell title={editing ? 'Edit combo' : 'New combo'} onClose={onClose}>
+    <ModalShell title={editing ? 'Edit combo' : draft ? 'Add to Combo Price' : 'New combo'} onClose={() => { if (!busy) onClose(); }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <Field label="Model">
-          {editing ? (
+          {set ? (
             <input value={modelName(baseModel)} readOnly style={readonlyInputStyle} />
           ) : (
             <select
@@ -855,10 +897,24 @@ function ComposerModal({
         </Field>
 
         <Field group label={`Modules (${modules.filter((s) => s.some((c) => c.trim())).length} slot${modules.length === 1 ? '' : 's'})`}>
-          {editing ? (
-            <div style={{ ...readonlyInputStyle, padding: 8 }}>
-              {buildComboLabel(modules) || '—'}
-            </div>
+          {set ? (
+            <>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ ...readonlyInputStyle, padding: 8, width: 'auto', flex: '1 1 260px' }}>
+                  {buildComboLabel(slots) || '—'}
+                </div>
+                {draft && modules.length > 1 && !sameMirrored && mirrorSwitch}
+              </div>
+              {draft && (
+                <div style={noteStyle}>
+                  {sameMirrored
+                    ? 'The mirrored sofa is the same set, so it sells at this price too.'
+                    : mirrored
+                      ? 'Sells at this price built either way round.'
+                      : 'Sells at this price this way round only. The mirrored sofa pays its usual prices.'}
+                </div>
+              )}
+            </>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{
@@ -878,7 +934,7 @@ function ComposerModal({
                   No slots yet — add the first one.
                 </div>
               ) : (
-                modules.map((slot, idx) => (
+                slots.map((slot, idx) => (
                   <div key={idx} style={slotCardStyle}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={slotNumberStyle}>Module {idx + 1}</span>
@@ -996,17 +1052,19 @@ function ComposerModal({
                     <Plus {...ICON_PROPS} style={{ marginRight: 6 }} /> Add Sofa Accessory
                   </Button>
                 )}
+                <div style={{ marginLeft: 'auto', display: 'flex' }}>{mirrorSwitch}</div>
               </div>
             </div>
           )}
         </Field>
 
-        {editing && (
+        {set && (
           <Field group label="Sofa accessories">
             <div style={{ ...readonlyInputStyle, padding: 8 }}>{piecesText || 'None'}</div>
             <div style={noteStyle}>
-              Modules and sofa accessories are fixed once a combo is created. To change
-              them, create a new combo and delete this one.
+              {editing
+                ? 'Modules and sofa accessories are fixed once a combo is created. To change them, create a new combo and delete this one.'
+                : 'The price covers the modules and sofa accessories on the canvas. Anything extra is charged separately.'}
             </div>
           </Field>
         )}
@@ -1021,7 +1079,7 @@ function ComposerModal({
                 <span style={noteStyle}>
                   {tier === ORDINARY_SOFA_TIER
                     ? 'For every fabric, unless it has a price in its own tier.'
-                    : `For ${SOFA_TIER_NAME[tier]} fabrics. Leave it blank and the card shows in grey what it sells at.`}
+                    : `For ${SOFA_TIER_NAME[tier]} fabrics. Leave it blank and Combo Pricing shows in grey what it sells at.`}
                 </span>
               </div>
               <div style={priceTableStyle}>
@@ -1098,10 +1156,17 @@ function ComposerModal({
           />
         </Field>
 
+        {!editing && existingCombosQ.isError ? (
+          <div role="alert" style={{ ...noteStyle, display: 'flex', alignItems: 'center', gap: 8 }}>
+            Could not check the combos there are already.
+            <Button variant="ghost" size="sm" onClick={() => { void existingCombosQ.refetch(); }} disabled={existingCombosQ.isFetching}>Try again</Button>
+          </div>
+        ) : unchecked && <div role="status" style={noteStyle}>Checking the combos there are already…</div>}
+        {error && <div role="alert" style={errorStyle}>{error}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={submit} disabled={create.isPending || update.isPending}>
-            {(create.isPending || update.isPending) ? 'Saving…' : (editing ? 'Save new effective row' : 'Create combo')}
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button variant="primary" onClick={submit} disabled={busy || unchecked}>
+            {busy ? 'Saving…' : (editing ? 'Save new effective row' : 'Create combo')}
           </Button>
         </div>
       </div>
@@ -1382,6 +1447,36 @@ const stepValueStyle: CSSProperties = {
   color: 'var(--c-ink)',
   minWidth: 24,
   textAlign: 'center',
+};
+
+/** As the On / Off of Modular's switches. */
+const mirrorOffStyle: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 6,
+  minHeight: 36,
+  padding: '0 14px',
+  background: 'transparent',
+  color: 'var(--c-ink)',
+  border: '1px solid var(--line-strong)',
+  borderRadius: 'var(--radius-pill, 999px)',
+  fontFamily: 'var(--font-sans)',
+  fontSize: 'var(--fs-12)',
+  fontWeight: 600,
+  whiteSpace: 'nowrap',
+  cursor: 'pointer',
+};
+
+const mirrorOnStyle: CSSProperties = {
+  ...mirrorOffStyle,
+  background: 'var(--c-ink)',
+  color: 'var(--c-paper)',
+};
+
+const errorStyle: CSSProperties = {
+  ...noteStyle,
+  fontSize: 'var(--fs-14)',
+  color: 'var(--c-error)',
 };
 
 const slotNumberStyle: CSSProperties = {

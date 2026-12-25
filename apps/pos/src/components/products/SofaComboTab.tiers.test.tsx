@@ -87,6 +87,37 @@ describe('Combo Pricing by fabric tier', () => {
     });
   });
 
+  it('takes both hands of every module while Mirror is on (owner 2026-12-25)', async () => {
+    render(<SofaComboTab mode="full" />);
+    fireEvent.click(screen.getByRole('button', { name: /New Combo/ }));
+    const dialog = screen.getByRole('dialog', { name: 'New combo' });
+    fireEvent.change(within(dialog).getAllByRole('combobox')[0]!, { target: { value: 'TANNAH' } });
+    fireEvent.change(screen.getByLabelText('Selling price at 24"'), { target: { value: '2990' } });
+    const tick = (code: string) => fireEvent.click(within(dialog).getAllByRole('button', { name: code }).at(-1)!);
+    const save = () => fireEvent.click(within(dialog).getByRole('button', { name: 'Create combo' }));
+    const mirror = within(dialog).getByRole('switch', { name: /^Mirror LHF ↔ RHF/ });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Module' }));
+    fireEvent.click(mirror);
+    tick('2A(LHF)');
+    expect(within(dialog).getByText('2A(LHF) / 2A(RHF)')).toBeInTheDocument();
+    tick('2A(RHF)'); // either hand takes both off again
+    expect(within(dialog).queryByText('2A(LHF) / 2A(RHF)')).not.toBeInTheDocument();
+    tick('2A(LHF)');
+    save(); // one slot stands for one module: Houzs refuses it with two codes
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Each module of a set needs its own slot. With one slot, tick one module only and turn Mirror off.');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Module' }));
+    tick('L(RHF)');
+    fireEvent.click(mirror);
+    save(); // off again: the one way round there is a combo for already
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('already exists on TANNAH: 2A(LHF) + L(RHF).');
+    fireEvent.click(mirror);
+    save();
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+    expect(mocks.create.mock.calls[0]![0].modules).toEqual([['2A(LHF)', '2A(RHF)'], ['L(RHF)', 'L(LHF)']]);
+  });
+
   it('edits the tier it is showing and saves every tier together', async () => {
     const { container } = render(<SofaComboTab mode="full" />);
     pick(container, 'P3 (HL)');
@@ -121,7 +152,6 @@ describe('Combo Pricing by fabric tier', () => {
   });
 
   it('opens the tier a price it cannot read is in', () => {
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
     render(<SofaComboTab mode="full" />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByText('Edit combo').parentElement!.parentElement!;
@@ -129,10 +159,9 @@ describe('Combo Pricing by fabric tier', () => {
     fireEvent.change(screen.getByLabelText('Selling price at 24"'), { target: { value: '59x0' } });
     pick(dialog, 'P1');
     fireEvent.click(screen.getByRole('button', { name: 'Save new effective row' }));
-    expect(alert).toHaveBeenCalledWith('Check the selling price at 24", Price 4 (FL).');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Check the selling price at 24", Price 4 (FL).');
     expect(screen.getByLabelText('Selling price at 24"')).toHaveValue('59x0');
     expect(mocks.update).not.toHaveBeenCalled();
-    alert.mockRestore();
   });
 
   it('lists every tier a past version was priced at', () => {

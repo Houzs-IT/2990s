@@ -254,6 +254,23 @@ is open to; People only to the Owner and Super Admins.
 - `/ai-connect` is where Claude or ChatGPT sends someone to press Allow: one card, no Topbar. It asks
   for the PIN again, or for a new sign-in when the last one was over five minutes ago.
 
+### One combo form, and Quick Picks for everyone · 25 December 2026
+
+Owner requested that the canvas's Add to Combo Price have the format of Combo Pricing's
+form, "since that there are doing the same function", with a toggle that mirrors LHF. It is
+that form now, with the Model, modules and sofa accessories filled in from the canvas and
+read-only: P1 to P4, a selling and a PWP price at each seat height the Model sells, start date,
+label and notes. Mirror LHF ↔ RHF is a pill switch at the right end of the modules row, off to
+start with, and the line under it says which way round the price covers; New combo has it at
+the right end of its Add Module row. What is wrong is said in the form, above its buttons,
+and not in the browser's alert.
+
+The owner also asked why their Quick Pick had a lock. It was the bin, on a pick only they
+could see. Whoever may edit Products now saves Quick Picks for everyone, and Share with
+everyone moves over one saved under "Yours". A card carries no icon until it is picked. Then
+Edit in Customize, Share with everyone and Remove are lines of text under it, and Remove asks
+first.
+
 ### Modular › Complete without arms · 12 December 2026
 
 Owner requested a per-Model switch for sofas made without arms (Uborr: armless seats

@@ -23,7 +23,7 @@ import { aiConnectorDispatch, resetAiConnector } from './ai-connector';
 export const SIMULATION_STORAGE_KEY = '2990:mobile-simulation:v1';
 type Row = Record<string, any>;
 type StoredOrder = { salesOrder: Row; items: Row[]; payments: Row[] };
-type Store = { version: 1; serial: number; cart: { lines: Row[]; sourceQuoteId: string | null }; orders: StoredOrder[]; quotes: Row[]; picks: Row[]; pwp: Row[]; slips: Record<string, Row>; redemptions: Row[]; idempotency: Record<string, { body: string; docNo: string }>; modelOptions?: Record<string, Row>; modelActive?: Record<string, boolean>; skuPosActive?: Record<string, boolean>; skuSeatPrices?: Record<string, Row[]>; fabricSofaTiers?: Record<string, SofaPriceTier>; combos?: Row[]; specialAddons?: Row[] };
+type Store = { version: 1; serial: number; cart: { lines: Row[]; sourceQuoteId: string | null }; orders: StoredOrder[]; quotes: Row[]; picks: Row[]; pwp: Row[]; slips: Record<string, Row>; redemptions: Row[]; idempotency: Record<string, { body: string; docNo: string }>; modelOptions?: Record<string, Row>; modelActive?: Record<string, boolean>; skuPosActive?: Record<string, boolean>; skuSeatPrices?: Record<string, Row[]>; fabricSofaTiers?: Record<string, SofaPriceTier>; combos?: Row[]; sharedPicks?: Row[]; specialAddons?: Row[] };
 let memory: Store | undefined;
 // Modular saves (PATCH /product-models/:id, and a SKU's posActive through PATCH
 // /mfg-products/:id) change a fixture Model's allowed_options and active, and a
@@ -366,7 +366,15 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
     store.combos = [...combos, saved];
     save(); return json(saved, 201);
   }
-  if (path === '/sofa-quick-picks') return json({ picks: fixtures.quickPicks });
+  if (path.startsWith('/sofa-quick-picks')) {
+    // The ones everyone sees: Houzs lets whoever may edit Products change them.
+    const shared: Row[] = store.sharedPicks ?? clone(fixtures.quickPicks);
+    if (method === 'GET') return json({ picks: shared.filter((p) => !params.get('baseModel') || p.baseModel === params.get('baseModel')) });
+    if (persona !== 'director') return failure('forbidden', 'missing_scm_config_write', 403);
+    if (method === 'DELETE') { store.sharedPicks = shared.filter((p) => p.id !== path.split('/')[2]); save(); return json({ ok: true }); }
+    const pick = { ...body, id: uid('pick'), sortOrder: 0, createdAt: now(), createdBy: null };
+    store.sharedPicks = [pick, ...shared]; save(); return json(pick, 201);
+  }
   if (path.startsWith('/personal-quick-picks')) {
     if (method === 'POST') { const pick = { ...body, id: uid('pick'), modules: body.modules.map((m: string | string[]) => Array.isArray(m) ? m : [m]), sortOrder: store.picks.length, createdAt: now() }; store.picks.push(pick); save(); return json(pick, 201); }
     if (method === 'DELETE') { store.picks = store.picks.filter((p) => p.id !== path.split('/')[2]); save(); return json({ ok: true }); }

@@ -2414,67 +2414,6 @@ export const useSofaCombos = (baseModel?: string | null, opts?: { enabled?: bool
     staleTime: 30_000,
   });
 
-/* Commander 2026-05-28 — "Save as Quick Pick" from POS Customize.
-   Persists the current cell layout as a new Sofa Combo row so it
-   appears in the Quick Pick row next time. Backend Maintenance can
-   then tweak the price tier / effective date later. */
-export const useCreateSofaCombo = () => {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (body: {
-      baseModel: string;       // '' allowed (wildcard)
-      modules: string[][];     // OR-set per slot
-      accessories?: { modelId: string; qty: number }[];
-      tier: SofaPriceTier | null;
-      /** COST per height (centi). Optional — when omitted, the server
-       *  auto-detects it = Σ the constituent module SKUs' costs (Master Admin
-       *  creates a Combo on POS knowing only the SELLING price; Chairman
-       *  2026-05-31). Backend-overridable later. */
-      pricesByHeight?: Record<string, number | null>;  // centi (COST)
-      /** SELLING per height (centi) — what the customer pays (Master Admin). */
-      sellingPricesByHeight?: Record<string, number | null>;  // centi (SELLING)
-      /** PWP (换购) selling per height (centi) — Phase 2. {} = unset. */
-      pwpPricesByHeight?: Record<string, number | null>;
-      /** Its prices for fabrics of other tiers. */
-      tierPrices?: ComboTierPricesWire;
-      label?: string | null;
-      effectiveFrom: string;   // 'YYYY-MM-DD'
-      notes?: string | null;
-    }): Promise<SofaComboRow> => {
-      if (!IS_HOUZS && body.accessories?.length) throw new Error('Accessory combos require the Houzs POS pricing service.');
-      // Houzs: the POS's own combo table (see sofa-combos-queries.ts COMBOS_PATH).
-      const res = await authedFetchRaw(IS_HOUZS ? '/pos-pools/sofa-combos' : '/sofa-combos', {
-        method: 'POST',
-        body: JSON.stringify({
-          baseModel: body.baseModel,
-          modules: body.modules,
-          ...(body.accessories !== undefined ? { accessories: body.accessories } : {}),
-          tier: body.tier,
-          customerId: null,  // 2990 is B2C
-          // Omit pricesByHeight when not set so the server auto-detects COST.
-          ...(body.pricesByHeight !== undefined ? { pricesByHeight: body.pricesByHeight } : {}),
-          ...(body.sellingPricesByHeight !== undefined ? { sellingPricesByHeight: body.sellingPricesByHeight } : {}),
-          ...(body.pwpPricesByHeight !== undefined ? { pwpPricesByHeight: body.pwpPricesByHeight } : {}),
-          ...(body.tierPrices !== undefined ? { tierPrices: body.tierPrices } : {}),
-          label: body.label ?? null,
-          effectiveFrom: body.effectiveFrom,
-          notes: body.notes ?? null,
-        }),
-      });
-      if (!res.ok) {
-        let detail = '';
-        try { detail = JSON.stringify(await res.json()); } catch { detail = await res.text(); }
-        throw new Error(`POST combo failed (${res.status}): ${detail}`);
-      }
-      return (await res.json()) as SofaComboRow;
-    },
-    onSuccess: () => {
-      // Combos refetch so the new card lands in Quick Pick on next render.
-      void qc.invalidateQueries({ queryKey: ['sofa-combos'] });
-    },
-  });
-};
-
 /* ─── Sofa Quick Picks (global layer) ─────────────────────────────────────
    Phase 5 (Chairman 2026-05-31): a Quick Pick is a VISIBLE saved sofa LAYOUT
    for easy selection (it may be unpriced). The card price is computed by the

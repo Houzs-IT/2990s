@@ -106,6 +106,15 @@ describe('useMaintainAccess — a Houzs Title rename must not switch Maintain of
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.canMaintain).toBe(false);
   });
+
+  // The Quick Picks still asked the role alone, so the owner's went to "Yours" (2026-12-25).
+  it('is what every screen asks, never the role half on its own', () => {
+    const files = import.meta.glob<string>('../**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true });
+    const importers = Object.entries(files)
+      .filter(([file, text]) => !file.includes('.test.') && /import\s*\{[^}]*\bisGlobalCurator\b/.test(text))
+      .map(([file]) => file);
+    expect(importers).toEqual(['./houzs-perms.ts']);
+  });
 });
 
 /* ═══════════════════════════════════════════════════════════════════════════
