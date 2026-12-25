@@ -26,17 +26,19 @@ export interface StoryHome {
 export interface StoryContent {
   /** Saved as a draft: only Marketing sees it, until it is saved for sales. */
   draft?: boolean;
+  /** An Atelier design's own price, in whole RM; null until it has one. */
+  price: number | null;
   photos: StoryMedia[]; hero: StoryMedia | null; items: StoryItem[];
   /** null = arranged automatically. */
   sections: StorySection[] | null; homesOn: boolean; homes: StoryHome[];
 }
 /** 0 = Non-series: a product in none of the three. */
 export type Series = 0 | 1 | 2 | 3;
-/** What the customer screens draw. `price` null = not shown; `seriesName` as it
- *  reads beside the logo, '' = none. */
-export interface StoryView { modelName: string; category: string; series: Series; seriesName: string; price: number | null; content: StoryContent }
+/** What the customer screens draw. `price` null = not shown, `priceFrom` = where it
+ *  starts; `seriesName` as it reads beside the logo, '' = none. */
+export interface StoryView { modelName: string; category: string; series: Series; seriesName: string; price: number | null; priceFrom: boolean; content: StoryContent }
 
-export const emptyContent = (): StoryContent => ({ draft: false, photos: [], hero: null, items: [], sections: null, homesOn: true, homes: [] });
+export const emptyContent = (): StoryContent => ({ draft: false, price: null, photos: [], hero: null, items: [], sections: null, homesOn: true, homes: [] });
 
 /* ── categories ───────────────────────────────────────────────────────────── */
 
@@ -174,8 +176,12 @@ export interface SeriesInfo { series: Series; name: string; description: string;
 
 /** In the order they are listed. */
 export const SERIES: Series[] = [1, 2, 3, 0];
-/** Non-series has no price of its own, so its stories show none. */
-export const PRICE: Record<Series, number | null> = { 0: null, 1: 2990, 2: 3990, 3: 4990 };
+/** Where Atelier starts: every design has a price of its own (owner 2026-12-25). */
+export const ATELIER_FROM = 4990;
+/** What a story shows. Signature and Beyond are one price each, Non-series has
+ *  none, and an Atelier design with no price of its own yet says "From". */
+export const priceOf = (s: Series, c: StoryContent): Pick<StoryView, 'price' | 'priceFrom'> =>
+  (s === 3 && c.price != null ? { price: c.price, priceFrom: false } : { price: [null, 2990, 3990, ATELIER_FROM][s] ?? null, priceFrom: s === 3 });
 const FIRST_NAMES: Record<Series, string> = { 0: 'Non-series', 1: "2990's Signature", 2: "2990's Beyond", 3: "2990's Atelier" };
 export const seriesName = (list: readonly SeriesInfo[] | undefined, s: Series): string => list?.find((x) => x.series === s)?.name || FIRST_NAMES[s];
 /** The name without the brand: "2990's Beyond" is "Beyond" beside the 2990 logo. */

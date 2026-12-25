@@ -14,7 +14,7 @@ import { SalesScreen } from '../components/story/SalesScreen';
 import { ShareMenu } from '../components/story/ShareMenu';
 import { StoryEditor } from '../components/story/StoryEditor';
 import { solid, useViewport } from '../components/story/parts';
-import { LOOK, PRICE, ctaFor, isReady, seriesName, storyModels, storySeries, type StoryView } from '../components/story/story-model';
+import { LOOK, ctaFor, isReady, priceOf, seriesName, storyModels, storySeries, type StoryView } from '../components/story/story-model';
 import css from '../components/story/story.module.css';
 
 const Note = ({ children, onBack }: { children: ReactNode; onBack?: () => void }) => (
@@ -60,14 +60,13 @@ export const ProductStory = () => {
   if (!story || !isReady(story.content)) return <Note onBack={leave}>This product has no story yet.</Note>;
 
   const modelName = models.data?.find((m) => m.id === modelId)?.name ?? story.modelName;
-  const price = PRICE[story.series];
-  const shown: StoryView = { modelName, category: story.category, series: story.series, seriesName: storySeries(story.series, seriesName(state.data?.series, story.series)), price, content: story.content };
+  const shown: StoryView = { modelName, category: story.category, series: story.series, seriesName: storySeries(story.series, seriesName(state.data?.series, story.series)), ...priceOf(story.series, story.content), content: story.content };
   /* The same SKU the Catalog card opens. */
   const sku = catalog.data?.find((r) => r.modelId === modelId && !r.onSofa);
   const choose = () => void navigate(sku ? `/configure/${sku.id}` : '/catalog');
 
   if (view === 'full' || w < 760) {
-    const share = { storyId: story.id, view: shown, price };
+    const share = { storyId: story.id, view: shown, price: shown.price };
     return (
       <Scroller bg={LOOK[story.series].pageBg} label={`${modelName}, full story`}>
         {(phone) => (

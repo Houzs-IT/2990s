@@ -103,6 +103,9 @@ const home = z.object({
 export const contentSchema = z.object({
   /** Still being written: sales are not shown it, and its links do not open. */
   draft: z.boolean().default(false),
+  /** An Atelier design's own price, in whole RM; null until it has one. The floor
+   *  is checked when it is saved, not here: a story must always read back. */
+  price: z.number().int().min(1).max(9_999_999).nullable().default(null),
   /** Everything uploaded for this product, to choose from. */
   photos: z.array(file).max(500).default([]),
   /** The main photo: what shows where an item has none of its own. */
@@ -148,8 +151,12 @@ const seriesInfoSchema = z.object({
 
 const SELECT = 'id, model_id, model_name, category, content, created_at, updated_at, updated_by_name';
 const SERIES_SELECT = 'series, name, description, tone, features, updated_at, updated_by_name';
-/** Non-series has no price of its own, so its stories show none. */
-const PRICE: Record<number, number> = { 1: 2990, 2: 3990, 3: 4990 };
+/** What a story shows. Signature and Beyond are one price each, and Non-series has
+ *  none. Atelier only starts from its price: every design has its own, written in
+ *  its story (owner 2026-12-25). */
+const ATELIER = 3;
+const ATELIER_FROM = 4990;
+const PRICE: Record<number, number> = { 1: 2990, 2: 3990, [ATELIER]: ATELIER_FROM };
 
 /** Read stored content back; anything malformed reads as empty, never as a crash. */
 const contentOf = (raw: unknown): StoryContent => {
@@ -178,6 +185,10 @@ const seriesToWire = (r: Record<string, unknown>) => ({
   updatedByName: r.updated_by_name == null ? null : String(r.updated_by_name),
 });
 
+/** `priceFrom`: a design with no price of its own yet, so "From RM 4,990". */
+const priceOf = (series: number, c: StoryContent): { price: number | null; priceFrom: boolean } =>
+  (series === ATELIER && c.price != null ? { price: c.price, priceFrom: false } : { price: PRICE[series] ?? null, priceFrom: series === ATELIER });
+
 /** The series a product is in, and what it is called. */
 interface ProductSeries { series: number; name: string }
 
@@ -193,7 +204,7 @@ export const publicStory = (r: Record<string, unknown>, of: ProductSeries, showP
     series: s.series,
     // "Non-series" is a word for staff.
     seriesName: of.series ? of.name : '',
-    price: showPrice ? PRICE[s.series] ?? null : null,
+    ...(showPrice ? priceOf(s.series, c) : { price: null, priceFrom: false }),
     content: {
       hero: c.hero,
       items: filled.map(({ pics: _, ...x }) => x),
@@ -311,6 +322,7 @@ async function save(c: Ctx, storyId: string | null): Promise<Response> {
   const parsed = saveSchema.safeParse(await json(c));
   if (!parsed.success) return c.json({ error: 'validation_failed', reason: 'This story could not be read.', issues: issues(parsed.error) }, 400);
   const v = parsed.data;
+  if (v.content.price != null && v.content.price < ATELIER_FROM) return c.json({ error: 'price_too_low', reason: 'The price starts from RM 4,990.' }, 400);
   const sb = admin(c);
   const by = byOf(g.caller);
   const at = new Date().toISOString();

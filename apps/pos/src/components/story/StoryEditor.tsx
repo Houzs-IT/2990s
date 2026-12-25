@@ -12,7 +12,7 @@ import { SalesScreen } from './SalesScreen';
 import { PhotoScreen } from './PhotoScreen';
 import { Icon, ICON, Logo, Price, Stage } from './parts';
 import {
-  PRICE, SANS, SERIES, STARTING_LISTS, categoryLabel, emptyContent, isFilled, picsOf, positionNames, seriesName, shortName, storyCategories, storySeries, visibleHomes,
+  ATELIER_FROM, SANS, SERIES, STARTING_LISTS, categoryLabel, emptyContent, isFilled, money, picsOf, positionNames, priceOf, seriesName, shortName, storyCategories, storySeries, visibleHomes,
   type Series, type StoryContent, type StoryItem, type StoryMedia, type StoryView,
 } from './story-model';
 import { Choice, field, label, line, pill, quiet, text } from './editor-parts';
@@ -100,7 +100,7 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
   const wait = content.homesOn ? content.homes.length - ready : 0;
   const homesSay = !content.homesOn ? 'Off' : !content.homes.length ? 'None yet' : wait ? `${wait} waiting for consent` : `${visibleHomes(content).length} shown`;
   const view: StoryView = useMemo(() => ({
-    modelName: modelName || 'Product name', category: cat, series, seriesName: storySeries(series, seriesName(state.series, series)), price: PRICE[series], content,
+    modelName: modelName || 'Product name', category: cat, series, seriesName: storySeries(series, seriesName(state.series, series)), ...priceOf(series, content), content,
   }), [modelName, cat, series, state.series, content]);
 
   const guard = (go: () => void) => { if (busy) setError('Please wait for the upload to finish.'); else if (dirty) setLeaving(() => go); else go(); };
@@ -108,13 +108,16 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
   const keep = async (asDraft: boolean): Promise<boolean> => {
     if (busy) { setError('Please wait for the upload to finish.'); return false; }
     if (!chosen) { setError('Choose a product first, then save.'); return false; }
-    const next: Doc = { ...doc, content: { ...content, draft: asDraft } };
+    /* Only an Atelier design keeps a price of its own. */
+    const own = series === 3 ? content.price : null;
+    if (own != null && own < ATELIER_FROM) { setError(`The price starts from RM ${money(ATELIER_FROM)}.`); return false; }
+    const next: Doc = { ...doc, content: { ...content, draft: asDraft, price: own } };
     try {
       const s = await save.mutateAsync({
         id: base?.id ?? null, baseUpdatedAt: base?.at ?? null,
         draft: { modelId: doc.modelId, modelName, category: cat, ...(series !== seriesWas ? { series } : {}), content: next.content },
       });
-      change((c) => ({ ...c, draft: asDraft }));
+      change((c) => ({ ...c, draft: asDraft, ...(own === content.price ? {} : { price: own }) }));
       setDoc((d) => (d.series === series ? { ...d, series: s.series } : d)); setSeriesWas(s.series);
       setBase({ id: s.id, at: s.updatedAt }); setSaved(JSON.stringify({ ...next, series: s.series })); setError('');
       setTold(asDraft ? 'Saved as a draft. Sales cannot see it until you press Save.' : '');
@@ -259,7 +262,14 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
             {SERIES.map((n) => <Choice key={n} on={series === n} onClick={() => setDoc((d) => ({ ...d, series: n }))} style={{ flex: 1, minWidth: 0, minHeight: 46, padding: '0 10px', font: `600 14px ${SANS}`, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{shortName(seriesName(state.series, n))}</Choice>)}
           </div>
         </div>
-        <div style={{ minWidth: 118, paddingBottom: 7 }}><Price series={series} amount={PRICE[series]} size={30} color="#A6471E" /></div>
+        {series === 3 ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <label htmlFor="story-price" style={label}>Price (RM)</label>
+            <input id="story-price" type="text" inputMode="numeric" maxLength={9} value={content.price ?? ''} placeholder={`From ${money(ATELIER_FROM)}`}
+              onChange={(e) => { const price = Number(e.target.value.replace(/\D/g, '').slice(0, 7)) || null; change((c) => ({ ...c, price })); }}
+              style={{ ...field, width: 128, padding: '0 14px', font: `600 15px ${SANS}` }} />
+          </div>
+        ) : <div style={{ minWidth: 118, paddingBottom: 7 }}><Price series={series} amount={view.price} size={30} color="#A6471E" /></div>}
       </section>
 
       <div style={{ flex: 1, minHeight: 0, padding: '16px 28px 18px', display: 'flex', flexDirection: 'column' }}>

@@ -60,6 +60,15 @@ describe('publicStory', () => {
     expect(JSON.stringify(publicStory(row(), ATELIER, false))).not.toContain('4990');
     expect(publicStory(row(), ATELIER, true).price).toBe(4990);
   });
+  it('has each Atelier design’s own price, and "from" until it has one', () => {
+    expect(publicStory(row(), ATELIER, true)).toMatchObject({ price: 4990, priceFrom: true });
+    expect(publicStory(row({ price: 6990 }), ATELIER, true)).toMatchObject({ price: 6990, priceFrom: false });
+    const hidden = publicStory(row({ price: 6990 }), ATELIER, false);
+    expect(hidden).toMatchObject({ price: null, priceFrom: false });
+    expect(JSON.stringify(hidden)).not.toContain('6990');
+    // A price kept from before does not follow a product out of Atelier.
+    expect(publicStory(row({ price: 6990 }), { series: 2, name: "2990's Beyond" }, true)).toMatchObject({ price: 3990, priceFrom: false });
+  });
   it('names the series, and has no price for a product in none', () => {
     expect(publicStory(row(), ATELIER, true)).toMatchObject({ series: 3, seriesName: "2990's Atelier" });
     expect(publicStory(row(), { series: 0, name: 'Non-series' }, true)).toMatchObject({ series: 0, seriesName: '', price: null });
@@ -111,6 +120,16 @@ describe('who may do what', () => {
     as('Sales Marketing'); db.rows.product_stories = row();
     expect((await app.request('/product-stories', send('POST', save), env)).status).toBe(200);
     expect(db.written).toMatchObject({ model_id: 'm1', updated_by_name: 'Bernard' });
+  });
+  it('keeps an Atelier price, never one below where it starts', async () => {
+    as('Sales Marketing'); db.rows.product_stories = row();
+    const at = (price: number) => app.request('/product-stories', send('POST', { ...save, content: { ...save.content, price } }), env);
+    const low = await at(499);
+    expect(low.status).toBe(400);
+    expect(await low.json()).toMatchObject({ reason: 'The price starts from RM 4,990.' });
+    expect(db.writes).toEqual([]);
+    expect((await at(4990)).status).toBe(200);
+    expect(db.written).toMatchObject({ content: { price: 4990 } });
   });
   it('lets every sales person make a link', async () => {
     as('Sales Executive'); db.rows.product_stories = row();

@@ -52,3 +52,23 @@ it('sends the series only when it was changed here, and takes the one that was s
   expect((await pressSave()).series).toBe(0);
   expect(choices()).toEqual(['Signature', 'Beyond', 'Atelier', 'Non-series *']);
 });
+
+it('asks an Atelier design for its own price, never below where they start', async () => {
+  api.save.mockImplementation(async ({ draft }: { draft: StoryDraft }) => ({ ...story, series: (draft.series ?? 2) as Series, updatedAt: `v${api.save.mock.calls.length + 1}` }));
+  open('BOOQIT');
+  expect(screen.queryByLabelText('Price (RM)')).toBeNull();
+  pick('Atelier');
+  const price = screen.getByLabelText('Price (RM)');
+  expect(price).toHaveAttribute('placeholder', 'From 4,990');
+  fireEvent.change(price, { target: { value: '499' } });
+  fireEvent.click(screen.getByText('Save'));
+  expect(screen.getByRole('alert')).toHaveTextContent('The price starts from RM 4,990.');
+  expect(api.save).not.toHaveBeenCalled();
+  fireEvent.change(price, { target: { value: 'RM 6,990' } });
+  expect(price).toHaveValue('6990');
+  expect((await pressSave()).content.price).toBe(6990);
+  // Out of Atelier it goes, and what was typed there cannot hold up the save.
+  fireEvent.change(price, { target: { value: '12' } });
+  pick('Beyond');
+  expect((await pressSave()).content.price).toBeNull();
+});
