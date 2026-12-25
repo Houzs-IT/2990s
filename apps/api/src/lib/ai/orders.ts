@@ -14,6 +14,7 @@ import { placeLabel, placeParams, placeTitle, placeValue, type SalesPlaceEntry }
 import { cartLinesToSoItems, resolveItemCodes, soMoneyPayload, soProcessingDatePayload, type PosHandoffItem } from '@2990s/shared/pos/so-items';
 import { getSoEditScope } from '@2990s/shared/pos/so-edit-scope';
 import { orderedSofaPrices } from '@2990s/shared/pos/sofa-fabric-change';
+import { seatInches } from '@2990s/shared/pos/sofa-offer';
 import { sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { sofaBuildCompartments, specialSelSurchargeRM } from '@2990s/shared/pos/special-addons';
 import { groupSoLinesForDisplay, sortSoLinesByGroupRank } from '@2990s/shared/so-line-display';
@@ -72,8 +73,9 @@ const stageOf = (so: Row): string => (so.status === 'CONFIRMED' ? (processingOf(
 const LANES = ['Order placed', 'Proceeded', 'Delivered'] as const;
 const laneOf = (so: Row): string => LANES.find((l) => stageOf(so).startsWith(l)) ?? 'Order placed';
 
-/** One item of an order: a sofa is one, however many rows it is kept in. `line`: the row its changes are saved on. */
-interface OrderItem { line: SoLine; rows: SoLine[]; name: string; qty: number; unitSen: number; discountSen: number; totalSen: number; isSofa: boolean; remark: string }
+/** One item of an order: a sofa is one, however many rows it is kept in. `line`: the row its changes are saved on.
+ *  `layout`: its compartments from left to right, where its name does not say them. */
+interface OrderItem { line: SoLine; rows: SoLine[]; name: string; layout: string; qty: number; unitSen: number; discountSen: number; totalSen: number; isSofa: boolean; remark: string }
 function itemsOf(o: Order): OrderItem[] {
   return groupSoLinesForDisplay(sortSoLinesByGroupRank(o.lines, (l) => l.item_group)).map((g) => {
     const first = g.lines[0]!;
@@ -81,21 +83,37 @@ function itemsOf(o: Order): OrderItem[] {
     const line = g.kind === 'sofa-build' ? [...g.lines].sort((x, y) => cell(x) - cell(y))[0]! : first;
     const d = g.kind === 'sofa-build' ? g.display : undefined;
     return {
-      line, rows: g.lines, isSofa: text(line.item_group) === 'sofa', name: d?.description ?? (text(first.description) || first.item_code), qty: d?.qty ?? Number(first.qty ?? 1),
+      line, rows: g.lines, isSofa: text(line.item_group) === 'sofa', name: d?.description ?? (text(first.description) || first.item_code), layout: d?.composition ?? '', qty: d?.qty ?? Number(first.qty ?? 1),
       unitSen: readMoney(line, 'unit_price'), discountSen: readMoney(line, 'discount'), totalSen: d?.totalCenti ?? readMoney(first, 'total'), remark: text(d?.remark ?? first.remark),
     };
   });
 }
 const isService = (i: OrderItem): boolean => text(i.line.item_group) === 'service' || i.line.item_code.startsWith('SVC-');
 const openOf = (i: OrderItem): string[] => [...new Set(i.rows.flatMap((l) => openChoices(l.item_group, l.variants)))];
+/** The leg of an item, as its printed order has it. The POS sends a sofa's as sofaLegHeight; Houzs keeps it as legHeight. */
+const legOf = (v: Row): unknown => v.legHeight ?? v.sofaLegHeight;
 const choicesOf = (i: OrderItem): Record<string, unknown> => {
   const v = i.line.variants ?? {};
   return filled({
-    seat_size: v.seatHeight ?? v.depth, fabric: v.fabricLabel, colour: v.fabricLabel ? v.colourLabel ?? 'KIV, to confirm' : v.colourLabel, leg_height: v.sofaLegHeight ?? v.legHeightLabel ?? v.legHeight,
+    seat_size: v.seatHeight ?? v.depth, fabric: v.fabricLabel, colour: v.fabricLabel ? v.colourLabel ?? 'KIV, to confirm' : v.colourLabel, leg_height: legOf(v),
     mattress_gap: v.gapLabel ?? v.gap, divan_height: v.divanHeightLabel ?? v.divanHeight, special_add_ons: v.specialLabels, extra_charge: v.extraAddonNote ? `${text(v.extraAddonNote)}: RM ${Number(v.extraAddonAmountRM ?? 0)}` : '',
     pwp_voucher: v.pwpCode, free: v.freeGift ? 'Free gift' : v.freeItem ? 'Free item' : '',
   });
 };
+/** The other compartments of its model, where a sofa was entered in Houzs ERP: each is an item by itself there, and nothing says they are one sofa. */
+function apartFrom(o: Order, i: OrderItem): { said: string; many: boolean } | null {
+  const loose = (l: SoLine) => text(l.item_group) === 'sofa' && !l.variants?.buildKey && !Array.isArray(l.variants?.cells);
+  const model = splitSofaCode(i.line.item_code).baseModel;
+  const others = loose(i.line) ? o.lines.filter((l) => l.id !== i.line.id && loose(l) && splitSofaCode(l.item_code).baseModel === model) : [];
+  const many = others.length > 1;
+  return others.length ? { many, said: `${others.map((l) => text(l.description) || l.item_code).join(' and ')} ${many ? 'are items of their own' : 'is an item of its own'} on this order` } : null;
+}
+/** Houzs keeps a sofa apart from mattresses and bedframes. An order from before that rule, with both on it already, may still change. */
+function keepsApart(o: Order, coming: string, leaving?: OrderItem): void {
+  const mixed = (groups: string[]) => groups.includes('sofa') && groups.some((g) => g === 'mattress' || g === 'bedframe');
+  const [now, next] = [o.lines, o.lines.filter((l) => !leaving?.rows.includes(l))].map((ls) => ls.map((l) => text(l.item_group).toLowerCase())) as [string[], string[]];
+  if (!mixed(now) && mixed([...next, coming.toLowerCase()])) throw new Refusal(`A sofa goes on an order of its own: it cannot share one with a mattress or a bedframe. Make a new order for it with create_order, and give ${o.doc} as goes_with_order for the lower delivery fee.`);
+}
 const pickItem = (o: Order, asked: string): OrderItem => {
   const items = itemsOf(o).filter((i) => !isService(i));
   return items.find((i) => i.rows.some((l) => l.id === asked)) ?? pick(items, asked, (i) => [i.name, i.line.item_code], `item on ${o.doc}`);
@@ -279,7 +297,7 @@ export const ORDER_TOOLS: Tool[] = [
         orders: found.map((o) => filled({
           order: o.doc_no, customer: o.debtor_name, phone: o.phone, placed: dayOf(o.created_at), stage: stageOf(o), total: rm(totalOf(o)), paid: rm(paidOf(o)), city: o.city,
           processing_date: processingOf(o), delivery_date: ymd(o.customer_delivery_date),
-          items: itemsOf({ doc: '', so: o, lines: (o.items as SoLine[] | null) ?? [] }).filter((i) => !isService(i)).map((i) => `${i.qty} × ${i.name}`),
+          items: itemsOf({ doc: '', so: o, lines: (o.items as SoLine[] | null) ?? [] }).filter((i) => !isService(i)).map((i) => `${i.qty} × ${i.name}${i.layout ? `, ${i.layout}` : ''}`),
         })),
       };
     },
@@ -306,7 +324,7 @@ export const ORDER_TOOLS: Tool[] = [
         emergency_contact: filled({ name: so.emergency_contact_name, phone: so.emergency_contact_phone, relationship: so.emergency_contact_relationship }),
         processing_date: processingOf(so), delivery_date: ymd(so.customer_delivery_date), note: so.note,
         items: items.map((i) => filled({
-          item_id: isService(i) ? '' : i.line.id, name: i.name, code: i.isSofa ? '' : i.line.item_code, quantity: i.qty, total: rm(i.totalSen), discount: i.discountSen ? rm(i.discountSen) : '', ...choicesOf(i), remark: i.remark, still_to_confirm: openOf(i),
+          item_id: isService(i) ? '' : i.line.id, name: i.name, layout: i.layout, code: i.isSofa ? '' : i.line.item_code, quantity: i.qty, total: rm(i.totalSen), discount: i.discountSen ? rm(i.discountSen) : '', ...choicesOf(i), remark: i.remark, still_to_confirm: openOf(i),
         })),
         total: rm(total), paid: rm(paid), still_to_collect: rm(Math.max(0, total - paid)),
         payments: (payments ?? []).map((p) => filled({ date: ymd(p.paid_at), amount: rm(readMoney(p, 'amount')), method: PAYMENT_METHOD_DEFAULT_LABELS[p.method as PaymentMethodCode] ?? p.method, bank: p.merchant_provider ?? p.online_type, reference: p.approval_code, has_slip: !!p.slip_key, collected_by: p.collected_by_name })),
@@ -397,7 +415,7 @@ export const ORDER_TOOLS: Tool[] = [
       if (!ready) throw new Refusal(`${o.doc} cannot proceed yet. It still needs ${needsBeforeProceed({ ...so, paid_sen_total: paid }, { delivery }).join(', ')}.`);
       checkDates(o, delivery, a.processing_date);
       return {
-        title: `Proceed ${o.doc} for ${customerOf(so)}`, note: 'It goes to production, and its items and dates are locked from then on. Only a Super Admin can take the processing date off again.',
+        title: `Proceed ${o.doc} for ${customerOf(so)}`, note: `It goes to production, and its items and dates are locked from then on. ${movesBack(k.caller) ? 'Until that day it can be moved back, with move_order_back.' : 'Only a manager can move it back.'}`,
         lines: changed([{ what: 'Processing date', from: '', to: a.processing_date }, { what: 'Delivery date', from: ymd(so.customer_delivery_date), to: delivery }]),
         calls: [{ to: 'houzs', method: 'PATCH', path: at(o.doc), body: { ...header(so), ...(a.delivery_date ? { customerDeliveryDate: a.delivery_date } : {}), ...soProcessingDatePayload(a.processing_date), version: Number(so.version) } }],
       };
@@ -469,8 +487,8 @@ export const ORDER_TOOLS: Tool[] = [
 
       if (a.fabric || a.colour) {
         if (!('series' in p)) throw new Refusal(`${i.name} has no fabric to choose.`);
-        // A colour alone is a colour of the fabric it has already, where that has one by that name.
-        const f = pickFabric(p.series, { ...a, fabric: a.fabric ?? (v.fabricLabel && p.series.some((s) => same(s.label, text(v.fabricLabel))) ? text(v.fabricLabel) : undefined) })!;
+        // A colour alone is a colour of the fabric it has already. An item changed in Houzs ERP names that by its code there.
+        const f = pickFabric(p.series, { ...a, fabric: a.fabric ?? (p.series.find((s) => s.colours.some((c) => c.fabric.id === v.fabricId)) ?? p.series.find((s) => same(s.label, text(v.fabricLabel))))?.label })!;
         const said = (label: unknown, colour: unknown) => (label ? `${text(label)} / ${text(colour) || 'Colour KIV'}` : '');
         let more = 0;
         if (p.kind === 'sofa' || p.kind === 'bedframe') {
@@ -488,19 +506,21 @@ export const ORDER_TOOLS: Tool[] = [
             more += prices.changeRM(sofaTierOfFabric({ fabricId: v.fabricId as string, colourId: v.colourId as string }, all.library, all.colours), sofaTierOfFabric(f, all.library, all.colours));
           }
         }
-        put('fabric', said(v.fabricLabel, v.colourLabel), said(f.fabricLabel, f.colourLabel), { fabricId: f.fabricId, fabricLabel: f.fabricLabel, colourId: f.colourId, colourLabel: f.colourLabel, colourHex: f.colourHex, fabricCode: f.colourId }, more);
+        const had = f.colourId && f.colourId === v.colourId ? said(f.fabricLabel, f.colourLabel) : said(v.fabricLabel, v.colourLabel);
+        put('fabric', had, said(f.fabricLabel, f.colourLabel), { fabricId: f.fabricId, fabricLabel: f.fabricLabel, colourId: f.colourId, colourLabel: f.colourLabel, colourHex: f.colourHex, fabricCode: f.colourId }, more);
       }
-      const option = (asked: string | undefined, what: string, key: string, all: Array<{ value: string; surcharge: number }>, values: (to: string) => Row) => {
+      const option = (asked: string | undefined, what: string, had: unknown, all: Array<{ value: string; surcharge: number }>, values: (to: string) => Row) => {
         if (!asked) return;
         if (!all.length) throw new Refusal(`${i.name} has no ${what} to choose.`);
         const to = pick(all, asked, (x) => [x.value], `${what} of ${i.name}`);
-        put(what, v[key], to.value, values(to.value), to.surcharge - (all.find((x) => x.value === v[key])?.surcharge ?? 0));
+        put(what, had, to.value, values(to.value), to.surcharge - (all.find((x) => x.value === had)?.surcharge ?? 0));
       };
       const bed = (kind: string) => (p.kind === 'bedframe' ? p.options.filter((x) => x.kind === kind) : []);
-      if (p.kind === 'sofa') option(a.leg_height, 'leg height', 'sofaLegHeight', p.legs, (to) => ({ sofaLegHeight: to }));
-      else option(a.leg_height, 'leg height', 'legHeight', bed('leg_height'), (to) => ({ legHeight: to, legHeightLabel: to }));
-      option(a.gap, 'mattress gap', 'gap', bed('gap'), (to) => ({ gap: to, gapLabel: to }));
-      option(a.divan_height, 'divan height', 'divanHeight', bed('divan_height'), (to) => ({ divanHeight: to, divanHeightLabel: to }));
+      if (p.kind === 'sofa') option(a.leg_height, 'leg height', legOf(v), p.legs, (to) => ({ sofaLegHeight: to }));
+      else option(a.leg_height, 'leg height', legOf(v), bed('leg_height'), (to) => ({ legHeight: to, legHeightLabel: to }));
+      option(a.gap, 'mattress gap', v.gap, bed('gap'), (to) => ({ gap: to, gapLabel: to }));
+      option(a.divan_height, 'divan height', v.divanHeight, bed('divan_height'), (to) => ({ divanHeight: to, divanHeightLabel: to }));
+      const others = lines.length ? apartFrom(o, i) : null;
       if (a.special_add_ons) {
         const modules = i.isSofa ? sofaBuildCompartments(cellsOf(i)) : null;
         // Those on the item already count at today's price, switched off since or not: Houzs works the difference out that way.
@@ -531,7 +551,8 @@ export const ORDER_TOOLS: Tool[] = [
       if (deltaRm < 0) throw new Refusal(`That would take RM ${-deltaRm} off the item, and the bill of an order cannot go below what was agreed. The coordinator handles this one.`);
       if (deltaRm > 0) lines.push({ what: `${i.name}: price`, from: rm(i.totalSen), to: rm(i.totalSen + sen(deltaRm) * i.qty) });
       return {
-        title: `Change ${i.name} on ${o.doc} for ${customerOf(o.so)}`, lines, note: deltaRm ? undefined : 'The price stays the same.',
+        title: `Change ${i.name} on ${o.doc} for ${customerOf(o.so)}`, lines,
+        note: [deltaRm ? '' : 'The price stays the same.', others ? `${others.said} and ${others.many ? 'stay as they are' : 'stays as it is'}. If they are one sofa, change ${others.many ? 'them' : 'it'} too.` : ''].filter(Boolean).join(' ') || undefined,
         run: async (d) => {
           const r = await withTurn(d, o, (headers) => d.send<{ totalSen?: number }>({ to: 'houzs', method: 'POST', path: at(o.doc, `/items/${i.line.id}/tbc-update`), headers, body: { variants: patch } }));
           return r.totalSen != null && !i.isSofa ? `The item is ${rm(r.totalSen)} now.` : undefined;
@@ -558,6 +579,7 @@ export const ORDER_TOOLS: Tool[] = [
       const on = (products ?? []).filter((x) => x.status === 'ACTIVE' && x.pos_active === true && x.category !== 'SOFA' && (!wanted || !x.size_code || x.size_code.toUpperCase() === wanted)
         && (!reward || (x.category === reward.rewardCategory && (!reward.eligibleRewardModelIds?.length || (x.model_id != null && reward.eligibleRewardModelIds.includes(x.model_id))))));
       const to = pick(on, a.new_product, (x) => [x.name, x.code], reward ? 'product this PWP voucher covers' : 'product on the POS');
+      keepsApart(o, to.category, i);
       const price = Number((reward ? to.pwp_price_sen : to.sell_price_sen) ?? 0);
       if (price <= 0 && !(reward?.type === 'promo')) throw new Refusal(reward ? `${to.name} has no PWP price yet. Set it in SKU Master first.` : `${to.name} has no selling price yet.`);
       if (to.code === i.line.item_code) throw new Refusal('Nothing to change: it is this product already.');
@@ -574,7 +596,7 @@ export const ORDER_TOOLS: Tool[] = [
     name: 'swap_order_sofa', title: 'Exchange a sofa', area: 'My orders', who: EVERYONE, may: anyone,
     about: 'Exchanges a sofa on an order for another layout, seat size, fabric or model.',
     hint: 'Describe the whole new sofa. Look at product_details first. The bill cannot go below what was agreed.',
-    args: { order: orderArg, item: name('The item_id get_order gives, or the sofa\'s name'), product: name('The new sofa, or the same one'), layout: itemShape.layout, mirrored: itemShape.mirrored, seat_size: itemShape.seat_size, fabric: itemShape.fabric, colour: itemShape.colour, leg_height: itemShape.leg_height, special_add_ons: itemShape.special_add_ons, remark: itemShape.remark, extra_charge_rm: itemShape.extra_charge_rm, extra_charge_note: itemShape.extra_charge_note },
+    args: { order: orderArg, item: name('The item_id get_order gives, or the sofa\'s name'), product: name('The new sofa, or the same one'), layout: itemShape.layout, mirrored: itemShape.mirrored, turned: itemShape.turned, seat_size: itemShape.seat_size, fabric: itemShape.fabric, colour: itemShape.colour, leg_height: itemShape.leg_height, special_add_ons: itemShape.special_add_ons, remark: itemShape.remark, extra_charge_rm: itemShape.extra_charge_rm, extra_charge_note: itemShape.extra_charge_note },
     plan: async (k, a) => {
       const { order, item, ...asked } = a;
       const o = await openOrder(k, order);
@@ -589,10 +611,16 @@ export const ORDER_TOOLS: Tool[] = [
       // A discount on the sofa there now stays on the one that takes its place.
       const after = made.unit - i.discountSen;
       if (after < i.totalSen) throw new Refusal(`This sofa comes to ${rm(after)}, below the ${rm(i.totalSen)} that was agreed. The bill cannot go below that.`);
-      const body = await asItem(k, made);
+      const [body, others] = [await asItem(k, made), apartFrom(o, i)];
+      const { seat_size, fabric, colour } = choicesOf(i);
+      const was = [[i.name, i.layout].filter(Boolean).join(': '), seat_size ? `seat ${seatInches(text(seat_size)) ?? seat_size}` : '', [fabric, colour].filter(Boolean).join(' / ')].filter(Boolean).join(', ');
       return {
-        title: `Exchange the sofa on ${o.doc} for ${customerOf(o.so)}`, note: made.open.length ? `Still to confirm: ${made.open.join(', ')}.` : undefined,
-        lines: [{ what: 'Sofa', from: i.name, to: `${p.card.name}: ${made.said.join('; ')}` }, ...changed([{ what: 'Price', from: rm(i.totalSen), to: rm(after) }])],
+        title: `Exchange the sofa on ${o.doc} for ${customerOf(o.so)}`,
+        note: [
+          made.open.length ? `Still to confirm: ${made.open.join(', ')}.` : '',
+          others ? `${others.said} and would stay on it. If they are one sofa, the office makes this exchange in Houzs ERP.` : '',
+        ].filter(Boolean).join(' ') || undefined,
+        lines: [{ what: 'Sofa', from: was, to: `${p.card.name}: ${made.said.join('; ')}` }, ...changed([{ what: 'Price', from: rm(i.totalSen), to: rm(after) }])],
         run: async (d) => { await withTurn(d, o, (headers) => d.send({ to: 'houzs', method: 'POST', path: at(o.doc, `/items/${i.line.id}/tbc-swap-sofa`), headers, body: { item: body } })); },
       };
     },
@@ -613,6 +641,7 @@ export const ORDER_TOOLS: Tool[] = [
       const several = (asked.quantity ?? 1) > 1;
       const made = own && !several ? await configure(k, asked, own) : await configure(k, asked);
       if (own && several) await configure(k, { ...asked, quantity: 1 }, own);
+      keepsApart(o, made.card.category);
       if (made.lines.length > 1) throw new Refusal('A sofa with Sofa Accessories on it cannot be added to an order that is placed. Make a new order for it.');
       const free = free_under ? await freeCampaign(k, free_under, asked.pwp_code) : null;
       const body = await asItem(k, made);

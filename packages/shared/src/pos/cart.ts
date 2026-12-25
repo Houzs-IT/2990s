@@ -418,7 +418,8 @@ export const cartSummary = (config: CartConfig): string => {
     // snapshot lacks its display label. No selection stays unspecified.
     fabricCode: colour ? [fabric, colour].filter(Boolean).join(' / ') : undefined,
     fabricLabel: fabric || undefined,
-    seatHeight: config.depth ? `${config.depth}"` : undefined,
+    // "Flat" and "DEFAULT" are not inches.
+    seatHeight: config.depth && (/^\d/.test(config.depth) ? `${config.depth}"` : config.depth),
     sofaLegHeight: config.sofaLegHeight,
     specials,
     specialChoices,

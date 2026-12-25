@@ -218,6 +218,61 @@ describe('the items', () => {
     expect(await boss.refused('edit_order_item', { order: doc, item: 'BOOQIT', special_add_ons: [] })).toMatch(/off the item/);
   });
 
+  it('says what a sofa is made of, and knows the leg it has', async () => {
+    const { data: cfg } = await screen('GET', '/maintenance-config/resolved?scope=master');
+    instead['GET /maintenance-config/resolved'] = () => ({ data: { ...cfg, sofaLegHeights: [...cfg.sofaLegHeights, { ...cfg.sofaLegHeights[0], value: '4' }] }, effectiveFrom: '2026-01-01', pendingEffectiveFrom: null });
+    const { model } = await screen('GET', '/product-models/demo-model-booqit');
+    await screen('PATCH', '/product-models/demo-model-booqit', { allowedOptions: { ...model.allowed_options, leg_heights: ['6', '4'] } });
+    const boss = await app('boss');
+    const doc = await placed(boss, [{ ...SOFA, colour: 'EZ001', leg_height: '6' }], 2200);
+    const o = await boss.look('get_order', { order: doc });
+    expect(o.items[0]).toMatchObject({ name: 'SOFA BOOQIT', layout: '1A(LHF) + 1A(RHF)', leg_height: '6' });
+    expect((await boss.look('find_orders', { search: doc })).orders[0].items).toEqual(['1 × SOFA BOOQIT, 1A(LHF) + 1A(RHF)']);
+    const rows = () => orders().at(-1)!.items.filter((l) => l.item_group === 'sofa').map((l) => [l.variants.legHeight, l.variants.sofaLegHeight]);
+    expect(rows()).toEqual([['6', undefined], ['6', undefined]]);
+    expect(await boss.refused('edit_order_item', { order: doc, item: 'BOOQIT', leg_height: '6' })).toBe('Nothing to change: it already says this.');
+    const ask = await boss.propose('edit_order_item', { order: doc, item: 'BOOQIT', leg_height: '4' });
+    expect(ask.shown).toContain('leg height: 6 → 4');
+    await ask.yes();
+    expect(rows()).toEqual([['4', undefined], ['4', undefined]]);
+    expect((await boss.propose('swap_order_sofa', { order: doc, item: 'BOOQIT', product: 'BOOQIT', layout: '2A(LHF) + 1A(RHF)', seat_size: '28', fabric: 'EZ' })).shown)
+      .toContain('Sofa: SOFA BOOQIT: 1A(LHF) + 1A(RHF), seat 28″, EZ / EZ001 Pearl → BOOQIT: 1A(LHF) + 2A(RHF), seat 28″');
+    // One made of lengths turns into an L here too.
+    const l = { order: doc, item: 'BOOQIT', product: 'LINEA', layout: '7FT + 6FT', seat_size: '28' };
+    expect((await boss.propose('swap_order_sofa', { ...l, turned: 'right end' })).shown).toMatch(/LINEA: 7FT \+ 6FT, the 6FT comes forward at the right end/);
+    expect((await boss.propose('swap_order_sofa', l)).shown).not.toMatch(/comes forward/);
+  });
+
+  it('reads a sofa that was entered in Houzs ERP: a row for each compartment, and nothing that says they are one', async () => {
+    const boss = await app('boss');
+    const doc = await placed(boss, [{ ...SOFA, fabric: 'CG', colour: 'CG-002' }], 2200);
+    const o = await screen('GET', `/mfg-sales-orders/${doc}`);
+    for (const l of o.items) if (l.item_group === 'sofa') Object.assign(l.variants, { buildKey: undefined, fabricLabel: 'KN390', colourLabel: 'Sand' });
+    instead[`GET /mfg-sales-orders/${doc}`] = () => o;
+    expect((await boss.look('get_order', { order: doc })).items.map((i: any) => i.name).slice(0, 2)).toEqual(['SOFA BOOQIT 1A(LHF)', 'SOFA BOOQIT 1A(RHF)']);
+    const half = { order: doc, item: 'SOFA BOOQIT 1A(LHF)' };
+    // Its fabric has another name there, but it is the same one: a colour by itself is still found in it.
+    expect(await boss.refused('edit_order_item', { ...half, colour: 'CG-002' })).toBe('Nothing to change: it already says this.');
+    expect((await boss.propose('edit_order_item', { ...half, colour: 'CG-001' })).shown).toMatch(/fabric: KN390 \/ Sand → CG \/ CG-001.*SOFA BOOQIT 1A\(RHF\) is an item of its own on this order and stays as it is\. If they are one sofa, change it too\./s);
+    expect((await boss.propose('edit_order_item', { ...half, extra_charge_rm: 50, extra_charge_note: 'Express' })).shown).not.toMatch(/item of its own/);
+    expect((await boss.propose('swap_order_sofa', { ...half, product: 'BOOQIT', layout: '2A(LHF) + 1A(RHF)', seat_size: '28', fabric: 'CG' })).shown)
+      .toMatch(/SOFA BOOQIT 1A\(RHF\) is an item of its own on this order and would stay on it\. If they are one sofa, the office makes this exchange in Houzs ERP\./);
+  });
+
+  it('keeps a sofa and a mattress on orders of their own, before anyone is asked', async () => {
+    const boss = await app('boss');
+    const apart = /A sofa goes on an order of its own.*goes_with_order/s;
+    const sofa = await placed(boss, [SOFA], 2200);
+    expect(await boss.refused('add_order_item', { order: sofa, product: 'AKKA-FIRM', size: 'King' })).toMatch(apart);
+    expect((await boss.propose('add_order_item', { order: sofa, product: 'Contour pillow' })).shown).toContain('RM 99');
+    expect(await boss.refused('add_order_item', { order: 'DEMO-SO-0000', ...SOFA })).toMatch(apart);
+    expect((await boss.propose('add_order_item', { order: 'DEMO-SO-0000', product: 'ARIA', size: 'King' })).shown).toContain('ARIA');
+    // An order from before the rule has both already, and may still change.
+    const o = await screen('GET', '/mfg-sales-orders/DEMO-SO-0000');
+    instead['GET /mfg-sales-orders/DEMO-SO-0000'] = () => ({ ...o, items: [...o.items, { ...o.items[0], id: 'old-sofa', item_code: 'BOOQIT-2S', item_group: 'sofa', description: 'SOFA BOOQIT 2S', variants: {} }] });
+    expect((await boss.propose('add_order_item', { order: 'DEMO-SO-0000', product: 'ARIA', size: 'King' })).shown).toContain('ARIA');
+  });
+
   it('works an order\'s items one at a time, and gives the turn back when Houzs refuses', async () => {
     const boss = await app('boss');
     const doc = await placed(boss, [SOFA], 2200);

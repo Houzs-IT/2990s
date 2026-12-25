@@ -622,6 +622,11 @@ describe('changing things', () => {
     expect(said(await call(k, 'set_series', ELKE_TO_BEYOND, { requestState: ask.requestState, ...yes }))).toContain('Nothing is waiting');
     const { calls } = (await (await asStaff('boss', 'GET', '/ai-connector/activity?show=changes')).json()) as { calls: Array<{ status: string }> };
     expect(calls.map((x) => x.status).sort()).toEqual(['refused', 'unanswered']);
+    // A no is a no, however late it comes: the app is not told to ask for it again.
+    const late = (action: string) => call(k, 'set_series', ELKE_TO_BEYOND, { requestState: ask.requestState, inputResponses: { change: { action } } });
+    expect(said(await late('decline'))).toBe('The person said no. Nothing was changed.');
+    expect(said(await late('cancel'))).toMatch(/^The question was not answered, so nothing was changed\./);
+    expect(elke()).toBe(1);
   });
   it('checks the person again when the yes arrives', async () => {
     await setLevel(2, 'change');
