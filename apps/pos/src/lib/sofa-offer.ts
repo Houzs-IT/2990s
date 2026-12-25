@@ -20,7 +20,8 @@ import {
    for it:
      1. it has a selling price at that seat size, or
      2. it has none, but it is part of a combo that has one there. It reads TBC.
-   Both in the chosen fabric: at its own Price 1-4, else the nearest cheaper one.
+   Both in the chosen fabric: at its own Price 1-4, else the nearest cheaper one,
+   and where Price 1 is blank, Price 2.
    Anything else on in Modular stays off the tablet: it used to go into the cart
    at RM 0.
    Every question is put to the pricing engine itself, never answered by a second

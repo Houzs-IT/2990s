@@ -43,7 +43,7 @@ import {
   type LockedPeriod, type OrderBaseline,
 } from '@2990s/shared/hr-commission-carry';
 import {
-  HR_MANAGE, HR_READ, bearerOf, callerHas, resolveHouzsCaller, type HouzsCaller,
+  HR_MANAGE, HR_READ, callerHas, callerOf, type HouzsCaller,
 } from '../lib/houzs-identity';
 import type { Env, Variables } from '../env';
 
@@ -67,11 +67,7 @@ async function gate(
   c: Ctx,
   perm: string,
 ): Promise<{ ok: true; caller: HouzsCaller } | { ok: false; res: Response }> {
-  const r = await resolveHouzsCaller(
-    bearerOf(c.req),
-    c.env.HOUZS_API_ROOT,
-    c.env.HOUZS_COMPANY_ID,
-  );
+  const r = await callerOf(c);
   if (!r.ok) {
     return { ok: false, res: c.json({ error: 'unauthenticated', reason: r.reason }, r.status) };
   }
@@ -428,7 +424,7 @@ commission.get('/item-kpi', async (c) => {
    permission. It therefore returns only what the carve-out needs: no amounts,
    no tiers, no labels. */
 commission.get('/item-kpi/tile', async (c) => {
-  const r = await resolveHouzsCaller(bearerOf(c.req), c.env.HOUZS_API_ROOT, c.env.HOUZS_COMPANY_ID);
+  const r = await callerOf(c);
   if (!r.ok) return c.json({ error: 'unauthenticated', reason: r.reason }, r.status);
   const { data, error } = await admin(c)
     .from('hr_item_kpi').select('flag_type, ref, refs, counts_as_revenue, effective_from')

@@ -325,8 +325,8 @@ export const TbcLineEditor = ({ docNo, target, onSaved, onClose }: {
   const sofaPricesLoading = category === 'SOFA' && fabricTouched && (sofaModelQ.isLoading || sofaCombosQ.isLoading);
   const sofaTierDeltaRM = fabricTouched && sofaPrices
     ? sofaPrices.changeRM(
-      sofaTierOfFabric({ fabricId: v.fabricId as string | undefined, colourId: v.colourId as string | undefined }, fabricLib.data, fabricColours.data) ?? 'PRICE_1',
-      sofaTierOfFabric(fabricSel, fabricLib.data, fabricColours.data) ?? 'PRICE_1',
+      sofaTierOfFabric({ fabricId: v.fabricId as string | undefined, colourId: v.colourId as string | undefined }, fabricLib.data, fabricColours.data),
+      sofaTierOfFabric(fabricSel, fabricLib.data, fabricColours.data),
     )
     : 0;
 

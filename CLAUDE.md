@@ -640,6 +640,52 @@ sign-in). Tables `product_stories`, `product_story_shares`, `product_story_lists
 - `story.module.css` undoes the POS's element styles (`p`, `button`, box-sizing)
   inside a story, so the approved design stays exact.
 
+## AI Connector — Claude and ChatGPT, working as one signed-in person (2026-12-25)
+
+Owner 2026-12-25: an MCP server for 2990's, with a page to choose who is allowed, see its tools,
+choose read only or can change, and read its activity. Apps connect to
+`https://api.2990shome.com/mcp`; the page is POS › System › AI Connector.
+
+| Piece | Where |
+|---|---|
+| The address apps use, and its sign-in (OAuth, no scopes) | `apps/api/src/routes/mcp.ts` |
+| The tools: what each does, for whom, and what is left out on purpose | `apps/api/src/lib/ai-tools.ts` |
+| One call: may it, log it, ask the person, make the change | `apps/api/src/lib/ai-run.ts` |
+| Settings, people, keys (migration `0237`, `ai_connector_*`) | `apps/api/src/lib/ai-connector.ts` |
+| What the POS page and its "Allow?" screen talk to | `apps/api/src/routes/ai-connector.ts` |
+
+- 🔑 **A tool never writes to a table.** It calls the route the screen calls, as that person
+  (`act` → `actingFor` in `houzs-identity.ts`), so the screen's own checks hold. Some routes let in
+  more people than their screen does, so a tool also says who it is for (`may`): whoever the POS
+  opens that screen to (`opensMaintain`, `opensMarketing`).
+- 🔑 **Changes: a plan, a yes, then the plan again.** A plan waits fifteen minutes in
+  `ai_connector_calls`. Claude shows the person a form (MCP 2026-07-28 elicitation). An app without
+  forms gets an id and `confirm_change`, the one tool marked as writing; it has to send the change's
+  own words too, because they are what the app shows the person. At the yes the plan is worked out
+  again, and if it is not what they were shown, nothing is made. So every word a tool would change
+  has to be in its `lines`, and anything else that matters to the yes in its `note` (the story is
+  live). Compare them value by value: `jsonb` gives an object's keys back in another order, and
+  `test/memory-db.ts` does the same on purpose.
+- 🔑 **Allow is weeks of access, so it asks who is there:** the PIN again after a PIN sign-in, else
+  an email sign-in within five minutes, and never a "view as" session. Five, because Houzs says when
+  the person last signed in on ANY device, not this session. Until then nothing is stored: what the
+  app asked for travels sealed in the link.
+- 🔑 **Sales are given what the POS shows them** (`catalogue` in `ai-tools.ts`): no product that is
+  not on the POS yet, no draft or unfinished item, and only the name of a series.
+- 🔑 **It holds no Houzs session.** Houzs refuses to swap one, so what Houzs says about a person is
+  written down when they open the POS (`GET /ai-connector/me`, asked by the Catalog) and holds
+  fourteen days. After that the app is told to have them open the POS.
+- Levels: a person's own, else the default (Off). Managers (Houzs `*`: Owner and Super Admin)
+  start at Can change.
+- **Orders, customers, stock and prices are not here on purpose**: the copies in this database
+  stopped in July 2026. Houzs ERP's own connector has the live ones, under company 2990.
+- Both protocols are served at the one address: 2026-07-28, and `initialize` for older apps. Only
+  apps that publish who they are on claude.ai, claude.com or chatgpt.com may connect.
+- `product_directory` is Houzs's product list, and which of them are on the POS, re-read at most
+  every 30 minutes with the session of whoever opens a POS screen. The connector finds products by
+  name in it; nothing else should.
+- `READ_ONLY_MODE` stops the connector whole, reads and key renewal too: every message is a POST.
+
 ## My orders › showroom or roadshow event (2026-10-30)
 
 Owner 2026-10-30: the My-orders cards and board pooled every showroom and every
@@ -846,8 +892,7 @@ yet — it says so, and the combo matches nothing until a sofa can carry the pie
 combo's **label is only text**: 8212's first two combos had the pieces typed into the
 label and none in the combo, so the set would have charged them on top. The card's
 "Includes …" line is the real content. Modules and pieces are fixed at create (Houzs's PUT
-keeps the original's); to change them, create a new combo and delete the old one. Delete
-retires one version, so an edited combo's earlier version comes back until it is deleted too.
+keeps the original's); to change them, create a new combo and delete the old one.
 Prices are asked for only at the **seat heights the Model sells** (Modular › sizes), plus any
 that already has one, marked "not sold by …": Maintenance lists 14, and a price at a height
 the Model does not sell never applies (8212's went in under Flat while it sells DEFAULT).
@@ -981,6 +1026,10 @@ fabric, HL half leather, FL full leather), and the fabric chosen decides which o
 whole sofa sells at. What was called Fabric Pricing is now the **Fabric Add-on**: an amount
 on top of that price, with levels of its own (No add-on / Add-on A / Add-on B).
 
+- 🔑 **Price 2 is the ordinary price** (owner 2026-12-25, `ORDINARY_SOFA_TIER`): ordinary
+  fabrics are P2, so every usual price is entered there. They were at P1 until that evening,
+  when Houzs's migration `20261225T2100` moved 2990's modules and combos over; no price
+  changed. P1 is only for a fabric set to Price 1 that sells for less.
 - 🔑 **Three fields on a fabric look alike.** `scm.fabric_trackings.pos_sofa_price_tier` =
   the price it SELLS at, set in Products › Fabrics › Sofa price (one colour or a whole
   series). `sofa_price_tier` beside it is Houzs's COST tier: neither side may move the
@@ -990,16 +1039,24 @@ on top of that price, with levels of its own (No add-on / Add-on A / Add-on B).
   `sellingPriceSen` per height + tier); combos in Combo Pricing (`tier_prices` on the
   combo's own row: vouchers, gifts and delivery rules name a combo by its id, so a tier is
   never a second row).
+- **Combo Pricing keeps the tiers apart** (owner 2026-12-25: with 8212's set priced at P2
+  only, its card was on P1 too, and deleting it there took the P2 price). A tier lists the
+  combos it sells, at their own price or, in grey, the one they sell at there; the others get
+  one line. The bin shows only where the tier has a price of its own, and deletes that price,
+  saved as an edit is. The whole combo goes with its last price or on request, and then EVERY
+  version is retired (`useDeleteSofaCombo`): Houzs's DELETE retires one, and the one before
+  it went back on sale.
 - 🔑 **The rule** (`sofaTierWalk` + `groupPrice`, the same in Houzs's copies): the fabric's
-  own tier, else each cheaper one, never a dearer one. A module with a price at a nearer
-  tier can't join a cheaper tier's combo, so a leather sofa is never sold at the ordinary
-  combo price. Colour KIV = the series' dearest colour. Nothing entered at P2–P4 = every
-  price as before. On 2026-12-25 every ordinary fabric was P2 and only Price 1 was filled.
+  own tier, else each cheaper one, never a dearer one. A blank P1 has nothing cheaper, so it
+  is P2's, module by module and height by height. A module with a price at a nearer tier
+  can't join a cheaper tier's combo, so a leather sofa is never sold at the ordinary combo
+  price. Colour KIV = the series' dearest colour. No fabric yet ("Confirm later" included),
+  or one with no tier = P2.
 - The grey figures in SKU Master and Combo Pricing are the engine's answer for a blank cell
   (`lib/products/sofa-tier-charges.ts`), not a guess: keep them that way.
 - An order line keeps the tier it was sold at (`variants.sofaPriceTier`, written by Houzs;
-  absent = Price 1). A new fabric in My Orders moves the sofa by the difference between
-  today's prices at the two tiers, and not at all within one tier
+  absent = Price 2, or a line from before the move). A new fabric in My Orders moves the sofa
+  by the difference between today's prices at the two tiers, and not at all within one tier
   (`lib/sofa-fabric-change.ts` shows what Houzs's `tbc-update` books). Read the tier of a
   chosen fabric live (`sofaTierOfFabric`); never store it in the cart.
 - Bedframes have no price per tier: only the add-on.
@@ -1032,8 +1089,9 @@ so selling = cost) overrode ours on the tablet, because the newest
 - ⚠️ `created_by` on any Houzs combo row is the pinned system staff
   `00000000-0000-4000-8000-000000000001` ("Houzs ERP") for EVERY writer since
   late July, POS included. It cannot answer "who did it" — use the audit table.
-- A combo row is always `tier = PRICE_1`; its Price 2–4 are in `tier_prices` on the same
-  row (since 2026-12-25, see "Sofa price by fabric").
+- A combo row is always `tier = PRICE_2`; its other prices are in `tier_prices` on the same
+  row (since 2026-12-25, see "Sofa price by fabric"). A list read without
+  `ordinaryTier=PRICE_2` is a POS build from before that, and gets them under Price 1 too.
 
 ---
 
@@ -1079,8 +1137,8 @@ cost-only entries. Hence "the schedule row saved, the catalogue kept serving
 null": both halves were true and there was no contradiction to explain.
 
 **So: to price an unpriced module, use OUR POS `/products` grid, not the Houzs
-one.** Every fabric tier falls back to Price 1 (`sofaModulePriceBookFromSkus`), so a
-value written there under P1 is live to the catalogue within the 30s refetch. Untested end-to-end at the time of
+one.** Write it under P2, which every other tier falls back to while its own is blank
+(`sofaModulePriceBookFromSkus`); it is live to the catalogue within the 30s refetch. Untested end-to-end at the time of
 writing — price one module and read it back before doing all 62.
 
 (We also DO have Houzs repo access now; the clone is at `Desktop/HouzsERP/Houzs-ERP`.

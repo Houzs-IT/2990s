@@ -114,7 +114,7 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
   // Everything one colour (null = its series, colour open) adds to the price.
   const priceChange = (fId: string, cId: string | null): number | null => {
     const extra = sofaTierExtraRM
-      ? sofaTierExtraRM(sofaTierOfFabric({ fabricId: fId, colourId: cId }, lib.data, colours.data) ?? 'PRICE_1')
+      ? sofaTierExtraRM(sofaTierOfFabric({ fabricId: fId, colourId: cId }, lib.data, colours.data))
       : 0;
     return extra == null ? null : tierDelta(fId) + extra;
   };

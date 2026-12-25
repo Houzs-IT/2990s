@@ -34,6 +34,8 @@ const Marketing = lazy(() => import('./pages/Marketing').then((m) => ({ default:
 const ProductStory = lazy(() => import('./pages/ProductStory').then((m) => ({ default: m.ProductStory })));
 const ProductStoryEditor = lazy(() => import('./pages/ProductStory').then((m) => ({ default: m.ProductStoryEditor })));
 const PublicStory = lazy(() => import('./pages/ProductStory').then((m) => ({ default: m.PublicStory })));
+const AiConnector = lazy(() => import('./pages/AiConnector').then((m) => ({ default: m.AiConnector })));
+const AiConnect = lazy(() => import('./pages/AiConnect').then((m) => ({ default: m.AiConnect })));
 const OpexCommission = lazy(() => import('./pages/OpexCommission').then((m) => ({ default: m.OpexCommission })));
 
 /* Root layout — hosts <ScrollRestoration> for the whole app. It restores window
@@ -136,6 +138,11 @@ export const router = createBrowserRouter([
      show the page to someone the server refuses, or hide it from someone who
      legitimately holds the key. */
   { path: '/opex/commission', element: <AuthGate><HrGate><OpexCommission /></HrGate></AuthGate> },
+  /* AI CONNECTOR (owner 2026-12-25). Open to anyone signed in: its API answers each
+     person with what is theirs, and a page to run it only for the Owner and Super
+     Admins. /ai-connect is where Claude or ChatGPT sends someone to press Allow. */
+  { path: '/ai-connector/:tab?', element: <AuthGate><AiConnector /></AuthGate> },
+  { path: '/ai-connect', element: <AuthGate><AiConnect /></AuthGate> },
   { path: '/', element: <Navigate to="/catalog" replace /> },
   { path: '*', element: <Navigate to="/catalog" replace /> },
     ],

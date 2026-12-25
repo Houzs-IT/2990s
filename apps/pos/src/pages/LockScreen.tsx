@@ -209,6 +209,12 @@ function pairCodeFromUrl(): string | null {
   }
 }
 
+/** Someone sent here to let an AI app in goes back to its "Allow?" page after signing in by email. */
+const allowPage = () => {
+  const { pathname, search } = window.location;
+  return pathname === '/ai-connect' ? { from: pathname + search } : undefined;
+};
+
 /* Pairing view: 'required' when the ERP refused this tablet (Houzs ERP #6549),
    'manual' when an admin opened it to pair ahead of the backend rollout. */
 type PairingView = { mode: 'required'; reason: PairingReason } | { mode: 'manual'; initialCode?: string };
@@ -496,7 +502,7 @@ export const LockScreen = () => {
               {paired ? `Paired${paired.terminalCode ? ` as ${paired.terminalCode}` : ''} · re-pair` : 'Pair this tablet'}
             </button>
           )}
-          <Link to="/login" className={styles.footerLink}>
+          <Link to="/login" state={allowPage()} className={styles.footerLink}>
             Email sign-in
           </Link>
         </div>

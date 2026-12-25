@@ -4,7 +4,7 @@
 // ----------------------------------------------------------------------------
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { SofaPriceTier } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, type SofaPriceTier } from '@2990s/shared';
 
 import { authedFetch, IS_HOUZS } from '../apiClient';
 import type { ComboTierPricesWire } from '../sofa-price-tiers';
@@ -78,8 +78,10 @@ export function useSofaCombos(filters: ComboFilters = {}) {
       if (filters.baseModel) params.set('baseModel', filters.baseModel);
       if (filters.customerId === null) params.set('customerId', '__all__');
       else if (filters.customerId) params.set('customerId', filters.customerId);
-      // Cached older POS builds cannot interpret accessory requirements.
+      // Cached older POS builds cannot interpret accessory requirements, and take
+      // a combo's usual price to be its Price 1.
       params.set('includeAccessories', '1');
+      params.set('ordinaryTier', ORDINARY_SOFA_TIER);
       const qs = params.toString();
       return authedFetch<{ rules: SofaComboRule[] }>(
         `${COMBOS_PATH}${qs ? `?${qs}` : ''}`,
@@ -89,29 +91,25 @@ export function useSofaCombos(filters: ComboFilters = {}) {
   });
 }
 
-export function useSofaComboHistory(args: {
-  baseModel: string;
-  modules: string[][];
-  accessories?: { modelId: string; qty: number }[];
-  tier: SofaPriceTier | null;
-  customerId: string | null;
-} | null) {
+type ComboSet = Pick<SofaComboRule, 'baseModel' | 'modules' | 'accessories' | 'tier' | 'customerId'>;
+
+/** Every version of one combo: retired ones and ones not in force yet included. */
+const fetchComboVersions = (set: ComboSet): Promise<SofaComboRule[]> => {
+  const params = new URLSearchParams();
+  params.set('baseModel', set.baseModel);
+  // OR-set slots are JSON-encoded; the API matches by canonical slot key.
+  params.set('modules', JSON.stringify(set.modules));
+  if (set.accessories?.length) params.set('accessories', JSON.stringify(set.accessories));
+  if (set.tier) params.set('tier', set.tier);
+  if (set.customerId) params.set('customerId', set.customerId);
+  return authedFetch<{ rules: SofaComboRule[] }>(`${COMBOS_PATH}/history?${params.toString()}`).then((r) => r.rules);
+};
+
+export function useSofaComboHistory(args: ComboSet | null) {
   return useQuery({
     queryKey: ['sofa-combos-history', args],
     enabled: !!args,
-    queryFn: () => {
-      if (!args) return Promise.resolve([] as SofaComboRule[]);
-      const params = new URLSearchParams();
-      params.set('baseModel', args.baseModel);
-      // OR-set slots are JSON-encoded; the API matches by canonical slot key.
-      params.set('modules', JSON.stringify(args.modules));
-      if (args.accessories?.length) params.set('accessories', JSON.stringify(args.accessories));
-      if (args.tier) params.set('tier', args.tier);
-      if (args.customerId) params.set('customerId', args.customerId);
-      return authedFetch<{ rules: SofaComboRule[] }>(
-        `${COMBOS_PATH}/history?${params.toString()}`,
-      ).then((r) => r.rules);
-    },
+    queryFn: () => (args ? fetchComboVersions(args) : Promise.resolve([] as SofaComboRule[])),
     staleTime: 5_000,
   });
 }
@@ -171,12 +169,18 @@ export function useUpdateSofaCombo() {
   });
 }
 
+/** Takes a combo off sale: the version on its card and every other one. The API
+ *  retires one version at a time, and the one before it then went back on sale
+ *  (owner 2026-12-25: 8212 took three deletes). The one on the card goes last, so
+ *  if a request fails the combo still sells as it did. */
 export function useDeleteSofaCombo() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) =>
-      authedFetch<void>(`${COMBOS_PATH}/${id}`, { method: 'DELETE' }),
-    onSuccess: () => {
+    mutationFn: async (rule: SofaComboRule) => {
+      const others = (await fetchComboVersions(rule)).filter((v) => !v.deletedAt && v.id !== rule.id);
+      for (const { id } of [...others, rule]) await authedFetch<void>(`${COMBOS_PATH}/${id}`, { method: 'DELETE' });
+    },
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ['sofa-combos'] });
       qc.invalidateQueries({ queryKey: ['sofa-combos-history'] });
     },
