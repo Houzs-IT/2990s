@@ -2764,42 +2764,15 @@ const ModelFilterRail = ({
             <ChevronDown size={12} strokeWidth={1.75} />
           </button>
           {open && (
-            <div
-              role="listbox"
-              style={{
-                position: 'absolute',
-                top: 'calc(100% + 4px)',
-                right: 0,
-                zIndex: 50,
-                width: 280,
-                maxHeight: 360,
-                display: 'flex',
-                flexDirection: 'column',
-                background: 'var(--c-paper)',
-                border: '1px solid var(--line-strong)',
-                borderRadius: 'var(--radius-md)',
-                boxShadow: 'var(--shadow-2)',
-                padding: 'var(--space-2)',
-              }}
-            >
+            <div role="listbox" className={styles.moreModels}>
               <input
                 autoFocus
                 type="search"
                 value={search}
                 placeholder="Search models…"
                 onChange={(e) => setSearch(e.target.value)}
-                style={{
-                  fontFamily: 'var(--font-sans)',
-                  fontSize: 'var(--fs-13)',
-                  background: 'var(--c-cream)',
-                  border: '1px solid var(--line)',
-                  borderRadius: 'var(--radius-sm)',
-                  padding: '4px 8px',
-                  outline: 'none',
-                  marginBottom: 'var(--space-2)',
-                }}
               />
-              <div style={{ overflowY: 'auto', flex: 1 }}>
+              <div className={`${styles.moreList} listScroll`}>
                 {filteredOverflow.length === 0 && (
                   <p style={{
                     fontSize: 'var(--fs-12)',
@@ -2820,18 +2793,6 @@ const ModelFilterRail = ({
                       onChange(m.code);
                       setOpen(false);
                       setSearch('');
-                    }}
-                    style={{
-                      width: '100%',
-                      textAlign: 'left',
-                      fontFamily: 'var(--font-sans)',
-                      fontSize: 'var(--fs-13)',
-                      padding: '4px var(--space-2)',
-                      background: activeModel === m.code ? 'var(--c-cream)' : 'transparent',
-                      border: 'none',
-                      borderRadius: 'var(--radius-sm)',
-                      color: 'var(--c-ink)',
-                      cursor: 'pointer',
                     }}
                   >
                     {m.name}
