@@ -168,6 +168,18 @@ When porting this to React + Vite + RR7:
 
 ## Approved deviations from prototype
 
+### Sofa price by fabric, and Fabric Add-on · 25 December 2026
+
+Owner requested that a sofa have a selling price of its own for each fabric tier, "like
+this" of the Houzs ERP's TIER toggle, and that Fabric Pricing become an add-on on top of
+it. SKU Master's Sofa view and Combo Pricing carry a P1 | P2 | P3 (HL) | P4 (FL) toggle
+over their existing price grids; a figure in grey is not a price of its own but what the
+module or combo sells at there. The combo form has the same toggle over its two price
+rows. Fabrics gains a Sofa price select, one colour at a time or a whole series. Fabric
+Pricing is renamed Fabric Add-on, and its levels read No add-on / Add-on A / Add-on B. On
+a sofa's fabric chips the amount is what choosing that fabric changes on the total: its
+add-on plus the difference in the sofa's own price.
+
 ### Sofa accessories · lumbar pillow, and one switch · 25 December 2026
 
 Owner requested that a sofa accessory turned on for a sofa can be added to it, with
