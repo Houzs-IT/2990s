@@ -64,7 +64,7 @@ describe('SofaComboTab model names', () => {
     expect(mocks.filters.at(-1)).toEqual({ baseModel: '7218', customerId: null });
 
     fireEvent.click(screen.getByRole('button', { name: 'History' }));
-    expect(screen.getByText('TAMMAN · 2A(LHF) + L(RHF) · PRICE_1')).toBeInTheDocument();
+    expect(screen.getByText('TAMMAN · 2A(LHF) + L(RHF)')).toBeInTheDocument();
   });
 
   it('creates a combo for the Model picked by name under its code', () => {

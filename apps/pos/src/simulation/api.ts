@@ -2,11 +2,13 @@ import { splitVoucherAcrossLines } from '@2990s/shared/voucher-split';
 import { PAYMENT_METHOD_CODES } from '@2990s/shared/payment-methods';
 import { missingVariantAxes } from '@2990s/shared/so-variant-rule';
 import { buildSpecialsPoolFromAddons, computeMfgLinePrice, type MfgPricingProduct } from '@2990s/shared/mfg-pricing';
-import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode } from '@2990s/shared';
+import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode, type SofaPriceTier } from '@2990s/shared';
 import { meetsProceedGate, meetsProcessingDatePaymentGate } from '@2990s/shared/order-rules';
 import { splitSofaBuildIntoModuleLines } from '@2990s/shared/so-sofa-split';
 import { planVoucher } from '../lib/voucher-apply';
 import { NO_VENUE, type SalesPlaceEntry } from '../lib/sales-place';
+import { orderedSofaPrices, type OrderedSofa } from '../lib/sofa-fabric-change';
+import { comboTierPricesOf, sofaTierOfFabric } from '../lib/sofa-price-tiers';
 // Pure calendar helper used by the actual API's board and sales summary. It
 // performs no I/O and keeps inclusive MY-local date ranges consistent.
 import { monthBoundsMy, rangeBoundsMy } from '../../../api/src/lib/my-time';
@@ -20,7 +22,7 @@ import { commissionDispatch, commissionOrdersDispatch, resetCommissionSimulation
 export const SIMULATION_STORAGE_KEY = '2990:mobile-simulation:v1';
 type Row = Record<string, any>;
 type StoredOrder = { salesOrder: Row; items: Row[]; payments: Row[] };
-type Store = { version: 1; serial: number; cart: { lines: Row[]; sourceQuoteId: string | null }; orders: StoredOrder[]; quotes: Row[]; picks: Row[]; pwp: Row[]; slips: Record<string, Row>; redemptions: Row[]; idempotency: Record<string, { body: string; docNo: string }>; modelOptions?: Record<string, Row>; modelActive?: Record<string, boolean>; skuPosActive?: Record<string, boolean>; specialAddons?: Row[]; combos?: Row[] };
+type Store = { version: 1; serial: number; cart: { lines: Row[]; sourceQuoteId: string | null }; orders: StoredOrder[]; quotes: Row[]; picks: Row[]; pwp: Row[]; slips: Record<string, Row>; redemptions: Row[]; idempotency: Record<string, { body: string; docNo: string }>; modelOptions?: Record<string, Row>; modelActive?: Record<string, boolean>; skuPosActive?: Record<string, boolean>; skuSeatPrices?: Record<string, Row[]>; fabricSofaTiers?: Record<string, SofaPriceTier>; combos?: Row[]; specialAddons?: Row[] };
 let memory: Store | undefined;
 // Modular saves (PATCH /product-models/:id, and a SKU's posActive through PATCH
 // /mfg-products/:id) change a fixture Model's allowed_options and active, and a
@@ -28,12 +30,16 @@ let memory: Store | undefined;
 const ORIGINAL_MODEL_OPTIONS = new Map(fixtures.models.map((m) => [m.id, JSON.stringify(m.allowed_options)]));
 const ORIGINAL_MODEL_ACTIVE = new Map(fixtures.models.map((m) => [m.id, m.active]));
 const ORIGINAL_POS_ACTIVE = new Map(fixtures.products.map((p) => [p.id, p.pos_active]));
+const ORIGINAL_SEAT_PRICES = new Map(fixtures.products.map((p) => [p.id, p.seat_height_prices]));
 function applyModelOptions(store: Store) {
   for (const m of fixtures.models as Row[]) {
     m.allowed_options = store.modelOptions?.[m.id] ?? JSON.parse(ORIGINAL_MODEL_OPTIONS.get(m.id) ?? '{}');
     m.active = store.modelActive?.[m.id] ?? ORIGINAL_MODEL_ACTIVE.get(m.id);
   }
-  for (const p of fixtures.products as Row[]) p.pos_active = store.skuPosActive?.[p.id] ?? ORIGINAL_POS_ACTIVE.get(p.id);
+  for (const p of fixtures.products as Row[]) {
+    p.pos_active = store.skuPosActive?.[p.id] ?? ORIGINAL_POS_ACTIVE.get(p.id);
+    p.seat_height_prices = store.skuSeatPrices?.[p.id] ?? ORIGINAL_SEAT_PRICES.get(p.id);
+  }
 }
 const audit: Array<{ method: string; path: string; status: number }> = [];
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -197,6 +203,38 @@ function variantSurcharge(item: Row, variants: Row, compartments: string[] | nul
   const priced = computeMfgLinePrice({ product: { category, basePriceSen: null }, qty: 1, divanHeight: variants.divanHeight, legHeight: variants.legHeight, sofaLegHeight: variants.sofaLegHeight, totalHeight: variants.totalHeight, specials: variants.specials ?? [], fabric: { tier: null, surchargeSen: String(variants.fabricCode ?? variants.colourId ?? '').startsWith('EZ') ? 12500 : 0 } }, { ...fixtures.maintenance, specials, sofaSpecials: specials });
   return priced.unitPriceSen + Math.round(Number(variants.extraAddonAmountRM ?? 0) * 100);
 }
+// Products › Combo Pricing by Houzs's rules (its scm/routes/pos-sofa-combos.ts):
+// one set = Model + modules + sofa accessories, its newest version is the live
+// one, an edit adds a version and a delete retires one. The fixtures until a save.
+const combosOf = (store: Store): Row[] => store.combos ?? clone(fixtures.combos);
+const comboSetKey = (c: Row) => JSON.stringify([c.baseModel, comboSlotsKey(c.modules), comboAccessoriesKey(c.accessories)]);
+const newestCombo = (a: Row, b: Row) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.createdAt.localeCompare(a.createdAt);
+const versionsOf = (store: Store, baseModel: string | null) => combosOf(store).filter((c) => !baseModel || c.baseModel === baseModel).sort(newestCombo);
+const liveCombosOf = (store: Store, baseModel: string | null) => {
+  const live = versionsOf(store, baseModel).filter((c) => !c.deletedAt && c.effectiveFrom <= today());
+  return live.filter((c, i) => live.findIndex((x) => comboSetKey(x) === comboSetKey(c)) === i);
+};
+/** A tier left empty is not kept. */
+const pricedTiers = (tiers: Row): Row => Object.fromEntries(Object.entries(tiers)
+  .filter(([, at]) => [at.sellingPricesByHeight, at.pwpPricesByHeight].some((grid) => Object.values(grid ?? {}).some((v) => v != null))));
+// Price 1-4 by fabric (owner 2026-12-25), as Houzs answers and charges it.
+const fabricTierOf = (store: Store, code: string): SofaPriceTier => store.fabricSofaTiers?.[code] ?? fixtures.fabricSofaTier(code);
+const pricedColours = (store: Store) => fixtures.fabricColours.map((c) => ({ ...c, sofaPriceTier: fabricTierOf(store, c.colourId) }));
+const pricedLibrary = (store: Store) => fixtures.fabrics.map((f) => ({
+  ...f,
+  id: String(f.id),
+  sofaPriceTier: pricedColours(store).filter((c) => c.fabricId === f.id).map((c) => c.sofaPriceTier).sort().at(-1) ?? null,
+}));
+/** What a new fabric does to a sofa on an order, in sen. */
+function sofaFabricDeltaSen(store: Store, sofa: OrderedSofa, after: Row): number {
+  const base = splitSofaCode(sofa.itemCode).baseModel;
+  const sellingRows = fixtures.products.filter((p) => p.base_model === base)
+    .map((p) => ({ code: p.code, sellPriceSen: p.sell_price_sen, seatHeightPrices: p.seat_height_prices as never }));
+  const combos = liveCombosOf(store, base)
+    .map((r) => ({ ...r, pricesByHeight: r.sellingPricesByHeight, tierPrices: comboTierPricesOf(r.tierPrices) })) as never;
+  const tier = (v: Row) => sofaTierOfFabric(v, pricedLibrary(store), pricedColours(store)) ?? 'PRICE_1';
+  return Math.round(orderedSofaPrices(sofa, { sellingRows, modelCode: base }, combos).changeRM(tier(sofa.variants), tier(after)) * 100);
+}
 const buildCompartmentsOf = (members: Row[]): string[] =>
   members.map((l) => normalizeCompartmentCode(splitSofaCode(String(l.item_code)).sizeCode)).filter(Boolean);
 function itemEditIssue(order: StoredOrder): Response | null {
@@ -204,12 +242,6 @@ function itemEditIssue(order: StoredOrder): Response | null {
   if (order.salesOrder.processing_date && order.salesOrder.processing_date < today()) return failure('so_locked_processing', 'The Processing Date has passed; products and dates are locked.', 409);
   return null;
 }
-// Products › Combo Pricing by Houzs's rules (its scm/routes/pos-sofa-combos.ts):
-// one set = Model + modules + sofa accessories, its newest version is the live
-// one, an edit adds a version and a delete retires one. The fixtures until a save.
-const combosOf = (store: Store): Row[] => store.combos ?? clone(fixtures.combos);
-const comboSetKey = (c: Row) => JSON.stringify([c.baseModel, comboSlotsKey(c.modules), comboAccessoriesKey(c.accessories)]);
-const newestCombo = (a: Row, b: Row) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.createdAt.localeCompare(a.createdAt);
 function filteredProducts(params: URLSearchParams) {
   return fixtures.products.filter((p) => (!params.get('id') || p.id === params.get('id')) && (!params.get('modelId') || p.model_id === params.get('modelId')) && (!params.get('baseModel') || p.base_model === params.get('baseModel')) && (!params.get('category') || p.category === params.get('category')) && (!params.get('search') || `${p.name} ${p.code}`.toLowerCase().includes(params.get('search')!.toLowerCase())));
 }
@@ -280,9 +312,29 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
     save();
     return json({ ok: true, changed: 1 });
   }
+  if (/^\/mfg-products\/[^/]+$/.test(path) && method === 'PATCH' && Array.isArray(body.seatHeightPrices)) {
+    store.skuSeatPrices = { ...(store.skuSeatPrices ?? {}), [path.split('/')[2]!]: clone(body.seatHeightPrices) };
+    applyModelOptions(store);
+    save();
+    return json({ ok: true, changed: 1 });
+  }
   if (/^\/mfg-products\/[^/]+\/price-history$/.test(path)) return json({ history: [] });
-  if (path === '/fabric-library') return json({ fabrics: fixtures.fabrics });
-  if (path === '/fabric-colours') return json({ colours: fixtures.fabricColours });
+  if (path === '/fabric-library') return json({ fabrics: pricedLibrary(store) });
+  if (path === '/fabric-colours') return json({ colours: pricedColours(store) });
+  if (path === '/fabric-tracking' && method === 'GET') {
+    const q = (params.get('search') ?? '').toLowerCase();
+    return json({ fabrics: pricedColours(store).filter((c) => `${c.colourId} ${c.label}`.toLowerCase().includes(q)).map((c) => ({
+      id: `demo-fabric-${c.colourId}`, fabric_code: c.colourId, fabric_description: `${c.colourId} ${c.label}`, fabric_category: 'S-FABR',
+      price_tier: null, sofa_price_tier: fixtures.fabricSofaTier(c.colourId), pos_sofa_price_tier: c.sofaPriceTier, bedframe_price_tier: 'PRICE_2',
+      supplier_code: null, series: fixtures.fabrics.find((f) => f.id === c.fabricId)?.label ?? null, is_active: true,
+    })) });
+  }
+  if (path === '/fabric-tracking/pos-sofa-tier' && method === 'PATCH') {
+    const codes = (body.ids as string[]).map((id) => id.replace('demo-fabric-', ''));
+    store.fabricSofaTiers = { ...(store.fabricSofaTiers ?? {}), ...Object.fromEntries(codes.map((code) => [code, body.tier])) };
+    save();
+    return json({ ok: true, updated: codes.length });
+  }
   if (path === '/fabric-tracking/lite') return json({ fabrics: fixtures.fabricColours.map((colour) => ({
     fabric_code: colour.colourId,
     series: fixtures.fabrics.find((fabric) => fabric.id === colour.fabricId)?.label ?? null,
@@ -294,13 +346,11 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
     const combos = combosOf(store);
     const id = comboPath[1];
     if (method === 'GET') {
-      const ofModel = combos.filter((c) => !params.get('baseModel') || c.baseModel === params.get('baseModel')).sort(newestCombo);
       if (id === 'history') {
         const set = comboSetKey({ baseModel: params.get('baseModel'), modules: JSON.parse(params.get('modules') ?? '[]'), accessories: JSON.parse(params.get('accessories') ?? '[]') });
-        return json({ rules: ofModel.filter((c) => comboSetKey(c) === set) });
+        return json({ rules: versionsOf(store, params.get('baseModel')).filter((c) => comboSetKey(c) === set) });
       }
-      const live = ofModel.filter((c) => !c.deletedAt && c.effectiveFrom <= today());
-      return json({ rules: live.filter((c, i) => live.findIndex((x) => comboSetKey(x) === comboSetKey(c)) === i) });
+      return json({ rules: liveCombosOf(store, params.get('baseModel')) });
     }
     const from = combos.find((c) => c.id === id);
     if (id && !from) return failure('not_found', 'Demo combo not found.', 404);
@@ -309,7 +359,7 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
       save(); return json({ ok: true });
     }
     const set = from ?? { baseModel: body.baseModel, modules: body.modules, accessories: body.accessories ?? [], tier: body.tier ?? null };
-    const saved = { id: uid('combo'), baseModel: set.baseModel, modules: set.modules, accessories: set.accessories ?? [], tier: set.tier, customerId: null, pricesByHeight: {}, sellingPricesByHeight: body.sellingPricesByHeight ?? {}, pwpPricesByHeight: body.pwpPricesByHeight ?? {}, label: body.label ?? null, effectiveFrom: body.effectiveFrom, deletedAt: null, notes: body.notes ?? '', createdAt: now(), updatedAt: now(), createdBy: null };
+    const saved = { id: uid('combo'), baseModel: set.baseModel, modules: set.modules, accessories: set.accessories ?? [], tier: set.tier, customerId: null, pricesByHeight: {}, sellingPricesByHeight: body.sellingPricesByHeight ?? {}, pwpPricesByHeight: body.pwpPricesByHeight ?? {}, tierPrices: body.tierPrices ? pricedTiers(body.tierPrices) : from?.tierPrices ?? {}, label: body.label ?? null, effectiveFrom: body.effectiveFrom, deletedAt: null, notes: body.notes ?? '', createdAt: now(), updatedAt: now(), createdBy: null };
     store.combos = [...combos, saved];
     save(); return json(saved, 201);
   }
@@ -538,7 +588,11 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
         if (order.salesOrder.processing_date && missingVariantAxes(item.item_group, variants).length) return failure('variants_incomplete', 'Remove the dates before returning required variants to Confirm later.', 409);
         const members = item.variants.buildKey ? order.items.filter((l) => l.variants?.buildKey === item.variants.buildKey) : [item];
         const compartments = item.item_group === 'sofa' ? buildCompartmentsOf(members) : null;
-        const delta = variantSurcharge(item, variants, compartments) - variantSurcharge(item, item.variants, compartments);
+        const delta = variantSurcharge(item, variants, compartments) - variantSurcharge(item, item.variants, compartments)
+          + (item.item_group === 'sofa' ? sofaFabricDeltaSen(store, {
+            itemCode: item.item_code, variants: item.variants, isPwp: Boolean(item.variants.pwp),
+            buildCells: members.map((m) => ({ moduleId: splitSofaCode(String(m.item_code)).sizeCode, x: m.variants.x ?? 0, y: m.variants.y ?? 0, rot: m.variants.rot ?? 0 })),
+          }, variants) : 0);
         if (delta < 0) return failure('price_floor', 'The edited variants cannot reduce this booked item below its current price.', 409);
         for (const member of members) {
           member.variants = { ...member.variants, ...body.variants };

@@ -236,6 +236,33 @@
   background: rgba(232, 107, 58, 0.18);
 }
 
+.tierSelect {
+  font-family: var(--font-button);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  min-height: 36px;
+  padding: 4px;
+  background: var(--c-cream);
+  color: var(--c-ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.seriesPrice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-13);
+  color: var(--fg-muted);
+}
+
+.saveError {
+  font-size: var(--fs-12);
+  color: var(--c-burnt);
+}
+
 .numCell {
   font-family: var(--font-mono);
   font-size: var(--fs-13);

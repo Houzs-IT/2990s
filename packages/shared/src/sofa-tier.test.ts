@@ -6,6 +6,7 @@ describe('normalizeSofaTier', () => {
     expect(normalizeSofaTier('PRICE_1')).toBe('PRICE_1');
     expect(normalizeSofaTier('PRICE_2')).toBe('PRICE_2');
     expect(normalizeSofaTier('PRICE_3')).toBe('PRICE_3');
+    expect(normalizeSofaTier('PRICE_4')).toBe('PRICE_4');
   });
 
   it('accepts common hand-typed forms (case / spacing / P# / bare number)', () => {
@@ -20,7 +21,7 @@ describe('normalizeSofaTier', () => {
     expect(normalizeSofaTier('')).toBeNull();
     expect(normalizeSofaTier(null)).toBeNull();
     expect(normalizeSofaTier(undefined)).toBeNull();
-    expect(normalizeSofaTier('P4')).toBeNull();
+    expect(normalizeSofaTier('P5')).toBeNull();
     expect(normalizeSofaTier('tier 2')).toBeNull();
     expect(normalizeSofaTier('foo')).toBeNull();
   });

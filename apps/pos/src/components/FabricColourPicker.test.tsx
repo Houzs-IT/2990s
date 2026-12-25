@@ -8,6 +8,7 @@ import '@testing-library/jest-dom/vitest';
 // vitest runs with globals:false, so RTL's automatic cleanup never registers.
 afterEach(cleanup);
 
+import type { SofaPriceTier } from '@2990s/shared';
 import type { FabricLibraryRow, FabricColourRow, ProductFabricRow } from '../lib/queries';
 
 const LIB: FabricLibraryRow[] = [
@@ -40,7 +41,7 @@ const ADDON_CFG = { sofaTier2Delta: 125, sofaTier3Delta: 250, bedframeTier2Delta
 
 /* Controlled like the Configurator: the host owns fabricSel so chip taps
    round-trip through onChange / onClear. */
-const Host = ({ onSel }: { onSel?: (s: FabricSelection | null) => void }) => {
+const Host = ({ onSel, sofaTierExtraRM }: { onSel?: (s: FabricSelection | null) => void; sofaTierExtraRM?: (tier: SofaPriceTier) => number | null }) => {
   const [sel, setSel] = useState<FabricSelection | null>(null);
   const update = (next: FabricSelection | null) => { setSel(next); onSel?.(next); };
   return (
@@ -52,6 +53,7 @@ const Host = ({ onSel }: { onSel?: (s: FabricSelection | null) => void }) => {
       onChange={update}
       category="SOFA"
       addonConfig={ADDON_CFG}
+      {...(sofaTierExtraRM ? { sofaTierExtraRM } : {})}
       optional
       onClear={() => update(null)}
     />
@@ -120,5 +122,34 @@ describe('FabricColourPicker — swatch-card names (owner 2026-12-03)', () => {
     render(<Host />);
     fireEvent.click(screen.getByRole('button', { name: /EZ/ }));
     expect(screen.getByText('EZ-007 Sand')).toBeInTheDocument();
+  });
+});
+
+describe('FabricColourPicker — a sofa priced by its fabric (owner 2026-12-25)', () => {
+  const EXTRA: Record<SofaPriceTier, number | null> = { PRICE_1: 0, PRICE_2: 0, PRICE_3: -200, PRICE_4: 1000 };
+  const chip = (name: RegExp) => screen.getByRole('button', { name });
+  const withTiers = (cg: SofaPriceTier | null, ez: Array<SofaPriceTier | null>, run: () => void) => {
+    const [cg1, ez3, ez7] = COLOURS;
+    Object.assign(cg1!, { sofaPriceTier: cg }); Object.assign(ez3!, { sofaPriceTier: ez[0] }); Object.assign(ez7!, { sofaPriceTier: ez[1] });
+    try { run(); } finally { for (const c of COLOURS) delete c.sofaPriceTier; }
+  };
+
+  it('says everything a fabric adds: the add-on and what the sofa itself costs more', () => {
+    withTiers('PRICE_4', ['PRICE_4', 'PRICE_3'], () => {
+      render(<Host sofaTierExtraRM={(tier) => EXTRA[tier]} />);
+      expect(chip(/^CG/)).toHaveTextContent('+RM 1,000');
+      // EZ is a +RM125 add-on; one of its colours is leather, one half leather.
+      expect(chip(/^EZ/)).toHaveTextContent('−RM 75 – +RM 1,125');
+      fireEvent.click(chip(/^EZ/));
+      expect(chip(/^EZ\s*\+/)).toHaveTextContent('+RM 1,125');
+    });
+  });
+
+  it('promises no amount before there is a sofa to work it on', () => {
+    withTiers('PRICE_4', ['PRICE_2', 'PRICE_2'], () => {
+      render(<Host sofaTierExtraRM={(tier) => (tier === 'PRICE_4' ? null : 0)} />);
+      expect(chip(/^CG/)).toHaveTextContent('Changes the sofa price');
+      expect(chip(/^EZ/)).toHaveTextContent('+RM 125');
+    });
   });
 });
