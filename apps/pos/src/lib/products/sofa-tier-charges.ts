@@ -1,4 +1,4 @@
-// What a sofa is charged where a Price 2-4 is left blank (owner 2026-12-25), for
+// What a sofa is charged where a Price 1-4 is left blank (owner 2026-12-25), for
 // the grey figures in SKU Master and Combo Pricing. The pricing engine works
 // them out, so they are what an order would be billed.
 import {

@@ -1077,9 +1077,8 @@ export const Configurator = () => {
     ),
     [sofaCustomizer.data?.sellingRows, sofaCustomizer.data?.modelCode, activeDepth],
   );
-  // The Price 1-4 the chosen fabric sells this sofa at (owner 2026-12-25); no
-  // fabric yet = Price 1.
-  const sofaFabricTier = sofaTierOfFabric(fabricSel, fabricLib.data, fabricColours.data) ?? 'PRICE_1';
+  // The Price 1-4 the chosen fabric sells this sofa at (owner 2026-12-25).
+  const sofaFabricTier = sofaTierOfFabric(fabricSel, fabricLib.data, fabricColours.data);
   const depthSellingMap = useMemo(() => sofaModulePricesAtTier(sofaPriceBook, sofaFabricTier), [sofaPriceBook, sofaFabricTier]);
   // The modelCustomizer the Customize palette renders, with each compartment's
   // displayed price overridden to its selling price at this depth and fabric (so

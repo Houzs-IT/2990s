@@ -42,12 +42,12 @@ describe('isolated mobile POS simulation', () => {
   it('keeps combos made in Combo Pricing by Houzs\'s rules: a set is its modules and sofa accessories', async () => {
     const live = async () => (await (await send('/pos-pools/sofa-combos?baseModel=LINEA')).json()).rules as Array<Record<string, any>>;
     const pieces = [{ modelId: 'demo-model-back-cushion', qty: 3 }];
-    const base = { baseModel: 'LINEA', modules: [['7FT']], tier: 'PRICE_1', effectiveFrom: '2026-12-01' };
+    const base = { baseModel: 'LINEA', modules: [['7FT']], tier: 'PRICE_2', effectiveFrom: '2026-12-01' };
     const leather = { PRICE_4: { sellingPricesByHeight: { 24: 650000 }, pwpPricesByHeight: {} } };
     expect(await live()).toEqual([]);
 
     const bare = await (await send('/pos-pools/sofa-combos', 'POST', { ...base, sellingPricesByHeight: { 24: 300000 } })).json();
-    const set = await (await send('/pos-pools/sofa-combos', 'POST', { ...base, accessories: pieces, sellingPricesByHeight: { 24: 350000 }, tierPrices: { PRICE_2: { sellingPricesByHeight: { 24: null } }, ...leather } })).json();
+    const set = await (await send('/pos-pools/sofa-combos', 'POST', { ...base, accessories: pieces, sellingPricesByHeight: { 24: 350000 }, tierPrices: { PRICE_1: { sellingPricesByHeight: { 24: null } }, ...leather } })).json();
     expect((await live()).map((c) => [c.id, c.accessories])).toEqual(expect.arrayContaining([[bare.id, []], [set.id, pieces]]));
 
     // An edit is a new version of the same set; deleting it brings the old one back.

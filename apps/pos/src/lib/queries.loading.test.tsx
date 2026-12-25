@@ -184,7 +184,7 @@ describe('shared catalog requests', () => {
     await waitFor(() => expect(result.current.picks.isSuccess && result.current.combos.isSuccess).toBe(true));
     expect(rawApi).toHaveBeenCalledTimes(2);
     expect(rawApi.mock.calls.map(([path]) => path)).toEqual(expect.arrayContaining([
-      '/pos-pools/sofa-combos?baseModel=TEST&customerId=__all__&includeAccessories=1',
+      '/pos-pools/sofa-combos?baseModel=TEST&customerId=__all__&includeAccessories=1&ordinaryTier=PRICE_2',
       '/sofa-quick-picks?baseModel=TEST&includeAccessories=1',
     ]));
   });

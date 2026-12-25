@@ -980,6 +980,10 @@ fabric, HL half leather, FL full leather), and the fabric chosen decides which o
 whole sofa sells at. What was called Fabric Pricing is now the **Fabric Add-on**: an amount
 on top of that price, with levels of its own (No add-on / Add-on A / Add-on B).
 
+- 🔑 **Price 2 is the ordinary price** (owner 2026-12-25, `ORDINARY_SOFA_TIER`): ordinary
+  fabrics are P2, so every usual price is entered there. They were at P1 until that evening,
+  when Houzs's migration `20261225T2100` moved 2990's modules and combos over; no price
+  changed. P1 is only for a fabric set to Price 1 that sells for less.
 - 🔑 **Three fields on a fabric look alike.** `scm.fabric_trackings.pos_sofa_price_tier` =
   the price it SELLS at, set in Products › Fabrics › Sofa price (one colour or a whole
   series). `sofa_price_tier` beside it is Houzs's COST tier: neither side may move the
@@ -991,23 +995,22 @@ on top of that price, with levels of its own (No add-on / Add-on A / Add-on B).
   never a second row).
 - **Combo Pricing keeps the tiers apart** (owner 2026-12-25: with 8212's set priced at P2
   only, its card was on P1 too, and deleting it there took the P2 price). A tier lists the
-  combos it sells, at their own price or a cheaper tier's; the others get one line. The bin
-  deletes the price of the tier on screen, saved as an edit is. The whole combo goes with
-  its last price or on request, and then EVERY version is retired (`useDeleteSofaCombo`):
-  Houzs's DELETE retires one, and the one before it went back on sale.
-- ⚠️ **No fabric chosen yet = Price 1**, "Confirm later" included, in both repos. A combo
-  priced only at P2 is not applied until a fabric is picked, even on a Model whose fabrics
-  are all P2.
+  combos it sells, at their own price or, in grey, the one they sell at there; the others get
+  one line. The bin shows only where the tier has a price of its own, and deletes that price,
+  saved as an edit is. The whole combo goes with its last price or on request, and then EVERY
+  version is retired (`useDeleteSofaCombo`): Houzs's DELETE retires one, and the one before
+  it went back on sale.
 - 🔑 **The rule** (`sofaTierWalk` + `groupPrice`, the same in Houzs's copies): the fabric's
-  own tier, else each cheaper one, never a dearer one. A module with a price at a nearer
-  tier can't join a cheaper tier's combo, so a leather sofa is never sold at the ordinary
-  combo price. Colour KIV = the series' dearest colour. Nothing entered at P2–P4 = every
-  price as before. On 2026-12-25 every ordinary fabric was P2 and only Price 1 was filled.
+  own tier, else each cheaper one, never a dearer one. A blank P1 has nothing cheaper, so it
+  is P2's, module by module and height by height. A module with a price at a nearer tier
+  can't join a cheaper tier's combo, so a leather sofa is never sold at the ordinary combo
+  price. Colour KIV = the series' dearest colour. No fabric yet ("Confirm later" included),
+  or one with no tier = P2.
 - The grey figures in SKU Master and Combo Pricing are the engine's answer for a blank cell
   (`lib/products/sofa-tier-charges.ts`), not a guess: keep them that way.
 - An order line keeps the tier it was sold at (`variants.sofaPriceTier`, written by Houzs;
-  absent = Price 1). A new fabric in My Orders moves the sofa by the difference between
-  today's prices at the two tiers, and not at all within one tier
+  absent = Price 2, or a line from before the move). A new fabric in My Orders moves the sofa
+  by the difference between today's prices at the two tiers, and not at all within one tier
   (`lib/sofa-fabric-change.ts` shows what Houzs's `tbc-update` books). Read the tier of a
   chosen fabric live (`sofaTierOfFabric`); never store it in the cart.
 - Bedframes have no price per tier: only the add-on.
@@ -1040,8 +1043,9 @@ so selling = cost) overrode ours on the tablet, because the newest
 - ⚠️ `created_by` on any Houzs combo row is the pinned system staff
   `00000000-0000-4000-8000-000000000001` ("Houzs ERP") for EVERY writer since
   late July, POS included. It cannot answer "who did it" — use the audit table.
-- A combo row is always `tier = PRICE_1`; its Price 2–4 are in `tier_prices` on the same
-  row (since 2026-12-25, see "Sofa price by fabric").
+- A combo row is always `tier = PRICE_2`; its other prices are in `tier_prices` on the same
+  row (since 2026-12-25, see "Sofa price by fabric"). A list read without
+  `ordinaryTier=PRICE_2` is a POS build from before that, and gets them under Price 1 too.
 
 ---
 
@@ -1087,8 +1091,8 @@ cost-only entries. Hence "the schedule row saved, the catalogue kept serving
 null": both halves were true and there was no contradiction to explain.
 
 **So: to price an unpriced module, use OUR POS `/products` grid, not the Houzs
-one.** Every fabric tier falls back to Price 1 (`sofaModulePriceBookFromSkus`), so a
-value written there under P1 is live to the catalogue within the 30s refetch. Untested end-to-end at the time of
+one.** Write it under P2, which every other tier falls back to while its own is blank
+(`sofaModulePriceBookFromSkus`); it is live to the catalogue within the 30s refetch. Untested end-to-end at the time of
 writing — price one module and read it back before doing all 62.
 
 (We also DO have Houzs repo access now; the clone is at `Desktop/HouzsERP/Houzs-ERP`.

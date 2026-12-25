@@ -1,4 +1,4 @@
-import { SOFA_PRICE_TIERS, type SofaPriceTier } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, type SofaPriceTier } from '@2990s/shared';
 import { SOFA_TIER_NAME, SOFA_TIER_SHORT } from '../../lib/sofa-price-tiers';
 import styles from './SofaTierToggle.module.css';
 
@@ -32,7 +32,7 @@ export function SofaTierToggle({ value, onChange }: {
 export function SofaTierHint({ value }: { value: SofaPriceTier }) {
   return (
     <span className={styles.hint}>
-      {value === 'PRICE_1'
+      {value === ORDINARY_SOFA_TIER
         ? 'Used for every fabric, until you set a price in the fabric’s own tier. A sofa with no fabric chosen yet sells at it too.'
         : `Used when the fabric is set to ${SOFA_TIER_NAME[value]} in Fabrics. Grey = no price here yet, so it sells at the one shown.`}
     </span>

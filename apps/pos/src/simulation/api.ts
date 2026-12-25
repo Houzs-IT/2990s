@@ -232,7 +232,7 @@ function sofaFabricDeltaSen(store: Store, sofa: OrderedSofa, after: Row): number
     .map((p) => ({ code: p.code, sellPriceSen: p.sell_price_sen, seatHeightPrices: p.seat_height_prices as never }));
   const combos = liveCombosOf(store, base)
     .map((r) => ({ ...r, pricesByHeight: r.sellingPricesByHeight, tierPrices: comboTierPricesOf(r.tierPrices) })) as never;
-  const tier = (v: Row) => sofaTierOfFabric(v, pricedLibrary(store), pricedColours(store)) ?? 'PRICE_1';
+  const tier = (v: Row) => sofaTierOfFabric(v, pricedLibrary(store), pricedColours(store));
   return Math.round(orderedSofaPrices(sofa, { sellingRows, modelCode: base }, combos).changeRM(tier(sofa.variants), tier(after)) * 100);
 }
 const buildCompartmentsOf = (members: Row[]): string[] =>

@@ -13,14 +13,15 @@
 // out SKUs of a DEACTIVATED Model, so such a sofa now has no price map and the
 // cap refuses its voucher money rather than under-spending it.
 //
-// ⚠️ The map is built with `sofaModuleSellingPricesFromSkus`, the same function
+// ⚠️ The map is built with `sofaModulePriceBookFromSkus`, the same function
 // the server's drift gate uses, at the same `depth`. The one input we cannot
 // match is the fabric TIER — the server resolves it from the line's fabric and
-// we pass null. That is why the caller spends only a fraction of the value this
-// produces (SOFA_LEAD_MODULE_SAFETY in voucher-apply.ts) rather than all of it.
+// we take the ordinary fabrics'. That is why the caller spends only a fraction of
+// the value this produces (SOFA_LEAD_MODULE_SAFETY in voucher-apply.ts) rather
+// than all of it.
 // ----------------------------------------------------------------------------
 import { useMemo } from 'react';
-import { sofaModuleSellingPricesFromSkus } from '@2990s/shared/sofa-build';
+import { ORDINARY_SOFA_TIER, sofaModulePriceBookFromSkus, sofaModulePricesAtTier } from '@2990s/shared';
 import { useMfgCatalogSnapshot, type MfgCatalogRow } from './queries';
 
 interface SofaPriceIndex {
@@ -30,7 +31,7 @@ interface SofaPriceIndex {
   rowsByBaseModel: Map<string, Array<{
     code: string;
     sellPriceSen: number | null;
-    seatHeightPrices: Parameters<typeof sofaModuleSellingPricesFromSkus>[0][number]['seatHeightPrices'];
+    seatHeightPrices: Parameters<typeof sofaModulePriceBookFromSkus>[0][number]['seatHeightPrices'];
   }>>;
 }
 
@@ -80,16 +81,7 @@ export const useSofaModulePrices = () => {
       if (!base) return null;
       const rows = index.rowsByBaseModel.get(base);
       if (!rows || rows.length === 0) return null;
-      /* PRICE_1, not null. A null tier defaults to PRICE_2 inside
-         resolveSeatHeightSelling, which has NO any-tier fallback by design — so
-         a Model priced only at PRICE_1 (which is how the live catalog is
-         populated: PRICE_1 seat-height rows, sell_price_sen null throughout)
-         resolves every module to 0 and hands back an empty map.
-         PRICE_1 also covers the other direction: the resolver falls back to
-         PRICE_2 when no exact PRICE_1 row exists. And it matches how the POS
-         itself prices the build (queries.ts — "run at P1"), so the cap stays
-         consistent with the build total we are measuring against. */
-      const map = sofaModuleSellingPricesFromSkus(rows, base, depth ?? '24', 'PRICE_1');
+      const map = sofaModulePricesAtTier(sofaModulePriceBookFromSkus(rows, base, depth ?? '24'), ORDINARY_SOFA_TIER);
       /* Return the map even when it is EMPTY. Null means "this Model is
          unknown to us"; an empty map means "this Model is known and not one of
          its modules carries a price" — which is a real, common state (Telluc,

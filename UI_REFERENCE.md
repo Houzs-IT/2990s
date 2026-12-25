@@ -171,9 +171,9 @@ When porting this to React + Vite + RR7:
 ### Combo Pricing · each price tier on its own · 25 December 2026
 
 Owner asked why a set priced at P2 only also showed on P1, and why deleting it there took
-its P2 price. A tier now lists only the combos it sells, at their own price or, in grey, a
-cheaper tier's. Under a Model's cards, "Not sold at Price 1" names the others in one line
-each, with the tiers they are priced at and Set a price. The bin shows only where the tier
+its P2 price. A tier now lists only the combos it sells, at their own price or, in grey, the
+one they sell at there. Under a Model's cards, "Not sold at Price 2" names the others in one
+line each, with the tiers they are priced at and Set a price. The bin shows only where the tier
 has a price of its own. It opens a dialog that says what stays and what those fabrics sell
 at next, with two choices: this tier only, or the combo with every price. A combo saved from
 the form at a tier the page is not on moves the page to that tier.
@@ -201,14 +201,15 @@ nothing priced says so in the module list.
 Owner requested that a sofa have a selling price of its own for each fabric tier, "like
 this" of the Houzs ERP's TIER toggle, and that Fabric Pricing become an add-on on top of
 it. SKU Master's Sofa view and Combo Pricing carry a P1 | P2 | P3 (HL) | P4 (FL) toggle
-over their existing price grids; a figure in grey is not a price of its own but what the
-module or combo sells at there. On both, the toggle sits at the right end of the row that
-picks the Model, and what the tier is for sits under it, beside the count, so neither
-takes a row of its own; on a narrow screen they go under the Model. The combo form has the
-same toggle over its price table. Fabrics gains a Sofa price select, one colour at a time
-or a whole series. Fabric Pricing is renamed Fabric Add-on, and its levels read No add-on
-/ Add-on A / Add-on B. On a sofa's fabric chips the amount is what choosing that fabric
-changes on the total: its add-on plus the difference in the sofa's own price.
+over their existing price grids, and open on P2, the ordinary fabrics' price; a figure in
+grey is not a price of its own but what the module or combo sells at there. On both, the
+toggle sits at the right end of the row that picks the Model, and what the tier is for sits
+under it, beside the count, so neither takes a row of its own; on a narrow screen they go
+under the Model. The combo form has the same toggle over its price table. Fabrics gains a
+Sofa price select, one colour at a time or a whole series. Fabric Pricing is renamed Fabric
+Add-on, and its levels read No add-on / Add-on A / Add-on B. On a sofa's fabric chips the
+amount is what choosing that fabric changes on the total: its add-on plus the difference in
+the sofa's own price.
 
 ### Sofa accessories · lumbar pillow, and one switch · 25 December 2026
 

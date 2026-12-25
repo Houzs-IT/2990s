@@ -2,6 +2,7 @@
 // 2026-12-25), for the figures My Orders shows before saving. The same working
 // as Houzs's tbc-update (its scm/lib/sofa-fabric-change.ts), which books it.
 import {
+  ORDINARY_SOFA_TIER,
   SOFA_PRICE_TIERS,
   comboAtPwpPrices,
   computeSofaSellingAtTier,
@@ -58,11 +59,11 @@ export const orderedSofaPrices = (
     at.set(tier, known);
     return known;
   };
-  // Houzs writes the tier a sofa was sold at on its line; none = Price 1.
-  const soldAt = SOFA_PRICE_TIERS.find((t) => t === v.sofaPriceTier) ?? 'PRICE_1';
+  // Houzs writes the tier a sofa was sold at on its line; none = the ordinary one.
+  const soldAt = SOFA_PRICE_TIERS.find((t) => t === v.sofaPriceTier) ?? ORDINARY_SOFA_TIER;
   return {
-    /** RM this sofa costs more in a fabric of `tier` than in a Price 1 fabric. */
-    extraRM: (tier: SofaPriceTier): number => (priceAt(tier).total - priceAt('PRICE_1').total) / 100,
+    /** RM this sofa costs more in a fabric of `tier` than in an ordinary one. */
+    extraRM: (tier: SofaPriceTier): number => (priceAt(tier).total - priceAt(ORDINARY_SOFA_TIER).total) / 100,
     /** RM the bill moves by when its fabric goes from one tier to another. */
     changeRM: (from: SofaPriceTier, to: SofaPriceTier): number =>
       sofaFabricTierChange({ soldAt, from, to, priceAt }).deltaSen / 100,
