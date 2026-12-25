@@ -696,6 +696,12 @@ the page is POS › System › AI Connector.
   it by itself, `turned` brings an end of a 7FT / 6FT sofa forward. A combo is only a set (its
   slots sorted, either hand), so by its name the tool works out how it can stand and asks when there is
   more than one way. A combo that has cushions in its price is shown and sold with them on.
+- 🔑 **An open POS does not see a cart changed here.** `lib/cart-sync.ts` reads the cart when someone signs
+  in or the app loads, and writes its own over it afterwards. The tools say to close the POS and open it
+  again (`RELOAD` in `ai/selling.ts`); without that, an order placed from the cart can be placed twice.
+- 🔑 **A voucher code on a cart or a quote may be dead** (used, given back, or cut when a quantity went down).
+  Houzs deletes the codes of a line, never the line. `withCodes` in `ai/basket.ts` puts a live one in its
+  place, as `lib/pwp-code-sync.ts` does on the tablet, and refuses when there is none.
 - **What only a person does:** a customer's signature (an order placed here is printed and signed
   afterwards), a PIN or a password, and who may use the connector.
 - What Houzs says about a person is asked again when it is more than ten minutes old. Without a

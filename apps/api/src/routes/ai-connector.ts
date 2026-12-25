@@ -139,10 +139,10 @@ aiConnector.post('/consent', async (c) => {
   if (proof === 'signIn') return c.json({ error: 'sign_in_again', reason: 'Please sign in again first, so we know it is you.' }, 403);
   const refused = proof === 'pin' ? await pinRefused(c, pin ?? '') : null;
   if (refused) return c.json({ error: 'wrong_pin', reason: refused }, 403);
-  // Before the code exists: it belongs to a person on record.
-  await vouch(g.sb, g.caller);
   // Were their last session over without anyone having noticed, this app would end with the ones before it.
   const now = person && await freshen(c.env, g.sb, { ...person, vouchedAt: null });
+  // Before the code exists: it belongs to a person on record.
+  await vouch(g.sb, g.caller);
   const code = await allowSignIn(g.sb, request, ask, g.caller.userId);
   if (code && !now?.houzsKey) await linkHouzs(c.env, g.sb, g.caller.userId, bearerOf(c.req)!);
   return code ? back({ code }) : gone(c, EXPIRED);

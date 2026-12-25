@@ -109,6 +109,8 @@ const quoteBody = (lines: CartLine[]) => { const total = Math.round(cartSubtotal
 /** The tablet reads its cart when it is opened, and not again. */
 const RELOAD = 'If the POS is open on a tablet, close it there and open it again. Until then it shows the cart as it was, and a change made there replaces this one.';
 
+const FIX_QUOTE = 'Take it out of the quote with edit_quote, and add it again.';
+
 const editShape = {
   add: z.array(lineArg).max(30).optional(), remove: z.array(name('An item, by its name or its number in the list')).max(30).optional(),
   set_quantity: z.array(z.object({ item: name('The item, by its name or its number in the list'), quantity: z.number().int().min(1).max(99) }).strict()).max(30).optional(),
@@ -166,7 +168,7 @@ const source = { items: z.array(lineArg).min(1).max(30).optional(), quote: words
 async function bought(k: Kit, a: { items?: AskedLine[]; quote?: string; from_cart?: boolean }): Promise<{ basket: Basket; quote: Quote | null; cart: boolean }> {
   if ([a.items, a.quote, a.from_cart].filter(Boolean).length !== 1) throw new Refusal('Say what is bought in one way: items, a saved quote, or from_cart.');
   if (a.items) return { basket: vouchersHold(await fill(k, a.items), 'Give another voucher, or leave it out.'), quote: null, cart: false };
-  if (a.quote) { const quote = await pickQuote(k, a.quote); return { basket: vouchersHold(await basketOf(k, quote.cart), 'Take it out of the quote with edit_quote, and add it again.'), quote, cart: false }; }
+  if (a.quote) { const quote = await pickQuote(k, a.quote); return { basket: vouchersHold(await basketOf(k, quote.cart), FIX_QUOTE), quote, cart: false }; }
   const cart = await cartNow(k);
   if (!cart.lines.length) throw new Refusal('The cart is empty.');
   return { basket: vouchersHold(await basketOf(k, cart.lines), 'Take it out of the cart with change_cart, and add it again.'), quote: cart.sourceQuoteId ? (await quotesNow(k)).find((q) => q.id === cart.sourceQuoteId) ?? null : null, cart: true };
@@ -268,7 +270,7 @@ export const SELLING_TOOLS: Tool[] = [
       }
       if (a.load_quote) {
         const q = await pickQuote(k, a.load_quote);
-        const [was, b] = [await basketOf(k, cart.lines), await basketOf(k, q.cart)];
+        const [was, b] = [await basketOf(k, cart.lines), vouchersHold(await basketOf(k, q.cart), FIX_QUOTE)];
         return {
           title: `Load the quote for ${q.customer_name} into the cart`, note: RELOAD, lines: [...was.lines.map((l) => ({ what: 'Taken out', from: sayLine(was, l), to: '' })), ...b.lines.map((l) => ({ what: 'Added', from: '', to: sayLine(b, l) }))],
           run: async (d) => { await d.send({ to: 'houzs', method: 'PUT', path: '/pos-cart', body: { lines: await withCodes(k, d, b), sourceQuoteId: q.id } }); },

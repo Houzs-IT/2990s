@@ -586,11 +586,13 @@ export const ORDER_TOOLS: Tool[] = [
       if (p.kind !== 'sofa') throw new Refusal(`${p.card.name} is not a sofa.`);
       const made = await sofaItem(k, p, asked, pieces);
       if (made.lines.length > 1) throw new Refusal('This layout has Sofa Accessories in it, and those cannot be added to an order that is placed. Choose one without them.');
-      if (made.unit < i.totalSen) throw new Refusal(`This sofa comes to ${rm(made.unit)}, below the ${rm(i.totalSen)} that was agreed. The bill cannot go below that.`);
+      // A discount on the sofa there now stays on the one that takes its place.
+      const after = made.unit - i.discountSen;
+      if (after < i.totalSen) throw new Refusal(`This sofa comes to ${rm(after)}, below the ${rm(i.totalSen)} that was agreed. The bill cannot go below that.`);
       const body = await asItem(k, made);
       return {
         title: `Exchange the sofa on ${o.doc} for ${customerOf(o.so)}`, note: made.open.length ? `Still to confirm: ${made.open.join(', ')}.` : undefined,
-        lines: [{ what: 'Sofa', from: i.name, to: `${p.card.name}: ${made.said.join('; ')}` }, ...changed([{ what: 'Price', from: rm(i.totalSen), to: rm(made.unit) }])],
+        lines: [{ what: 'Sofa', from: i.name, to: `${p.card.name}: ${made.said.join('; ')}` }, ...changed([{ what: 'Price', from: rm(i.totalSen), to: rm(after) }])],
         run: async (d) => { await withTurn(d, o, (headers) => d.send({ to: 'houzs', method: 'POST', path: at(o.doc, `/items/${i.line.id}/tbc-swap-sofa`), headers, body: { item: body } })); },
       };
     },

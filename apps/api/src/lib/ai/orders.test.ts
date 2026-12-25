@@ -168,6 +168,12 @@ describe('the items', () => {
     expect(await boss.refused('swap_order_sofa', { order: doc, item: 'BOOQIT', product: 'BOOQIT', layout: '1A(LHF) + 1NA + 1A(RHF)', seat_size: '28', fabric: 'EZ' })).toMatch(/below the RM 4,105 that was agreed/);
     await (await boss.propose('swap_order_sofa', { order: doc, item: 'BOOQIT', product: 'BOOQIT', layout: '2A(LHF) + 1A(RHF)', seat_size: '28', fabric: 'EZ' })).yes();
     expect((await boss.look('get_order', { order: doc })).items[0]).toMatchObject({ total: 'RM 5,105' });
+
+    // Sold with the delivery fee taken off it, RM 125 on each of its two compartments. Houzs carries over the
+    // discount of the one the exchange is made on, so that is the price the person is shown.
+    await (await boss.propose('create_order', { ...NEW, items: [SOFA], remove_delivery_fee: true, payments: [{ amount_rm: 2200, method: 'Cash', slip_file: await boss.file() }] })).yes();
+    const off = orders().at(-1)!.salesOrder.doc_no as string;
+    expect((await boss.propose('swap_order_sofa', { order: off, item: 'BOOQIT', product: 'BOOQIT', layout: '2A(LHF) + 1A(RHF)', seat_size: '28', fabric: 'EZ' })).shown).toContain('Price: RM 3,855 → RM 4,980');
   });
 
   it('adds an item at today\'s price, or free under a campaign', async () => {
