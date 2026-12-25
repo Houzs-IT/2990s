@@ -6,6 +6,7 @@ import {
   accessoryLines,
   accessoryRects,
   boundsWithArms,
+  comboAccessoryChoices,
   extraArmsOf,
   describeNeeded,
   fmtAccessoryPrice,
@@ -387,5 +388,35 @@ describe('order lines', () => {
     expect(accessoryLines(placed, unpriced, null).map((l) => l.code)).toEqual(['AR01']);
     expect(unpricedAccessories(placed, unpriced).map((o) => o.code)).toEqual(['BC06']);
     expect(accessoriesTotalSen(placed, unpriced)).toBe(8000);
+  });
+});
+
+describe('what a combo of a sofa Model can include', () => {
+  const model = (id: string, over: { active?: boolean; allowed_options?: unknown } = {}) =>
+    ({ id, active: true, allowed_options: {}, ...over });
+  const sku = (model_id: string, code: string, over: Partial<{ sell_price_sen: number | null; status: string; pos_active: boolean }> = {}) =>
+    ({ model_id, code, name: `${code} name`, sell_price_sen: 29000, status: 'ACTIVE', pos_active: true, ...over });
+
+  it('lists the accessories the Model ticks, by code, and keeps one not shown in POS or not priced yet', () => {
+    // 8212 on 2026-12-25: both ticked in Modular, neither on the tablet yet.
+    const choices = comboAccessoryChoices(
+      { sofa_accessories: ['sb03', 'bc07', 'bc06'] },
+      [model('sb03'), model('bc07'), model('bc06'), model('ar01')],
+      [sku('sb03', 'SB03', { pos_active: false }), sku('bc07', 'BC07-MF', { pos_active: false, sell_price_sen: null }), sku('bc06', 'BC06'), sku('ar01', 'AR01')],
+    );
+    expect(choices).toEqual([
+      { modelId: 'bc06', code: 'BC06', name: 'BC06 name', priceSen: 29000, inPos: true },
+      { modelId: 'bc07', code: 'BC07-MF', name: 'BC07-MF name', priceSen: null, inPos: false },
+      { modelId: 'sb03', code: 'SB03', name: 'SB03 name', priceSen: 29000, inPos: false },
+    ]);
+  });
+
+  it('leaves out what no canvas can ever offer: off the sofa, retired, or without an active SKU', () => {
+    const ticked = { sofa_accessories: ['pillow', 'retired', 'dead', 'gone', 'bc06'] };
+    const models = [model('pillow', { allowed_options: { on_sofa: false } }), model('retired', { active: false }), model('dead'), model('bc06')];
+    const skus = [sku('pillow', 'SQUARE PILLOW'), sku('retired', 'OLD'), sku('dead', 'DEAD', { status: 'INACTIVE' }), sku('bc06', 'BC06')];
+    expect(comboAccessoryChoices(ticked, models, skus).map((c) => c.code)).toEqual(['BC06']);
+    expect(comboAccessoryChoices({}, models, skus)).toEqual([]);
+    expect(comboAccessoryChoices(undefined, models, skus)).toEqual([]);
   });
 });

@@ -834,6 +834,16 @@ The new POS opts into accessory-aware lists with `includeAccessories=1`. Houzs
 hides inclusive combos and accessory-bearing Quick Picks from older cached POS
 clients, which would otherwise ignore the pieces and misprice the set.
 
+Since 2026-12-25 **New combo** (Products › Combo Pricing) adds the pieces too, not only
+the Custom build's Add to Combo Price: + Add Sofa Accessory lists what the chosen Model
+ticks in Modular › Sofa accessories (`comboAccessoryChoices`), including one not shown in
+POS or not priced yet — it says so, and the combo matches nothing until a sofa can carry
+the piece. A combo's **label is only text**: 8212's first two combos had the pieces typed
+into the label and none in the combo, so the set would have charged them on top. The card's
+"Includes …" line is the real content. Modules and pieces are fixed at create (Houzs's PUT
+keeps the original's); to change them, create a new combo and delete the old one. Delete
+retires one version, so an edited combo's earlier version comes back until it is deleted too.
+
 Global and personal Quick Picks carry `layout: { cells, accessories }` alongside
 legacy modules/depth. Restore stable cell/piece identities, positions and colours;
 use the saved depth when reflowing to a different seat size. Quick Picks store no

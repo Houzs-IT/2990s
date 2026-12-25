@@ -2,7 +2,7 @@ import { splitVoucherAcrossLines } from '@2990s/shared/voucher-split';
 import { PAYMENT_METHOD_CODES } from '@2990s/shared/payment-methods';
 import { missingVariantAxes } from '@2990s/shared/so-variant-rule';
 import { buildSpecialsPoolFromAddons, computeMfgLinePrice, type MfgPricingProduct } from '@2990s/shared/mfg-pricing';
-import { buildVariantSummary, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode } from '@2990s/shared';
+import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode } from '@2990s/shared';
 import { meetsProceedGate, meetsProcessingDatePaymentGate } from '@2990s/shared/order-rules';
 import { splitSofaBuildIntoModuleLines } from '@2990s/shared/so-sofa-split';
 import { planVoucher } from '../lib/voucher-apply';
@@ -20,7 +20,7 @@ import { commissionDispatch, commissionOrdersDispatch, resetCommissionSimulation
 export const SIMULATION_STORAGE_KEY = '2990:mobile-simulation:v1';
 type Row = Record<string, any>;
 type StoredOrder = { salesOrder: Row; items: Row[]; payments: Row[] };
-type Store = { version: 1; serial: number; cart: { lines: Row[]; sourceQuoteId: string | null }; orders: StoredOrder[]; quotes: Row[]; picks: Row[]; pwp: Row[]; slips: Record<string, Row>; redemptions: Row[]; idempotency: Record<string, { body: string; docNo: string }>; modelOptions?: Record<string, Row>; modelActive?: Record<string, boolean>; skuPosActive?: Record<string, boolean>; specialAddons?: Row[] };
+type Store = { version: 1; serial: number; cart: { lines: Row[]; sourceQuoteId: string | null }; orders: StoredOrder[]; quotes: Row[]; picks: Row[]; pwp: Row[]; slips: Record<string, Row>; redemptions: Row[]; idempotency: Record<string, { body: string; docNo: string }>; modelOptions?: Record<string, Row>; modelActive?: Record<string, boolean>; skuPosActive?: Record<string, boolean>; specialAddons?: Row[]; combos?: Row[] };
 let memory: Store | undefined;
 // Modular saves (PATCH /product-models/:id, and a SKU's posActive through PATCH
 // /mfg-products/:id) change a fixture Model's allowed_options and active, and a
@@ -204,6 +204,12 @@ function itemEditIssue(order: StoredOrder): Response | null {
   if (order.salesOrder.processing_date && order.salesOrder.processing_date < today()) return failure('so_locked_processing', 'The Processing Date has passed; products and dates are locked.', 409);
   return null;
 }
+// Products › Combo Pricing by Houzs's rules (its scm/routes/pos-sofa-combos.ts):
+// one set = Model + modules + sofa accessories, its newest version is the live
+// one, an edit adds a version and a delete retires one. The fixtures until a save.
+const combosOf = (store: Store): Row[] => store.combos ?? clone(fixtures.combos);
+const comboSetKey = (c: Row) => JSON.stringify([c.baseModel, comboSlotsKey(c.modules), comboAccessoriesKey(c.accessories)]);
+const newestCombo = (a: Row, b: Row) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.createdAt.localeCompare(a.createdAt);
 function filteredProducts(params: URLSearchParams) {
   return fixtures.products.filter((p) => (!params.get('id') || p.id === params.get('id')) && (!params.get('modelId') || p.model_id === params.get('modelId')) && (!params.get('baseModel') || p.base_model === params.get('baseModel')) && (!params.get('category') || p.category === params.get('category')) && (!params.get('search') || `${p.name} ${p.code}`.toLowerCase().includes(params.get('search')!.toLowerCase())));
 }
@@ -283,7 +289,30 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
   })) });
   if (path === '/pos-pools/size-library') return json({ rows: fixtures.sizeLibrary });
   if (path === '/maintenance-config/resolved') return json({ data: fixtures.maintenance, effectiveFrom: '2020-01-01', hasPendingPriceChange: false, pendingEffectiveFrom: null });
-  if (path === '/pos-pools/sofa-combos' || path === '/sofa-combos') return json({ rules: fixtures.combos });
+  const comboPath = /^(?:\/pos-pools)?\/sofa-combos(?:\/([^/]+))?$/.exec(path);
+  if (comboPath) {
+    const combos = combosOf(store);
+    const id = comboPath[1];
+    if (method === 'GET') {
+      const ofModel = combos.filter((c) => !params.get('baseModel') || c.baseModel === params.get('baseModel')).sort(newestCombo);
+      if (id === 'history') {
+        const set = comboSetKey({ baseModel: params.get('baseModel'), modules: JSON.parse(params.get('modules') ?? '[]'), accessories: JSON.parse(params.get('accessories') ?? '[]') });
+        return json({ rules: ofModel.filter((c) => comboSetKey(c) === set) });
+      }
+      const live = ofModel.filter((c) => !c.deletedAt && c.effectiveFrom <= today());
+      return json({ rules: live.filter((c, i) => live.findIndex((x) => comboSetKey(x) === comboSetKey(c)) === i) });
+    }
+    const from = combos.find((c) => c.id === id);
+    if (id && !from) return failure('not_found', 'Demo combo not found.', 404);
+    if (method === 'DELETE') {
+      store.combos = combos.map((c) => (c.id === id ? { ...c, deletedAt: now() } : c));
+      save(); return json({ ok: true });
+    }
+    const set = from ?? { baseModel: body.baseModel, modules: body.modules, accessories: body.accessories ?? [], tier: body.tier ?? null };
+    const saved = { id: uid('combo'), baseModel: set.baseModel, modules: set.modules, accessories: set.accessories ?? [], tier: set.tier, customerId: null, pricesByHeight: {}, sellingPricesByHeight: body.sellingPricesByHeight ?? {}, pwpPricesByHeight: body.pwpPricesByHeight ?? {}, label: body.label ?? null, effectiveFrom: body.effectiveFrom, deletedAt: null, notes: body.notes ?? '', createdAt: now(), updatedAt: now(), createdBy: null };
+    store.combos = [...combos, saved];
+    save(); return json(saved, 201);
+  }
   if (path === '/sofa-quick-picks') return json({ picks: fixtures.quickPicks });
   if (path.startsWith('/personal-quick-picks')) {
     if (method === 'POST') { const pick = { ...body, id: uid('pick'), modules: body.modules.map((m: string | string[]) => Array.isArray(m) ? m : [m]), sortOrder: store.picks.length, createdAt: now() }; store.picks.push(pick); save(); return json(pick, 201); }
