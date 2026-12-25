@@ -181,7 +181,7 @@ export const Marketing = () => {
         {tab === 'story' && (storyError
           ? <p className={s.errorNote}>Could not load Product story: {storyError.message}</p>
           : stories.data && models.data
-            ? <StoryListTab models={storyModels(models.data, stories.data.stories.map((x) => x.modelId))} stories={stories.data.stories} />
+            ? <StoryListTab models={storyModels(models.data, stories.data.stories.map((x) => x.modelId))} state={stories.data} toast={show} />
             : <p className={s.loading}>Loading…</p>)}
         {tab === 'maintenance' && state.data && <MaintenanceTab state={state.data} toast={show} />}
         {tab === 'sales' && (

@@ -2,10 +2,17 @@
 // /product-stories — the story behind a Model: what Marketing writes, what every
 // sales person shows, and what a customer opens from a link (migration 0229).
 //
+// ── SERIES (migration 0236, owner 2026-12-25) ───────────────────────────────
+// 2990's Signature, Beyond and Atelier, and Non-series. A series belongs to the
+// PRODUCT, story or no story (`product_series_models`; no row = Non-series), and
+// a story follows it. Marketing writes each one's name, description, tone and
+// features (`product_series`). product_stories.series is filled but never read.
+//
 // ── WHO MAY DO WHAT ─────────────────────────────────────────────────────────
 //   · read a story, make a link   any signed-in Houzs member (owner 2026-12-21:
 //                                 every sales person may share)
-//   · write, upload, remove       the Marketing rule (`canUseMarketing`)
+//   · write, upload, remove,      the Marketing rule (`canUseMarketing`)
+//     and everything on series
 //   · /public/:token, /open/:token, GET /media/*   anyone. A token is 128 random
 //                                 bits, a media key a random uuid; neither lists.
 //
@@ -107,11 +114,17 @@ export const contentSchema = z.object({
 });
 export type StoryContent = z.infer<typeof contentSchema>;
 
+/** 0 is Non-series. */
+const seriesNo = z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]);
+const modelName = z.string().trim().min(1).max(200);
+
 const saveSchema = z.object({
   modelId: z.string().trim().min(1).max(64),
-  modelName: z.string().trim().min(1).max(200),
+  modelName,
   category: z.string().trim().min(1).max(60),
-  series: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  /** Sent only when this writer changed it: someone else may have set the
+   *  product's series while the story was open. Absent leaves it as it is. */
+  series: seriesNo.optional(),
   content: contentSchema,
   /** The version being replaced; absent on a first save. */
   baseUpdatedAt: z.string().nullable().optional(),
@@ -123,7 +136,19 @@ const listSchema = z.object({
   groups: z.array(z.tuple([z.string().max(100), z.array(z.string().max(100)).max(100)])).max(6),
 });
 
-const SELECT = 'id, model_id, model_name, category, series, content, created_at, updated_at, updated_by_name';
+/** What Marketing writes about a series itself. */
+const seriesInfoSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  description: z.string().max(5000).default(''),
+  tone: z.string().max(2000).default(''),
+  features: z.string().max(2000).default(''),
+  /** The version being replaced. */
+  baseUpdatedAt: z.string().min(1),
+});
+
+const SELECT = 'id, model_id, model_name, category, content, created_at, updated_at, updated_by_name';
+const SERIES_SELECT = 'series, name, description, tone, features, updated_at, updated_by_name';
+/** Non-series has no price of its own, so its stories show none. */
 const PRICE: Record<number, number> = { 1: 2990, 2: 3990, 3: 4990 };
 
 /** Read stored content back; anything malformed reads as empty, never as a crash. */
@@ -132,20 +157,33 @@ const contentOf = (raw: unknown): StoryContent => {
   return p.success ? p.data : contentSchema.parse({});
 };
 
-const toWire = (r: Record<string, unknown>) => ({
+const toWire = (r: Record<string, unknown>, series: number) => ({
   id: String(r.id),
   modelId: String(r.model_id),
   modelName: String(r.model_name),
   category: String(r.category),
-  series: Number(r.series),
+  series,
   content: contentOf(r.content),
   updatedAt: String(r.updated_at),
   updatedByName: r.updated_by_name == null ? null : String(r.updated_by_name),
 });
 
+const seriesToWire = (r: Record<string, unknown>) => ({
+  series: Number(r.series),
+  name: String(r.name),
+  description: String(r.description ?? ''),
+  tone: String(r.tone ?? ''),
+  features: String(r.features ?? ''),
+  updatedAt: String(r.updated_at),
+  updatedByName: r.updated_by_name == null ? null : String(r.updated_by_name),
+});
+
+/** The series a product is in, and what it is called. */
+interface ProductSeries { series: number; name: string }
+
 /** What a customer may see. See the header. */
-export const publicStory = (r: Record<string, unknown>, showPrice: boolean) => {
-  const s = toWire(r);
+export const publicStory = (r: Record<string, unknown>, of: ProductSeries, showPrice: boolean) => {
+  const s = toWire(r, of.series);
   const c = s.content;
   const filled = c.items.filter((x) => x.name.trim() && x.t.trim());
   const ids = new Set(filled.map((x) => x.id));
@@ -153,6 +191,8 @@ export const publicStory = (r: Record<string, unknown>, showPrice: boolean) => {
     modelName: s.modelName,
     category: s.category,
     series: s.series,
+    // "Non-series" is a word for staff.
+    seriesName: of.series ? of.name : '',
     price: showPrice ? PRICE[s.series] ?? null : null,
     content: {
       hero: c.hero,
@@ -183,17 +223,24 @@ const issues = (e: z.ZodError) => e.issues.map((i) => ({ path: i.path, message: 
 productStories.get('/', async (c) => {
   const g = await staff(c);
   if (!g.ok) return g.res;
-  const { data, error } = await admin(c)
-    .from('product_stories').select(SELECT).is('archived_at', null).order('updated_at', { ascending: false });
+  const sb = admin(c);
+  const [stories, lists, series, members] = await Promise.all([
+    sb.from('product_stories').select(SELECT).is('archived_at', null).order('updated_at', { ascending: false }),
+    sb.from('product_story_lists').select('category, groups'),
+    sb.from('product_series').select(SERIES_SELECT).order('series'),
+    sb.from('product_series_models').select('model_id, series'),
+  ]);
+  const error = stories.error ?? lists.error ?? series.error ?? members.error;
   if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
-  const lists = await admin(c).from('product_story_lists').select('category, groups');
-  if (lists.error) return c.json({ error: 'fetch_failed', reason: lists.error.message }, 500);
+  const seriesOf: Record<string, number> = Object.fromEntries((members.data ?? []).map((r) => [String(r.model_id), Number(r.series)]));
   return c.json({
-    stories: (data ?? []).map((r) => toWire(r as Record<string, unknown>)),
+    stories: (stories.data ?? []).map((r) => toWire(r as Record<string, unknown>, seriesOf[String(r.model_id)] ?? 0)),
     lists: Object.fromEntries((lists.data ?? []).flatMap((r) => {
       const l = listSchema.safeParse(r);
       return l.success ? [[l.data.category, l.data.groups]] : [];
     })),
+    series: (series.data ?? []).map((r) => seriesToWire(r as Record<string, unknown>)),
+    seriesOf,
   });
 });
 
@@ -209,6 +256,55 @@ productStories.put('/lists', async (c) => {
   return c.json({ ok: true });
 });
 
+/* ── series ───────────────────────────────────────────────────────────────── */
+
+interface By { id: string; name: string }
+const byOf = (caller: HouzsCaller): By => ({ id: String(caller.userId), name: caller.name || 'Staff' });
+
+/** null when it cannot be read. A product with no row is in Non-series. */
+async function readSeries(sb: SupabaseClient, modelId: string): Promise<ProductSeries | null> {
+  const { data, error } = await sb.from('product_series_models')
+    .select('series, product_series(name)').eq('model_id', modelId).maybeSingle();
+  if (error) return null;
+  const r = data as unknown as { series: number; product_series: { name: string } | null } | null;
+  return { series: Number(r?.series ?? 0), name: r?.product_series?.name ?? '' };
+}
+
+/** Put a product in a series: null when done, else why not. */
+async function setSeries(sb: SupabaseClient, modelId: string, name: string, series: number, by: By): Promise<string | null> {
+  const { error } = await sb.from('product_series_models').upsert({
+    model_id: modelId, model_name: name, series, updated_by: by.id, updated_by_name: by.name, updated_at: new Date().toISOString(),
+  }, { onConflict: 'model_id' });
+  return error?.message ?? null;
+}
+
+productStories.put('/models/:modelId{[A-Za-z0-9_-]{1,64}}/series', async (c) => {
+  const g = await editor(c);
+  if (!g.ok) return g.res;
+  const body = z.object({ modelName, series: seriesNo }).safeParse(await json(c));
+  if (!body.success) return c.json({ error: 'validation_failed', reason: 'Choose one of the four series.', issues: issues(body.error) }, 400);
+  const refused = await setSeries(admin(c), c.req.param('modelId'), body.data.modelName, body.data.series, byOf(g.caller));
+  if (refused) return c.json({ error: 'save_failed', reason: refused }, 500);
+  return c.json({ ok: true });
+});
+
+productStories.put('/series/:series{[0-3]}', async (c) => {
+  const g = await editor(c);
+  if (!g.ok) return g.res;
+  const parsed = seriesInfoSchema.safeParse(await json(c));
+  if (!parsed.success) return c.json({ error: 'validation_failed', reason: 'This series could not be read. It needs a name.', issues: issues(parsed.error) }, 400);
+  const { baseUpdatedAt, ...v } = parsed.data;
+  const by = byOf(g.caller);
+  const { data, error } = await admin(c).from('product_series')
+    .update({ ...v, updated_by: by.id, updated_by_name: by.name, updated_at: new Date().toISOString() })
+    .eq('series', Number(c.req.param('series'))).eq('updated_at', baseUpdatedAt).select(SERIES_SELECT).maybeSingle();
+  if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
+  if (!data) return c.json({ error: 'changed', reason: 'Someone else saved this series after you opened it. Reopen it to see their changes.' }, 409);
+  return c.json({ series: seriesToWire(data as Record<string, unknown>) });
+});
+
+/* ── saving a story ───────────────────────────────────────────────────────── */
+
 async function save(c: Ctx, storyId: string | null): Promise<Response> {
   const g = await editor(c);
   if (!g.ok) return g.res;
@@ -216,7 +312,7 @@ async function save(c: Ctx, storyId: string | null): Promise<Response> {
   if (!parsed.success) return c.json({ error: 'validation_failed', reason: 'This story could not be read.', issues: issues(parsed.error) }, 400);
   const v = parsed.data;
   const sb = admin(c);
-  const by = { id: String(g.caller.userId), name: g.caller.name || 'Staff' };
+  const by = byOf(g.caller);
   const at = new Date().toISOString();
 
   let prev: StoryContent | null = null;
@@ -226,8 +322,13 @@ async function save(c: Ctx, storyId: string | null): Promise<Response> {
     if (!data) return c.json({ error: 'not_found', reason: 'This story is no longer there.' }, 404);
     prev = contentOf((data as Record<string, unknown>).content);
   }
+  const refused = v.series === undefined ? null : await setSeries(sb, v.modelId, v.modelName, v.series, by);
+  if (refused) return c.json({ error: 'save_failed', reason: refused }, 500);
+  const series = v.series ?? (await readSeries(sb, v.modelId))?.series;
+  if (series === undefined) return c.json({ error: 'fetch_failed', reason: 'Not saved. Please try again.' }, 500);
   const row = {
-    model_id: v.modelId, model_name: v.modelName, category: v.category, series: v.series,
+    // `series` here is the old column: it takes 1 to 3, and nothing reads it (0236).
+    model_id: v.modelId, model_name: v.modelName, category: v.category, series: series || 1,
     content: stampConsent(v.content, prev, by.name, at),
     updated_by: by.id, updated_by_name: by.name, updated_at: at,
   };
@@ -239,7 +340,7 @@ async function save(c: Ctx, storyId: string | null): Promise<Response> {
   if (error?.code === '23505') return c.json({ error: 'exists', reason: 'This product already has a story. Open it from the list.' }, 409);
   if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
   if (!data) return c.json({ error: 'changed', reason: 'Someone else saved this story after you opened it. Reopen it to see their changes.' }, 409);
-  return c.json({ story: toWire(data as Record<string, unknown>) });
+  return c.json({ story: toWire(data as Record<string, unknown>, series) });
 }
 
 productStories.post('/', (c) => save(c, null));
@@ -312,7 +413,8 @@ async function shared(c: Ctx, token: string): Promise<ReturnType<typeof publicSt
   const s = share.data as { story_id: string; show_price: boolean };
   const story = await sb.from('product_stories').select(SELECT).eq('id', s.story_id).is('archived_at', null).maybeSingle();
   if (story.error || !story.data || contentOf((story.data as Record<string, unknown>).content).draft) return null;
-  return publicStory(story.data as Record<string, unknown>, s.show_price === true);
+  const of = await readSeries(sb, String(story.data.model_id));
+  return of && publicStory(story.data as Record<string, unknown>, of, s.show_price === true);
 }
 
 productStories.get('/public/:token', async (c) => {

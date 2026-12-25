@@ -5,7 +5,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { bearerToken } from './apiClient';
 import { refusalMessage } from './marketing-api';
-import type { Series, StoryContent, StoryMedia, StoryView, SuggestionGroup } from '../components/story/story-model';
+import { storySeries } from '../components/story/story-model';
+import type { Series, SeriesInfo, StoryContent, StoryMedia, StoryView, SuggestionGroup } from '../components/story/story-model';
 
 const API_URL = import.meta.env.VITE_API_URL as string | undefined;
 const BASE = `${API_URL ?? ''}/product-stories`;
@@ -14,8 +15,16 @@ export interface Story {
   id: string; modelId: string; modelName: string; category: string; series: Series;
   content: StoryContent; updatedAt: string; updatedByName: string | null;
 }
-export interface StoriesState { stories: Story[]; lists: Record<string, SuggestionGroup[]> }
-export interface StoryDraft { modelId: string; modelName: string; category: string; series: Series; content: StoryContent }
+export interface StoriesState {
+  stories: Story[]; lists: Record<string, SuggestionGroup[]>;
+  /** What is written about each series. */
+  series: SeriesInfo[];
+  /** Which series a product is in, by Model id, story or no story. Absent = Non-series. */
+  seriesOf: Record<string, Series>;
+}
+/** `series` is sent only when this writer changed it: someone may have set the
+ *  product's series from the list while the story was open. */
+export interface StoryDraft { modelId: string; modelName: string; category: string; series?: Series; content: StoryContent }
 
 const refuse = async (res: Response): Promise<never> => {
   const text = await res.text();
@@ -59,8 +68,46 @@ export const useSaveStory = () => {
         body: JSON.stringify({ ...v.draft, baseUpdatedAt: v.baseUpdatedAt }),
       }).then((r) => r.story),
     onSuccess: (story) => {
-      qc.setQueryData<StoriesState>(KEY, (o) => o && ({ ...o, stories: [story, ...o.stories.filter((x) => x.id !== story.id)] }));
+      qc.setQueryData<StoriesState>(KEY, (o) => o && ({
+        ...o, stories: [story, ...o.stories.filter((x) => x.id !== story.id)], seriesOf: { ...o.seriesOf, [story.modelId]: story.series },
+      }));
     },
+  });
+};
+
+/** Put a product in a series. The list shows it at once, and puts it back if the
+ *  save is refused. Saved one after another, so the last choice is the one kept. */
+export const useSetSeries = () => {
+  const qc = useQueryClient();
+  const show = (modelId: string, series: Series) => qc.setQueryData<StoriesState>(KEY, (o) => o && ({
+    ...o, seriesOf: { ...o.seriesOf, [modelId]: series }, stories: o.stories.map((x) => (x.modelId === modelId ? { ...x, series } : x)),
+  }));
+  return useMutation({
+    scope: { id: 'product-series' },
+    mutationFn: (v: { modelId: string; modelName: string; series: Series }) =>
+      call(`/models/${encodeURIComponent(v.modelId)}/series`, { method: 'PUT', body: JSON.stringify({ modelName: v.modelName, series: v.series }) }),
+    onMutate: async (v): Promise<Series> => {
+      await qc.cancelQueries({ queryKey: KEY });
+      const was = qc.getQueryData<StoriesState>(KEY)?.seriesOf[v.modelId] ?? 0;
+      show(v.modelId, v.series);
+      return was;
+    },
+    onSuccess: (_r, v) => { show(v.modelId, v.series); },
+    onError: (_e, v, was) => { show(v.modelId, was ?? 0); },
+  });
+};
+
+/** Save what is written about a series. */
+export const useSaveSeries = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ series, updatedAt, updatedByName: _, ...words }: SeriesInfo) =>
+      call<{ series: SeriesInfo }>(`/series/${series}`, { method: 'PUT', body: JSON.stringify({ ...words, baseUpdatedAt: updatedAt }) }).then((r) => r.series),
+    onSuccess: (info) => {
+      qc.setQueryData<StoriesState>(KEY, (o) => o && ({ ...o, series: [...o.series.filter((x) => x.series !== info.series), info] }));
+    },
+    // Refused because someone else saved it first: have theirs ready to reopen.
+    onError: () => { void qc.invalidateQueries({ queryKey: KEY }); },
   });
 };
 
@@ -84,7 +131,7 @@ export const usePublicStory = (token: string | undefined) => useQuery({
     const res = await fetch(`${BASE}/public/${encodeURIComponent(token!)}`, { cache: 'no-store' });
     if (!res.ok) return refuse(res);
     const { story } = (await res.json()) as { story: StoryView };
-    return { ...story, content: { ...story.content, photos: [] } };
+    return { ...story, seriesName: storySeries(story.series, story.seriesName), content: { ...story.content, photos: [] } };
   },
 });
 

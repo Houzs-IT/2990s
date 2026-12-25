@@ -3,7 +3,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { shareStory } from '../../lib/product-story-api';
 import { Icon, ICON, outlined } from './parts';
-import { LOOK, SANS, type StoryView } from './story-model';
+import { LOOK, SANS, isPlain, type StoryView } from './story-model';
 
 const row: CSSProperties = { width: '100%', minHeight: 50, padding: '6px 12px', border: 0, borderRadius: 10, background: 'transparent', color: '#221F20', font: `500 15px/1.35 ${SANS}`, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 14 };
 const hint: CSSProperties = { display: 'block', fontSize: 13, fontWeight: 400, color: '#5C5455' };
@@ -21,11 +21,12 @@ const save = (blob: Blob, name: string) => {
 };
 
 export const ShareMenu = ({ storyId, view, price, kind = 'share', at }: {
-  storyId: string; /** With no price; the tick decides. */ view: StoryView; price: number; kind?: 'share' | 'pdf'; at: 'header' | 'footer';
+  storyId: string; /** With no price; the tick decides. */ view: StoryView; /** null: there is none to show, so nothing to tick. */ price: number | null; kind?: 'share' | 'pdf'; at: 'header' | 'footer';
 }) => {
   const { series, modelName } = view;
   const [open, setOpen] = useState(false);
-  const [on, setOn] = useState(true);
+  const [ticked, setOn] = useState(true);
+  const on = ticked && price != null;
   const [msg, setMsg] = useState<{ t: string; bad?: boolean } | null>(null);
   const [links, setLinks] = useState<{ yes?: string; no?: string }>({});
   const [busy, setBusy] = useState(false);
@@ -44,7 +45,7 @@ export const ShareMenu = ({ storyId, view, price, kind = 'share', at }: {
     return () => { live = false; };
   }, [open, kind, on, url, storyId]);
 
-  const note = on ? '' : ' No price is shown.';
+  const note = on || price == null ? '' : ' No price is shown.';
   const say = (t: string, bad = false) => setMsg({ t: bad ? t : t + note, bad });
   const words = `${modelName}, 2990’s`;
   const go = (href: string, t: string) => { window.open(href, '_blank', 'noopener'); say(t); };
@@ -79,7 +80,7 @@ export const ShareMenu = ({ storyId, view, price, kind = 'share', at }: {
     <div onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }} style={{ position: 'relative' }}>
       <button type="button" aria-expanded={open} onClick={() => { setOpen(!open); setMsg(null); setGot(false); }}
         style={at === 'header'
-          ? { minHeight: 44, padding: 0, border: 0, background: 'transparent', color: LOOK[series].fg, font: `500 15px ${SANS}`, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8, ...(series === 1 ? { padding: '0 22px', borderRadius: 999, background: '#FFFFFF' } : {}) }
+          ? { minHeight: 44, padding: 0, border: 0, background: 'transparent', color: LOOK[series].fg, font: `500 15px ${SANS}`, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8, ...(isPlain(series) ? { padding: '0 22px', borderRadius: 999, background: '#FFFFFF' } : {}) }
           : { ...outlined(series), padding: '0 24px', gap: 10 }}>
         <Icon d={kind === 'pdf' ? ICON.down : ICON.share} />{name}
       </button>
@@ -88,12 +89,12 @@ export const ShareMenu = ({ storyId, view, price, kind = 'share', at }: {
           <div onClick={() => setOpen(false)} aria-hidden="true" style={{ position: 'fixed', inset: 0, zIndex: 39 }} />
           <div role="group" aria-label={kind === 'pdf' ? 'Download PDF' : 'Share this story'} style={{ position: 'absolute', right: 0, ...(at === 'header' ? { top: 'calc(100% + 10px)' } : { bottom: 'calc(100% + 10px)' }), zIndex: 40, width: 320, boxSizing: 'border-box', padding: 10, background: '#FFFFFF', border: '1px solid #DAD5CB', borderRadius: 16, boxShadow: '0 16px 40px rgba(20,14,14,.28)', color: '#221F20', textAlign: 'left' }}>
             <div style={{ padding: `8px 12px ${kind === 'pdf' ? 10 : 6}px`, fontSize: 16, fontWeight: 600 }}>{kind === 'pdf' ? 'Download PDF' : 'Share this story'}</div>
-            <div style={{ paddingBottom: kind === 'pdf' ? 0 : 6 }}>
+            {price != null && <div style={{ paddingBottom: kind === 'pdf' ? 0 : 6 }}>
               <button type="button" role="checkbox" aria-checked={on} onClick={() => { setOn(!on); setMsg(null); setGot(false); }} style={{ ...row, minHeight: 56, background: '#F6F3EC', gap: 12 }}>
                 <span aria-hidden="true" style={{ flex: 'none', width: 24, height: 24, boxSizing: 'border-box', border: `2px solid ${on ? '#2F5D4F' : '#8B8378'}`, borderRadius: 7, background: on ? '#2F5D4F' : '#FFFFFF', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{on && <Icon d={ICON.tick} size={15} w={3} />}</span>
                 <span>Show price<span style={hint}>{on ? 'Customers will see the price' : 'Customers will not see the price'}</span></span>
               </button>
-            </div>
+            </div>}
             {kind === 'pdf' ? (
               <>
                 <button type="button" disabled={busy} onClick={() => void pdf()} style={{ width: '100%', minHeight: 50, marginTop: 10, border: 0, borderRadius: 10, background: '#221F20', color: '#FFFFFF', font: `600 15px ${SANS}`, cursor: 'pointer' }}>{busy ? 'Making the PDF' : got ? 'PDF saved' : 'Download PDF'}</button>

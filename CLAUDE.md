@@ -611,8 +611,20 @@ sign-in). Tables `product_stories`, `product_story_shares`, `product_story_lists
   prices, colours, what counts as filled in, the long page's order. The sales
   view, photo view, long page, customer page, editor preview and PDF all read it;
   change a rule there, never in one screen.
-- Series 1 Signature / 2 Beyond / 3 Atelier fix the price (2,990 / 3,990 / 4,990)
-  shown in a story. It is display only: orders still price from the SKU Master.
+- **A series belongs to the product, not to its story** (owner 2026-12-25, migration
+  `0236`): 1 Signature / 2 Beyond / 3 Atelier / 0 Non-series, chosen on each row of the
+  Product story list, story or no story, or in the story editor. It has nothing to do
+  with category or price. `product_series_models` holds it (no row = Non-series) and a
+  story follows it; **`product_stories.series` is filled but never read**. The editor
+  sends the series only when it was changed there, so saving words does not undo a
+  choice made from the list meanwhile.
+- **What each series is called and says** (name, description, tone, features) is
+  `product_series`, edited from the four cards above the list. Renaming one renames it on
+  the story pages, links and PDF, less its "2990's", which the logo already says. The
+  description, tone and features show only on those cards: no customer page has them.
+- A series fixes the price (2,990 / 3,990 / 4,990) shown in a story. It is display only:
+  orders still price from the SKU Master. A Non-series story wears Signature's design with
+  no series name and no price.
 - What a customer is sent is `publicStory`: no staff names, no home photo without
   consent, and no price at all on a link made without it.
 - `story.module.css` undoes the POS's element styles (`p`, `button`, box-sizing)

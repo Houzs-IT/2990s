@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { mediaUrl } from '../../lib/product-story-api';
-import { LOOK, MARK, SANS, SERIF, money, seriesName, videoLength, type Series, type StoryMedia } from './story-model';
+import { LOOK, MARK, SANS, SERIF, money, videoLength, type Series, type StoryMedia } from './story-model';
 import css from './story.module.css';
 
 export const Icon = ({ d, size = 18, w = 1.75, style }: { d: string; size?: number; w?: number; style?: CSSProperties }) => (
@@ -48,7 +48,7 @@ export const Logo = ({ color }: { color: string }) => (
   <span style={{ fontFamily: MARK, fontWeight: 900, fontSize: 24, letterSpacing: '-.04em', color, lineHeight: 1 }}>2990<sup style={{ fontSize: 10, marginLeft: 2 }}>S</sup></span>
 );
 
-export const Brand = ({ series, onBack }: { series: Series; onBack?: () => void }) => {
+export const Brand = ({ series, name, onBack }: { series: Series; /** The series, as it reads beside the logo. */ name: string; onBack?: () => void }) => {
   const k = LOOK[series];
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -59,7 +59,7 @@ export const Brand = ({ series, onBack }: { series: Series; onBack?: () => void 
       )}
       <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 14 }}>
         <Logo color={k.brand} />
-        <span style={{ fontFamily: SERIF, fontWeight: 400, fontSize: 20, lineHeight: 1, letterSpacing: '.01em', color: k.series }}>{seriesName(series)}</span>
+        {name && <span style={{ fontFamily: SERIF, fontWeight: 400, fontSize: 20, lineHeight: 1, letterSpacing: '.01em', color: k.series }}>{name}</span>}
       </span>
     </span>
   );

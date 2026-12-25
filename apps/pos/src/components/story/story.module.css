@@ -13,16 +13,34 @@
 
 .stage { position: fixed; inset: 0; z-index: 60; overflow: auto; }
 
+/* 2990's Collection: a card for each series, in its story's own colours. */
+.series { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 10px 0 24px; }
+.seriesCard {
+  min-width: 0; box-sizing: border-box; padding: 12px 16px 14px; border: 1px solid; border-radius: 14px;
+  display: flex; flex-direction: column; gap: 4px; font: inherit; text-align: left; cursor: pointer;
+}
+.twoLines { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+@media (max-width: 1000px) { .series { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
 /* One product in Marketing's list. */
 .storyRow {
-  display: grid; grid-template-columns: 96px minmax(0, 1fr) 170px 300px; align-items: center; gap: 20px;
+  display: grid; grid-template: "photo name series state actions" / 96px minmax(0, 1fr) 200px 112px 222px; align-items: center; gap: 20px;
   padding: 9px 16px 9px 10px; border-bottom: 1px solid #efe8da;
 }
 .storyRow:last-child { border-bottom: 0; }
-.storyRowActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
-@media (max-width: 900px) {
-  .storyRow { grid-template-columns: 72px minmax(0, 1fr); gap: 8px 14px; }
-  .storyRowState, .storyRowActions { grid-column: 2; justify-content: flex-start; }
+.storyRowPhoto { grid-area: photo; }
+.storyRowName { grid-area: name; min-width: 0; }
+.storyRowSeries { grid-area: series; max-width: 260px; }
+.storyRowState { grid-area: state; }
+.storyRowActions { grid-area: actions; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+@media (max-width: 1000px) {
+  .storyRow { grid-template: "photo name actions" "photo series state" / 72px minmax(0, 1fr) auto; gap: 8px 14px; }
+  .storyRowState { text-align: right; }
+}
+@media (max-width: 640px) {
+  .storyRow { grid-template: "photo name" "photo series" "photo state" "photo actions" / 72px minmax(0, 1fr); }
+  .storyRowState { text-align: left; }
+  .storyRowActions { justify-content: flex-start; }
 }
 
 /* The list's filters, and what each opens. */
