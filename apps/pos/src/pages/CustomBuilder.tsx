@@ -4,6 +4,7 @@ import { Trash2, RotateCw, Eraser, Maximize2, Minimize2, Plus, X, SlidersHorizon
 import { Button, IconButton, PriceTag } from '@2990s/design-system';
 import { fmtRM, fabricTierAddon, maintActiveValues, resolveFabricTierOverride, type FabricTier } from '@2990s/shared';
 import {
+  ORDINARY_SOFA_TIER,
   SOFA_MODULES,
   findModule,
   representativeArtCode,
@@ -14,6 +15,7 @@ import {
   groupSofas,
   analyzeSofa,
   computeSofaPrice,
+  sofaSoldTier,
   detectBundle,
   findSnap,
   hasArmConflict,
@@ -2533,7 +2535,9 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                price field. It was fed the whole-ringgit total before this port,
                so a build showing RM 3,800 seeded the new combo at RM 38. */
             currentPriceCenti={priceResultSen.total + Math.round(accessoriesRm * 100) - priceResultSen.groups.reduce((sum, group) => sum + group.reclinerExtra, 0)}
-            priceTier={priceResultSen.priceTier}
+            priceTier={sofaSoldTier(pricing.fabricTier ?? ORDINARY_SOFA_TIER, (fabricTier) => (
+              computeSofaPrice(cells, depth, { ...pricing, fabricTier, accessories: pricedAccessories(accessories, accessoryById) })
+            ))}
             baseModel={baseModel ?? ''}
             onClose={() => setCreateComboOpen(false)}
             onSaved={() => setCreateComboOpen(false)}
@@ -2731,8 +2735,8 @@ function CreateComboModal({
   depth: string;
   /** Base sofa price in sen, excluding upgrades charged separately. */
   currentPriceCenti: number;
-  /** The Price 1-4 that price came from: the combo is saved at the same one, so
-   *  a leather sofa's price never becomes the ordinary fabric's. */
+  /** The Price 1-4 that price is: the combo is saved at the same one, so a
+   *  leather sofa's price never becomes the ordinary fabric's. */
   priceTier: SofaPriceTier;
   baseModel: string;
   onClose: () => void;
@@ -2796,10 +2800,10 @@ function CreateComboModal({
         // Concrete build → each module is its own singleton OR-set slot.
         modules: modules.map((m) => [m]),
         accessories,
-        tier: 'PRICE_1',
+        tier: ORDINARY_SOFA_TIER,
         // SELLING price per seat height (centi). COST is auto-detected
         // server-side (Σ module SKU costs). Blank heights = null → base price.
-        ...(priceTier === 'PRICE_1' ? { sellingPricesByHeight } : {
+        ...(priceTier === ORDINARY_SOFA_TIER ? { sellingPricesByHeight } : {
           sellingPricesByHeight: {},
           tierPrices: { [priceTier]: { sellingPricesByHeight, pwpPricesByHeight: {} } },
         }),
@@ -2834,9 +2838,9 @@ function CreateComboModal({
           and other add-ons are charged separately.
         </p>
         <p style={{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
-          {priceTier === 'PRICE_1'
-            ? 'Saved as Price 1: used for every fabric. Set a price for dearer fabrics in Products → Combo Pricing.'
-            : `Saved as ${SOFA_TIER_NAME[priceTier]}: used only for fabrics of that price or above. Set the other prices in Products → Combo Pricing.`}
+          {priceTier === ORDINARY_SOFA_TIER
+            ? 'Saved as Price 2: used for every fabric. Set a price for dearer fabrics in Products → Combo Pricing.'
+            : `Saved as ${SOFA_TIER_NAME[priceTier]}: used only for fabrics of that price${priceTier === 'PRICE_1' ? '' : ' or above'}. Set the other prices in Products → Combo Pricing.`}
         </p>
         {accessorySummary && <p style={{ margin: 0 }}>These sofa accessories are covered by the combo price. Extra pieces are charged separately.</p>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

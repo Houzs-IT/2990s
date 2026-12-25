@@ -13,7 +13,7 @@ const fabricCodes = {
   LFL: ['LFL-01', 'LFL-02'],
 };
 /** The Price 1-4 sofas in each fabric sell at. As in production, ordinary
- *  fabrics are Price 2, and BOOQIT has no Price 2 of its own. */
+ *  fabrics are Price 2, where the usual prices are. */
 export const fabricSofaTier = (code: string): SofaPriceTier =>
   code.startsWith('LFL') ? 'PRICE_4' : code.startsWith('LHL') ? 'PRICE_3' : 'PRICE_2';
 export const moduleCodes = ['1A(LHF)', '1A(RHF)', '1B(LHF)', '1B(RHF)', '1NA', '1S', '2A(LHF)', '2A(RHF)', '2NA', 'CNR', 'STOOL'];
@@ -66,9 +66,9 @@ const sku = (id: string, code: string, name: string, category: string, modelInde
 const modulePrices = [199000, 199000, 199000, 199000, 149000, 199000, 299000, 299000, 249000, 149000, 99000];
 export const products = [
   // Full leather (Price 4) costs RM 1,000 more a module; half leather has no
-  // price of its own, so it sells at Price 1.
+  // price of its own, so it sells at Price 2.
   ...moduleCodes.map((code, i) => ({ ...sku(`mfg-demo-booqit-${i}`, `BOOQIT-${code}`, `BOOQIT ${code}`, 'SOFA', 0, modulePrices[i]!), seat_height_prices: ['24', '28'].flatMap((height) => [
-    { height, tier: 'PRICE_1', sellingPriceSen: modulePrices[i]! },
+    { height, tier: 'PRICE_2', sellingPriceSen: modulePrices[i]! },
     { height, tier: 'PRICE_4', sellingPriceSen: modulePrices[i]! + 100000 },
   ]) })),
   sku('mfg-demo-akka-k', 'AKKA-FIRM MATT (K)', '2990 AKKA-FIRM MATTRESS (183X190X31CM)', 'MATTRESS', 1, 299000, 'K'),
@@ -81,12 +81,12 @@ export const products = [
   sku('mfg-demo-back-cushion', 'DEMO-BC', 'Back cushion', 'FABRIC_ACCESSORY', 6, 13500),
   sku('mfg-demo-sand-back', 'DEMO-SB', 'Sand back', 'FABRIC_ACCESSORY', 7, 16050),
   sku('mfg-demo-arm', 'DEMO-AR', 'Arm rest', 'FABRIC_ACCESSORY', 8, 8000),
-  ...lengthCodes.map((code, i) => ({ ...sku(`mfg-demo-linea-${i}`, `LINEA-${code}`, `LINEA ${code}`, 'SOFA', 9, lengthPrices[i]!), seat_height_prices: ['24', '28'].map((height) => ({ height, tier: 'PRICE_1', sellingPriceSen: lengthPrices[i]! })) })),
+  ...lengthCodes.map((code, i) => ({ ...sku(`mfg-demo-linea-${i}`, `LINEA-${code}`, `LINEA ${code}`, 'SOFA', 9, lengthPrices[i]!), seat_height_prices: ['24', '28'].map((height) => ({ height, tier: 'PRICE_2', sellingPriceSen: lengthPrices[i]! })) })),
   sku('mfg-demo-square-pillow', 'DEMO-SP', 'Square pillow', 'FABRIC_ACCESSORY', 10, 3950),
   { ...sku('mfg-demo-throw', 'DEMO-TB', 'Throw blanket', 'ACCESSORY', 11, 12900), pos_active: false },
   { ...sku('mfg-demo-long-pillow', 'DEMO-LP', 'Long pillow (12"x24")', 'FABRIC_ACCESSORY', 12, 9500), pos_active: false },
   // No flat price, as on live: a sofa module is priced by seat size only.
-  ...Object.entries(nordaPrices).map(([code, bySeat], i) => ({ ...sku(`mfg-demo-norda-${i}`, `NORDA-${code}`, `NORDA ${code}`, 'SOFA', 13, 0), seat_height_prices: Object.entries(bySeat).map(([height, sellingPriceSen]) => ({ height, tier: 'PRICE_1', sellingPriceSen })) })),
+  ...Object.entries(nordaPrices).map(([code, bySeat], i) => ({ ...sku(`mfg-demo-norda-${i}`, `NORDA-${code}`, `NORDA ${code}`, 'SOFA', 13, 0), seat_height_prices: Object.entries(bySeat).map(([height, sellingPriceSen]) => ({ height, tier: 'PRICE_2', sellingPriceSen })) })),
 ];
 export const categories = [['sofa', 'Sofas', 'sofa'], ['mattress', 'Mattresses', 'bed-double'], ['bedframe', 'Bedframes', 'bed'], ['accessory', 'Accessories', 'package']].map(([id, label, icon], sortOrder) => ({ id, label, icon, tbc: false, sortOrder }));
 export const fabrics = [['CG', 'CG', 'PRICE_1'], ['EZ', 'EZ', 'PRICE_2'], ['BF', 'BF', 'PRICE_1'], ['LHL', 'NAPPA-HL', 'PRICE_1'], ['LFL', 'NAPPA-FL', 'PRICE_1']].map(([id, label, tier], sortOrder) => ({ id, label, tier: 'standard', defaultSurcharge: 0, active: true, sortOrder, sofaTier: tier, bedframeTier: tier }));
@@ -113,7 +113,7 @@ export const sizeLibrary = [{ id: 'queen', label: 'Queen', widthCm: 152, lengthC
 const booqitCombos = [
   { id: 'demo-combo-corner', label: '1B(LHF) + CNR + 2A(RHF)', modules: [['1B(LHF)'], ['CNR'], ['2A(RHF)']], tierPrices: { PRICE_4: { sellingPricesByHeight: { '24': 549000, '28': 549000 }, pwpPricesByHeight: {} } } },
   { id: 'demo-combo-straight', label: '1A(LHF) + 1NA + 1A(RHF)', modules: [['1A(LHF)'], ['1NA'], ['1A(RHF)']] },
-].map((c) => ({ ...c, baseModel: 'BOOQIT', tier: 'PRICE_1' as const, customerId: null, pricesByHeight: {}, sellingPricesByHeight: { '24': 299000, '28': 299000 }, pwpPricesByHeight: { '24': 199000, '28': 199000 }, effectiveFrom: '2020-01-01', deletedAt: null, notes: '', createdAt: timestamp, updatedAt: timestamp, createdBy: null }));
+].map((c) => ({ ...c, baseModel: 'BOOQIT', tier: 'PRICE_2' as const, customerId: null, pricesByHeight: {}, sellingPricesByHeight: { '24': 299000, '28': 299000 }, pwpPricesByHeight: { '24': 199000, '28': 199000 }, effectiveFrom: '2020-01-01', deletedAt: null, notes: '', createdAt: timestamp, updatedAt: timestamp, createdBy: null }));
 /** NORDA's 1A + 2A, priced together at 26" and not one by one. */
 export const combos = [...booqitCombos, {
   ...booqitCombos[1]!, id: 'demo-combo-norda', label: 'NORDA 1A + 2A', baseModel: 'NORDA',

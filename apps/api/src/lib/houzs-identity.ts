@@ -37,7 +37,16 @@
 // It does not fall back. A Houzs outage means "cannot establish who is calling",
 // which is a 503, not a pass. Failing open on an identity check is how a gate
 // stops being a gate.
+//
+// ── THE ONE CALLER HOUZS IS NOT ASKED ABOUT ─────────────────────────────────
+// The AI Connector (lib/ai-tools.ts) does its work through these same routes, as
+// the person who connected the app, so what the screens refuse the AI is refused
+// too. It has no Houzs session to replay. It marks the Request it builds itself
+// (`actingFor`) and `callerOf` reads the mark. The mark is on the object, inside
+// this Worker: no header, token or body from outside can set it.
 // ----------------------------------------------------------------------------
+
+import type { Env } from '../env';
 
 export interface HouzsCaller {
   /** Houzs `users.id` (integer). Identity for audit stamps. */
@@ -54,6 +63,16 @@ export interface HouzsCaller {
   scmConfigWriter: boolean;
   /** `user.position_name` — the member's Title as Houzs shows it, or null. */
   positionName: string | null;
+  /** The session itself. Absent for the AI Connector's own calls: they have none. */
+  session?: {
+    /** null: signed in with email and password. 'pos': with a PIN. Anything else is a
+     *  session for one purpose only (a driver's, or to change a password). */
+    origin: string | null;
+    /** A Super Admin using "view as" on this member. */
+    viewedAs: boolean;
+    /** When this member last signed in with email and password, on any device. */
+    emailSignInAt: number | null;
+  };
 }
 
 /** GET / read config, profiles, item-KPI, override levels, payout periods. */
@@ -81,6 +100,22 @@ export type IdentityResult =
   /** Houzs could not be reached, or is not configured. Not the caller's fault,
    *  and NOT a pass. */
   | { ok: false; status: 503; reason: string };
+
+const acting = new WeakMap<Request, HouzsCaller>();
+
+/** Mark a request this Worker makes to its own routes as this person's. */
+export const actingFor = (req: Request, caller: HouzsCaller): Request => {
+  acting.set(req, caller);
+  return req;
+};
+
+/** Who is behind a request to one of our routes. */
+export const callerOf = async (
+  c: { req: { raw: Request; header: (k: string) => string | undefined }; env: Env },
+): Promise<IdentityResult> => {
+  const caller = acting.get(c.req.raw);
+  return caller ? { ok: true, caller } : resolveHouzsCaller(bearerOf(c.req), c.env.HOUZS_API_ROOT, c.env.HOUZS_COMPANY_ID);
+};
 
 /**
  * Resolve the Houzs caller behind this request.
@@ -128,6 +163,7 @@ export async function resolveHouzsCaller(
     user?: {
       id?: unknown; name?: unknown; email?: unknown; permissions?: unknown;
       capabilities?: unknown; scm_config_writer?: unknown; position_name?: unknown;
+      session_origin?: unknown; impersonator?: unknown; last_login_at?: unknown;
     };
   };
   try {
@@ -137,6 +173,9 @@ export async function resolveHouzsCaller(
   }
 
   const u = body.user;
+  // Houzs writes this time in UTC, with or without saying so.
+  const last = typeof u?.last_login_at === 'string' ? u.last_login_at.replace(' ', 'T') : '';
+  const emailSignInAt = Date.parse(/(Z|[+-]\d\d(:?\d\d)?)$/.test(last) ? last : `${last}Z`);
   if (!u || typeof u.id !== 'number') {
     return { ok: false, status: 401, reason: 'Houzs returned no user for this session' };
   }
@@ -168,6 +207,10 @@ export async function resolveHouzsCaller(
       capabilities,
       scmConfigWriter: u.scm_config_writer === true,
       positionName: typeof u.position_name === 'string' ? u.position_name : null,
+      session: {
+        origin: u.session_origin == null ? null : String(u.session_origin),
+        viewedAs: u.impersonator != null, emailSignInAt: Number.isFinite(emailSignInAt) ? emailSignInAt : null,
+      },
     },
   };
 }

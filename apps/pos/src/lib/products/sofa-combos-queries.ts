@@ -4,7 +4,7 @@
 // ----------------------------------------------------------------------------
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { SofaPriceTier } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, type SofaPriceTier } from '@2990s/shared';
 
 import { authedFetch, IS_HOUZS } from '../apiClient';
 import type { ComboTierPricesWire } from '../sofa-price-tiers';
@@ -78,8 +78,10 @@ export function useSofaCombos(filters: ComboFilters = {}) {
       if (filters.baseModel) params.set('baseModel', filters.baseModel);
       if (filters.customerId === null) params.set('customerId', '__all__');
       else if (filters.customerId) params.set('customerId', filters.customerId);
-      // Cached older POS builds cannot interpret accessory requirements.
+      // Cached older POS builds cannot interpret accessory requirements, and take
+      // a combo's usual price to be its Price 1.
       params.set('includeAccessories', '1');
+      params.set('ordinaryTier', ORDINARY_SOFA_TIER);
       const qs = params.toString();
       return authedFetch<{ rules: SofaComboRule[] }>(
         `${COMBOS_PATH}${qs ? `?${qs}` : ''}`,

@@ -8,7 +8,7 @@
 // live aggregation in the API route.
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { SofaPriceTier } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, type SofaPriceTier } from '@2990s/shared';
 import { authedFetch } from '../apiClient';
 
 // Converter writes affect the display grouping as well as the selling library.
@@ -78,7 +78,7 @@ export function useFabricTrackings(opts?: {
 /** The tier a sofa in this fabric sells at, as Houzs's order re-price reads it
  *  (its scm/lib/sofa-fabric-tiers.ts). */
 export const fabricSofaTier = (row: Pick<FabricTrackingRow, 'sofa_price_tier' | 'pos_sofa_price_tier'>): SofaPriceTier =>
-  row.pos_sofa_price_tier ?? row.sofa_price_tier ?? 'PRICE_1';
+  row.pos_sofa_price_tier ?? row.sofa_price_tier ?? ORDINARY_SOFA_TIER;
 
 /** Sets the Price 1-4 sofas in these fabrics sell at. Houzs's cost tier is a
  *  column of its own and stays as it is. */
