@@ -846,8 +846,7 @@ yet — it says so, and the combo matches nothing until a sofa can carry the pie
 combo's **label is only text**: 8212's first two combos had the pieces typed into the
 label and none in the combo, so the set would have charged them on top. The card's
 "Includes …" line is the real content. Modules and pieces are fixed at create (Houzs's PUT
-keeps the original's); to change them, create a new combo and delete the old one. Delete
-retires one version, so an edited combo's earlier version comes back until it is deleted too.
+keeps the original's); to change them, create a new combo and delete the old one.
 Prices are asked for only at the **seat heights the Model sells** (Modular › sizes), plus any
 that already has one, marked "not sold by …": Maintenance lists 14, and a price at a height
 the Model does not sell never applies (8212's went in under Flat while it sells DEFAULT).
@@ -990,6 +989,15 @@ on top of that price, with levels of its own (No add-on / Add-on A / Add-on B).
   `sellingPriceSen` per height + tier); combos in Combo Pricing (`tier_prices` on the
   combo's own row: vouchers, gifts and delivery rules name a combo by its id, so a tier is
   never a second row).
+- **Combo Pricing keeps the tiers apart** (owner 2026-12-25: with 8212's set priced at P2
+  only, its card was on P1 too, and deleting it there took the P2 price). A tier lists the
+  combos it sells, at their own price or a cheaper tier's; the others get one line. The bin
+  deletes the price of the tier on screen, saved as an edit is. The whole combo goes with
+  its last price or on request, and then EVERY version is retired (`useDeleteSofaCombo`):
+  Houzs's DELETE retires one, and the one before it went back on sale.
+- ⚠️ **No fabric chosen yet = Price 1**, "Confirm later" included, in both repos. A combo
+  priced only at P2 is not applied until a fabric is picked, even on a Model whose fabrics
+  are all P2.
 - 🔑 **The rule** (`sofaTierWalk` + `groupPrice`, the same in Houzs's copies): the fabric's
   own tier, else each cheaper one, never a dearer one. A module with a price at a nearer
   tier can't join a cheaper tier's combo, so a leather sofa is never sold at the ordinary

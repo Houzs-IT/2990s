@@ -168,6 +168,16 @@ When porting this to React + Vite + RR7:
 
 ## Approved deviations from prototype
 
+### Combo Pricing · each price tier on its own · 25 December 2026
+
+Owner asked why a set priced at P2 only also showed on P1, and why deleting it there took
+its P2 price. A tier now lists only the combos it sells, at their own price or, in grey, a
+cheaper tier's. Under a Model's cards, "Not sold at Price 1" names the others in one line
+each, with the tiers they are priced at and Set a price. The bin shows only where the tier
+has a price of its own. It opens a dialog that says what stays and what those fabrics sell
+at next, with two choices: this tier only, or the combo with every price. A combo saved from
+the form at a tier the page is not on moves the page to that tier.
+
 ### Custom build · two bases make an L · 25 December 2026
 
 Owner approved that a 7FT with a 6FT turned against it (8212) is one sofa on the
