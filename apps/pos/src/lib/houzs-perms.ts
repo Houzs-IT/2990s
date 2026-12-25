@@ -36,6 +36,12 @@ export const HR_MANAGE = 'scm.hr.manage';
  *  The flat half of the Houzs gate; the resolved answer is `scmConfigWriter`
  *  below, which also covers the position half. */
 export const SCM_CONFIG_WRITE = 'scm.config.write';
+/** Book an order under a colleague's name (the handover's Salesperson). Houzs's create
+ *  asks this: without it the order goes under the signed-in person whatever the tablet
+ *  sends, with no error, so a list offered to anyone else is a list that lies. */
+export const SO_ATTRIBUTE_OTHER = 'scm.so.attribute_other';
+/** Take a proceeded order back to "Order placed" (My Orders). */
+export const SO_REMOVE_PROCESSING_DATE = 'scm.so.remove_processing_date';
 
 /** Does this permission list satisfy `required`?
  *
@@ -52,16 +58,19 @@ export const hasPerm = (
 /* On the 2990 target (local dev, and the pre-cutover build) there is no Houzs
    session and no /auth/me to ask. That API gates the same endpoints on
    scm.staff.role instead — apps/api/src/routes/hr.ts: every write behind
-   ADMIN_ROLES, every read behind HR_VIEW_ROLES which adds sales_director. This
-   maps that role gate onto the same two keys so ONE predicate drives the UI on
-   both targets.
+   ADMIN_ROLES, every read behind HR_VIEW_ROLES which adds sales_director; and an
+   order goes under the caller's own name for isSelfScopedSales (lib/roles.ts). This
+   maps those role gates onto the same keys so ONE predicate drives the UI on both
+   targets.
 
    It is a dev convenience, not a parallel permission model: on the deployed POS
    (VITE_BACKEND_TARGET=houzs) this branch never runs. */
 const KEYS_FROM_2990_ROLE = (role: string | undefined): string[] => {
-  if (role === 'admin' || role === 'super_admin') return [HR_READ, HR_MANAGE];
-  if (role === 'sales_director') return [HR_READ];
-  return [];
+  if (!role || role === 'sales' || role === 'sales_executive') return [];
+  if (role === 'super_admin') return [HR_READ, HR_MANAGE, SO_ATTRIBUTE_OTHER, SO_REMOVE_PROCESSING_DATE];
+  if (role === 'admin') return [HR_READ, HR_MANAGE, SO_ATTRIBUTE_OTHER];
+  if (role === 'sales_director') return [HR_READ, SO_ATTRIBUTE_OTHER];
+  return [SO_ATTRIBUTE_OTHER];
 };
 
 /** What /auth/me tells us about the signed-in Houzs caller.
@@ -285,6 +294,21 @@ export function useCanViewAllSales(): boolean {
   const granted = useOtherSalesGrant();
   return canViewAllSales(staff.data?.role) || granted
     || cap(houzs.data, CAP_SALES_VIEW_ALL) === true || cap(houzs.data, CAP_SO_VIEW_ALL) === true;
+}
+
+/**
+ * Does the signed-in person hold this permission?
+ *
+ * What a screen asks for one action Houzs guards with one key, and never `staff.role`:
+ * the owner's Title is not in Houzs's role map, so on the POS they read as 'sales' (see
+ * useMaintainAccess). The handover asked the role until 2026-12-25 and had it backwards:
+ * the owner was locked to their own name, while every Sales Executive could pick a
+ * colleague and have Houzs ignore it.
+ */
+export function useHasPerm(key: string): boolean {
+  const houzs = useHouzsPerms();
+  const staff = useStaff();
+  return hasPerm(IS_HOUZS ? houzs.data?.permissions : KEYS_FROM_2990_ROLE(staff.data?.role), key);
 }
 
 /**

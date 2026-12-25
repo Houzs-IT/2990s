@@ -135,9 +135,11 @@ function createStoredOrder(body: Row, docNo: string): StoredOrder {
     const qty = catalog.kind === 'floors_items' ? Math.max(0, Number(a.floorsCount ?? 0) - 2) * Number(a.itemsCount ?? 0) : Number(a.qty ?? 1);
     items.push(lineFromPayload({ itemCode: catalog.serviceSku, itemGroup: 'service', description: catalog.label, qty, unitPriceSen: (catalog.perFloorItem ?? catalog.price) * 100 }, items.length));
   }
+  // As Houzs: whoever was picked, but only for a caller who may book for others.
+  const seller = fixtures.SIMULATION_COLLEAGUES.find((s) => s.id === body.salespersonId && simulationPersona() === 'director');
   const paymentBodies = body.payments?.length ? body.payments : money(body, 'deposit') > 0 ? [{ ...body, method: body.paymentMethod, amountSen: money(body, 'deposit') }] : [];
   const order: StoredOrder = {
-    salesOrder: { doc_no: docNo, debtor_name: body.debtorName, phone: body.phone ?? null, email: body.email ?? null, customer_id: body.customerId ?? 'demo-customer', customer_type: body.customerType ?? 'NEW', address1: body.address1 ?? null, address2: body.address2 ?? null, city: body.city ?? null, postcode: body.postcode ?? null, customer_state: body.customerState ?? null, building_type: body.buildingType ?? null, bill_to_address: body.billToAddress ?? null, emergency_contact_name: body.emergencyContactName ?? null, emergency_contact_phone: body.emergencyContactPhone ?? null, emergency_contact_relationship: body.emergencyContactRelationship ?? null, customer_race: body.customerRace ?? null, customer_birthday: body.customerBirthday ?? null, customer_gender: body.customerGender ?? null, customer_delivery_date: body.customerDeliveryDate ?? body.targetDate ?? null, target_date: body.targetDate ?? null, processing_date: body.processingDate ?? body.internalExpectedDd ?? null, internal_expected_dd: body.processingDate ?? body.internalExpectedDd ?? null, payment_method: body.paymentMethod ?? 'cash', approval_code: body.approvalCode ?? null, signature_b64: body.signatureB64 ?? null, note: body.note ?? null, so_date: today(), created_at: now(), status: 'CONFIRMED', proceeded_at: null, salesperson_id: 'demo-sales', salesperson_name: 'Demo Sales', staff_name: 'Demo Sales', venue_id: body.venueId ?? 'demo-venue', venue: body.venue ?? 'Demo Showroom', project_id: demoEventAt(body.venue)?.projectId ?? null, has_children: false },
+    salesOrder: { doc_no: docNo, debtor_name: body.debtorName, phone: body.phone ?? null, email: body.email ?? null, customer_id: body.customerId ?? 'demo-customer', customer_type: body.customerType ?? 'NEW', address1: body.address1 ?? null, address2: body.address2 ?? null, city: body.city ?? null, postcode: body.postcode ?? null, customer_state: body.customerState ?? null, building_type: body.buildingType ?? null, bill_to_address: body.billToAddress ?? null, emergency_contact_name: body.emergencyContactName ?? null, emergency_contact_phone: body.emergencyContactPhone ?? null, emergency_contact_relationship: body.emergencyContactRelationship ?? null, customer_race: body.customerRace ?? null, customer_birthday: body.customerBirthday ?? null, customer_gender: body.customerGender ?? null, customer_delivery_date: body.customerDeliveryDate ?? body.targetDate ?? null, target_date: body.targetDate ?? null, processing_date: body.processingDate ?? body.internalExpectedDd ?? null, internal_expected_dd: body.processingDate ?? body.internalExpectedDd ?? null, payment_method: body.paymentMethod ?? 'cash', approval_code: body.approvalCode ?? null, signature_b64: body.signatureB64 ?? null, note: body.note ?? null, so_date: today(), created_at: now(), status: 'CONFIRMED', proceeded_at: null, salesperson_id: seller?.id ?? 'demo-sales', salesperson_name: seller?.name ?? 'Demo Sales', staff_name: seller?.name ?? 'Demo Sales', venue_id: body.venueId ?? 'demo-venue', venue: body.venue ?? 'Demo Showroom', project_id: demoEventAt(body.venue)?.projectId ?? null, has_children: false },
     items,
     payments: paymentBodies.map((p: Row) => paymentFromPayload(p, true)),
   };
@@ -260,15 +262,15 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
     return json({ user: persona === 'marketing'
       ? { id: 'demo-sales', name: 'Marketing', position_name: 'Sales Marketing', permissions: [], capabilities: { 'org.sales.staff': true, 'scm.sales.viewAll': false, 'pos.marketing': true }, scm_config_writer: false }
       : persona === 'director'
-        // The HR keys open OPEX ▸ Commission (simulation/commission.ts).
-        ? { id: 'demo-sales', name: 'Director', position_name: 'Sales Director', permissions: ['scm.hr.read', 'scm.hr.manage'], capabilities: { 'org.sales.staff': true, 'org.director': true, 'scm.sales.viewAll': true }, scm_config_writer: true }
+        // The HR keys open OPEX ▸ Commission (simulation/commission.ts); the SO keys are the owner's.
+        ? { id: 'demo-sales', name: 'Director', position_name: 'Sales Director', permissions: ['scm.hr.read', 'scm.hr.manage', 'scm.so.attribute_other', 'scm.so.remove_processing_date'], capabilities: { 'org.sales.staff': true, 'org.director': true, 'scm.sales.viewAll': true }, scm_config_writer: true }
         : { id: 'demo-sales', name: 'Demo Sales', permissions: [], capabilities: { 'org.sales.staff': true, 'scm.sales.viewAll': false }, scmConfigWriter: false } });
   }
   if (path === '/staff' || path === '/staff/pickable' || path === '/pos/sales-staff') {
     const who = persona === 'marketing' ? { name: 'Marketing', initials: 'MA', staffCode: 'MKT', staff_code: 'MKT' }
       : persona === 'director' ? { name: 'Director', initials: 'DR', staffCode: 'DIR', staff_code: 'DIR' }
       : null;
-    return json({ staff: [who ? { ...fixtures.SIMULATION_STAFF, ...who } : fixtures.SIMULATION_STAFF] });
+    return json({ staff: [who ? { ...fixtures.SIMULATION_STAFF, ...who } : fixtures.SIMULATION_STAFF, ...(path === '/staff/pickable' ? fixtures.SIMULATION_COLLEAGUES : [])] });
   }
   const marketing = marketingDispatch(path, method, body);
   if (marketing) return marketing;
