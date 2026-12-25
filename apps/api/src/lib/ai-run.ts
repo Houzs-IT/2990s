@@ -29,7 +29,7 @@ import { base64, sentFile } from './ai/files';
 import { OPEN_THE_POS, houzsAs } from './ai/houzs';
 import { AREAS, Refusal, WithPictures, jsonSchema, type Doing, type Kit, type Line, type Plan, type Tool } from './ai/kit';
 import { act, ownPicture } from './ai/own';
-import { db, freshen, hashOf, houzsEnded, isManager, openLock, readPerson, readSettings, standing, type Connection, type Person } from './ai-connector';
+import { db, freshen, hashOf, houzsEnded, isManager, levelOf, openLock, readPerson, readSettings, standing, type Connection, type Person } from './ai-connector';
 import { TOOLS } from './ai-tools';
 import type { HouzsCaller } from './houzs-identity';
 
@@ -113,12 +113,15 @@ function whyNot(t: Tool, st: { level: string; caller: HouzsCaller }, off: string
   return null;
 }
 
-/** What an app is shown: only what this person may use right now. */
+/** What an app is shown: what this person may use. An app can keep the list long after it asked, so it stays whole for a
+ *  reason that passes by itself (they have to open the POS first, or the connector is paused), and the call says that:
+ *  an app shown one tool then would not know that the others are back. */
 export async function toolsFor(env: Env, c: Connection, canAsk: boolean): Promise<Array<Record<string, unknown>>> {
   const sb = db(env);
   const [settings, person] = await Promise.all([readSettings(sb), readPerson(sb, c.userId).then((p) => freshen(env, sb, p))]);
-  const st = standing(settings, person, Date.now());
-  const open = st.why === null ? TOOLS.filter((t) => whyNot(t, st, settings.toolsOff) === null) : [];
+  const caller = person?.caller;
+  const level = caller ? levelOf(settings, person.level, caller) : 'off';
+  const open = caller && level !== 'off' ? TOOLS.filter((t) => whyNot(t, { level, caller }, settings.toolsOff) === null) : [];
   const shown = (name: string, title: string, description: string, inputSchema: Record<string, unknown>, changes: boolean, removes = false) => ({
     name, title, description, inputSchema, annotations: { title, readOnlyHint: !changes, ...(changes ? { destructiveHint: removes } : {}), openWorldHint: false },
   });

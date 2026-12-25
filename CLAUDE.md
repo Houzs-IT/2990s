@@ -709,6 +709,9 @@ the page is POS › System › AI Connector.
   the session (a changed password, signed out everywhere) their apps end too, and have to be allowed again.
 - Levels: a person's own, else the default (Off). Managers (Houzs `*`: Owner and Super Admin)
   start at Can change. The Tools tab switches one tool, or all look-ups or all changes of a part.
+- 🔑 **Claude keeps the list of tools it was given** (Settings › Connectors: Refresh, or disconnect and
+  connect). So `toolsFor` never shortens it for a reason that passes by itself, such as a person who has
+  to open the POS first, and new tools reach nobody until their app asks for the list again.
 - Both protocols are served at the one address: 2026-07-28, and `initialize` for older apps. Only
   apps that publish who they are on claude.ai, claude.com or chatgpt.com may connect. ChatGPT takes
   128 tools: `ai-tools.test.ts` keeps us below it.
