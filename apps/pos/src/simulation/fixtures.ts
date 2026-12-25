@@ -3,6 +3,11 @@ import type { SofaPriceTier } from '@2990s/shared';
 /** Fictional, local-only data for exercising the real POS screens. Prices use
  * the existing API's sen/RM units. No live identifiers, customer data or URLs. */
 export const SIMULATION_STAFF = { id: 'demo-sales', staffCode: 'DEMO', staff_code: 'DEMO', name: 'Demo Sales', role: 'sales', initials: 'DS', color: '#AD461B', showroomId: 'demo-showroom', has_pin: true };
+/** The other two sellers of simulation/commission.ts, for the handover's Salesperson. */
+export const SIMULATION_COLLEAGUES = [
+  { ...SIMULATION_STAFF, id: 'demo-sales-2', staffCode: 'DEMO2', staff_code: 'DEMO2', name: 'Second Seller', initials: 'SS' },
+  { ...SIMULATION_STAFF, id: 'demo-sales-3', staffCode: 'DEMO3', staff_code: 'DEMO3', name: 'Floor Lead', initials: 'FL' },
+];
 export const DEMO_PWP_CODE = 'PWP-DEMO-BED';
 const timestamp = '2026-09-01T00:00:00.000Z';
 const fabricCodes = {
