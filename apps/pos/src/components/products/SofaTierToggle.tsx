@@ -33,7 +33,7 @@ export function SofaTierHint({ value }: { value: SofaPriceTier }) {
   return (
     <span className={styles.hint}>
       {value === 'PRICE_1'
-        ? 'Used for every fabric, until you set a price in the fabric’s own tier.'
+        ? 'Used for every fabric, until you set a price in the fabric’s own tier. A sofa with no fabric chosen yet sells at it too.'
         : `Used when the fabric is set to ${SOFA_TIER_NAME[value]} in Fabrics. Grey = no price here yet, so it sells at the one shown.`}
     </span>
   );

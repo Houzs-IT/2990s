@@ -168,17 +168,15 @@ When porting this to React + Vite + RR7:
 
 ## Approved deviations from prototype
 
-### AI Connector · a new section and an "Allow?" page · 25 December 2026
+### Combo Pricing · each price tier on its own · 25 December 2026
 
-Requested by the owner: "帮我 build 一个 MCP，连接 2990 core system … 在那边加一个 tab". Not in the
-prototype. A **System** heading at the end of the Catalog sidebar, one link, `/ai-connector`, in the
-OPEX page's shell and cards, with four tabs: Connect, People, Tools, Activity. Shown only to those it
-is open to; People only to the Owner and Super Admins.
-
-- The level of everyone is three cards (real radio buttons); one person's is a drop-down in their row.
-- A setting saves as it is chosen, says so in a toast, and goes back if it was refused.
-- `/ai-connect` is where Claude or ChatGPT sends someone to press Allow: one card, no Topbar. It asks
-  for the PIN again, or for a new sign-in when the last one was over five minutes ago.
+Owner asked why a set priced at P2 only also showed on P1, and why deleting it there took
+its P2 price. A tier now lists only the combos it sells, at their own price or, in grey, a
+cheaper tier's. Under a Model's cards, "Not sold at Price 1" names the others in one line
+each, with the tiers they are priced at and Set a price. The bin shows only where the tier
+has a price of its own. It opens a dialog that says what stays and what those fabrics sell
+at next, with two choices: this tier only, or the combo with every price. A combo saved from
+the form at a tier the page is not on moves the page to that tier.
 
 ### Custom build · two bases make an L · 25 December 2026
 
@@ -222,6 +220,18 @@ start with, no limit, drawn in front of the back cushion, moving and turning wit
 module. A piece dropped anywhere on a seat attaches there. Pieces start after a wide arm
 or a chaise's arm instead of lying over it. In Modular, a sofa accessory that goes on the
 sofa names the sofas that tick it in place of its Show in POS switch.
+
+### AI Connector · a new section and an "Allow?" page · 25 December 2026
+
+Requested by the owner: "帮我 build 一个 MCP，连接 2990 core system … 在那边加一个 tab". Not in the
+prototype. A **System** heading at the end of the Catalog sidebar, one link, `/ai-connector`, in the
+OPEX page's shell and cards, with four tabs: Connect, People, Tools, Activity. Shown only to those it
+is open to; People only to the Owner and Super Admins.
+
+- The level of everyone is three cards (real radio buttons); one person's is a drop-down in their row.
+- A setting saves as it is chosen, says so in a toast, and goes back if it was refused.
+- `/ai-connect` is where Claude or ChatGPT sends someone to press Allow: one card, no Topbar. It asks
+  for the PIN again, or for a new sign-in when the last one was over five minutes ago.
 
 ### Modular › Complete without arms · 12 December 2026
 

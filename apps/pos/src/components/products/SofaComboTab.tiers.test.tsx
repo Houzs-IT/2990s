@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import type { SofaComboRule } from '../../lib/products/sofa-combos-queries';
 
 /* Owner 2026-12-25: 「combo need got p1 p2 p3 as well」. */
-const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), rule: {} as SofaComboRule }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), remove: vi.fn(), rule: {} as SofaComboRule }));
 const seat = (sen: number) => [{ height: '24', tier: 'PRICE_1', sellingPriceSen: sen }];
 const PRODUCTS = [
   { code: 'TANNAH-2A(LHF)', base_model: 'TANNAH', model_name: 'TANNAH', sell_price_sen: null, seat_height_prices: seat(200_000) },
@@ -14,7 +14,7 @@ vi.mock('../../lib/products/sofa-combos-queries', () => ({
   useSofaCombos: () => ({ data: [mocks.rule], isLoading: false }),
   useCreateSofaCombo: () => ({ mutateAsync: mocks.create, isPending: false }),
   useUpdateSofaCombo: () => ({ mutateAsync: mocks.update, isPending: false }),
-  useDeleteSofaCombo: () => ({ mutate: vi.fn() }),
+  useDeleteSofaCombo: () => ({ mutateAsync: mocks.remove, isPending: false }),
   useSofaComboHistory: () => ({ data: [mocks.rule], isLoading: false }),
 }));
 vi.mock('../../lib/products/mfg-products-queries', () => ({
@@ -26,7 +26,7 @@ vi.mock('../../lib/products/product-models-queries', () => ({ useProductModels: 
 import { SofaComboTab } from './SofaComboTab';
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   mocks.rule = {
     id: 'c1', baseModel: 'TANNAH', modules: [['2A(LHF)'], ['L(RHF)']], tier: 'PRICE_1', customerId: null, pricesByHeight: {},
     sellingPricesByHeight: { 24: 299_000 }, pwpPricesByHeight: { 24: 199_000 },
@@ -111,5 +111,141 @@ describe('Combo Pricing by fabric tier', () => {
     expect(within(entry).getByText('P1').parentElement).toHaveTextContent('RM 2,990.00');
     expect(within(entry).getByText('P4 (FL)').parentElement).toHaveTextContent('RM 5,990.50');
     expect(within(entry).queryByText('P2')).not.toBeInTheDocument();
+  });
+});
+
+/* Owner 2026-12-25: 「为什么我 set P2 的价钱的时候，P1 也会 set？然后我一点掉 P1 的
+   时候，我连 P2 的价钱都会被 delete that combo」. 8212's set was priced at P2 only. */
+describe('each tier on its own', () => {
+  const SET = '2A(LHF) + L(RHF)';
+  const p2only = () => {
+    mocks.rule.sellingPricesByHeight = { 24: null };
+    mocks.rule.pwpPricesByHeight = {};
+    mocks.rule.tierPrices = { PRICE_2: { sellingPricesByHeight: { 24: 499_000 }, pwpPricesByHeight: {} } };
+  };
+  const bin = () => screen.queryByRole('button', { name: 'Delete' });
+  const openDelete = () => { fireEvent.click(bin()!); return within(screen.getByRole('dialog', { name: 'Delete combo price' })); };
+
+  it('is not on P1 when only P2 is priced, and says where it is', () => {
+    p2only();
+    const { container } = render(<SofaComboTab mode="full" />);
+    expect(screen.queryByText('Effective 01/01/2020')).not.toBeInTheDocument(); // no card
+    expect(bin()).not.toBeInTheDocument();
+    const note = within(screen.getByRole('group', { name: 'Not sold at Price 1' }));
+    expect(note.getByText(SET)).toBeInTheDocument();
+    expect(note.getByText('P2 only')).toBeInTheDocument();
+
+    pick(container, 'P2');
+    expect(screen.getByText('RM 4,990.00')).toHaveStyle({ color: 'var(--c-ink)' });
+    expect(screen.queryByRole('group', { name: /^Not sold at/ })).not.toBeInTheDocument();
+    pick(container, 'P4 (FL)'); // leather sells at it too
+    expect(screen.getByText('RM 4,990.00')).toHaveStyle({ color: 'var(--fg-soft)' });
+  });
+
+  it('sets the missing price from that line, at the tier on screen', () => {
+    p2only();
+    render(<SofaComboTab mode="full" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Set a price' }));
+    const dialog = screen.getByText('Edit combo').parentElement!.parentElement!;
+    expect(within(dialog).getByRole('button', { name: 'P1' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Selling price at 24"')).toHaveValue('');
+    pick(dialog, 'P2');
+    expect(screen.getByLabelText('Selling price at 24"')).toHaveValue('4,990.00');
+  });
+
+  it('deletes P1 and leaves the other tiers', async () => {
+    render(<SofaComboTab mode="full" />);
+    const dialog = openDelete();
+    expect(dialog.getByText(/Its Price 4 \(FL\) stays/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete Price 1 only' }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+    expect(mocks.update).toHaveBeenCalledWith({
+      id: 'c1', pricesByHeight: {}, sellingPricesByHeight: {}, pwpPricesByHeight: {},
+      tierPrices: { PRICE_4: { sellingPricesByHeight: { 24: 599_050 }, pwpPricesByHeight: {} } },
+      label: null, effectiveFrom: '2020-01-01', notes: null,
+    });
+    expect(mocks.remove).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('deletes P4 and leaves P1, and says what leather then sells at', async () => {
+    const { container } = render(<SofaComboTab mode="full" />);
+    pick(container, 'P4 (FL)');
+    const dialog = openDelete();
+    expect(dialog.getByText(/Price 4 \(FL\) fabrics then sell at its Price 1/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete Price 4 (FL) only' }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({
+      sellingPricesByHeight: { 24: 299_000 }, pwpPricesByHeight: { 24: 199_000 }, tierPrices: {},
+    })));
+  });
+
+  it('has nothing to delete where the price shown is another tier’s', () => {
+    const { container } = render(<SofaComboTab mode="full" />);
+    pick(container, 'P3 (HL)');
+    expect(screen.getByText('RM 2,990.00')).toHaveStyle({ color: 'var(--fg-soft)' });
+    expect(bin()).not.toBeInTheDocument();
+    pick(container, 'P1');
+    expect(bin()).toBeInTheDocument();
+  });
+
+  it('deletes the combo with its only price', async () => {
+    p2only();
+    const { container } = render(<SofaComboTab mode="full" />);
+    pick(container, 'P2');
+    const dialog = openDelete();
+    expect(dialog.queryByRole('button', { name: /only$/ })).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete the combo' }));
+    await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith(mocks.rule));
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('deletes every tier only when that is what is pressed', async () => {
+    render(<SofaComboTab mode="full" />);
+    const dialog = openDelete();
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(mocks.remove).not.toHaveBeenCalled();
+    fireEvent.click(openDelete().getByRole('button', { name: 'Delete the combo, every price' }));
+    await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith(mocks.rule));
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('stays open and says so when it could not delete', async () => {
+    mocks.update.mockRejectedValue(new Error('offline'));
+    render(<SofaComboTab mode="full" />);
+    const dialog = openDelete();
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete Price 1 only' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Not deleted. offline');
+  });
+
+  it('shows a new combo at the tier it was priced at', async () => {
+    mocks.create.mockResolvedValue({});
+    const { container } = render(<SofaComboTab mode="full" />);
+    const pageTier = () => within(screen.getAllByRole('group', { name: 'Price tier' })[0]!)
+      .getAllByRole('button').find((b) => b.getAttribute('aria-pressed') === 'true')!.textContent;
+    fireEvent.click(screen.getByRole('button', { name: 'New Combo' }));
+    fireEvent.change(screen.getByDisplayValue('Choose a model'), { target: { value: 'TANNAH' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Module' }));
+    fireEvent.click(screen.getByRole('button', { name: '1NA' }));
+    pick(screen.getByText('New combo').parentElement!.parentElement!, 'P2');
+    fireEvent.change(screen.getByLabelText('Selling price at 24"'), { target: { value: '4990' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(pageTier()).toBe('P2'));
+
+    // One priced on the page's own tier leaves the page where it is.
+    pick(container, 'P1');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    pick(screen.getByText('Edit combo').parentElement!.parentElement!, 'P3 (HL)');
+    fireEvent.change(screen.getByLabelText('Selling price at 24"'), { target: { value: '3990' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save new effective row' }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+    expect(pageTier()).toBe('P1');
+  });
+
+  it('gives a viewer the line without the button', () => {
+    p2only();
+    render(<SofaComboTab mode="view" />);
+    expect(screen.getByRole('group', { name: 'Not sold at Price 1' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Set a price' })).not.toBeInTheDocument();
   });
 });

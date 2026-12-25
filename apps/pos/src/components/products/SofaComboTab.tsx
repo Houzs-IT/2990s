@@ -20,7 +20,9 @@
 //   tier     — which Price 1-4 the cards show (owner 2026-12-25)
 //   list     — grouped by base model; each combo card has the module
 //              composition + per-seat-height prices + Effective date
-//              + Edit/History/Delete actions.
+//              + Edit/History/Delete actions. A tier lists the combos it sells;
+//              the others get one line under the cards, and Delete takes the
+//              price of the tier on screen (owner 2026-12-25).
 //
 // Owner 2026-12-25 — a combo made here can include sofa accessories (back
 // cushions, sand backs, arm rests), as one saved from the Custom build could
@@ -31,7 +33,7 @@
 import { Fragment, useMemo, useState, type CSSProperties } from 'react';
 import { Plus, Minus, Pencil, Trash2, History, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { SOFA_MODULES, SOFA_PRICE_TIERS, normalizeCompartmentCode, buildComboLabel, findDuplicateCombo, maintValues, type SofaPriceTier } from '@2990s/shared';
+import { SOFA_MODULES, SOFA_PRICE_TIERS, normalizeCompartmentCode, buildComboLabel, findDuplicateCombo, maintValues, sofaTierWalk, type SofaPriceTier } from '@2990s/shared';
 import {
   useSofaCombos,
   useCreateSofaCombo,
@@ -98,6 +100,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
   const [tier, setTier] = useState<SofaPriceTier>(COMBO_TIER);
   const [composer, setComposer] = useState<{ open: boolean; editing?: SofaComboRule }>({ open: false });
   const [historyFor, setHistoryFor] = useState<SofaComboRule | null>(null);
+  const [deleting, setDeleting] = useState<SofaComboRule | null>(null);
 
   // Default scope: customer_id = null (applies to all). 2990 is B2C, so we
   // never let the UI write a customer_id.
@@ -159,8 +162,6 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
   const accessoryText = useAccessoryText();
   const sofaModels = useSofaModels().byCode;
   const heightsOf = (code: string): string[] | undefined => sofaModels.get(code)?.allowed_options?.sizes;
-
-  const deleteM = useDeleteSofaCombo();
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, padding: '8px 0' }}>
@@ -239,7 +240,10 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
             : 'No combo rules yet.'}
         </div>
       ) : (
-        grouped.map(([model, rules]) => (
+        grouped.map(([model, all]) => {
+          const rules = all.filter((r) => listedAt(r, tier));
+          const elsewhere = all.filter((r) => !listedAt(r, tier));
+          return (
           <section key={model} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <h3 style={{
               fontFamily: 'var(--font-sans)',
@@ -249,9 +253,9 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
               margin: 0,
               padding: '4px 0',
             }}>
-              {modelName(model)} <span style={{ color: 'var(--fg-muted)', fontWeight: 400 }}>({rules.length} combo{rules.length !== 1 ? 's' : ''})</span>
+              {modelName(model)} {rules.length > 0 && <span style={{ color: 'var(--fg-muted)', fontWeight: 400 }}>({rules.length} combo{rules.length !== 1 ? 's' : ''})</span>}
             </h3>
-            <div style={{
+            {rules.length > 0 && <div style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))',
               gap: 12,
@@ -270,16 +274,29 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
                   canEdit={canEdit}
                   onEdit={() => setComposer({ open: true, editing: r })}
                   onHistory={() => setHistoryFor(r)}
-                  onDelete={() => {
-                    if (confirm('Soft-delete this combo? (History will still show it.)')) {
-                      deleteM.mutate(r.id);
-                    }
-                  }}
+                  onDelete={() => setDeleting(r)}
                 />
               ))}
-            </div>
+            </div>}
+            {elsewhere.length > 0 && (
+              <div role="group" aria-label={`Not sold at ${SOFA_TIER_NAME[tier]}`} style={elsewhereStyle}>
+                <span style={noteStyle}>Not sold at {SOFA_TIER_NAME[tier]}</span>
+                {elsewhere.map((r) => (
+                  <div key={r.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 12px' }}>
+                    <span style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-13)', color: 'var(--c-ink)' }}>{comboName(r)}</span>
+                    <span style={noteStyle}>{pricedTiers(r).map((t) => SOFA_TIER_SHORT[t]).join(', ')} only</span>
+                    {canEdit && (
+                      <button type="button" onClick={() => setComposer({ open: true, editing: r })} style={ghostBtnStyle}>
+                        <Pencil size={12} strokeWidth={1.75} /> Set a price
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
-        ))
+          );
+        })
       )}
 
       {composer.open && (
@@ -291,8 +308,13 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
           heights={heights}
           heightsOf={heightsOf}
           startTier={tier}
+          onSaved={setTier}
           onClose={() => setComposer({ open: false })}
         />
+      )}
+
+      {deleting && (
+        <DeleteModal rule={deleting} modelName={modelName(deleting.baseModel)} tier={tier} onClose={() => setDeleting(null)} />
       )}
 
       {historyFor && (
@@ -344,6 +366,21 @@ const pricesAt = (rule: SofaComboRule | undefined, tier: SofaPriceTier): { selli
   const at = rule?.tierPrices?.[tier];
   return { selling: at?.sellingPricesByHeight, pwp: at?.pwpPricesByHeight };
 };
+
+const hasPrice = (prices: HeightPrices | undefined): boolean => Object.values(prices ?? {}).some((sen) => sen != null);
+
+/** The tiers a combo has a price of its own at, a PWP one included. */
+const pricedTiers = (rule: SofaComboRule): SofaPriceTier[] => SOFA_PRICE_TIERS.filter((t) => {
+  const { selling, pwp } = pricesAt(rule, t);
+  return hasPrice(selling) || hasPrice(pwp);
+});
+
+/** Is this combo on a tier's list? It is where it sells there, at its own price or
+ *  a cheaper tier's (sofaTierWalk). One priced at P2 only is not sold at P1. */
+const listedAt = (rule: SofaComboRule, tier: SofaPriceTier): boolean =>
+  sofaTierWalk(tier).some((t) => hasPrice(pricesAt(rule, t).selling)) || pricedTiers(rule).includes(tier);
+
+const comboName = (rule: SofaComboRule): string => rule.label || buildComboLabel(rule.modules);
 
 /** 24, 26, 43, then the ones in words: DEFAULT, Flat. */
 const byHeight = (a: string, b: string): number =>
@@ -467,7 +504,6 @@ function ComboCard({
       view roles see the card but only History button. */
   canEdit?: boolean;
 }) {
-  const label = rule.label || buildComboLabel(rule.modules);
   const isActive = rule.effectiveFrom <= todayIso();
   return (
     <div style={{
@@ -488,13 +524,15 @@ function ComboCard({
           fontWeight: 500,
           color: 'var(--c-ink)',
         }}>
-          {label}
+          {comboName(rule)}
         </span>
-        {canEdit && (
+        {/* Only where this tier has a price to delete, not where it shows another's. */}
+        {canEdit && pricedTiers(rule).includes(tier) && (
           <button
             type="button"
             onClick={onDelete}
-            title="Soft-delete"
+            title="Delete"
+            aria-label="Delete"
             style={iconBtnStyle}
           >
             <Trash2 size={14} strokeWidth={1.75} />
@@ -535,10 +573,86 @@ function ComboCard({
   );
 }
 
+// ─── Delete ───────────────────────────────────────────────────────────
+// Owner 2026-12-25: deleting on P1 took the P2 price with it. A combo is one row
+// with a price per tier, so the bin deletes the price of the tier on screen, and
+// the whole combo when that is its only one or when asked to.
+
+function DeleteModal({ rule, modelName, tier, onClose }: {
+  rule: SofaComboRule;
+  modelName: string;
+  tier: SofaPriceTier;
+  onClose: () => void;
+}) {
+  const update = useUpdateSofaCombo();
+  const remove = useDeleteSofaCombo();
+  const [error, setError] = useState<string | null>(null);
+  const busy = update.isPending || remove.isPending;
+  const others = pricedTiers(rule).filter((t) => t !== tier);
+  const next = sofaTierWalk(tier).slice(1).find((t) => hasPrice(pricesAt(rule, t).selling));
+
+  const run = async (deletion: () => Promise<unknown>) => {
+    setError(null);
+    try {
+      await deletion();
+      onClose();
+    } catch (e) {
+      setError(`Not deleted. ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  /** Saved as an edit is: a new version, without this tier's prices. */
+  const deleteTier = () => {
+    const own = tier === (rule.tier ?? COMBO_TIER);
+    const { [tier]: _deleted, ...tierPrices } = rule.tierPrices ?? {};
+    return update.mutateAsync({
+      id: rule.id,
+      pricesByHeight: rule.pricesByHeight ?? {},
+      sellingPricesByHeight: own ? {} : rule.sellingPricesByHeight,
+      pwpPricesByHeight: own ? {} : rule.pwpPricesByHeight ?? {},
+      tierPrices,
+      label: rule.label,
+      effectiveFrom: rule.effectiveFrom,
+      notes: rule.notes || null,
+    });
+  };
+
+  return (
+    <ModalShell title="Delete combo price" onClose={() => { if (!busy) onClose(); }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+        <span style={chipStyleStrong}>{modelName}</span>
+        <span style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-14)', color: 'var(--c-ink)' }}>{comboName(rule)}</span>
+      </div>
+      <p style={{ margin: 0, fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-14)', color: 'var(--c-ink)' }}>
+        {others.length === 0
+          ? `${SOFA_TIER_NAME[tier]} is the only price this combo has, so the combo goes with it. Its modules then sell at their own prices.`
+          : `Its ${others.map((t) => SOFA_TIER_NAME[t]).join(', ')} ${others.length === 1 ? 'stays' : 'stay'}. ${next
+            ? `${SOFA_TIER_NAME[tier]} fabrics then sell at its ${SOFA_TIER_NAME[next]}.`
+            : `${SOFA_TIER_NAME[tier]} fabrics then pay for each piece on its own${tier === COMBO_TIER ? ', and so does a sofa with no fabric chosen yet' : ''}.`}`}
+      </p>
+      {error && <div role="alert" style={noteStyle}>{error}</div>}
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+        {others.length > 0 && (
+          <Button variant="secondary" onClick={() => { void run(() => remove.mutateAsync(rule)); }} disabled={busy}>
+            Delete the combo, every price
+          </Button>
+        )}
+        <Button
+          variant="primary"
+          onClick={() => { void run(others.length > 0 ? deleteTier : () => remove.mutateAsync(rule)); }}
+          disabled={busy}
+        >
+          {busy ? 'Deleting…' : others.length > 0 ? `Delete ${SOFA_TIER_NAME[tier]} only` : 'Delete the combo'}
+        </Button>
+      </div>
+    </ModalShell>
+  );
+}
+
 // ─── Composer modal (New / Edit) ──────────────────────────────────────
 
 function ComposerModal({
-  editing, baseModels, modelName, accessoryText, heights, heightsOf, startTier, onClose,
+  editing, baseModels, modelName, accessoryText, heights, heightsOf, startTier, onSaved, onClose,
 }: {
   editing?: SofaComboRule;
   baseModels: ModelOption[];
@@ -550,6 +664,8 @@ function ComposerModal({
   heightsOf: (code: string) => string[] | undefined;
   /** The tier the page was showing. */
   startTier: SofaPriceTier;
+  /** The tier for the page to show next: the same one if the combo is on its list. */
+  onSaved: (tier: SofaPriceTier) => void;
   onClose: () => void;
 }) {
   const create = useCreateSofaCombo();
@@ -703,6 +819,8 @@ function ComposerModal({
           notes: notes || null,
         });
       }
+      const sells = SOFA_PRICE_TIERS.filter((t) => hasPrice(saved[t]?.sellingPricesByHeight));
+      if (sells.length > 0 && !sofaTierWalk(startTier).some((t) => sells.includes(t))) onSaved(sells.includes(tier) ? tier : sells[0]!);
       onClose();
     } catch (e) {
       alert(`Save failed: ${String(e)}`);
@@ -1075,7 +1193,7 @@ function ModalShell({
       display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
       padding: '5vh 16px', zIndex: 1000, overflowY: 'auto',
     }} onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} style={{
+      <div role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()} style={{
         background: 'var(--c-paper)', borderRadius: 'var(--radius-md)',
         padding: 20, width: '100%', maxWidth: 720,
         display: 'flex', flexDirection: 'column', gap: 16,
@@ -1198,6 +1316,16 @@ const noteStyle: CSSProperties = {
   fontFamily: 'var(--font-sans)',
   fontSize: 'var(--fs-12)',
   color: 'var(--fg-soft)',
+};
+
+/** The combos a tier does not sell, in one line each under its cards. */
+const elsewhereStyle: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 4,
+  padding: '8px 12px',
+  border: '1px dashed var(--line-strong)',
+  borderRadius: 'var(--radius-sm)',
 };
 
 const priceTableStyle: CSSProperties = {
