@@ -10,15 +10,23 @@
 //     usual places first, one a seat; past that its back is shared out evenly;
 //   - back support (SB01 "sand back") — stacks behind a back cushion, so it
 //     needs one first; one behind each cushion;
+//   - lumbar pillow (the 12"×24" long pillow, owner 2026-12-25) — on the front
+//     of the seat: in front of the back cushion when its seat has one, else
+//     against the backrest. Its places go as a back cushion's do, no limit;
 //   - arm (AR01) — an extra arm clipped onto an ARMLESS end (1NA, 2NA, a bare
 //     base…). The sofa gets wider by it, and that end counts as having an arm.
-// Which of the three a piece is lives on the accessory's Model
+// Which of these a piece is lives on the accessory's Model
 // (allowed_options.placement, set in Modular); which accessories a sofa offers
 // lives on the sofa's Model (allowed_options.sofa_accessories = accessory Model
 // ids), and so do the kinds its sofas must carry before they can be ordered
 // (allowed_options.sofa_accessories_needed — kinds, out of those it offers).
 // All three keys are ours: Houzs stores allowed_options as it is sent and its
 // own screens keep keys they do not know.
+//
+// THE SOFA'S TICK IS THE SWITCH (owner 2026-12-25: "if it is turned on, it can
+// be added to the sofa"). A piece ticked on a sofa is on that sofa's canvas,
+// whatever its own POS shelf flag (Modular's "Show in POS", pos_active) says;
+// that switch is for pieces sold on their own.
 //
 // NOT ON THE SOFA (owner 2026-10-24): an accessory Model can be switched off
 // "On the sofa" in Modular (allowed_options.on_sofa = false) — a square pillow
@@ -44,6 +52,7 @@ import {
   findModule,
   fmtRM,
   isAccessoryModule,
+  isWideArmSeat,
   lCapEdgeOf,
   moduleFootprint,
   type Bbox,
@@ -53,11 +62,14 @@ import {
   type ExtraArm,
 } from '@2990s/shared';
 
-export type SofaAccessoryRole = 'back' | 'back-support' | 'arm';
+/** Every role, in the order Modular's "Where it goes" lists them. */
+export const SOFA_ACCESSORY_ROLES = ['back', 'back-support', 'lumbar', 'arm'] as const;
+export type SofaAccessoryRole = (typeof SOFA_ACCESSORY_ROLES)[number];
 
 export const SOFA_ACCESSORY_ROLE_LABEL: Record<SofaAccessoryRole, string> = {
   back: 'Back cushion',
   'back-support': 'Back support',
+  lumbar: 'Lumbar pillow',
   arm: 'Extra arm',
 };
 
@@ -105,8 +117,9 @@ export interface PlacedAccessory {
   cellId: string;
   /** back / back-support: the cushion's place, 0-based, left to right on the
    *  module unrotated — a seat while the module carries no more cushions than
-   *  it usually takes, else one of that many even shares of its back. arm: the
-   *  module's side in its own frame — 0 left, 2 right. */
+   *  it usually takes, else one of that many even shares of its back. lumbar:
+   *  the same, counted among the pillows. arm: the module's side in its own
+   *  frame — 0 left, 2 right. */
   slot: number;
   /** A colour of its own. Absent = the sofa's. */
   fabric?: AccessoryFabric;
@@ -115,21 +128,25 @@ export interface PlacedAccessory {
 /* ─── Placement on the Model ─────────────────────────────────────────── */
 
 /** Until the owner sets it in Modular, a piece's role is read off its name —
- *  the four 2990 created on 2026-10-05 say what they are ("ARM REST 01",
- *  "BACK CUSHION 06", "SAND BACK 01"). Anything else is a back cushion. */
+ *  2990's say what they are ("ARM REST 01", "BACK CUSHION 06", "SAND BACK 01",
+ *  "LONG PILLOW (12"X24")"). Anything else is a back cushion. */
 export function guessAccessoryRole(name: string, code = ''): SofaAccessoryRole {
   const s = `${name} ${code}`.toUpperCase();
   if (/\bARM\b|ARMREST|ARM REST/.test(s)) return 'arm';
+  if (/LUMBAR|PILLOW/.test(s)) return 'lumbar';
   if (/SAND\s*BACK|SUPPORT/.test(s)) return 'back-support';
   return 'back';
 }
+
+const isAccessoryRole = (x: unknown): x is SofaAccessoryRole =>
+  (SOFA_ACCESSORY_ROLES as readonly unknown[]).includes(x);
 
 /** allowed_options.placement of an accessory Model, or null when unset / invalid. */
 export function readAccessoryPlacement(allowedOptions: unknown): SofaAccessoryPlacement | null {
   const p = (allowedOptions as { placement?: unknown } | null | undefined)?.placement as
     | { role?: unknown; armWidthCm?: unknown }
     | undefined;
-  if (!p || (p.role !== 'back' && p.role !== 'back-support' && p.role !== 'arm')) return null;
+  if (!p || !isAccessoryRole(p.role)) return null;
   const w = Number(p.armWidthCm);
   return Number.isFinite(w) && w > 0 ? { role: p.role, armWidthCm: Math.round(w) } : { role: p.role };
 }
@@ -154,6 +171,7 @@ const NEEDED_KINDS: ReadonlyArray<{ role: SofaAccessoryRole; word: string; phras
   { role: 'arm', word: 'arm rests', phrase: 'an arm rest at each end' },
   { role: 'back', word: 'back cushion', phrase: 'a back cushion' },
   { role: 'back-support', word: 'back support', phrase: 'a back support' },
+  { role: 'lumbar', word: 'lumbar pillow', phrase: 'a lumbar pillow' },
 ];
 
 /** "Needed to order" names a kind as the rule reads: an arm built into the
@@ -162,10 +180,8 @@ export const NEEDED_KIND_LABEL: Record<SofaAccessoryRole, string> = {
   arm: 'Arm rest',
   back: 'Back cushion',
   'back-support': 'Back support',
+  lumbar: 'Lumbar pillow',
 };
-
-const isAccessoryRole = (x: unknown): x is SofaAccessoryRole =>
-  x === 'back' || x === 'back-support' || x === 'arm';
 
 /** The kinds among some accessories, in NEEDED_KINDS order — what "Needed to
  *  order" offers for the accessories a sofa Model offers. */
@@ -204,7 +220,8 @@ export interface AccessoriesHave {
   pieces: ReadonlySet<string>;
 }
 
-const listAnd = (xs: readonly string[]): string =>
+/** "A, B and C". */
+export const listAnd = (xs: readonly string[]): string =>
   xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 
 /** The rule in words, each kind with the pieces that do for it: "an arm rest
@@ -273,10 +290,15 @@ export const fmtAccessoryPrice = (sen: number): string =>
 const BACKREST_CM = 15;
 const CUSHION_CM = 18;
 const SUPPORT_CM = 8;
-/** A seat beside an arm starts after the arm. */
+const PILLOW_CM = 14;
+/** A lumbar pillow is loose, it does not fill its seat: 2990's is 24" long. */
+const PILLOW_LENGTH_CM = 61;
+/** A seat beside an arm starts after the arm, as the canvas draws it
+ *  (lib/sofa-seamless.tsx): a hard arm, or the wide soft one of a 1B / 2B. */
 const ARM_INSET_CM = 16;
+const WIDE_ARM_INSET_CM = 26;
 const SEAT_GAP_CM = 3;
-/** How far a dropped piece may land from a slot and still take it (cm). */
+/** How far off a seat a piece may be dropped and still take it (cm). */
 export const ACCESSORY_SNAP_CM = 70;
 
 const LOCAL_W = 0;
@@ -290,9 +312,10 @@ const quarterTurns = (cell: Cell): number => ((((cell.rot % 360) + 360) % 360) /
 
 const toCanvasEdge = (cell: Cell, local: number): EdgeIdx => ((local + quarterTurns(cell)) % 4) as EdgeIdx;
 
-/** Back cushions a module takes at their usual width — one a seat (a bare base,
- *  which has no seats: SofaModuleSpec.cushions); 0 for corners, consoles,
- *  stools. Not a limit: past it the back is shared out evenly. */
+/** Back cushions — or lumbar pillows — a module takes at their usual width: one
+ *  a seat (a bare base, which has no seats: SofaModuleSpec.cushions); 0 for
+ *  corners, consoles, stools. Not a limit: past it the back is shared out
+ *  evenly. */
 export function usualBackCushions(cell: Cell): number {
   const m = findModule(cell.moduleId);
   if (!m || m.accessory || isAccessoryModule(cell.moduleId)) return 0;
@@ -304,24 +327,50 @@ export function usualBackCushions(cell: Cell): number {
  *  backrest band, or right at the back of a bare base, which has none. */
 const backrestCm = (cell: Cell): number => (findModule(cell.moduleId)?.bare ? 0 : BACKREST_CM);
 
-/** Even shares of a module's back for the cushion places in use: its usual
- *  places, or more when it carries more cushions than that. */
+/** Even shares of a module's back for the places in use: its usual places, or
+ *  more when it carries more cushions (or pillows) than that. */
 const columnsFor = (cell: Cell, slots: readonly number[]): number =>
   Math.max(usualBackCushions(cell), slots.length, ...slots.map((s) => s + 1));
 
-/** A strip across share `slot` of `columns` even shares of a module's back,
- *  `from`..`from + thick` cm deep, in canvas coordinates. Works in the module's
- *  own frame (back at the top, left to right) and turns the result with it. */
-function seatStrip(cell: Cell, slot: number, columns: number, depth: Depth, from: number, thick: number): Bbox | null {
+/** How much of a module's left or right end is arm, unrotated: a built-in arm,
+ *  or a chaise's, which its edges do not name (lCapEdgeOf). 0 without one. */
+function armInsetCm(cell: Cell, localSide: number): number {
+  if (localEdges(cell)[localSide] === 'arm') return isWideArmSeat(cell.moduleId) ? WIDE_ARM_INSET_CM : ARM_INSET_CM;
+  return lCapEdgeOf(cell.moduleId, 0) === localSide ? ARM_INSET_CM : 0;
+}
+
+/** Where place `slot` of `columns` runs along a module `w` cm long, unrotated.
+ *  One a seat, they follow the seams the art draws: even columns of the whole
+ *  module, an end one starting after its arm. More than that share out the
+ *  stretch between the arms. */
+function placeSpan(cell: Cell, slot: number, columns: number, w: number): [number, number] {
+  const left = armInsetCm(cell, LOCAL_W);
+  const right = armInsetCm(cell, LOCAL_E);
+  const gap = SEAT_GAP_CM / 2;
+  if (columns > usualBackCushions(cell)) {
+    const share = (w - left - right) / columns;
+    return [left + share * slot + gap, left + share * (slot + 1) - gap];
+  }
+  const seat = w / columns;
+  return [
+    seat * slot + (slot === 0 && left > 0 ? left : gap),
+    seat * (slot + 1) - (slot === columns - 1 && right > 0 ? right : gap),
+  ];
+}
+
+/** A strip across place `slot` of `columns` of a module, `from`..`from + thick`
+ *  cm in from its back and at most `maxLen` long, in canvas coordinates. Works
+ *  in the module's own frame (back at the top, left to right) and turns the
+ *  result with it. */
+function seatStrip(cell: Cell, slot: number, columns: number, depth: Depth, from: number, thick: number, maxLen = Infinity): Bbox | null {
   const m = findModule(cell.moduleId);
   const b = cellBbox(cell, depth);
   if (!m || !b || usualBackCushions(cell) === 0 || slot < 0 || slot >= columns) return null;
-  const n = columns;
   const fp0 = moduleFootprint(m, 0, depth); // unrotated: w along the seats, h deep
-  const edges = localEdges(cell);
-  const seatW = fp0.w / n;
-  const lx0 = seatW * slot + (slot === 0 && edges[LOCAL_W] === 'arm' ? ARM_INSET_CM : SEAT_GAP_CM / 2);
-  const lx1 = seatW * (slot + 1) - (slot === n - 1 && edges[LOCAL_E] === 'arm' ? ARM_INSET_CM : SEAT_GAP_CM / 2);
+  const [x0, x1] = placeSpan(cell, slot, columns, fp0.w);
+  const trim = Math.max(0, x1 - x0 - maxLen) / 2;
+  const lx0 = x0 + trim;
+  const lx1 = x1 - trim;
   const ly0 = from;
   const ly1 = Math.min(fp0.h, from + thick);
   switch (quarterTurns(cell)) {
@@ -330,6 +379,24 @@ function seatStrip(cell: Cell, slot: number, columns: number, depth: Depth, from
     case 3: return { x: b.x + ly0, y: b.y + b.h - lx1, w: ly1 - ly0, h: lx1 - lx0 };
     default: return { x: b.x + lx0, y: b.y + ly0, w: lx1 - lx0, h: ly1 - ly0 };
   }
+}
+
+/** The whole seat at a place, back to front: what a piece is dropped on. */
+const seatArea = (cell: Cell, slot: number, columns: number, depth: Depth): Bbox | null =>
+  seatStrip(cell, slot, columns, depth, 0, Infinity);
+
+/** How far in from the back a lumbar pillow lies: in front of any back cushion
+ *  its place shares (and the support behind that one), else at the backrest. */
+function pillowFromCm(cell: Cell, slot: number, columns: number, cushions: readonly number[], supported: ReadonlySet<string>): number {
+  const back = backrestCm(cell);
+  const n = columnsFor(cell, cushions);
+  let from = back;
+  for (const k of cushions) {
+    // cushion k/n..(k+1)/n against pillow slot/columns..(slot+1)/columns
+    if (k * columns >= (slot + 1) * n || slot * n >= (k + 1) * columns) continue;
+    from = Math.max(from, back + (supported.has(slotKey(cell.id ?? '', k)) ? SUPPORT_CM : 0) + CUSHION_CM);
+  }
+  return from;
 }
 
 /** An armless end: the module's left or right side, 'open', facing out — no
@@ -356,8 +423,14 @@ function armRect(cell: Cell, localSide: number, depth: Depth, widthCm: number): 
 
 /* ─── Slots ──────────────────────────────────────────────────────────── */
 
-/** `more`: past the module's usual places — taking it shares its back out again. */
-interface Slot { cellId: string; slot: number; rect: Bbox; more?: true }
+/** `rect`: about where the piece goes; `drop`: what it can be dropped on to get
+ *  there — a whole seat, not just the strip along its back. `more`: past the
+ *  module's usual places — taking it shares its back out again. */
+interface Slot { cellId: string; slot: number; rect: Bbox; drop: Bbox; more?: true }
+
+/** The roles with places of their own along a module. A back support takes the
+ *  place of the cushion it stacks behind; an arm takes an end. */
+type RowRole = 'back' | 'lumbar';
 
 const centreOf = (r: Bbox) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
@@ -372,21 +445,22 @@ const byPosition = (a: Slot, b: Slot): number => {
   return ca.x - cb.x || ca.y - cb.y;
 };
 
-/** The places the back cushions on each module take, by module id. */
-function cushionSlotsByCell(placed: readonly PlacedAccessory[], options: OptionsById, exceptId?: string): Map<string, number[]> {
+/** The places the back cushions — or the lumbar pillows — on each module take,
+ *  by module id. */
+function slotsByCell(role: RowRole, placed: readonly PlacedAccessory[], options: OptionsById, exceptId?: string): Map<string, number[]> {
   const out = new Map<string, number[]>();
   for (const p of placed) {
-    if (p.id === exceptId || options.get(p.modelId)?.role !== 'back') continue;
+    if (p.id === exceptId || options.get(p.modelId)?.role !== role) continue;
     out.set(p.cellId, [...(out.get(p.cellId) ?? []), p.slot]);
   }
   return out;
 }
 
-/** Where another back cushion can go: a module's free usual places, or — once
- *  they are all taken — one more on it, as many as anyone wants. That one's
- *  target is the module's whole back, and it goes on the end. */
-function backCushionSlots(cells: readonly Cell[], placed: readonly PlacedAccessory[], options: OptionsById, depth: Depth, exceptId?: string): Slot[] {
-  const taken = cushionSlotsByCell(placed, options, exceptId);
+/** Where another back cushion (or lumbar pillow) can go: a module's free usual
+ *  places, or — once they are all taken — one more on it, as many as anyone
+ *  wants. That one's target is the whole module, and it goes on the end. */
+function rowSlots(role: RowRole, cells: readonly Cell[], placed: readonly PlacedAccessory[], options: OptionsById, depth: Depth, exceptId?: string): Slot[] {
+  const taken = slotsByCell(role, placed, options, exceptId);
   const out: Slot[] = [];
   for (const c of cells) {
     if (!c.id) continue;
@@ -398,11 +472,13 @@ function backCushionSlots(cells: readonly Cell[], placed: readonly PlacedAccesso
       for (let k = 0; k < usual; k++) {
         if (mine.includes(k)) continue;
         const rect = seatStrip(c, k, usual, depth, from, CUSHION_CM);
-        if (rect) out.push({ cellId: c.id, slot: k, rect });
+        const drop = seatArea(c, k, usual, depth);
+        if (rect && drop) out.push({ cellId: c.id, slot: k, rect, drop });
       }
     } else {
       const rect = seatStrip(c, 0, 1, depth, from, CUSHION_CM);
-      if (rect) out.push({ cellId: c.id, slot: Math.max(usual, ...mine.map((s) => s + 1)), rect, more: true });
+      const drop = seatArea(c, 0, 1, depth);
+      if (rect && drop) out.push({ cellId: c.id, slot: Math.max(usual, ...mine.map((s) => s + 1)), rect, drop, more: true });
     }
   }
   return out.sort(byPosition);
@@ -410,7 +486,7 @@ function backCushionSlots(cells: readonly Cell[], placed: readonly PlacedAccesso
 
 /** Back cushions that have no back support behind them yet. */
 function supportSlots(cells: readonly Cell[], placed: readonly PlacedAccessory[], options: OptionsById, depth: Depth, exceptId?: string): Slot[] {
-  const cushions = cushionSlotsByCell(placed, options);
+  const cushions = slotsByCell('back', placed, options);
   const supports = occupied(placed, options, 'back-support', exceptId);
   const out: Slot[] = [];
   for (const c of cells) {
@@ -420,7 +496,8 @@ function supportSlots(cells: readonly Cell[], placed: readonly PlacedAccessory[]
     for (const k of mine) {
       if (supports.has(slotKey(c.id, k))) continue;
       const rect = seatStrip(c, k, columns, depth, backrestCm(c), CUSHION_CM);
-      if (rect) out.push({ cellId: c.id, slot: k, rect });
+      const drop = seatArea(c, k, columns, depth);
+      if (rect && drop) out.push({ cellId: c.id, slot: k, rect, drop });
     }
   }
   return out.sort(byPosition);
@@ -433,7 +510,7 @@ function armSlots(cells: readonly Cell[], depth: Depth, widthCm: number): Slot[]
     for (const side of [LOCAL_W, LOCAL_E]) {
       if (!isOpenEnd(c, side, cells, depth)) continue;
       const rect = armRect(c, side, depth, widthCm);
-      if (rect) out.push({ cellId: c.id, slot: side, rect });
+      if (rect) out.push({ cellId: c.id, slot: side, rect, drop: rect });
     }
   }
   return out.sort(byPosition);
@@ -464,15 +541,15 @@ function candidateSlots(
     const taken = occupied(placed, options, 'arm', exceptId);
     return armSlots(cells, depth, option.armWidthCm).filter((s) => !taken.has(slotKey(s.cellId, s.slot)));
   }
-  if (option.role === 'back') return backCushionSlots(cells, placed, options, depth, exceptId);
-  return supportSlots(cells, placed, options, depth, exceptId);
+  if (option.role === 'back-support') return supportSlots(cells, placed, options, depth, exceptId);
+  return rowSlots(option.role, cells, placed, options, depth, exceptId);
 }
 
 /** Where tapping "+" puts a new piece: the first free slot, left to right. A
- *  back cushion always has somewhere to go on a sofa with a back: once every
- *  module's usual places are taken, one more goes on the module with the most
- *  back per cushion. null = nowhere — no back / no back cushion to stack on /
- *  no armless end. */
+ *  back cushion or a lumbar pillow always has somewhere to go on a sofa with a
+ *  back: once every module's usual places are taken, one more goes on the
+ *  module with the most back per piece. null = nowhere — no back / no back
+ *  cushion to stack on / no armless end. */
 export function nextSlotFor(
   option: Pick<SofaAccessoryOption, 'role' | 'armWidthCm'>,
   cells: readonly Cell[],
@@ -482,8 +559,9 @@ export function nextSlotFor(
 ): { cellId: string; slot: number } | null {
   const slots = candidateSlots(option, cells, placed, options, depth);
   let s = slots.find((x) => !x.more);
+  // Only a row piece's slots are ever `more` (rowSlots).
   if (!s && slots.length > 0) {
-    const count = cushionSlotsByCell(placed, options);
+    const count = slotsByCell(option.role === 'lumbar' ? 'lumbar' : 'back', placed, options);
     const room = (x: Slot) => Math.max(x.rect.w, x.rect.h) / ((count.get(x.cellId)?.length ?? 0) + 1);
     // Already left to right, so a tie keeps the leftmost.
     s = slots.reduce((best, x) => (room(x) > room(best) + 0.01 ? x : best));
@@ -491,8 +569,9 @@ export function nextSlotFor(
   return s ? { cellId: s.cellId, slot: s.slot } : null;
 }
 
-/** Where a piece dragged to `point` lands: the nearest free slot within
- *  ACCESSORY_SNAP_CM of it, or null (it goes back where it was). */
+/** Where a piece dragged to `point` lands: the free slot whose seat (or armless
+ *  end) it was dropped on, else the nearest within ACCESSORY_SNAP_CM, or null
+ *  (it goes back where it was). */
 export function nearestSlotFor(
   option: Pick<SofaAccessoryOption, 'role' | 'armWidthCm'>,
   point: { x: number; y: number },
@@ -505,7 +584,7 @@ export function nearestSlotFor(
   let best: Slot | null = null;
   let bestD = ACCESSORY_SNAP_CM;
   for (const s of candidateSlots(option, cells, placed, options, depth, exceptId)) {
-    const d = distanceTo(s.rect, point);
+    const d = distanceTo(s.drop, point);
     if (d <= bestD) { bestD = d; best = s; }
   }
   return best ? { cellId: best.cellId, slot: best.slot } : null;
@@ -533,12 +612,13 @@ export function moveAccessory(
 }
 
 /** Keep only pieces that still fit: their Model is still offered, their module
- *  still exists (with a back, for the back pieces; the end still armless, for
- *  an arm), one piece a place, and a back support only behind a back cushion.
- *  Back cushions are then re-numbered so they stay where they show — on their
- *  seats while a module has no more than it usually takes, else 0..k-1 left to
- *  right — and each support moves with its cushion. Returns the SAME array when
- *  nothing changed, so it can run in an effect without looping. */
+ *  still exists (with a back, for the back pieces and pillows; the end still
+ *  armless, for an arm), one piece a place, and a back support only behind a
+ *  back cushion. Back cushions, and lumbar pillows, are then re-numbered so they
+ *  stay where they show — on their seats while a module has no more than it
+ *  usually takes, else 0..k-1 left to right — and each support moves with its
+ *  cushion. Returns the SAME array when nothing changed, so it can run in an
+ *  effect without looping. */
 export function pruneAccessories(
   placed: readonly PlacedAccessory[],
   cells: readonly Cell[],
@@ -547,25 +627,28 @@ export function pruneAccessories(
 ): PlacedAccessory[] {
   const cellById = new Map(cells.filter((c) => c.id).map((c) => [c.id as string, c]));
   const roleOf = (p: PlacedAccessory) => options.get(p.modelId)?.role;
-  // Back cushions by module, a double on one place dropped.
-  const cushionsByCell = new Map<string, PlacedAccessory[]>();
+  // Back cushions by module, and lumbar pillows by module, a double on one
+  // place dropped.
+  const rows = new Map<string, PlacedAccessory[]>();
   for (const p of placed) {
+    const role = roleOf(p);
     const cell = cellById.get(p.cellId);
-    if (roleOf(p) !== 'back' || !cell || usualBackCushions(cell) === 0 || p.slot < 0) continue;
-    const mine = cushionsByCell.get(p.cellId) ?? [];
+    if ((role !== 'back' && role !== 'lumbar') || !cell || usualBackCushions(cell) === 0 || p.slot < 0) continue;
+    const row = `${role}|${p.cellId}`;
+    const mine = rows.get(row) ?? [];
     if (mine.some((q) => q.slot === p.slot)) continue;
-    cushionsByCell.set(p.cellId, [...mine, p]);
+    rows.set(row, [...mine, p]);
   }
-  const cushionSlot = new Map<string, number>(); // piece id → its place
+  const rowSlot = new Map<string, number>(); // piece id → its place
   const movedTo = new Map<string, number>(); // the place a cushion had → its place now
-  for (const [cellId, mine] of cushionsByCell) {
-    const usual = usualBackCushions(cellById.get(cellId)!);
+  for (const mine of rows.values()) {
+    const usual = usualBackCushions(cellById.get(mine[0]!.cellId)!);
     const sorted = [...mine].sort((a, b) => a.slot - b.slot);
     const onSeats = sorted.length <= usual && sorted.every((p) => p.slot < usual);
     sorted.forEach((p, i) => {
       const slot = onSeats ? p.slot : i;
-      cushionSlot.set(p.id, slot);
-      movedTo.set(slotKey(cellId, p.slot), slot);
+      rowSlot.set(p.id, slot);
+      if (roleOf(p) === 'back') movedTo.set(slotKey(p.cellId, p.slot), slot);
     });
   }
   const out: PlacedAccessory[] = [];
@@ -576,7 +659,7 @@ export function pruneAccessories(
     const cell = cellById.get(p.cellId);
     let slot: number | undefined;
     if (!role || !cell) slot = undefined;
-    else if (role === 'back') slot = cushionSlot.get(p.id);
+    else if (role === 'back' || role === 'lumbar') slot = rowSlot.get(p.id);
     else if (role === 'back-support') slot = movedTo.get(slotKey(p.cellId, p.slot));
     else slot = isOpenEnd(cell, p.slot, cells, depth) ? p.slot : undefined;
     const k = `${role}|${slotKey(p.cellId, slot ?? -1)}`;
@@ -589,7 +672,7 @@ export function pruneAccessories(
 }
 
 /** Where each piece is drawn, in canvas cm. A back cushion moves forward when
- *  a back support is behind it. */
+ *  a back support is behind it, and a lumbar pillow when a back cushion is. */
 export function accessoryRects(
   placed: readonly PlacedAccessory[],
   cells: readonly Cell[],
@@ -598,7 +681,8 @@ export function accessoryRects(
 ): Array<{ id: string; cellId: string; role: SofaAccessoryRole; rect: Bbox }> {
   const cellById = new Map(cells.filter((c) => c.id).map((c) => [c.id as string, c]));
   const supported = occupied(placed, options, 'back-support');
-  const cushions = cushionSlotsByCell(placed, options);
+  const cushions = slotsByCell('back', placed, options);
+  const pillows = slotsByCell('lumbar', placed, options);
   const out: Array<{ id: string; cellId: string; role: SofaAccessoryRole; rect: Bbox }> = [];
   for (const p of placed) {
     const o = options.get(p.modelId);
@@ -606,7 +690,11 @@ export function accessoryRects(
     if (!o || !cell) continue;
     let rect: Bbox | null;
     if (o.role === 'arm') rect = armRect(cell, p.slot, depth, o.armWidthCm);
-    else {
+    else if (o.role === 'lumbar') {
+      const columns = columnsFor(cell, pillows.get(p.cellId) ?? []);
+      const from = pillowFromCm(cell, p.slot, columns, cushions.get(p.cellId) ?? [], supported);
+      rect = seatStrip(cell, p.slot, columns, depth, from, PILLOW_CM, PILLOW_LENGTH_CM);
+    } else {
       const columns = columnsFor(cell, cushions.get(p.cellId) ?? []);
       const back = backrestCm(cell);
       if (o.role === 'back-support') rect = seatStrip(cell, p.slot, columns, depth, back, SUPPORT_CM);
@@ -653,7 +741,7 @@ export function remapAccessories(
   if (placed.every((p) => alive.has(p.cellId))) return placed as PlacedAccessory[];
   const before = new Map(accessoryRects(placed, oldCells, options, depth).map((r) => [r.id, r.rect]));
   // Cushions before supports, so a support finds the cushion it stacks on.
-  const order: SofaAccessoryRole[] = ['back', 'arm', 'back-support'];
+  const order: SofaAccessoryRole[] = ['back', 'arm', 'lumbar', 'back-support'];
   const sorted = [...placed].sort((a, b) =>
     order.indexOf(options.get(a.modelId)?.role ?? 'back') - order.indexOf(options.get(b.modelId)?.role ?? 'back'));
   const out: PlacedAccessory[] = [];
@@ -734,6 +822,37 @@ export function comboAccessories(placed: readonly PlacedAccessory[]): { modelId:
   const quantities = new Map<string, number>();
   for (const p of placed) quantities.set(p.modelId, (quantities.get(p.modelId) ?? 0) + 1);
   return [...quantities].sort(([a], [b]) => a.localeCompare(b)).map(([modelId, qty]) => ({ modelId, qty }));
+}
+
+/** An accessory New combo offers (Products › Combo Pricing). */
+export interface ComboAccessoryChoice {
+  /** The accessory's product_models.id — what the combo stores. */
+  modelId: string;
+  code: string;
+  name: string;
+  priceSen: number | null;
+}
+
+/** What a combo of one sofa Model can include (owner 2026-12-25), by code: the
+ *  accessories its Modular ticks that go on the sofa — the ones its Custom build
+ *  offers. A piece can be added there only once it has a selling price. New
+ *  combo lists it before that — a new Model's combos are set up before its
+ *  pieces go on sale — and says so. Until then no sofa can carry the piece, so
+ *  the combo matches nothing. */
+export function comboAccessoryChoices(
+  sofaOptions: unknown,
+  models: ReadonlyArray<{ id: string; active: boolean; allowed_options: unknown }>,
+  skus: ReadonlyArray<{
+    model_id: string | null; code: string; name: string; sell_price_sen: number | null; status: string;
+  }>,
+): ComboAccessoryChoice[] {
+  return [...new Set(readSofaAccessoryIds(sofaOptions))].flatMap((modelId) => {
+    const model = models.find((m) => m.id === modelId);
+    if (!model?.active || !readAccessoryOnSofa(model.allowed_options)) return [];
+    const sku = skus.find((s) => s.model_id === modelId && s.status === 'ACTIVE');
+    if (!sku) return [];
+    return [{ modelId, code: sku.code, name: sku.name, priceSen: sku.sell_price_sen }];
+  }).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
 }
 
 /** Live catalogue prices only; saved layouts never carry a reusable price. */

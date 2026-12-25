@@ -21,6 +21,7 @@ vi.mock('../../lib/products/mfg-products-queries', () => ({
   useMfgProducts: () => ({ data: PRODUCTS }),
   useMaintenanceConfig: () => ({ data: { data: { sofaSizes: ['24', '28'] } } }),
 }));
+vi.mock('../../lib/products/product-models-queries', () => ({ useProductModels: () => ({ data: [] }) }));
 
 import { SofaComboTab } from './SofaComboTab';
 

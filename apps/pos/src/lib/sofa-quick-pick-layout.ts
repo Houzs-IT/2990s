@@ -119,10 +119,15 @@ export function resolveSofaQuickPickLayout(
   const box = cellsBbox(copy.cells, depth);
   if (!box) return copy;
   const byId = new Map(copy.cells.map((cell) => [cell.id, cell]));
-  const cushionSlots = new Map<string, number[]>();
+  // The places taken along each module: by its back cushions, which a back
+  // support shares, and apart from them by its lumbar pillows.
+  const rowKey = (piece: PlacedAccessory, role: string) => `${role === 'lumbar' ? 'lumbar' : 'back'}|${piece.cellId}`;
+  const rowSlots = new Map<string, number[]>();
   for (const piece of copy.accessories) {
-    if (options.get(piece.modelId)?.role !== 'back') continue;
-    cushionSlots.set(piece.cellId, [...(cushionSlots.get(piece.cellId) ?? []), piece.slot]);
+    const role = options.get(piece.modelId)?.role;
+    if (role !== 'back' && role !== 'lumbar') continue;
+    const row = rowKey(piece, role);
+    rowSlots.set(row, [...(rowSlots.get(row) ?? []), piece.slot]);
   }
   return {
     cells: copy.cells.map((cell) => {
@@ -137,9 +142,9 @@ export function resolveSofaQuickPickLayout(
     accessories: copy.accessories.map((piece) => {
       const role = options.get(piece.modelId)?.role;
       if (role === 'arm') return { ...piece, slot: piece.slot === 0 ? 2 : 0 };
-      if (role === 'back' || role === 'back-support') {
+      if (role) {
         const cell = byId.get(piece.cellId);
-        const slots = cushionSlots.get(piece.cellId) ?? [];
+        const slots = rowSlots.get(rowKey(piece, role)) ?? [];
         const columns = Math.max(cell ? (findModule(cell.moduleId)?.cushions ?? 1) : 1, slots.length, ...slots.map((slot) => slot + 1));
         return { ...piece, slot: columns - 1 - piece.slot };
       }

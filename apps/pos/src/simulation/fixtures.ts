@@ -23,7 +23,7 @@ const legs = ['No Leg', '1', '2', '4'];
 const divans = ['4', '5', '6', '8', '10', '12', '14', '16'];
 const commonModel = { active: true, branding: '2990', created_at: timestamp, updated_at: timestamp, photo_url: null, default_free_gifts: [] };
 export const models = [
-  { ...commonModel, id: 'demo-model-booqit', name: 'BOOQIT', model_code: 'BOOQIT', category: 'SOFA', description: 'Modular comfort, arranged your way.', allowed_options: { compartments: moduleCodes, sizes: ['24', '28'], fabrics: [...fabricCodes.CG, ...fabricCodes.EZ, ...fabricCodes.LHL, ...fabricCodes.LFL], leg_heights: ['6'], specials: ['SOFA-FULL', 'PACK-BACK'], sofa_accessories: ['demo-model-back-cushion', 'demo-model-sand-back', 'demo-model-arm'] } },
+  { ...commonModel, id: 'demo-model-booqit', name: 'BOOQIT', model_code: 'BOOQIT', category: 'SOFA', description: 'Modular comfort, arranged your way.', allowed_options: { compartments: moduleCodes, sizes: ['24', '28'], fabrics: [...fabricCodes.CG, ...fabricCodes.EZ, ...fabricCodes.LHL, ...fabricCodes.LFL], leg_heights: ['6'], specials: ['SOFA-FULL', 'PACK-BACK'], sofa_accessories: ['demo-model-back-cushion', 'demo-model-sand-back', 'demo-model-long-pillow', 'demo-model-arm'] } },
   { ...commonModel, id: 'demo-model-akka', name: 'AKKA-FIRM', model_code: 'AKKA-FIRM', category: 'MATTRESS', description: 'Firm support. Queen and King sizes.', allowed_options: { sizes: ['Q', 'K'], thickness: '31' } },
   { ...commonModel, id: 'demo-model-aria', name: 'ARIA', model_code: 'ARIA', category: 'BEDFRAME', description: 'Choose your fabric, gap, legs and divan height.', allowed_options: { sizes: ['Q', 'K'], fabrics: fabricCodes.BF, gaps, leg_heights: legs, divan_heights: divans, specials: ['DIVAN-COVER', 'HB-COVER', 'DRAWER-L', 'DRAWER-R', 'DRAWER-F', 'HB-STRAIGHT'] } },
   { ...commonModel, id: 'demo-model-protector-k', name: 'King waterproof mattress protector', model_code: 'PROTECTOR-K', category: 'ACCESSORY', description: 'Waterproof protection for a King mattress', allowed_options: {} },
@@ -44,6 +44,9 @@ export const models = [
   // tablet (Houzs scm/lib/new-sku-pos-active.ts) until Modular's Show in POS
   // turns them on (lib/products/show-in-pos.ts).
   { ...commonModel, id: 'demo-model-throw', name: 'Throw blanket', model_code: 'DEMO-TB', category: 'ACCESSORY', description: 'Knitted throw for the sofa', allowed_options: {} },
+  // The same for a Sofa Accessory — off the tablet's shelf, nothing set on its
+  // card. BOOQIT ticks it, and that is all its canvas asks.
+  { ...commonModel, id: 'demo-model-long-pillow', name: 'Long pillow (12"x24")', model_code: 'DEMO-LP', category: 'FABRIC_ACCESSORY', description: 'Lumbar pillow in the sofa fabric', allowed_options: {} },
 ];
 const sku = (id: string, code: string, name: string, category: string, modelIndex: number, price: number, size: string | null = null, pwp: number | null = null) => ({
   id, code, name, category, model_id: models[modelIndex]!.id, base_model: models[modelIndex]!.model_code, description: models[modelIndex]!.description ?? 'Fictional demonstration product', branding: '2990', size_code: size, size_label: size === 'K' ? 'King · 183×190 cm' : size === 'Q' ? 'Queen · 152×190 cm' : null,
@@ -70,6 +73,7 @@ export const products = [
   ...lengthCodes.map((code, i) => ({ ...sku(`mfg-demo-linea-${i}`, `LINEA-${code}`, `LINEA ${code}`, 'SOFA', 9, [329000, 299000, 259000, 229000][i]!), seat_height_prices: ['24', '28'].map((height) => ({ height, tier: 'PRICE_1', sellingPriceSen: [329000, 299000, 259000, 229000][i]! })) })),
   sku('mfg-demo-square-pillow', 'DEMO-SP', 'Square pillow', 'FABRIC_ACCESSORY', 10, 3950),
   { ...sku('mfg-demo-throw', 'DEMO-TB', 'Throw blanket', 'ACCESSORY', 11, 12900), pos_active: false },
+  { ...sku('mfg-demo-long-pillow', 'DEMO-LP', 'Long pillow (12"x24")', 'FABRIC_ACCESSORY', 12, 9500), pos_active: false },
 ];
 export const categories = [['sofa', 'Sofas', 'sofa'], ['mattress', 'Mattresses', 'bed-double'], ['bedframe', 'Bedframes', 'bed'], ['accessory', 'Accessories', 'package']].map(([id, label, icon], sortOrder) => ({ id, label, icon, tbc: false, sortOrder }));
 export const fabrics = [['CG', 'CG', 'PRICE_1'], ['EZ', 'EZ', 'PRICE_2'], ['BF', 'BF', 'PRICE_1'], ['LHL', 'NAPPA-HL', 'PRICE_1'], ['LFL', 'NAPPA-FL', 'PRICE_1']].map(([id, label, tier], sortOrder) => ({ id, label, tier: 'standard', defaultSurcharge: 0, active: true, sortOrder, sofaTier: tier, bedframeTier: tier }));

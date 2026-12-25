@@ -2,7 +2,7 @@
 
 import { useState, type CSSProperties } from 'react';
 import { Brand, Fade, Price, Stage, see, solid } from './parts';
-import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, leadOf, veilCss, type StoryItem, type StoryView } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, isPlain, leadOf, veilCss, type StoryItem, type StoryView } from './story-model';
 
 export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryView; onBack: () => void; onFull: () => void; onChoose?: () => void }) => {
   const { series, content, modelName } = view;
@@ -19,7 +19,7 @@ export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryVie
   const item = items[at];
   const read = reading && !!item?.f.trim();
   const first = at === 0;
-  const sig = series === 1;
+  const sig = isPlain(series);
   const atelier = series === 3;
   const now = (item?.two && !second ? item.p1 : item?.m) ?? cover;
   const all = [cover, ...items.flatMap((x) => [x.m, x.two ? x.p1 : null])];
@@ -96,7 +96,7 @@ export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryVie
       </section>
 
       <header style={{ position: 'absolute', left: 64, top: atelier ? 26 : 22, minHeight: 44, display: 'flex', alignItems: 'center' }}>
-        <Brand series={series} onBack={read ? () => setReading(false) : onBack} />
+        <Brand series={series} name={view.seriesName} onBack={read ? () => setReading(false) : onBack} />
       </header>
       <footer style={{ position: 'absolute', left: atelier ? 64 : 0, right: atelier ? 64 : 0, bottom: atelier ? 36 : 0, height: atelier ? 'auto' : 92, boxSizing: 'border-box', padding: atelier ? 0 : '0 64px', background: atelier ? 'transparent' : k.bg, borderTop: sig ? '1px solid #DAD8D3' : 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 32 }}>
         <nav aria-label="Items" style={{ flex: 1, minWidth: 0, display: 'flex', gap: atelier ? 36 : 34, overflowX: 'auto', scrollbarWidth: 'thin', scrollbarColor: `${k.scroll} transparent` }}>
@@ -105,7 +105,7 @@ export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryVie
           ))}
         </nav>
         <div style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: atelier ? 32 : 28 }}>
-          <Price series={series} amount={view.price} size={atelier ? 22 : 30} />
+          <Price series={series} amount={view.price} from={view.priceFrom} size={atelier ? 22 : 30} />
           <button type="button" onClick={onChoose} style={{ ...solid(series), padding: '0 28px', ...(atelier ? {} : { font: `600 16px ${SANS}` }) }}>{ctaFor(view.category)}</button>
         </div>
       </footer>

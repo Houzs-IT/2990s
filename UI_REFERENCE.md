@@ -168,6 +168,17 @@ When porting this to React + Vite + RR7:
 
 ## Approved deviations from prototype
 
+### Sofa accessories · lumbar pillow, and one switch · 25 December 2026
+
+Owner requested that a sofa accessory turned on for a sofa can be added to it, with
+nothing else to set, and that a lumbar pillow attach the same way as a back cushion, on
+the front of the seat. The Custom build offers every accessory its Model ticks. A lumbar
+pillow is a fourth place beside back cushion, back support and extra arm: one a seat to
+start with, no limit, drawn in front of the back cushion, moving and turning with its
+module. A piece dropped anywhere on a seat attaches there. Pieces start after a wide arm
+or a chaise's arm instead of lying over it. In Modular, a sofa accessory that goes on the
+sofa names the sofas that tick it in place of its Show in POS switch.
+
 ### Modular › Complete without arms · 12 December 2026
 
 Owner requested a per-Model switch for sofas made without arms (Uborr: armless seats
@@ -225,6 +236,16 @@ the History title and the New combo model picker show the Model's saved name,
 sorted by name; the base_model code stays the key every combo is saved under.
 A code with no named SKU shows as itself. New combo picks from the list instead
 of free text.
+
+### Sofa Combo Pricing · sofa accessories in New combo · 25 December 2026
+
+Owner requested that New combo add sofa accessories as well as modules. + Add Sofa
+Accessory sits beside + Add Module and opens one card, in the module cards' style, with
+the accessories the chosen model ticks in Modular, each with its code, name, price and a
+44px − / + count. A piece without a selling price can still be added, and the card says
+to set one before the combo applies. The combo card names its pieces on an Includes line;
+History and Edit show them too, read-only in Edit. Tapping text inside the Modules field
+no longer removes Module 1.
 
 ### Customize · Add to Combo Price · 30 October 2026
 

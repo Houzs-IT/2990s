@@ -72,6 +72,7 @@ import {
   type AccessoryFabric,
   type PlacedAccessory,
   type SofaAccessoryOption,
+  type SofaAccessoryRole,
 } from '../lib/sofa-accessories';
 import { completeWithoutArms } from '../lib/sofa-arms-optional';
 import styles from './CustomBuilder.module.css';
@@ -392,6 +393,21 @@ const nextCellId = (): string =>
     ? crypto.randomUUID()
     : `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
+const ACCESSORY_CLASS: Record<SofaAccessoryRole, string | undefined> = {
+  back: styles.accessoryBack,
+  'back-support': styles.accessorySupport,
+  lumbar: styles.accessoryLumbar,
+  arm: styles.accessoryArm,
+};
+
+/** Where to drop a Sofa Accessory, said when it is let go somewhere it can't stay. */
+const ACCESSORY_DROP_NOTE: Record<SofaAccessoryRole, string> = {
+  back: 'Drop it on a seat to attach it.',
+  'back-support': 'Drop it on a back cushion that has no back support yet.',
+  lumbar: 'Drop it on a seat to attach it.',
+  arm: 'Drop an extra arm at an armless end.',
+};
+
 const PALETTE_GROUPS: SofaModuleSpec['group'][] = [
   '1-seater',
   '2-seater',
@@ -515,11 +531,11 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
   const setSofaAccessories = useCart((s) => s.setSofaAccessories);
 
   /* ─── Sofa Accessories (owner 2026-10-16, lib/sofa-accessories.ts) ──
-     Pieces that attach to the modules — back cushion, back support, extra arm
-     — offered by this Model (Modular › Sofa accessories). Not in a TBC
-     exchange or an add to a placed order, which hand ONE sofa line to a
-     callback with nowhere for accessory lines. Marketing's layout places them
-     too (2026-11-05: "not aligned with pos portal"), without their prices. */
+     Pieces that attach to the modules — back cushion, back support, lumbar
+     pillow, extra arm — offered by this Model (Modular › Sofa accessories).
+     Not in a TBC exchange or an add to a placed order, which hand ONE sofa line
+     to a callback with nowhere for accessory lines. Marketing's layout places
+     them too (2026-11-05: "not aligned with pos portal"), without their prices. */
   const accessoriesOn = !onSwapConfirm && !onAddToOrderConfirm;
   const accessoryOptions = useMemo<SofaAccessoryOption[]>(
     () => (accessoriesOn ? modelCustomizer?.accessories ?? [] : []),
@@ -685,8 +701,8 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
 
   /* ─── Sofa Accessory actions ─────────────────────────────────────── */
 
-  // Tap "+": the first free slot, left to right. Back cushions have no limit —
-  // past the usual places the sofa's back is shared out again.
+  // Tap "+": the first free slot, left to right. Back cushions and lumbar
+  // pillows have no limit — past the usual places the sofa is shared out again.
   const addAccessory = (o: SofaAccessoryOption) => {
     const to = nextSlotFor(o, cells, accessories, accessoryById, depth);
     if (!to) {
@@ -697,7 +713,8 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
               ? 'Every back cushion already has a back support — add another back cushion first.'
               : 'Add a back cushion first — a back support goes behind one.')
             : cells.length === 0 ? 'Add a sofa first.'
-              : 'This sofa has no back for a cushion.',
+              : o.role === 'lumbar' ? 'There is no seat here for a lumbar pillow.'
+                : 'This sofa has no back for a cushion.',
       );
       return;
     }
@@ -908,11 +925,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     const point = { x: r.rect.x + r.rect.w / 2 + d.dx, y: r.rect.y + r.rect.h / 2 + d.dy };
     const to = nearestSlotFor(o, point, cells, accessories, accessoryById, depth, piece.id);
     if (to) setAccessories((prev) => pruneAccessories(moveAccessory(prev, piece.id, to, accessoryById), cells, accessoryById, depth));
-    else flashAccessoryNote(
-      o.role === 'arm' ? 'Drop an extra arm at an armless end.'
-        : o.role === 'back-support' ? 'Drop it on a back cushion that has no back support yet.'
-          : 'Drop it along the back of a sofa to attach it.',
-    );
+    else flashAccessoryNote(ACCESSORY_DROP_NOTE[o.role]);
   };
 
   /* ─── Group + price + violations ───────────────────────────────── */
@@ -1587,10 +1600,10 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             });
           })()}
           {/* Sofa Accessories this Model offers (Modular › Sofa accessories).
-              Tap to attach to the next free place on a back / armless end (back
-              cushions: no limit); drag a piece on the canvas to move it. One
-              without a selling price can't be added — Houzs would book whatever
-              the tablet sent for it. */}
+              Tap to attach to the next free seat / armless end (back cushions
+              and lumbar pillows: no limit); drag a piece on the canvas to move
+              it. One without a selling price can't be added — Houzs would book
+              whatever the tablet sent for it. */}
           {modelCustomizerState === 'ready' && accessoryOptions.length > 0 && (
             <div className={styles.paletteGroup}>
               <div className={styles.paletteGroupHead}>Sofa accessories</div>
@@ -2220,11 +2233,10 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             if (!piece || !o) return null;
             const drag = accDrag?.id === r.id ? accDrag : null;
             const isSel = selectedAccessoryId === r.id;
-            const roleClass = r.role === 'arm' ? styles.accessoryArm : r.role === 'back-support' ? styles.accessorySupport : styles.accessoryBack;
             return (
               <div
                 key={r.id}
-                className={`${styles.accessory} ${roleClass} ${isSel ? styles.accessorySelected : ''}`}
+                className={`${styles.accessory} ${ACCESSORY_CLASS[r.role]} ${isSel ? styles.accessorySelected : ''}`}
                 style={{
                   left: (r.rect.x + (drag?.dx ?? 0)) * SCALE,
                   top: (r.rect.y + (drag?.dy ?? 0)) * SCALE,

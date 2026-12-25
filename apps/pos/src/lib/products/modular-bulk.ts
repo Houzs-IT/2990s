@@ -12,7 +12,8 @@
 //
 // The rules are the single drawer's, Model by Model:
 // - each Model starts from seedModularOptions, as its card does;
-// - Show in POS is the SKUs' shelf flag (show-in-pos.ts);
+// - Show in POS is the SKUs' shelf flag (show-in-pos.ts), and not an option of
+//   a Sofa Accessory on the sofa;
 // - unticking a sofa accessory drops a Needed-to-order kind it was the last
 //   piece of, and a kind can only be needed where a piece of it is offered;
 // - a Sofa Accessory put back on the sofa loses its own colour list.
@@ -30,7 +31,7 @@ import type { MaintenanceConfig } from './mfg-products-queries';
 import type { AllowedOptions, ProductModelRow } from './product-models-queries';
 import { isSingleSkuCategory } from './product-categories';
 import { seedModularOptions } from './modular-options';
-import { modelActiveAfter, modelShownInPos, skusToShelve, type ShelfSku } from './show-in-pos';
+import { modelActiveAfter, modelShownInPos, offeredOffShelf, skusToShelve, sofasDecide, type ShelfSku } from './show-in-pos';
 import {
   guessAccessoryRole,
   neededKindsOf,
@@ -64,6 +65,8 @@ export type BulkContext = {
   cfg: MaintenanceConfig;
   /** Every Sofa Accessory Model (category FABRIC_ACCESSORY). */
   accessories: readonly BulkAccessory[];
+  /** …and their SKUs. */
+  accessorySkus: ReadonlyArray<ShelfSku & { model_id?: string | null }>;
 };
 
 export const bulkModelOf = (row: Pick<ProductModelRow, 'id' | 'name' | 'model_code' | 'category' | 'active' | 'allowed_options'>, skus: readonly BulkSku[]): BulkModel => ({
@@ -224,10 +227,14 @@ export type BulkView = {
   before: AllowedOptions;
   /** …with the edits applied: what Save writes. */
   after: AllowedOptions;
-  /** Show in POS after the edits — single-SKU categories; null otherwise. */
+  /** Show in POS after the edits — single-SKU categories; null where it is not
+   *  an option: any other, and a Sofa Accessory on the sofa. */
   shown: boolean | null;
   /** Compartments the edits turn on that this Model has no SKU for: left off. */
   skippedCompartments: string[];
+  /** SKUs of the accessories a sofa offers that are off the POS shelf; its save
+   *  puts them on, as its card's does. */
+  offShelf: string[];
 };
 
 export function bulkView(model: BulkModel, edits: BulkEdits, ctx: BulkContext): BulkView {
@@ -259,10 +266,12 @@ export function bulkView(model: BulkModel, edits: BulkEdits, ctx: BulkContext): 
   }
   if (model.category === 'SOFA') applyAccessoryEdits(before, after, edits, ctx);
 
-  const shown = isSingleSkuCategory(model.category)
+  const shown = isSingleSkuCategory(model.category) && !sofasDecide(model, after)
     ? (edits.showInPos ?? modelShownInPos(model.active, model.skus))
     : null;
-  return { model, before, after, shown, skippedCompartments };
+  const offered = model.category === 'SOFA' ? bulkOffered(readSofaAccessoryIds(after), ctx) : [];
+  const offShelf = offeredOffShelf(offered.map((a) => a.modelId), ctx.accessorySkus);
+  return { model, before, after, shown, skippedCompartments, offShelf };
 }
 
 /* ─── Across the picked Models ─────────────────────────────────────────── */
@@ -356,7 +365,8 @@ export type BulkPlan = {
   name: string;
   /** PATCH /product-models/:id — only what changes; null when nothing does. */
   patch: { allowedOptions?: AllowedOptions; active?: boolean } | null;
-  /** The SKUs Show in POS puts on or takes off the shelf; null for none. */
+  /** The SKUs put on or taken off the shelf — by Show in POS, or with a sofa's
+   *  accessories; null for none. */
   shelve: { skuIds: string[]; on: boolean } | null;
   skippedCompartments: string[];
 };
@@ -368,9 +378,9 @@ export const planChanges = (p: BulkPlan): boolean => p.patch !== null || p.shelv
 export function bulkPlanOf(view: BulkView, edits: BulkEdits): BulkPlan {
   const { model, before, after } = view;
   const optionsChanged = JSON.stringify(before) !== JSON.stringify(after);
-  const show = isSingleSkuCategory(model.category) ? edits.showInPos : undefined;
+  const show = view.shown === null ? undefined : edits.showInPos;
   const active = show === undefined ? model.active : modelActiveAfter(model.active, model.skus, show);
-  const skuIds = show === undefined ? [] : skusToShelve(model.skus, show);
+  const skuIds = show !== undefined ? skusToShelve(model.skus, show) : optionsChanged ? view.offShelf : [];
   const patch = {
     ...(optionsChanged ? { allowedOptions: after } : {}),
     ...(active !== model.active ? { active } : {}),
@@ -379,7 +389,7 @@ export function bulkPlanOf(view: BulkView, edits: BulkEdits): BulkPlan {
     id: model.id,
     name: model.name,
     patch: Object.keys(patch).length > 0 ? patch : null,
-    shelve: show !== undefined && skuIds.length > 0 ? { skuIds, on: show } : null,
+    shelve: skuIds.length > 0 ? { skuIds, on: show ?? true } : null,
     skippedCompartments: view.skippedCompartments,
   };
 }

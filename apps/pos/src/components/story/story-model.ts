@@ -26,15 +26,19 @@ export interface StoryHome {
 export interface StoryContent {
   /** Saved as a draft: only Marketing sees it, until it is saved for sales. */
   draft?: boolean;
+  /** An Atelier design's own price, in whole RM; null until it has one. */
+  price: number | null;
   photos: StoryMedia[]; hero: StoryMedia | null; items: StoryItem[];
   /** null = arranged automatically. */
   sections: StorySection[] | null; homesOn: boolean; homes: StoryHome[];
 }
-export type Series = 1 | 2 | 3;
-/** What the customer screens draw. `price` null = not shown. */
-export interface StoryView { modelName: string; category: string; series: Series; price: number | null; content: StoryContent }
+/** 0 = Non-series: a product in none of the three. */
+export type Series = 0 | 1 | 2 | 3;
+/** What the customer screens draw. `price` null = not shown, `priceFrom` = where it
+ *  starts; `seriesName` as it reads beside the logo, '' = none. */
+export interface StoryView { modelName: string; category: string; series: Series; seriesName: string; price: number | null; priceFrom: boolean; content: StoryContent }
 
-export const emptyContent = (): StoryContent => ({ draft: false, photos: [], hero: null, items: [], sections: null, homesOn: true, homes: [] });
+export const emptyContent = (): StoryContent => ({ draft: false, price: null, photos: [], hero: null, items: [], sections: null, homesOn: true, homes: [] });
 
 /* ── categories ───────────────────────────────────────────────────────────── */
 
@@ -165,11 +169,29 @@ export const fitTitle = (title: string, max: number, width: number, min = 30): n
 };
 export const money = (n: number): string => n.toLocaleString('en-MY');
 
-/* ── the three looks ──────────────────────────────────────────────────────── */
+/* ── the four series ──────────────────────────────────────────────────────── */
 
-export const PRICE: Record<Series, number> = { 1: 2990, 2: 3990, 3: 4990 };
-export const SERIES: Array<[Series, string]> = [[1, 'Signature'], [2, 'Beyond'], [3, 'Atelier']];
-export const seriesName = (s: Series): string => SERIES[s - 1]![1];
+/** A series as Marketing writes it, at the top of the Product story list. */
+export interface SeriesInfo { series: Series; name: string; description: string; tone: string; features: string; updatedAt: string; updatedByName: string | null }
+
+/** In the order they are listed. */
+export const SERIES: Series[] = [1, 2, 3, 0];
+/** Where Atelier starts: every design has a price of its own (owner 2026-12-25). */
+export const ATELIER_FROM = 4990;
+/** What a story shows. Signature and Beyond are one price each, Non-series has
+ *  none, and an Atelier design with no price of its own yet says "From". */
+export const priceOf = (s: Series, c: StoryContent): Pick<StoryView, 'price' | 'priceFrom'> =>
+  (s === 3 && c.price != null ? { price: c.price, priceFrom: false } : { price: [null, 2990, 3990, ATELIER_FROM][s] ?? null, priceFrom: s === 3 });
+const FIRST_NAMES: Record<Series, string> = { 0: 'Non-series', 1: "2990's Signature", 2: "2990's Beyond", 3: "2990's Atelier" };
+export const seriesName = (list: readonly SeriesInfo[] | undefined, s: Series): string => list?.find((x) => x.series === s)?.name || FIRST_NAMES[s];
+/** The name without the brand: "2990's Beyond" is "Beyond" beside the 2990 logo. */
+export const shortName = (name: string): string => name.replace(/^2990\W?s\s+/i, '');
+/** What a story calls its series. A product in none has nothing to call it. */
+export const storySeries = (s: Series, name: string): string => (s ? shortName(name) : '');
+/** "Signature BOOQIT", or only the product's name. */
+export const fullName = (v: StoryView): string => [v.seriesName, v.modelName].filter(Boolean).join(' ');
+/** Signature's layout, its message beside the photo. A product in no series has it too. */
+export const isPlain = (s: Series): boolean => s < 2;
 
 export interface Look {
   bg: string; fg: string; soft: string; line: string; slot: string; brand: string; series: string;
@@ -179,13 +201,15 @@ export interface Look {
   segOn: string; segOnFg: string; segFg: string; segBg: string; segLine: string; segRadius: number; segIn: number;
   homesBg: string; pageBg: string; tint: string; h2: number; body: number; lead: number; fade: string; wash: string;
 }
+const PLAIN: Look = {
+  bg: '#F8F7F4', fg: '#161616', soft: '#5A5856', line: '#CBC8C1', slot: '#DAD8D3', brand: '#161616', series: '#161616',
+  weight: 400, radius: 999, round: 16, outline: '#161616', ctaBg: '#161616', ctaFg: '#F8F7F4', ctaLine: '#161616', underline: '#161616', scroll: '#8B8883',
+  segOn: '#161616', segOnFg: '#F8F7F4', segFg: '#161616', segBg: 'rgba(255,255,255,.9)', segLine: '#CBC8C1', segRadius: 999, segIn: 999,
+  homesBg: '#ECEAE5', pageBg: '#F8F7F4', tint: '#ECEAE5', h2: 42, body: 18, lead: 1.65, fade: '', wash: '',
+};
 export const LOOK: Record<Series, Look> = {
-  1: {
-    bg: '#F8F7F4', fg: '#161616', soft: '#5A5856', line: '#CBC8C1', slot: '#DAD8D3', brand: '#161616', series: '#161616',
-    weight: 400, radius: 999, round: 16, outline: '#161616', ctaBg: '#161616', ctaFg: '#F8F7F4', ctaLine: '#161616', underline: '#161616', scroll: '#8B8883',
-    segOn: '#161616', segOnFg: '#F8F7F4', segFg: '#161616', segBg: 'rgba(255,255,255,.9)', segLine: '#CBC8C1', segRadius: 999, segIn: 999,
-    homesBg: '#ECEAE5', pageBg: '#F8F7F4', tint: '#ECEAE5', h2: 42, body: 18, lead: 1.65, fade: '', wash: '',
-  },
+  0: PLAIN,
+  1: PLAIN,
   2: {
     bg: '#C3D2E3', fg: '#12233D', soft: '#34496A', line: '#93ABC8', slot: '#B1C5DC', brand: '#1F4488', series: '#1F4488',
     weight: 400, radius: 8, round: 12, outline: '#1F4488', ctaBg: '#1F4488', ctaFg: '#FFFFFF', ctaLine: '#1F4488', underline: '#1F4488', scroll: '#7F98B8',
@@ -205,8 +229,11 @@ export const LOOK: Record<Series, Look> = {
 };
 /** A light veil in the series' own colour behind the words on a cover, so they
  *  stay readable on any photo: [direction, colour, [where, how strong]...]. */
-export const VEIL: Record<Series, Array<['down' | 'up', string, Array<[number, number]>]>> = {
-  1: [['down', '218,216,211', [[0, 0.9], [0.24, 0.6], [0.42, 0]]]],
+type Veil = Array<['down' | 'up', string, Array<[number, number]>]>;
+const PLAIN_VEIL: Veil = [['down', '218,216,211', [[0, 0.9], [0.24, 0.6], [0.42, 0]]]];
+export const VEIL: Record<Series, Veil> = {
+  0: PLAIN_VEIL,
+  1: PLAIN_VEIL,
   2: [['down', '195,210,227', [[0, 0.8], [0.24, 0.45], [0.4, 0]]], ['up', '195,210,227', [[0, 0.6], [0.16, 0]]]],
   3: [['down', '27,10,13', [[0, 0.5], [0.3, 0.3], [0.45, 0]]], ['up', '27,10,13', [[0, 0.55], [0.2, 0]]]],
 };
@@ -214,7 +241,7 @@ export const veilCss = (s: Series): string =>
   VEIL[s].map(([dir, rgb, stops]) => `linear-gradient(${dir === 'down' ? 180 : 0}deg, ${stops.map(([at, a]) => `rgba(${rgb},${a}) ${at * 100}%`).join(', ')})`).join(', ');
 /** What a cover is headed with: Signature leads with its message, the others with the name. */
 export const leadOf = (series: Series, modelName: string, c: StoryContent): string =>
-  (series === 1 && filledItems(c)[0]?.h.trim()) || modelName;
+  (isPlain(series) && filledItems(c)[0]?.h.trim()) || modelName;
 
 export const SERIF = 'Merriweather, Georgia, serif';
 export const SANS = 'Poppins, system-ui, sans-serif';

@@ -4,7 +4,7 @@ import { measureArtBbox, getCachedArtBbox, ART_BBOX_FALLBACK } from '../lib/sofa
 import { renderCornerSofa, cornerCompositeFromCells } from '../lib/sofa-corner';
 import { buildSeamlessRun, renderSeamlessSofa, renderSeamlessGroup, isFunctionalSeat } from '../lib/sofa-seamless';
 import { layoutDimParts } from '../lib/sofa-dim-parts';
-import { accessoryRects, boundsWithArms, type PlacedAccessory, type SofaAccessoryOption } from '../lib/sofa-accessories';
+import { accessoryRects, boundsWithArms, type PlacedAccessory, type SofaAccessoryOption, type SofaAccessoryRole } from '../lib/sofa-accessories';
 import styles from './SofaCellsPreview.module.css';
 
 const ASSET_BASE = '/sofa-modules';
@@ -40,6 +40,10 @@ interface Props {
 }
 
 const bundledPng = (moduleId: string): string => `${ASSET_BASE}/${moduleId}.png`;
+
+const PIECE_CLASS: Record<SofaAccessoryRole, string | undefined> = {
+  back: styles.back, 'back-support': styles.support, lumbar: styles.lumbar, arm: styles.arm,
+};
 
 // Dimension-line styling — inline port of the .qpDim family in
 // Configurator.module.css so the composed-preview hero (2WC/CORNER) gets the
@@ -234,7 +238,7 @@ export const SofaCellsPreview = ({ cells, depth, className, showDims, anchorAspe
       {pieces.map(({ id, role, rect }) => (
         <span
           key={id}
-          className={`${styles.accessory} ${role === 'arm' ? styles.arm : role === 'back-support' ? styles.support : styles.back}`}
+          className={`${styles.accessory} ${PIECE_CLASS[role]}`}
           title={accessoryOptions.get(accessories.find((piece) => piece.id === id)?.modelId ?? '')?.code}
           data-accessory-id={id}
           style={{ left: `${(rect.x - bb.x) / bb.w * 100}%`, top: `${(rect.y - bb.y) / bb.h * 100}%`, width: `${rect.w / bb.w * 100}%`, height: `${rect.h / bb.h * 100}%` }}

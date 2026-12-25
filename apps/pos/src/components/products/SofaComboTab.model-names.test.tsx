@@ -42,6 +42,7 @@ vi.mock('../../lib/products/mfg-products-queries', () => ({
   useMfgProducts: () => ({ data: mocks.products }),
   useMaintenanceConfig: () => ({ data: undefined }),
 }));
+vi.mock('../../lib/products/product-models-queries', () => ({ useProductModels: () => ({ data: [] }) }));
 
 import { SofaComboTab } from './SofaComboTab';
 
@@ -70,8 +71,7 @@ describe('SofaComboTab model names', () => {
     render(<SofaComboTab mode="full" />);
     fireEvent.click(screen.getByRole('button', { name: 'New Combo' }));
     fireEvent.change(screen.getByDisplayValue('Choose a model'), { target: { value: '7218' } });
-    // The Modules field is a <label>, which names its first button after itself.
-    fireEvent.click(screen.getByText('Add Module'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Module' }));
     fireEvent.click(screen.getByText('2A(LHF)', { selector: 'button' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ baseModel: '7218', modules: [['2A(LHF)']] }));

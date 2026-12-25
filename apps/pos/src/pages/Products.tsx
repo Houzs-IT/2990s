@@ -143,13 +143,15 @@ import { ACCESSORY_COMBO_TARGET_NOTICE, hasUnsupportedComboTargets } from '../li
 import { useSofaCombos } from '../lib/products/sofa-combos-queries';
 import { formatSizeRich, formatSizeRichWithCfg, resolveSizeInfo } from '../lib/products/size-info';
 import { compareProductCategories, isSingleSkuCategory, productCategoryChips, productCategoryLabel } from '../lib/products/product-categories';
-import { modelActiveAfter, modelShownInPos, skusToShelve } from '../lib/products/show-in-pos';
+import { modelActiveAfter, modelShownInPos, offeredOffShelf, skusToShelve, sofasDecide, sofasOffering } from '../lib/products/show-in-pos';
 import {
   DEFAULT_ARM_WIDTH_CM,
   NEEDED_KIND_LABEL,
   SOFA_ACCESSORY_ROLE_LABEL,
+  SOFA_ACCESSORY_ROLES,
   describeNeeded,
   guessAccessoryRole,
+  listAnd,
   neededKindsOf,
   readAccessoryOnSofa,
   readAccessoryPlacement,
@@ -876,9 +878,12 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
     }
     return map;
   }, [products]);
-  const hiddenFromPos = (m: ProductModelRow): boolean => (isSingleSkuCategory(m.category)
-    ? !modelShownInPos(m.active, skusByModelId.get(m.id) ?? [])
-    : !m.active);
+  const hiddenFromPos = (m: ProductModelRow): boolean => {
+    if (!isSingleSkuCategory(m.category)) return !m.active;
+    // On the sofa, it is on the tablet wherever a sofa ticks it.
+    if (sofasDecide(m, m.allowed_options)) return !!everyModel && sofasOffering(m.id, everyModel).length === 0;
+    return !modelShownInPos(m.active, skusByModelId.get(m.id) ?? []);
+  };
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1125,6 +1130,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
       {editingModelId && (
         <ModelAllowedOptionsDrawer
           modelId={editingModelId}
+          offeredOn={sofasOffering(editingModelId, everyModel ?? []).map((sofa) => sofa.name)}
           onClose={() => setEditingModelId(null)}
         />
       )}
@@ -1134,6 +1140,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
           category={bulkCategory}
           models={grouped.find(([c]) => c === bulkCategory)?.[1] ?? []}
           skusByModelId={skusByModelId}
+          hiddenFromPos={hiddenFromPos}
           onClose={() => setBulkCategory(null)}
         />
       )}
@@ -1158,9 +1165,12 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
    ════════════════════════════════════════════════════════════════════════ */
 const ModelAllowedOptionsDrawer = ({
   modelId,
+  offeredOn,
   onClose,
 }: {
   modelId: string;
+  /** For a Sofa Accessory: the sofas that tick it. */
+  offeredOn: readonly string[];
   onClose: () => void;
 }) => {
   const model = useProductModel(modelId);
@@ -1181,6 +1191,7 @@ const ModelAllowedOptionsDrawer = ({
   // Sofa Accessory models a SOFA Model can offer on its canvas (owner
   // 2026-10-16, lib/sofa-accessories.ts). Same hooks-order rule as above.
   const accessoryModels = useProductModels({ category: 'FABRIC_ACCESSORY' });
+  const accessorySkus = useMfgProducts({ category: 'FABRIC_ACCESSORY' });
   // Saved converter series names take precedence over code-derived families.
   const fabricGroups = useMemo(
     () => groupFabricSeries(fabricLib.data ?? [], fabricColours.data ?? [], fabricSeriesNames.data ?? []),
@@ -1194,7 +1205,8 @@ const ModelAllowedOptionsDrawer = ({
   // IS the whole drawer — there are no option pools to tick. It is the Model's
   // SKUs on the POS shelf (pos_active), so a new SKU, which Houzs creates off
   // the shelf, reads Off until it is switched on (lib/products/show-in-pos.ts).
-  // Initialised with the draft below.
+  // A Sofa Accessory on the sofa has no such switch: the sofas that tick it
+  // decide (`onSofas`). Initialised with the draft below.
   const [showDraft, setShowDraft] = useState<boolean | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   useEffect(() => {
@@ -1251,11 +1263,12 @@ const ModelAllowedOptionsDrawer = ({
   const legHeightPool = pools.leg_heights;
   const specialAddonPool = pools.specials;
   // Sofa Accessories (owner 2026-10-16): ticked ones show in this Model's
-  // Custom build palette. Stored by accessory MODEL id — a code rename in Houzs
-  // re-points item codes, never ids. One switched off "On the sofa" (owner
-  // 2026-10-24) is sold on its own and never goes on a canvas, so it is not
-  // offered here. Either kind of switched-off accessory stays listed while
-  // still ticked here, so it can be unticked.
+  // Custom build palette, with nothing else to switch on (owner 2026-12-25).
+  // Stored by accessory MODEL id — a code rename in Houzs re-points item codes,
+  // never ids. One switched off "On the sofa" (owner 2026-10-24) is sold on its
+  // own and never goes on a canvas, so it is not offered here. Either kind of
+  // switched-off accessory stays listed while still ticked here, so it can be
+  // unticked.
   const tickedAccessories = new Set(isSofa ? readSofaAccessoryIds(draft) : []);
   const sofaAccessoryPool = isSofa
     ? (accessoryModels.data ?? [])
@@ -1286,6 +1299,7 @@ const ModelAllowedOptionsDrawer = ({
   const neededKindPool = neededKindsOf(offeredAccessories);
 
   const d = draft ?? {};
+  const onSofas = sofasDecide(m, d);
   const neededKinds = readSofaAccessoriesNeeded(d, offeredAccessories);
   const neededHint = neededKinds.length === 0
     ? 'Nothing ticked — sofas can be ordered with or without accessories.'
@@ -1368,7 +1382,7 @@ const ModelAllowedOptionsDrawer = ({
     // empty list as "none", a key-absent list as "all"). Owner asked to allow
     // this and drop the earlier "all off" guard (2026-06-16).
     const skus = model.data?.skus ?? [];
-    const show = isFlatCategory ? showDraft : null;
+    const show = isFlatCategory && !onSofas ? showDraft : null;
     const active = show == null ? m.active : modelActiveAfter(m.active, skus, show);
     try {
       await updateModel.mutateAsync({
@@ -1376,8 +1390,10 @@ const ModelAllowedOptionsDrawer = ({
         allowedOptions: draft,
         ...(active !== m.active ? { active } : {}),
       });
-      const skuIds = show == null ? [] : skusToShelve(skus, show);
-      if (show != null && skuIds.length > 0) await setSkusOnPos.mutateAsync({ skuIds, on: show });
+      const skuIds = show == null
+        ? offeredOffShelf(offeredAccessories.map((a) => a.modelId), accessorySkus.data ?? [])
+        : skusToShelve(skus, show);
+      if (skuIds.length > 0) await setSkusOnPos.mutateAsync({ skuIds, on: show ?? true });
       onClose();
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : String(e));
@@ -1396,21 +1412,25 @@ const ModelAllowedOptionsDrawer = ({
         <>
           <p className={styles.eyebrow}>
             No configurable options for {productCategoryLabel(m.category).toLowerCase()} models — the price
-            is set in SKU Master and there are no variants to tick. Use the switch
-            below to decide whether POS staff can sell it.
+            is set in SKU Master and there are no variants to tick. {onSofas
+              ? 'POS staff can add it to every sofa that ticks it, under Sofa accessories on the sofa’s own card.'
+              : 'Use the switch below to decide whether POS staff can sell it.'}
           </p>
-          <DrawerSwitch
-            title="Show in POS"
-            detail={showDraft
-              ? 'On — sales staff can add this to an order.'
-              : 'Off — hidden from the POS catalog.'}
-            on={!!showDraft}
-            onToggle={() => setShowDraft((v) => !v)}
-            onIcon={<Eye size={14} strokeWidth={1.75} />}
-            offIcon={<EyeOff size={14} strokeWidth={1.75} />}
-          />
+          {!onSofas && (
+            <DrawerSwitch
+              title="Show in POS"
+              detail={showDraft
+                ? 'On — sales staff can add this to an order.'
+                : 'Off — hidden from the POS catalog.'}
+              on={!!showDraft}
+              onToggle={() => setShowDraft((v) => !v)}
+              onIcon={<Eye size={14} strokeWidth={1.75} />}
+              offIcon={<EyeOff size={14} strokeWidth={1.75} />}
+            />
+          )}
           {m.category === 'FABRIC_ACCESSORY' && (
             <AccessoryPlacementSection
+              offeredOn={offeredOn}
               onSofa={readAccessoryOnSofa(d)}
               onOnSofaChange={setAccessoryOnSofa}
               placement={readAccessoryPlacement(d) ?? { role: guessAccessoryRole(m.name, m.model_code) }}
@@ -1672,15 +1692,19 @@ const DrawerSwitch = ({
 const PLACEMENT_HINT: Record<SofaAccessoryRole, string> = {
   back: 'Goes along the back of the sofa, against the backrest — as many as the customer wants.',
   'back-support': 'Goes behind a back cushion, so it needs one first. One behind each cushion.',
+  lumbar: 'Goes on the front of the seat, in front of the back cushion — as many as the customer wants.',
   arm: 'Clips onto an armless end of the sofa. The sofa gets wider by its width.',
 };
 
 const AccessoryPlacementSection = ({
+  offeredOn,
   onSofa,
   onOnSofaChange,
   placement,
   onChange,
 }: {
+  /** The sofas that tick it. */
+  offeredOn: readonly string[];
   onSofa: boolean;
   onOnSofaChange: (on: boolean) => void;
   placement: SofaAccessoryPlacement;
@@ -1691,9 +1715,11 @@ const AccessoryPlacementSection = ({
     <>
       <DrawerSwitch
         title="On the sofa"
-        detail={onSofa
-          ? 'On — added on a sofa’s Custom build.'
-          : 'Off — sold on its own, like any accessory.'}
+        detail={!onSofa
+          ? 'Off — sold on its own, like any accessory.'
+          : offeredOn.length > 0
+            ? `On — added on the Custom build of ${listAnd(offeredOn)}.`
+            : 'On — but no sofa ticks it yet, so it is not on the POS.'}
         on={onSofa}
         onToggle={() => onOnSofaChange(!onSofa)}
         onIcon={<Sofa size={14} strokeWidth={1.75} />}
@@ -1716,7 +1742,7 @@ const AccessoryPlacementSection = ({
             marginBottom: 'var(--space-2)',
           }}>Where it goes</div>
           <div role="radiogroup" aria-label="Where it goes" style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-            {(['back', 'back-support', 'arm'] as const).map((role) => {
+            {SOFA_ACCESSORY_ROLES.map((role) => {
               const on = placement.role === role;
               return (
                 <button

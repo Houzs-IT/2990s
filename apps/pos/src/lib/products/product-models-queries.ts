@@ -51,11 +51,10 @@ export type AllowedOptions = {
   /** SOFA only — Sofa Accessory MODEL ids offered on this Model's canvas
    *  (owner 2026-10-16, lib/sofa-accessories.ts). */
   sofa_accessories?:      string[];
-  /** SOFA only — the kinds ('arm' / 'back' / 'back-support', out of those
-   *  sofa_accessories offers) each sofa must carry before it can be ordered;
-   *  absent = nothing. #819 stored accessory MODEL ids here and #818 a word
-   *  ('full_set' / 'arms' / 'back_cushions'); both still read
-   *  (lib/sofa-accessories.ts). */
+  /** SOFA only — the kinds (SofaAccessoryRole, out of those sofa_accessories
+   *  offers) each sofa must carry before it can be ordered; absent = nothing.
+   *  #819 stored accessory MODEL ids here and #818 a word ('full_set' / 'arms' /
+   *  'back_cushions'); both still read (lib/sofa-accessories.ts). */
   sofa_accessories_needed?: string[] | string;
   /** SOFA only — true: a sofa of this Model is complete without an arm at each
    *  end, so the Custom build lets it be ordered as built (owner 2026-12-12,

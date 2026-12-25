@@ -6,6 +6,7 @@ import {
   accessoryLines,
   accessoryRects,
   boundsWithArms,
+  comboAccessoryChoices,
   extraArmsOf,
   describeNeeded,
   fmtAccessoryPrice,
@@ -34,7 +35,8 @@ const opt = (modelId: string, role: SofaAccessoryOption['role'], priceSen: numbe
 const BC = opt('bc06', 'back');
 const SB = opt('sb01', 'back-support', 16000);
 const AR = opt('ar01', 'arm', 8000);
-const options = new Map([BC, SB, AR].map((o) => [o.modelId, o]));
+const LP = opt('lp', 'lumbar', 19000);
+const options = new Map([BC, SB, AR, LP].map((o) => [o.modelId, o]));
 
 /** 1A(LHF) + 1NA + 1A(RHF) — three seats, arms at both ends. */
 const threeSeater: Cell[] = [
@@ -53,17 +55,20 @@ const piece = (modelId: string, cellId: string, slot: number, fabric?: Accessory
   ({ id: `p${++n}`, modelId, cellId, slot, ...(fabric ? { fabric } : {}) });
 
 describe('reading the Model settings', () => {
-  it('guesses the role of the four 2990 pieces from their names', () => {
+  it('guesses the role of the 2990 pieces from their names', () => {
     expect(guessAccessoryRole('ARM REST 01', 'AR01')).toBe('arm');
     expect(guessAccessoryRole('BACK CUSHION 06', 'BC06')).toBe('back');
-    expect(guessAccessoryRole('BACK CUSHION 06-MF', 'BC06-MF')).toBe('back');
+    expect(guessAccessoryRole('BACK CUSHION 07-MF', 'BC07-MF')).toBe('back');
     expect(guessAccessoryRole('SAND BACK 01', 'SB01')).toBe('back-support');
-    expect(guessAccessoryRole('SQUARE PILLOW', 'SP01')).toBe('back');
+    expect(guessAccessoryRole('LONG PILLOW (12"X24") (CUSTOM)', 'LP 12"X24"')).toBe('lumbar');
+    expect(guessAccessoryRole('LUMBAR SUPPORT 01')).toBe('lumbar');
+    expect(guessAccessoryRole('SOMETHING ELSE', 'XX9')).toBe('back');
   });
 
   it('reads placement and the sofa ticks, ignoring anything malformed', () => {
     expect(readAccessoryPlacement({ placement: { role: 'arm', armWidthCm: '22' } })).toEqual({ role: 'arm', armWidthCm: 22 });
     expect(readAccessoryPlacement({ placement: { role: 'back' } })).toEqual({ role: 'back' });
+    expect(readAccessoryPlacement({ placement: { role: 'lumbar' } })).toEqual({ role: 'lumbar' });
     expect(readAccessoryPlacement({ placement: { role: 'seat' } })).toBeNull();
     expect(readAccessoryPlacement(null)).toBeNull();
     expect(readSofaAccessoryIds({ sofa_accessories: ['m1', '', 3, 'm2'] })).toEqual(['m1', 'm2']);
@@ -87,7 +92,7 @@ describe('reading the Model settings', () => {
 
   it('offers a kind for each kind of piece the sofa offers, in a fixed order', () => {
     const MF = opt('bc06-mf', 'back');
-    expect(neededKindsOf([SB, MF, BC, AR])).toEqual(['arm', 'back', 'back-support']);
+    expect(neededKindsOf([LP, SB, MF, BC, AR])).toEqual(['arm', 'back', 'back-support', 'lumbar']);
     expect(neededKindsOf([MF, BC])).toEqual(['back']);
     expect(neededKindsOf([])).toEqual([]);
   });
@@ -148,6 +153,11 @@ describe('what a sofa must carry to be ordered', () => {
 
   it('describes the rule in words', () => {
     expect(describeNeeded([AR, BC, MF, SB])).toBe('an arm rest at each end (AR01), a back cushion (BC06 or BC06-MF) and a back support (SB01)');
+    expect(describeNeeded([BC, LP])).toBe('a back cushion (BC06) and a lumbar pillow (LP)');
+  });
+
+  it('a lumbar pillow does not stand in for a back cushion', () => {
+    expect(accessoriesStillNeeded([BC], { armEachEnd: true, pieces: new Set(['lp']) })?.short).toBe('Needs back cushion');
   });
 
   it('reads the pieces already on an order by its offered codes', () => {
@@ -205,12 +215,47 @@ describe('where "+" puts a piece', () => {
     expect(nextSlotFor(AR, half, [piece('ar01', 'a', 0)], options, '24')).toBeNull();
   });
 
-  it('never puts a back piece on a corner or a stool', () => {
+  it('never puts a back piece or a pillow on a corner or a stool', () => {
     const odd: Cell[] = [
       { id: 'k', moduleId: 'CNR', x: 0, y: 0, rot: 0 },
       { id: 's', moduleId: 'STOOL', x: 300, y: 0, rot: 0 },
     ];
     expect(nextSlotFor(BC, odd, [], options, '24')).toBeNull();
+    expect(nextSlotFor(LP, odd, [], options, '24')).toBeNull();
+  });
+
+  // Owner 2026-12-25: a lumbar pillow attaches as a back cushion does, on the
+  // front of the seat.
+  it('puts a lumbar pillow on each seat, back cushion or not, and keeps going', () => {
+    expect(tap(LP, threeSeater, 4).order).toEqual(['a0', 'b0', 'c0', 'a1']);
+    // the places cushions take are their own: three cushions leave every seat free
+    const { placed } = tap(BC, threeSeater, 3);
+    expect(tap(LP, threeSeater, 3, placed).order).toEqual(['a0', 'b0', 'c0']);
+  });
+});
+
+describe('where a dropped piece lands', () => {
+  // 1B(LHF) + 1NA + L(RHF), what 8213 is built from; the chaise is 165 deep.
+  const withChaise: Cell[] = [
+    { id: 'a', moduleId: '1B(LHF)', x: 100, y: 100, rot: 0 },
+    { id: 'b', moduleId: '1NA', x: 205, y: 100, rot: 0 },
+    { id: 'c', moduleId: 'L(RHF)', x: 280, y: 100, rot: 0 },
+  ];
+
+  it('takes the seat it is dropped on, wherever on it', () => {
+    for (const [x, y, cellId] of [[150, 185, 'a'], [240, 110, 'b'], [240, 190, 'b'], [320, 110, 'c'], [320, 260, 'c']] as const) {
+      expect(nearestSlotFor(BC, { x, y }, withChaise, [], options, '24')).toEqual({ cellId, slot: 0 });
+      expect(nearestSlotFor(LP, { x, y }, withChaise, [], options, '24')).toEqual({ cellId, slot: 0 });
+    }
+  });
+
+  it('goes back where it was when dropped off the sofa', () => {
+    expect(nearestSlotFor(LP, { x: 320, y: 400 }, withChaise, [], options, '24')).toBeNull();
+  });
+
+  it('a back support lands behind the cushion of the seat it is dropped on', () => {
+    const placed = [piece('bc06', 'c', 0)];
+    expect(nearestSlotFor(SB, { x: 320, y: 260 }, withChaise, placed, options, '24')).toEqual({ cellId: 'c', slot: 0 });
   });
 });
 
@@ -235,6 +280,62 @@ describe('drawing the pieces', () => {
   it('draws an extra arm outside the end it closes', () => {
     const [left] = accessoryRects([piece('ar01', 'a', 0)], armless, options, '24');
     expect(left!.rect).toEqual({ x: 80, y: 100, w: 20, h: 95 });
+  });
+
+  it('starts a cushion after the arm beside it, not on it', () => {
+    const cells: Cell[] = [
+      { id: 'a', moduleId: '1A(LHF)', x: 0, y: 0, rot: 0 },
+      { id: 'b', moduleId: '1B(LHF)', x: 200, y: 0, rot: 0 },
+      { id: 'c', moduleId: '1B(RHF)', x: 400, y: 0, rot: 0 },
+      { id: 'd', moduleId: 'L(LHF)', x: 600, y: 0, rot: 0 },
+      { id: 'e', moduleId: 'L(RHF)', x: 800, y: 0, rot: 0 },
+    ];
+    const span = (id: string) => {
+      const [r] = accessoryRects([piece('bc06', id, 0)], cells, options, '24');
+      const x = cells.find((c) => c.id === id)!.x;
+      return [r!.rect.x - x, r!.rect.x + r!.rect.w - x];
+    };
+    expect(span('a')).toEqual([16, 93.5]);
+    // the wide soft arm of a 1B, 105 long
+    expect(span('b')).toEqual([26, 103.5]);
+    expect(span('c')).toEqual([1.5, 79]);
+    // a chaise's arm is at its outer end, 95 long
+    expect(span('d')).toEqual([16, 93.5]);
+    expect(span('e')).toEqual([1.5, 79]);
+  });
+
+  it('shares out the stretch between the arms once there are more cushions than seats', () => {
+    const wide: Cell[] = [{ id: 'b', moduleId: '1B(LHF)', x: 0, y: 0, rot: 0 }];
+    const { placed } = tap(BC, wide, 2);
+    const widths = accessoryRects(placed, wide, options, '24').map((r) => r.rect.w);
+    expect(widths).toEqual([36.5, 36.5]);
+  });
+
+  it('lays a lumbar pillow against the backrest, or in front of the back cushion on its seat', () => {
+    const rectOf = (placed: PlacedAccessory[], cells: Cell[] = threeSeater) =>
+      accessoryRects(placed, cells, options, '24').find((r) => r.role === 'lumbar')!.rect;
+    const pillow = piece('lp', 'b', 0);
+    // 24" long, in the middle of a 75cm seat
+    expect(rectOf([pillow])).toEqual({ x: 195 + 7, y: 100 + 15, w: 61, h: 14 });
+    expect(rectOf([pillow, piece('bc06', 'b', 0)]).y).toBe(115 + 18);
+    expect(rectOf([pillow, piece('bc06', 'b', 0), piece('sb01', 'b', 0)]).y).toBe(115 + 8 + 18);
+    // a cushion on the next seat is not behind it
+    expect(rectOf([pillow, piece('bc06', 'a', 0)]).y).toBe(115);
+    const two: Cell[] = [{ id: 'z', moduleId: '2NA', x: 0, y: 0, rot: 0 }];
+    expect(rectOf([piece('lp', 'z', 0), piece('bc06', 'z', 0)], two).y).toBe(15 + 18);
+    expect(rectOf([piece('lp', 'z', 1), piece('bc06', 'z', 0)], two).y).toBe(15);
+    // a bare base has no backrest
+    const base: Cell[] = [{ id: 'f', moduleId: '7FT', x: 0, y: 0, rot: 0 }];
+    expect(rectOf([piece('lp', 'f', 0)], base).y).toBe(0);
+    expect(rectOf([piece('lp', 'f', 0), piece('bc06', 'f', 0)], base).y).toBe(18);
+  });
+
+  it('turns a lumbar pillow with its module, still in front of the cushion', () => {
+    const turned: Cell[] = [{ id: 'r', moduleId: '1NA', x: 0, y: 0, rot: 90 }];
+    const [cushion, pillow] = accessoryRects([piece('bc06', 'r', 0), piece('lp', 'r', 0)], turned, options, '24');
+    // the back is on the right, so the front is to the left
+    expect(pillow!.rect.x + pillow!.rect.w).toBe(cushion!.rect.x);
+    expect(pillow!.rect).toMatchObject({ w: 14, h: 61 });
   });
 
   it('shares the back out evenly once a module has more cushions than seats', () => {
@@ -288,6 +389,31 @@ describe('a bare base (8210 7FT…4FT): no backrest, no arms', () => {
   });
 });
 
+describe('lumbar pillows among the other pieces', () => {
+  it('stay on their seat when the cushion behind them is moved or taken off', () => {
+    const cushion = piece('bc06', 'a', 0);
+    const pillow = piece('lp', 'a', 0);
+    const moved = moveAccessory([cushion, pillow], cushion.id, { cellId: 'c', slot: 0 }, options);
+    expect(moved.map((p) => `${p.modelId}@${p.cellId}${p.slot}`)).toEqual(['bc06@c0', 'lp@a0']);
+    expect(pruneAccessories([pillow], threeSeater, options, '24')).toEqual([pillow]);
+  });
+
+  it('close up their own places, leaving the cushions theirs', () => {
+    const base: Cell[] = [{ id: 'f', moduleId: '7FT', x: 0, y: 0, rot: 0 }];
+    const { placed: cushions } = tap(BC, base, 2);
+    const { placed } = tap(LP, base, 4, cushions);
+    const pillows = placed.filter((p) => p.modelId === 'lp');
+    const left = pruneAccessories(placed.filter((p) => p.id !== pillows[0]!.id), base, options, '24');
+    expect(left.filter((p) => p.modelId === 'lp').map((p) => p.slot)).toEqual([0, 1, 2]);
+    expect(left.filter((p) => p.modelId === 'bc06').map((p) => p.slot)).toEqual([0, 1]);
+  });
+
+  it('go when their module goes, and never close an armless end', () => {
+    expect(pruneAccessories([piece('lp', 'gone', 0)], armless, options, '24')).toEqual([]);
+    expect(extraArmsOf([piece('lp', 'a', 0)], armless, options)).toEqual([]);
+  });
+});
+
 describe('closure with extra arms', () => {
   it('an armless sofa with an arm at each end is closed', () => {
     const placed = [piece('ar01', 'a', 0), piece('ar01', 'b', 2)];
@@ -338,11 +464,11 @@ describe('keeping pieces in step with the modules', () => {
 
 describe('when the canvas rewrites the modules', () => {
   it('moves pieces onto the new modules at the same spots', () => {
-    const placed = [piece('bc06', 'a', 0), piece('sb01', 'a', 0), piece('bc06', 'c', 0)];
+    const placed = [piece('bc06', 'a', 0), piece('sb01', 'a', 0), piece('bc06', 'c', 0), piece('lp', 'c', 0)];
     // the same three-seater, re-minted with new ids (canonical combo layout)
     const rewritten = threeSeater.map((c) => ({ ...c, id: `${c.id}2` }));
     const out = remapAccessories(placed, threeSeater, rewritten, options, '24');
-    expect(out.map((p) => `${p.modelId}@${p.cellId}${p.slot}`).sort()).toEqual(['bc06@a20', 'bc06@c20', 'sb01@a20']);
+    expect(out.map((p) => `${p.modelId}@${p.cellId}${p.slot}`).sort()).toEqual(['bc06@a20', 'bc06@c20', 'lp@c20', 'sb01@a20']);
   });
 
   it('leaves the array alone when every module survived', () => {
@@ -387,5 +513,34 @@ describe('order lines', () => {
     expect(accessoryLines(placed, unpriced, null).map((l) => l.code)).toEqual(['AR01']);
     expect(unpricedAccessories(placed, unpriced).map((o) => o.code)).toEqual(['BC06']);
     expect(accessoriesTotalSen(placed, unpriced)).toBe(8000);
+  });
+});
+
+describe('what a combo of a sofa Model can include', () => {
+  const model = (id: string, over: { active?: boolean; allowed_options?: unknown } = {}) =>
+    ({ id, active: true, allowed_options: {}, ...over });
+  const sku = (model_id: string, code: string, over: Partial<{ sell_price_sen: number | null; status: string }> = {}) =>
+    ({ model_id, code, name: `${code} name`, sell_price_sen: 29000, status: 'ACTIVE', ...over });
+
+  it('lists the accessories the Model ticks, by code, and keeps one not priced yet', () => {
+    const choices = comboAccessoryChoices(
+      { sofa_accessories: ['sb03', 'bc07', 'bc06'] },
+      [model('sb03'), model('bc07'), model('bc06'), model('ar01')],
+      [sku('sb03', 'SB03'), sku('bc07', 'BC07-MF', { sell_price_sen: null }), sku('bc06', 'BC06'), sku('ar01', 'AR01')],
+    );
+    expect(choices).toEqual([
+      { modelId: 'bc06', code: 'BC06', name: 'BC06 name', priceSen: 29000 },
+      { modelId: 'bc07', code: 'BC07-MF', name: 'BC07-MF name', priceSen: null },
+      { modelId: 'sb03', code: 'SB03', name: 'SB03 name', priceSen: 29000 },
+    ]);
+  });
+
+  it('leaves out what no canvas can ever offer: off the sofa, retired, or without an active SKU', () => {
+    const ticked = { sofa_accessories: ['pillow', 'retired', 'dead', 'gone', 'bc06'] };
+    const models = [model('pillow', { allowed_options: { on_sofa: false } }), model('retired', { active: false }), model('dead'), model('bc06')];
+    const skus = [sku('pillow', 'SQUARE PILLOW'), sku('retired', 'OLD'), sku('dead', 'DEAD', { status: 'INACTIVE' }), sku('bc06', 'BC06')];
+    expect(comboAccessoryChoices(ticked, models, skus).map((c) => c.code)).toEqual(['BC06']);
+    expect(comboAccessoryChoices({}, models, skus)).toEqual([]);
+    expect(comboAccessoryChoices(undefined, models, skus)).toEqual([]);
   });
 });

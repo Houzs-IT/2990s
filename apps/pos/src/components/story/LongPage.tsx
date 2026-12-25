@@ -4,7 +4,7 @@
 
 import type { ReactNode } from 'react';
 import { Brand, Pic, Price } from './parts';
-import { LOOK, SANS, SERIF, coverOf, filledItems, fitTitle, homeCaption, leadOf, pageSections, veilCss, visibleHomes, type StoryView } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, filledItems, fitTitle, fullName, homeCaption, isPlain, leadOf, pageSections, veilCss, visibleHomes, type StoryView } from './story-model';
 
 export const LongPage = ({ view, phone = false, editing = false, selected, onPick, onBack, top, foot }: {
   view: StoryView; phone?: boolean; editing?: boolean; selected?: string | null; onPick?: (id: string) => void;
@@ -13,30 +13,31 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
   const { series, content, modelName, price } = view;
   const k = LOOK[series];
   const atelier = series === 3;
+  const sig = isPlain(series);
   const pad = phone ? 24 : 72;
   const cover = coverOf(content);
   const lead = leadOf(series, modelName, content);
-  const intro = series === 1 && lead !== modelName ? filledItems(content)[0]?.t : '';
+  const intro = sig && lead !== modelName ? filledItems(content)[0]?.t : '';
   const sections = pageSections(content, lead, editing);
   const homes = visibleHomes(content);
-  const title = phone ? fitTitle(lead, atelier ? 84 : 44, 320) : fitTitle(lead, atelier ? 140 : 56, series === 1 ? 480 : 1000);
+  const title = phone ? fitTitle(lead, atelier ? 84 : 44, 320) : fitTitle(lead, atelier ? 140 : 56, sig ? 480 : 1000);
   /* On a phone Signature's message is too tall to sit on the photo: the photo goes under it. */
-  const stacked = phone && series === 1;
+  const stacked = phone && sig;
   const ring = (id: string) => (editing && selected === id
     ? <div style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', border: '4px solid #E86B3A', pointerEvents: 'none' }} /> : null);
 
   return (
     <div style={{ boxSizing: 'border-box', width: '100%', background: k.pageBg, color: k.fg, fontFamily: SANS, overflow: 'hidden' }}>
-      <section style={{ position: 'relative', ...(stacked ? { minHeight: 'max(560px, 88svh)', display: 'flex', flexDirection: 'column' } : { height: phone ? 'max(560px, 88svh)' : series === 1 ? 860 : 820 }), overflow: 'hidden', background: k.slot }}>
+      <section style={{ position: 'relative', ...(stacked ? { minHeight: 'max(560px, 88svh)', display: 'flex', flexDirection: 'column' } : { height: phone ? 'max(560px, 88svh)' : sig ? 860 : 820 }), overflow: 'hidden', background: k.slot }}>
         {!stacked && cover && <Pic m={cover} alt={modelName} />}
         {!stacked && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: veilCss(series) }} />}
         <div style={{ position: 'relative', zIndex: 20, padding: `${atelier ? 26 : 22}px ${pad}px${atelier ? '' : ' 0'}`, minHeight: 44, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Brand series={series} onBack={onBack} />
+          <Brand series={series} name={view.seriesName} onBack={onBack} />
           {top}
         </div>
-        {series === 1 ? (
+        {sig ? (
           <div style={{ ...(stacked ? { position: 'relative', margin: `54px ${pad}px 24px` } : { position: 'absolute', left: pad, top: 120, width: 480 }), pointerEvents: 'none' }}>
-            {lead !== modelName && <div style={{ position: 'absolute', left: 0, bottom: 'calc(100% + 4px)', fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>Signature {modelName}</div>}
+            {lead !== modelName && <div style={{ position: 'absolute', left: 0, bottom: 'calc(100% + 4px)', fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>{fullName(view)}</div>}
             <h1 style={{ margin: '0 0 22px', fontFamily: SERIF, fontWeight: 400, fontSize: title, lineHeight: 1.2, letterSpacing: '-.01em', textWrap: 'balance', overflowWrap: 'anywhere' }}>{lead}</h1>
             {intro && <p style={{ margin: 0, fontSize: phone ? 17 : 18, lineHeight: 1.65, textWrap: 'pretty', overflowWrap: 'anywhere' }}>{intro}</p>}
           </div>
@@ -44,7 +45,7 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
           <>
             <h1 style={{ position: atelier ? 'relative' : 'absolute', left: 0, right: 0, top: atelier ? 0 : phone ? 110 : 160, margin: 0, padding: `0 ${pad}px`, pointerEvents: 'none', textAlign: 'center', fontFamily: SERIF, fontWeight: k.weight, fontSize: title, lineHeight: atelier ? 1 : 1.2, letterSpacing: atelier ? '-.05em' : '-.01em', overflowWrap: 'anywhere' }}>{modelName}</h1>
             <div style={{ position: 'absolute', left: 0, right: 0, bottom: atelier ? 48 : 44, textAlign: 'center', pointerEvents: 'none' }}>
-              <Price series={series} amount={price} size={atelier ? 26 : 38} {...(series === 2 ? { color: k.fg } : {})} />
+              <Price series={series} amount={price} from={view.priceFrom} size={atelier ? 26 : 38} {...(series === 2 ? { color: k.fg } : {})} />
             </div>
           </>
         )}
@@ -100,7 +101,7 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
 
       {(price != null || !!foot) && (
         <footer style={{ borderTop: `1px solid ${k.line}`, marginTop: 32, padding: `28px ${pad}px`, minHeight: 54, display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'center', justifyContent: 'space-between' }}>
-          <span><Price series={series} amount={price} size={atelier ? 28 : 38} /></span>
+          <span><Price series={series} amount={price} from={view.priceFrom} size={atelier ? 28 : 38} /></span>
           {foot}
         </footer>
       )}

@@ -2,16 +2,23 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { Hono } from 'hono';
 import type { Env, Variables } from '../env';
 
-const db = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, written: null as Record<string, unknown> | null }));
+const db = vi.hoisted(() => ({
+  /** What reading one row, or a list, of a table answers. */
+  rows: {} as Record<string, unknown>, lists: {} as Record<string, unknown[]>,
+  /** The last write, and every one with the filters it was held to. */
+  written: null as Record<string, unknown> | null, writes: [] as Array<{ table: string; values: Record<string, unknown>; held: Record<string, unknown> }>,
+}));
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
     from: (table: string) => {
       const obj: Record<string, unknown> = {};
-      for (const m of ['select', 'order', 'eq', 'is']) obj[m] = () => obj;
-      obj.insert = (p: Record<string, unknown>) => { db.written = p; return obj; };
-      obj.update = (p: Record<string, unknown>) => { db.written = p; return obj; };
+      const held: Record<string, unknown> = {};
+      for (const m of ['select', 'order', 'is']) obj[m] = () => obj;
+      obj.eq = (k: string, v: unknown) => { held[k] = v; return obj; };
+      const write = (p: Record<string, unknown>) => { db.written = p; db.writes.push({ table, values: p, held }); return obj; };
+      obj.insert = write; obj.update = write; obj.upsert = write;
       obj.maybeSingle = async () => ({ data: db.rows[table] ?? null, error: null });
-      obj.then = (resolve: (v: unknown) => unknown) => resolve({ data: [], error: null });
+      obj.then = (resolve: (v: unknown) => unknown) => resolve({ data: db.lists[table] ?? [], error: null });
       return obj;
     },
   }),
@@ -30,9 +37,12 @@ const content = (over: object = {}) => contentSchema.parse({
   homes: [home('h1', true), home('h2', false)], ...over,
 });
 const row = (over: object = {}) => ({
-  id: ID, model_id: 'm1', model_name: 'Hoolu <b>', category: 'Sofa', series: 3, content: content(over),
+  id: ID, model_id: 'm1', model_name: 'Hoolu <b>', category: 'Sofa', content: content(over),
   updated_at: '2026-12-21', updated_by_name: 'Mei',
 });
+const ATELIER = { series: 3, name: "2990's Atelier" };
+/** The product's own row: which series it is in, and that series's name. */
+const inSeries = (series: number, name: string) => ({ series, product_series: { name } });
 
 const env = { SUPABASE_URL: 'https://t.co', SUPABASE_SERVICE_ROLE_KEY: 'k', HOUZS_API_ROOT: 'https://h.test/api', HOUZS_COMPANY_ID: '2', POS_PORTAL_URL: 'https://pos.test' } as unknown as Env;
 const app = new Hono<{ Bindings: Env; Variables: Variables }>().route('/product-stories', productStories);
@@ -41,30 +51,43 @@ const as = (title: string | null) => vi.stubGlobal('fetch', vi.fn(async () => ne
 const send = (method: string, body: unknown) => ({ method, headers: { authorization: 'Bearer t', 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const save = { modelId: 'm1', modelName: 'Hoolu', category: 'Sofa', series: 3, content: content() };
 
-beforeEach(() => { db.rows = {}; db.written = null; });
+beforeEach(() => { db.rows = {}; db.lists = {}; db.written = null; db.writes = []; });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('publicStory', () => {
   it('leaves the price out of the data when the link hides it', () => {
-    expect(publicStory(row(), false).price).toBeNull();
-    expect(JSON.stringify(publicStory(row(), false))).not.toContain('4990');
-    expect(publicStory(row(), true).price).toBe(4990);
+    expect(publicStory(row(), ATELIER, false).price).toBeNull();
+    expect(JSON.stringify(publicStory(row(), ATELIER, false))).not.toContain('4990');
+    expect(publicStory(row(), ATELIER, true).price).toBe(4990);
+  });
+  it('has each Atelier design’s own price, and "from" until it has one', () => {
+    expect(publicStory(row(), ATELIER, true)).toMatchObject({ price: 4990, priceFrom: true });
+    expect(publicStory(row({ price: 6990 }), ATELIER, true)).toMatchObject({ price: 6990, priceFrom: false });
+    const hidden = publicStory(row({ price: 6990 }), ATELIER, false);
+    expect(hidden).toMatchObject({ price: null, priceFrom: false });
+    expect(JSON.stringify(hidden)).not.toContain('6990');
+    // A price kept from before does not follow a product out of Atelier.
+    expect(publicStory(row({ price: 6990 }), { series: 2, name: "2990's Beyond" }, true)).toMatchObject({ price: 3990, priceFrom: false });
+  });
+  it('names the series, and has no price for a product in none', () => {
+    expect(publicStory(row(), ATELIER, true)).toMatchObject({ series: 3, seriesName: "2990's Atelier" });
+    expect(publicStory(row(), { series: 0, name: 'Non-series' }, true)).toMatchObject({ series: 0, seriesName: '', price: null });
   });
   it('sends only homes with consent, and never who recorded it', () => {
-    const s = publicStory(row(), true);
+    const s = publicStory(row(), ATELIER, true);
     expect(s.content.homes.map((h) => h.id)).toEqual(['h1']);
     expect(JSON.stringify(s)).not.toContain('Mei');
   });
   it('keeps the photos an item has but does not show to Marketing', () => {
     const items = [{ id: 'a', name: 'Material', t: 'Leather', m: photo, pics: [photo] }];
     expect(content({ items }).items[0]?.pics).toEqual([photo]);
-    expect(publicStory(row({ items }), true).content.items[0]).not.toHaveProperty('pics');
+    expect(publicStory(row({ items }), ATELIER, true).content.items[0]).not.toHaveProperty('pics');
   });
   it('sends no homes at all when the part is off', () => {
-    expect(publicStory(row({ homesOn: false }), true).content.homes).toEqual([]);
+    expect(publicStory(row({ homesOn: false }), ATELIER, true).content.homes).toEqual([]);
   });
   it('drops items with no text and hidden sections', () => {
-    const s = publicStory(row({ sections: [{ id: 'a', lay: 'left', hide: true }, { id: 'b', lay: 'text' }, { id: 'x', own: 'text', t: 'Hi', lay: 'text' }] }), true);
+    const s = publicStory(row({ sections: [{ id: 'a', lay: 'left', hide: true }, { id: 'b', lay: 'text' }, { id: 'x', own: 'text', t: 'Hi', lay: 'text' }] }), ATELIER, true);
     expect(s.content.items.map((x) => x.id)).toEqual(['a']);
     expect(s.content.sections?.map((x) => x.id)).toEqual(['x']);
   });
@@ -98,6 +121,16 @@ describe('who may do what', () => {
     expect((await app.request('/product-stories', send('POST', save), env)).status).toBe(200);
     expect(db.written).toMatchObject({ model_id: 'm1', updated_by_name: 'Bernard' });
   });
+  it('keeps an Atelier price, never one below where it starts', async () => {
+    as('Sales Marketing'); db.rows.product_stories = row();
+    const at = (price: number) => app.request('/product-stories', send('POST', { ...save, content: { ...save.content, price } }), env);
+    const low = await at(499);
+    expect(low.status).toBe(400);
+    expect(await low.json()).toMatchObject({ reason: 'The price starts from RM 4,990.' });
+    expect(db.writes).toEqual([]);
+    expect((await at(4990)).status).toBe(200);
+    expect(db.written).toMatchObject({ content: { price: 4990 } });
+  });
   it('lets every sales person make a link', async () => {
     as('Sales Executive'); db.rows.product_stories = row();
     const res = await app.request(`/product-stories/${ID}/shares`, send('POST', { showPrice: false }), env);
@@ -106,11 +139,66 @@ describe('who may do what', () => {
   });
 });
 
+describe('series', () => {
+  const info = { name: " 2990's Beyond ", description: 'One idea further', tone: 'Calm', features: 'A distinct feature', baseUpdatedAt: 'v1' };
+  const stored = { series: 2, name: "2990's Beyond", description: '', tone: '', features: '', updated_at: 'v2', updated_by_name: 'Bernard' };
+
+  it('are Marketing’s to change, both what is written and which product is in one', async () => {
+    as('Sales Executive');
+    expect((await app.request('/product-stories/series/2', send('PUT', info), env)).status).toBe(403);
+    expect((await app.request('/product-stories/models/m1/series', send('PUT', { modelName: 'Hoolu', series: 2 }), env)).status).toBe(403);
+    expect(db.writes).toEqual([]);
+  });
+  it('takes any product, with a story or without, and only one of the four', async () => {
+    as('Sales Marketing');
+    const put = (series: number) => app.request('/product-stories/models/m1/series', send('PUT', { modelName: 'Hoolu', series }), env);
+    expect((await put(0)).status).toBe(200);
+    expect((await put(4)).status).toBe(400);
+    expect(db.writes).toHaveLength(1);
+    expect(db.writes[0]).toMatchObject({ table: 'product_series_models', values: { model_id: 'm1', model_name: 'Hoolu', series: 0, updated_by_name: 'Bernard' } });
+  });
+  it('keeps what is written, over the version it was opened from', async () => {
+    as('Sales Marketing'); db.rows.product_series = stored;
+    const put = (body: object) => app.request('/product-stories/series/2', send('PUT', body), env);
+    const res = await put(info);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ series: { series: 2, updatedAt: 'v2' } });
+    expect(db.writes[0]).toMatchObject({ table: 'product_series', values: { name: "2990's Beyond", tone: 'Calm', features: 'A distinct feature' }, held: { series: 2, updated_at: 'v1' } });
+    expect((await put({ ...info, name: ' ' })).status).toBe(400);
+    db.rows = {};
+    expect((await put(info)).status).toBe(409);
+    expect((await app.request('/product-stories/series/4', send('PUT', info), env)).status).toBe(404);
+  });
+  it('are read with the stories, each story in its product’s', async () => {
+    as('Sales Executive');
+    db.lists = { product_stories: [row(), { ...row(), model_id: 'm2' }], product_series: [stored], product_series_models: [{ model_id: 'm1', series: 2 }, { model_id: 'm9', series: 3 }] };
+    const body = await (await app.request('/product-stories', { headers: { authorization: 'Bearer t' } }, env)).json() as { stories: Array<{ series: number }>; seriesOf: object; series: object[] };
+    expect(body.stories.map((s) => s.series)).toEqual([2, 0]);
+    expect(body.seriesOf).toEqual({ m1: 2, m9: 3 });
+    expect(body.series).toEqual([expect.objectContaining({ series: 2, name: "2990's Beyond" })]);
+  });
+  it('is changed by a story only when its writer chose another', async () => {
+    as('Sales Marketing'); db.rows = { product_stories: row(), product_series_models: inSeries(2, "2990's Beyond") };
+    const { series: _, ...words } = save;
+    const kept = await app.request(`/product-stories/${ID}`, send('PUT', { ...words, baseUpdatedAt: '2026-12-21' }), env);
+    expect(await kept.json()).toMatchObject({ story: { series: 2 } });
+    expect(db.writes.map((w) => w.table)).toEqual(['product_stories']);
+    const chosen = await app.request(`/product-stories/${ID}`, send('PUT', { ...save, series: 0, baseUpdatedAt: '2026-12-21' }), env);
+    expect(await chosen.json()).toMatchObject({ story: { series: 0 } });
+    expect(db.writes[1]).toMatchObject({ table: 'product_series_models', values: { model_id: 'm1', series: 0 } });
+    // The old column takes 1 to 3 only.
+    expect(db.writes[2]).toMatchObject({ table: 'product_stories', values: { series: 1 } });
+  });
+});
+
 describe('a customer opening a link', () => {
   it('gets the story without signing in, and a closed link does not open', async () => {
     db.rows = { product_story_shares: { story_id: ID, show_price: false }, product_stories: row() };
     const ok = await app.request(`/product-stories/public/${TOKEN}`, {}, env);
     expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ story: { series: 0, seriesName: '', price: null } });
+    db.rows.product_series_models = inSeries(2, "2990's Beyond");
+    expect(await (await app.request(`/product-stories/public/${TOKEN}`, {}, env)).json()).toMatchObject({ story: { series: 2, seriesName: "2990's Beyond" } });
     db.rows = { product_stories: row() };
     expect((await app.request(`/product-stories/public/${TOKEN}`, {}, env)).status).toBe(404);
   });

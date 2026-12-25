@@ -39,6 +39,29 @@ describe('isolated mobile POS simulation', () => {
     } finally { network.mockRestore(); }
   });
 
+  it('keeps combos made in Combo Pricing by Houzs\'s rules: a set is its modules and sofa accessories', async () => {
+    const live = async () => (await (await send('/pos-pools/sofa-combos?baseModel=LINEA')).json()).rules as Array<Record<string, any>>;
+    const pieces = [{ modelId: 'demo-model-back-cushion', qty: 3 }];
+    const base = { baseModel: 'LINEA', modules: [['7FT']], tier: 'PRICE_1', effectiveFrom: '2026-12-01' };
+    const leather = { PRICE_4: { sellingPricesByHeight: { 24: 650000 }, pwpPricesByHeight: {} } };
+    expect(await live()).toEqual([]);
+
+    const bare = await (await send('/pos-pools/sofa-combos', 'POST', { ...base, sellingPricesByHeight: { 24: 300000 } })).json();
+    const set = await (await send('/pos-pools/sofa-combos', 'POST', { ...base, accessories: pieces, sellingPricesByHeight: { 24: 350000 }, tierPrices: { PRICE_2: { sellingPricesByHeight: { 24: null } }, ...leather } })).json();
+    expect((await live()).map((c) => [c.id, c.accessories])).toEqual(expect.arrayContaining([[bare.id, []], [set.id, pieces]]));
+
+    // An edit is a new version of the same set; deleting it brings the old one back.
+    const edited = await (await send(`/pos-pools/sofa-combos/${set.id}`, 'PUT', { sellingPricesByHeight: { 24: 360000 }, effectiveFrom: '2026-12-02' })).json();
+    expect(edited.accessories).toEqual(pieces);
+    // It keeps the fabric tiers it does not mention; one left empty was never stored.
+    expect(edited.tierPrices).toEqual(leather);
+    expect((await live()).map((c) => c.id).sort()).toEqual([bare.id, edited.id].sort());
+    const history = await (await send(`/pos-pools/sofa-combos/history?baseModel=LINEA&modules=${encodeURIComponent('[["7FT"]]')}&accessories=${encodeURIComponent(JSON.stringify(pieces))}`)).json();
+    expect(history.rules.map((c: { id: string }) => c.id)).toEqual([edited.id, set.id]);
+    await send(`/pos-pools/sofa-combos/${edited.id}`, 'DELETE');
+    expect((await live()).map((c) => c.id).sort()).toEqual([bare.id, set.id].sort());
+  });
+
   it('persists cart and quote edits in a simulation-only storage key', async () => {
     await send('/pos-cart', 'PUT', { lines: [{ key: 'draft-1', qty: 1 }], sourceQuoteId: null });
     const quote = await (await send('/quotes', 'POST', { customerName: 'Demo', cart: [{ key: 'draft-1' }], subtotal: 2990, total: 2990 })).json();
