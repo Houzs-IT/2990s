@@ -413,7 +413,8 @@ describe('who may do what', () => {
     await asStaff('boss', 'PUT', '/ai-connector/tools/get_series', { on: true });
     await asStaff('boss', 'PUT', '/ai-connector/settings', { paused: true });
     expect(said(await call(k, 'get_series'))).toContain('paused');
-    expect(await names(k)).toEqual(['who_am_i']);
+    // An app may keep the list for long: it stays whole, so that nothing is missing once this is over.
+    expect(await names(k)).toContain('list_products');
     expect(data(await call(k, 'who_am_i')).access).toContain('paused');
     await asStaff('boss', 'PUT', '/ai-connector/settings', { paused: false });
     await setLevel(1, 'off');
@@ -445,8 +446,10 @@ describe('who may do what', () => {
     const person = db.tables.ai_connector_people!.find((r) => r.user_id === 2)!;
     person.facts_at = ago(50);
     expect((await call(k, 'get_series')).isError).toBeUndefined();
+    const all = await names(k);
     person.facts_at = ago(70);
     expect(said(await call(k, 'get_series'))).toContain('open the POS');
+    expect(await names(k)).toEqual(all);
     STAFF.mkt = { ...people().mkt!, position_name: 'Sales Executive' };
     await asStaff('mkt', 'GET', '/ai-connector/me');
     expect((await call(k, 'get_series')).isError).toBeUndefined();
