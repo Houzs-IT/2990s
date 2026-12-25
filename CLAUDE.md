@@ -897,6 +897,12 @@ Prices are asked for only at the **seat heights the Model sells** (Modular › s
 that already has one, marked "not sold by …": Maintenance lists 14, and a price at a height
 the Model does not sell never applies (8212's went in under Flat while it sells DEFAULT).
 
+🔑 **Whoever may edit Products saves Quick Picks for everyone** (owner 2026-12-25): ask
+`useMaintainAccess`, which is Houzs's own gate on `/sofa-quick-picks`, never the POS role. A
+Houzs Title the POS map does not know reads `sales`, the owner's included, and seven of the
+owner's picks had gone to "Yours", where nobody else sees them. Share with everyone, under a
+picked card of "Yours", moves one over.
+
 Global and personal Quick Picks carry `layout: { cells, accessories }` alongside
 legacy modules/depth. Restore stable cell/piece identities, positions and colours;
 use the saved depth when reflowing to a different seat size. Quick Picks store no
@@ -1078,9 +1084,9 @@ so selling = cost) overrode ours on the tablet, because the newest
 - Our combos live in Houzs's `scm.pos_sofa_combos` (no cost column), served by
   `/pos-pools/sofa-combos` — GET list, GET `/history`, POST, PUT `/:id`,
   DELETE `/:id` (retire). In houzs mode every POS combo call goes there
-  (`COMBOS_PATH` in `apps/pos/src/lib/products/sofa-combos-queries.ts`, and
-  `useCreateSofaCombo` in `lib/queries.ts`). **Never call Houzs's `/sofa-combos`
-  from the POS** — it still serves company-2 rows, and they are Houzs's.
+  (`COMBOS_PATH` in `apps/pos/src/lib/products/sofa-combos-queries.ts`). **Never
+  call Houzs's `/sofa-combos` from the POS** — it still serves company-2 rows, and
+  they are Houzs's.
 - Only the DB functions `scm.pos_sofa_combo_insert` / `_retire` can write that
   table; a trigger refuses every other writer and every delete, and
   `scm.pos_sofa_combo_audit` records the real person for each create / retire.
@@ -1092,6 +1098,15 @@ so selling = cost) overrode ours on the tablet, because the newest
 - A combo row is always `tier = PRICE_2`; its other prices are in `tier_prices` on the same
   row (since 2026-12-25, see "Sofa price by fabric"). A list read without
   `ordinaryTier=PRICE_2` is a POS build from before that, and gets them under Price 1 too.
+- **One form, two places** (owner 2026-12-25): New combo and the canvas's Add to Combo
+  Price are both `ComposerModal` (`SofaComboTab.tsx`); the canvas passes its sofa as `draft`.
+- **Mirror LHF ↔ RHF** in that form adds each module's other hand to its slot, so one combo
+  sells the sofa built either way round. Without it the mirrored sofa pays its usual prices:
+  the Uborr and Pllao sets had been made twice by hand, one for each side. A combo's modules
+  are fixed once it is made, so an old one-sided combo is made again with Mirror on.
+- A set that a combo already sells is refused as a duplicate, **one side of a two-sided
+  combo included** (`findDuplicateCombo`): a second row there would price left and right
+  apart. Houzs refuses one slot with several codes (`combo_one_piece_set`): a slot is one module.
 
 ---
 

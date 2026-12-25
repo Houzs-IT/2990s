@@ -73,14 +73,11 @@ vi.mock('../../lib/products/product-models-queries', () => ({
 
 import { SofaComboTab } from './SofaComboTab';
 
-let alerted: string[];
 beforeEach(() => {
   mocks.combos = []; mocks.listsFail = false;
   mocks.create.mockReset().mockResolvedValue({}); mocks.update.mockReset().mockResolvedValue({}); mocks.refetch.mockReset();
-  alerted = [];
-  vi.spyOn(window, 'alert').mockImplementation((m?: unknown) => { alerted.push(String(m)); });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(cleanup);
 
 const openNewCombo = (model?: string) => {
   render(<SofaComboTab mode="full" />);
@@ -91,6 +88,7 @@ const addModule = (code: string) => {
   fireEvent.click(screen.getByRole('button', { name: 'Add Module' }));
   fireEvent.click(screen.getAllByRole('button', { name: code }).at(-1)!);
 };
+const price = (value = '4990') => fireEvent.change(screen.getByLabelText('Selling price at DEFAULT'), { target: { value } });
 const accessoryCard = () => within(screen.getByRole('group', { name: 'Sofa accessories' }));
 const times = (n: number, button: HTMLElement) => { for (let i = 0; i < n; i++) fireEvent.click(button); };
 
@@ -107,6 +105,7 @@ describe('New combo with sofa accessories', () => {
     fireEvent.click(card.getByRole('button', { name: 'One fewer SB03' }));
     expect(card.getByText('BC07-MF × 3 · SB03 × 3')).toBeInTheDocument();
 
+    price();
     fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
     await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -115,7 +114,7 @@ describe('New combo with sofa accessories', () => {
       accessories: [{ modelId: 'bc07', qty: 3 }, { modelId: 'sb03', qty: 3 }],
       label: '6FT + 7FT + BC07-MF × 3 · SB03 × 3',
     }));
-    expect(alerted).toEqual([]);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('can price the set with its pieces for one fabric tier', async () => {
@@ -138,6 +137,7 @@ describe('New combo with sofa accessories', () => {
     openNewCombo('8212');
     addModule('6FT');
     fireEvent.change(screen.getByPlaceholderText('(auto: from modules)'), { target: { value: 'Raya set' } });
+    price();
     fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
     await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
     expect(mocks.create.mock.calls[0]![0]).toMatchObject({ label: 'Raya set', modules: [['6FT']] });
@@ -177,6 +177,7 @@ describe('New combo with sofa accessories', () => {
     fireEvent.change(screen.getByDisplayValue('TANNAH'), { target: { value: '8212' } });
     fireEvent.click(accessoryCard().getByRole('button', { name: 'One more SB03' }));
     addModule('6FT');
+    price();
     fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
     await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
     expect(mocks.create.mock.calls[0]![0].accessories).toEqual([{ modelId: 'sb03', qty: 1 }]);
@@ -185,9 +186,10 @@ describe('New combo with sofa accessories', () => {
   it('will not save a bare set while the accessory card is open and empty', async () => {
     openNewCombo('8212');
     addModule('6FT');
+    price();
     fireEvent.click(screen.getByRole('button', { name: 'Add Sofa Accessory' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
-    expect(alerted).toEqual([expect.stringMatching(/at least one sofa accessory/)]);
+    expect(screen.getByRole('alert')).toHaveTextContent('at least one sofa accessory');
     expect(mocks.create).not.toHaveBeenCalled();
 
     fireEvent.click(accessoryCard().getByRole('button', { name: 'Remove sofa accessories' }));
@@ -201,10 +203,11 @@ describe('New combo with sofa accessories', () => {
     openNewCombo('8212');
     addModule('6FT');
     addModule('7FT');
+    price();
     fireEvent.click(screen.getByRole('button', { name: 'Add Sofa Accessory' }));
     fireEvent.click(accessoryCard().getByRole('button', { name: 'One more SB03' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
-    expect(alerted).toEqual([expect.stringMatching(/these modules and sofa accessories already exists on 8212/)]);
+    expect(screen.getByRole('alert')).toHaveTextContent('A combo for these modules and sofa accessories already exists on 8212: 6FT + 7FT.');
     expect(mocks.create).not.toHaveBeenCalled();
 
     fireEvent.click(accessoryCard().getByRole('button', { name: 'One more SB03' }));
@@ -311,7 +314,10 @@ describe('prices by seat height', () => {
     addModule('6FT');
     type('Selling price at 43"', '49x0');
     fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
-    expect(alerted).toEqual(['Check the selling price at 43".']);
+    expect(screen.getByRole('alert')).toHaveTextContent('Check the selling price at 43".');
+    type('Selling price at 43"', '');
+    fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a selling price for at least one seat height.');
     expect(mocks.create).not.toHaveBeenCalled();
   });
 

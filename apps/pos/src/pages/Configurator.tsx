@@ -30,6 +30,7 @@ import {
   useSofaCombos,
   useSofaQuickPicks,
   useSofaQuickPicksRealtime,
+  useCreateSofaQuickPick,
   useDeleteSofaQuickPick,
   useActiveFreeItemCampaigns,
   type AddonRow,
@@ -37,7 +38,8 @@ import {
   type BedframeOptionRow,
   type FreeItemCampaignRow,
 } from '../lib/queries';
-import { useStaff, isGlobalCurator } from '../lib/staff';
+import { useStaff } from '../lib/staff';
+import { useMaintainAccess } from '../lib/houzs-perms';
 import { useMyQuickPicks, useDeletePersonalQuickPick } from '../lib/personal-quick-picks';
 import { cellsFromComboModules } from '../lib/sofa-combo-cells';
 import { planSwapSeed, clampDepth, reflowOnDepthChange, type SwapCellIn } from '../lib/sofa-swap-seed';
@@ -252,7 +254,7 @@ const layoutAnchorAspect = (cells: Cell[], depth: Depth): number | undefined => 
 
 /* A salesperson-facing Quick Pick — a saved sofa LAYOUT (Chairman 2026-05-31).
    Unifies the two layers the configurator shows: GLOBAL (sofa_quick_picks,
-   Master-Admin-curated) + PERSONAL ("Yours", per-device localStorage). It
+   kept by whoever may edit Products) + PERSONAL ("Yours", one person's own). It
    carries NO price — the card computes its price by running `modules` through
    the engine (à-la-carte sum, or the Combo price on match). */
 interface QuickPickItem {
@@ -440,12 +442,13 @@ export const Configurator = () => {
      fallback for legacy UUID products that don't have a base_model). */
   const sofaCombosQ = useSofaCombos(product.data?.base_model, { enabled: pricingKind === 'sofa_build' });
   // Quick Picks (Phase 5) — saved LAYOUTS the salesperson taps to start.
-  // GLOBAL layer (Master-Admin-curated, shared) + PERSONAL "Yours" (per-device).
+  // GLOBAL layer (shared, kept by whoever may edit Products) + PERSONAL "Yours".
   // Combos stay invisible: they auto-apply via the engine on module match.
   const globalQPsQ = useSofaQuickPicks(product.data?.base_model, {
     enabled: pricingKind === 'sofa_build' && !!product.data?.base_model,
   });
   useSofaQuickPicksRealtime();
+  const createGlobalQP = useCreateSofaQuickPick();
   const deleteGlobalQP = useDeleteSofaQuickPick();
   // Personal Quick Picks are now DB-backed (WS1) so they follow the salesperson
   // across devices. The server RLS-scopes them to the logged-in staff; we also
@@ -454,7 +457,9 @@ export const Configurator = () => {
   const { data: staff } = useStaff();
   const myQPsQ = useMyQuickPicks(staff?.id, product.data?.base_model);
   const deletePersonalQP = useDeletePersonalQuickPick();
-  const canCurateQP = isGlobalCurator(staff?.role);
+  // Houzs's own test for the shared layer. NOT the POS role: a Houzs Title it does
+  // not know reads 'sales', and the owner's picks went to "Yours" for that (2026-12-25).
+  const { canMaintain: canCurateQP } = useMaintainAccess();
   const addConfigured = useCart((s) => s.addConfigured);
   const setSofaAccessories = useCart((s) => s.setSofaAccessories);
   const cartLines = useCart((s) => s.lines);
@@ -2621,7 +2626,7 @@ export const Configurator = () => {
             pickedQuickPickId={pickedQP?.id ?? null}
             priceForLayout={priceForLayout}
             accessoryOptions={sofaAccessoryOptions}
-            canDeleteGlobal={canCurateQP}
+            canCurate={canCurateQP}
             onQuickPickSelect={(item) => {
               // Select the saved Quick Pick — stay in Quick Pick mode.
               // Topbar shows its computed price + "Add to Cart". Restore the
@@ -2642,9 +2647,18 @@ export const Configurator = () => {
               setCustomAccessories(layout.accessories);
               setMode('custom');
             }}
-            onQuickPickDelete={(item) => {
-              if (item.source === 'personal') deletePersonalQP.mutate(item.id);
-              else deleteGlobalQP.mutate(item.id);
+            onQuickPickShare={async (item) => {
+              const { id } = await createGlobalQP.mutateAsync({
+                baseModel: baseModelStr, modules: item.modules, layout: item.layout ?? undefined, depth: item.depth, label: item.label,
+              });
+              await globalQPsQ.refetch(); // so the drawing stays while its card moves
+              setPickedQP({ ...item, id, source: 'global' });
+              // Should this fail, the card stays under "Yours", with its Remove.
+              deletePersonalQP.mutate(item.id);
+            }}
+            onQuickPickDelete={async (item) => {
+              await (item.source === 'personal' ? deletePersonalQP : deleteGlobalQP).mutateAsync(item.id);
+              setPickedQP(null);
             }}
             fabricBlock={
               <FabricColourPicker
@@ -3432,9 +3446,9 @@ interface SofaQuickPickProps {
   /** Product-page remark + extra-charge card (spec 2026-06-06), rendered in the
    *  rail under the leg picker. Parent-owned; null when gated off. */
   remarkBlock?: React.ReactNode;
-  /** Global Quick Picks (Master-Admin-curated, shared). */
+  /** Global Quick Picks, which everyone sees. */
   globalQuickPicks?: QuickPickItem[];
-  /** This salesperson's personal Quick Picks ("Yours", per-device). */
+  /** This salesperson's personal Quick Picks ("Yours"). */
   personalQuickPicks?: QuickPickItem[];
   /** Currently selected Quick Pick id (highlights the card + drives hero). */
   pickedQuickPickId?: string | null;
@@ -3442,14 +3456,16 @@ interface SofaQuickPickProps {
    *  price). Whole MYR, or null when the layout doesn't price. */
   priceForLayout?: (modules: string[][], layout?: SofaQuickPickLayout | null, savedDepth?: string) => number | null;
   accessoryOptions?: ReadonlyMap<string, SofaAccessoryOption>;
-  /** true → this user may delete GLOBAL picks (Master Admin / backend admin). */
-  canDeleteGlobal?: boolean;
+  /** true → this user keeps the GLOBAL picks: removes them, and shares their own. */
+  canCurate?: boolean;
   /** Select a Quick Pick — stay in Quick Pick mode, topbar shows price + Add. */
   onQuickPickSelect?: (item: QuickPickItem) => void;
   /** Load a Quick Pick into Customize mode for further editing. */
   onQuickPickEdit?: (item: QuickPickItem) => void;
-  /** Remove a Quick Pick (personal → own device; global → Master Admin). */
-  onQuickPickDelete?: (item: QuickPickItem) => void;
+  /** Move one of "Yours" to the ones everyone sees. */
+  onQuickPickShare?: (item: QuickPickItem) => void | Promise<void>;
+  /** Remove a Quick Pick (personal → for its owner; global → for everyone). */
+  onQuickPickDelete?: (item: QuickPickItem) => void | Promise<void>;
 }
 
 // Maps a bundle id (+ flip orientation for L-shape variants) to the public
@@ -3565,10 +3581,62 @@ const heroAnchorStyle = (
   } as React.CSSProperties;
 };
 
+/** What can be done with the picked Quick Pick, in words under its card. The bin
+ *  that sat on every card read as a padlock (owner 2026-12-25), and one tap on it
+ *  removed the pick for good. */
+const QuickPickActions = ({ item, canCurate, onEdit, onShare, onRemove }: {
+  item: QuickPickItem;
+  canCurate: boolean;
+  onEdit?: SofaQuickPickProps['onQuickPickEdit'];
+  onShare?: SofaQuickPickProps['onQuickPickShare'];
+  onRemove?: SofaQuickPickProps['onQuickPickDelete'];
+}) => {
+  const own = item.source === 'personal';
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const run = async (action: typeof onShare, failed: string) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await action?.(item);
+    } catch (e) {
+      setProblem(`${failed} ${e instanceof Error ? e.message : String(e)}`);
+    }
+    setBusy(false);
+  };
+  return (
+    <div className={styles.qpActions}>
+      <button type="button" className={styles.qpAction} onClick={() => onEdit?.(item)} title="Load into Customize to adjust">
+        Edit in Customize →
+      </button>
+      {own && canCurate && (
+        <button type="button" className={styles.qpAction} disabled={busy} onClick={() => { void run(onShare, 'Could not share it.'); }}>
+          Share with everyone
+        </button>
+      )}
+      {(own || canCurate) && (asking ? (
+        <div role="group" aria-label="Remove Quick Pick" className={styles.qpAsk}>
+          {own ? 'Remove it?' : 'Remove it for everyone?'}
+          <span>
+            <button type="button" className={styles.qpAction} disabled={busy} onClick={() => { void run(onRemove, 'Could not remove it.'); }}>Remove</button>
+            <button type="button" className={styles.qpAction} disabled={busy} onClick={() => setAsking(false)}>Keep</button>
+          </span>
+        </div>
+      ) : (
+        <button type="button" className={styles.qpAction} onClick={() => setAsking(true)}>
+          <Trash2 size={14} strokeWidth={1.75} /> Remove
+        </button>
+      ))}
+      {problem && <p role="alert" className={styles.qpProblem}>{problem}</p>}
+    </div>
+  );
+};
+
 // Two-column layout port from prototype: left rail = compact bundle cards,
 // right hero = big plan-view of the currently picked bundle with W × D
 // dimension lines. Only bundles that are active + priced on this Model show.
-export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFlipChange, qpMirror, onToggleQpMirror, depth, maxDepth, fabricBlock, pwpBlock, specialAddonsBlock, legBlock, remarkBlock, globalQuickPicks, personalQuickPicks, pickedQuickPickId, priceForLayout, accessoryOptions, canDeleteGlobal, onQuickPickSelect, onQuickPickEdit, onQuickPickDelete }: SofaQuickPickProps) => {
+export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFlipChange, qpMirror, onToggleQpMirror, depth, maxDepth, fabricBlock, pwpBlock, specialAddonsBlock, legBlock, remarkBlock, globalQuickPicks, personalQuickPicks, pickedQuickPickId, priceForLayout, accessoryOptions, canCurate = false, onQuickPickSelect, onQuickPickEdit, onQuickPickShare, onQuickPickDelete }: SofaQuickPickProps) => {
   // Hide bundles not activated for this Model. The productSchema refine
   // guarantees ≥1 active+priced bundle exists for every sofa SKU.
   const activeRows = useMemo(
@@ -3698,15 +3766,15 @@ export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFl
           })}
         </div>
         {/* Quick Picks (Phase 5, Chairman 2026-05-31) — saved sofa LAYOUTS for
-            easy selection. Global layer (Master-Admin-curated, shared) +
-            personal "Yours" (per-device). A Quick Pick carries NO price; the
+            easy selection. Global layer (everyone sees them) + personal
+            "Yours" (only their owner does). A Quick Pick carries NO price; the
             card computes its price by running the layout through the engine
             (à-la-carte sum, or the matched Combo's price). Combos themselves
             stay invisible — they auto-apply on module match. Tap a card to
             SELECT (stay in Quick Pick); "Edit" loads it into Customize. */}
         {[
           { key: 'global' as const, items: globalQuickPicks ?? [], title: 'Quick Picks', sub: 'tap to select' },
-          { key: 'personal' as const, items: personalQuickPicks ?? [], title: 'Yours', sub: 'saved on this tablet' },
+          { key: 'personal' as const, items: personalQuickPicks ?? [], title: 'Yours', sub: 'only you see these' },
         ].map(({ key, items, title, sub }) => items.length > 0 && (
           <Fragment key={key}>
             <header className={styles.qpRailHead} style={{ marginTop: 12 }}>
@@ -3724,7 +3792,6 @@ export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFl
                   ? (qpWalkLabel(item.modules, depth) ?? buildComboLabel(item.modules))
                   : item.label!;
                 const isPicked = item.id === pickedQuickPickId;
-                const canDelete = item.source === 'personal' || canDeleteGlobal;
                 return (
                   <div
                     key={item.id}
@@ -3752,17 +3819,6 @@ export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFl
                       </span>
                     </div>
                     </button>
-                    {canDelete && (
-                      <button
-                        type="button"
-                        className={styles.qpDeleteQuickPick}
-                        onClick={(e) => { e.stopPropagation(); onQuickPickDelete?.(item); }}
-                        title={item.source === 'personal' ? 'Remove from this tablet' : 'Remove shared Quick Pick'}
-                        aria-label="Remove Quick Pick"
-                      >
-                        <Trash2 size={14} strokeWidth={1.75} />
-                      </button>
-                    )}
                     {isPicked && (canMirror(item.modules) || layout.accessories.length > 0) && (
                       <button
                         type="button"
@@ -3776,14 +3832,13 @@ export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFl
                       </button>
                     )}
                     {isPicked && (
-                      <button
-                        type="button"
-                        className={styles.qpEditCombo}
-                        onClick={(e) => { e.stopPropagation(); onQuickPickEdit?.(item); }}
-                        title="Load into Customize to adjust"
-                      >
-                        Edit in Customize →
-                      </button>
+                      <QuickPickActions
+                        item={item}
+                        canCurate={canCurate}
+                        onEdit={onQuickPickEdit}
+                        onShare={onQuickPickShare}
+                        onRemove={onQuickPickDelete}
+                      />
                     )}
                   </div>
                 );

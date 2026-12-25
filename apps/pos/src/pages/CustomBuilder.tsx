@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, useCallback, type CSSPr
 import { createPortal } from 'react-dom';
 import { Trash2, RotateCw, Eraser, Maximize2, Minimize2, Plus, X, SlidersHorizontal, Palette } from 'lucide-react';
 import { Button, IconButton, PriceTag } from '@2990s/design-system';
-import { fmtRM, fabricTierAddon, maintActiveValues, resolveFabricTierOverride, type FabricTier } from '@2990s/shared';
+import { fmtRM, fabricTierAddon, resolveFabricTierOverride, type FabricTier } from '@2990s/shared';
 import {
   ORDINARY_SOFA_TIER,
   SOFA_MODULES,
@@ -27,27 +27,22 @@ import {
   summarizeSofaCells,
   headrestBackTarget,
   headrestSeatRect,
-  findDuplicateCombo,
   type Bbox,
   type Cell,
   type Depth,
   type Rot,
   type SofaModuleSpec,
-  type SofaPriceTier,
   type SofaProductPricing,
 } from '@2990s/shared';
 import { buildSeamlessRun, renderSeamlessSofa, renderSeamlessGroup, isDrawnAsGroup, isFunctionalSeat, SOFA_BAND, SOFA_INK, type SeamlessRun } from '../lib/sofa-seamless';
 import { canonicalConversion, canonicalMatchesCells } from '../lib/sofa-canonical';
 import { useCart, type SofaConfigSnapshot } from '../state/cart';
-import { useProductFabrics, useFabricLibrary, useFabricColours, useFabricTierAddonConfig, useModelFabricTierOverrides, useCompartmentFabricTierOverrides, useCreateSofaCombo, useCreateSofaQuickPick, type SofaCustomizerData, type ProductFabricRow, type SpecialAddonRow } from '../lib/queries';
-import { useMaintenanceConfig } from '../lib/products/mfg-products-queries';
-import { useSofaCombos } from '../lib/products/sofa-combos-queries';
-import { useStaff, isGlobalCurator } from '../lib/staff';
+import { useProductFabrics, useFabricLibrary, useFabricColours, useFabricTierAddonConfig, useModelFabricTierOverrides, useCompartmentFabricTierOverrides, useCreateSofaQuickPick, type SofaCustomizerData, type ProductFabricRow, type SpecialAddonRow } from '../lib/queries';
 import { useMaintainAccess } from '../lib/houzs-perms';
 import { useAddPersonalQuickPick } from '../lib/personal-quick-picks';
 import { makeSofaQuickPickLayout, sofaTierExtras, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
-import { SOFA_TIER_NAME } from '../lib/sofa-price-tiers';
 import { FabricColourPicker, type FabricSelection } from '../components/FabricColourPicker';
+import { ComposerModal } from '../components/products/SofaComboTab';
 import { SpecialAddonsPicker, sofaBuildCompartments, specialSelsSurchargeFor, type SpecialSel } from '../components/SpecialAddonsPicker';
 import { renderCornerSofa, cornerCompositeFromCells, type CornerGeo } from '../lib/sofa-corner';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -1241,10 +1236,9 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
      persist the current cell composition as a new Sofa Combo Pricing row
      so it appears in the Quick Pick row next time. */
   const [saveComboOpen, setSaveComboOpen] = useState(false);
-  // Combo selling prices use the same resolved permission as Products.
+  // Combo selling prices and the Quick Picks everyone sees use the same resolved
+  // permission as Products, as Houzs does for both.
   const [createComboOpen, setCreateComboOpen] = useState(false);
-  const { data: staff } = useStaff();
-  const canCurate = isGlobalCurator(staff?.role);
   const { canMaintain } = useMaintainAccess();
   // Combos match within one sofa; disconnected sofas cannot share one rule.
   const canCreateCombo = canMaintain && !layoutOnly && sellingDataReady
@@ -1282,6 +1276,9 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
   const unpricedPieces = useMemo(() => unpricedAccessories(accessories, accessoryById), [accessories, accessoryById]);
   // Pieces on the canvas, in ringgit — added to the Total, sold as their own lines.
   const accessoriesRm = accessoriesTotalSen(accessories.filter((p) => !includedAccessoryIds.has(p.id)), accessoryById) / 100;
+  /** "BC06 × 2 · SB01 × 1", for the two save dialogs. */
+  const accessoryCodes = (pieces: { modelId: string; qty: number }[] | undefined) =>
+    (pieces ?? []).map((p) => `${accessoryById.get(p.modelId)?.code ?? p.modelId} × ${p.qty}`).join(' · ');
   const canAdd = sellingDataReady && modelCustomizerState === 'ready' && cells.length > 0 && allClosed && !stillNeeded && !noPrice && unpricedPieces.length === 0
     && (!onSwapConfirm || effectiveBuildCount === 1)
     && (!onAddToOrderConfirm || effectiveBuildCount === 1);
@@ -2516,31 +2513,34 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
         {saveComboOpen && (
           <SaveQuickPickModal
             layout={makeSofaQuickPickLayout(cells, accessories)}
-            accessorySummary={comboAccessories(accessories).map((a) => `${accessoryById.get(a.modelId)?.code ?? a.modelId} × ${a.qty}`).join(' · ')}
+            accessorySummary={accessoryCodes(comboAccessories(accessories))}
             modules={orderSofaCellsLeftToRight(cells, depth).map((c) => c.moduleId)}
             depth={depth}
             baseModel={baseModel ?? ''}
-            curator={canCurate}
+            curator={canMaintain}
             onClose={() => setSaveComboOpen(false)}
             onSaved={() => setSaveComboOpen(false)}
           />
         )}
         {createComboOpen && canCreateCombo && (
-          <CreateComboModal
-            accessories={comboAccessories(accessories)}
-            accessorySummary={comboAccessories(accessories).map((a) => `${accessoryById.get(a.modelId)?.code ?? a.modelId} × ${a.qty}`).join(' · ')}
-            modules={orderSofaCellsLeftToRight(cells, depth).map((c) => c.moduleId)}
-            depth={depth}
-            /* SEN, not the ringgit view — the dialog divides by 100 to seed its
-               price field. It was fed the whole-ringgit total before this port,
-               so a build showing RM 3,800 seeded the new combo at RM 38. */
-            currentPriceCenti={priceResultSen.total + Math.round(accessoriesRm * 100) - priceResultSen.groups.reduce((sum, group) => sum + group.reclinerExtra, 0)}
-            priceTier={sofaSoldTier(pricing.fabricTier ?? ORDINARY_SOFA_TIER, (fabricTier) => (
+          <ComposerModal
+            draft={{
+              baseModel: baseModel ?? '',
+              modules: orderSofaCellsLeftToRight(cells, depth).map((c) => [c.moduleId]),
+              accessories: comboAccessories(accessories),
+              height: String(depth),
+              // SEN, without the upgrades charged separately.
+              priceSen: priceResultSen.total + Math.round(accessoriesRm * 100) - priceResultSen.groups.reduce((sum, group) => sum + group.reclinerExtra, 0),
+            }}
+            /* The Price 1-4 that price is: the combo is saved at the same one, so
+               a leather sofa's price never becomes the ordinary fabric's. */
+            startTier={sofaSoldTier(pricing.fabricTier ?? ORDINARY_SOFA_TIER, (fabricTier) => (
               computeSofaPrice(cells, depth, { ...pricing, fabricTier, accessories: pricedAccessories(accessories, accessoryById) })
             ))}
-            baseModel={baseModel ?? ''}
+            modelName={(code) => modelCustomizer?.modelName || code}
+            heightsOf={() => modelCustomizer?.sizes}
+            accessoryText={accessoryCodes}
             onClose={() => setCreateComboOpen(false)}
-            onSaved={() => setCreateComboOpen(false)}
           />
         )}
         {/* A Sofa Accessory piece's colour (owner 2026-10-16: it may differ
@@ -2618,11 +2618,11 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
 /* ─── SaveQuickPickModal ─────────────────────────────────────────────────
    "Save as Quick Pick" — saves the current build as a LAYOUT (Chairman
    2026-05-31: a Quick Pick is a visible saved layout, NOT a Combo, and may be
-   unpriced). Role-branch: a curator (Master Admin / backend admin) saves to the
-   GLOBAL layer (sofa_quick_picks, every tablet sees it); anyone else saves to
-   their PERSONAL layer (DB-backed, RLS-scoped per salesperson so it follows
-   them across devices — lib/personal-quick-picks.ts). The card's price is
-   computed by the engine when shown — nothing is priced here. */
+   unpriced). A curator (whoever may edit Products) saves to the GLOBAL layer
+   (sofa_quick_picks, every tablet sees it); anyone else saves to their PERSONAL
+   layer (DB-backed, RLS-scoped per salesperson so it follows them across
+   devices — lib/personal-quick-picks.ts). The card's price is computed by the
+   engine when shown — nothing is priced here. */
 function SaveQuickPickModal({
   modules, layout, accessorySummary, depth, baseModel, curator, onClose, onSaved,
 }: {
@@ -2632,7 +2632,7 @@ function SaveQuickPickModal({
   depth: string;
   /** mfg_products.base_model — pins the saved pick to this sofa Model. */
   baseModel: string;
-  /** true → save to the global layer (Master Admin); false → personal. */
+  /** true → save to the global layer; false → personal. */
   curator: boolean;
   onClose: () => void;
   onSaved: () => void;
@@ -2692,7 +2692,7 @@ function SaveQuickPickModal({
         <p style={{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
           Saves this {modules.length}-compartment layout{accessorySummary ? ' with its sofa accessories' : ''} so it&apos;s one tap away next time.
           {curator
-            ? ' It joins the shared Quick Picks every tablet sees.'
+            ? ' Everyone sees it, on every tablet.'
             : ' It is saved under “Yours” across your devices.'}
           {' '}The price shown follows the live module + combo pricing — nothing is fixed here.
         </p>
@@ -2716,184 +2716,13 @@ function SaveQuickPickModal({
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="primary" onClick={() => { void submit(); }} disabled={pending}>
-            {pending ? 'Saving…' : curator ? 'Save to shared' : 'Save to “Yours”'}
+            {pending ? 'Saving…' : curator ? 'Save for everyone' : 'Save to “Yours”'}
           </Button>
         </div>
       </div>
     </div>
   );
 }
-
-/* Save the current sofa as a POS selling-price rule. Its module set is fixed
-   by the canvas; blank sizes continue to use their normal module prices. */
-function CreateComboModal({
-  modules, accessories, accessorySummary, depth, currentPriceCenti, priceTier, baseModel, onClose, onSaved,
-}: {
-  modules: string[];
-  accessories: { modelId: string; qty: number }[];
-  accessorySummary: string;
-  depth: string;
-  /** Base sofa price in sen, excluding upgrades charged separately. */
-  currentPriceCenti: number;
-  /** The Price 1-4 that price is: the combo is saved at the same one, so a
-   *  leather sofa's price never becomes the ordinary fabric's. */
-  priceTier: SofaPriceTier;
-  baseModel: string;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const create = useCreateSofaCombo();
-  // Active combos for this Model — used to block adding a duplicate (same
-  // module-set) on this create path (Chairman 2026-06-02).
-  const existingCombosQ = useSofaCombos({ baseModel, customerId: null });
-  // Seat-height columns mirror the live Maintenance pool (Products → Maintenance
-  // → Sofa → Sizes; key `sofaSizes`) — the SAME source the Backend Combo Pricing
-  // "New Combo" panel uses, so this dialog offers every size that panel does.
-  const heightsCfg = useMaintenanceConfig('master');
-  // ACTIVE sizes only (owner spec 2026-06-12) — this dialog creates NEW
-  // combos, so deactivated seat sizes must not be offered.
-  const configuredHeights = heightsCfg.data?.data?.sofaSizes
-    ? maintActiveValues(heightsCfg.data.data.sofaSizes)
-    : COMBO_HEIGHTS_FALLBACK;
-  // The selected canvas size must have an input even while the pool is loading
-  // (for example 37", which is newer than the legacy fallback).
-  const heights = [...new Set([...configuredHeights, String(depth)])];
-  // Seed the current seat depth with the live à-la-carte total (the price the
-  // Master Admin is looking at); every other size starts blank — a blank size
-  // means "no combo here" → that size uses the base price.
-  const [prices, setPrices] = useState<Record<string, string>>(() => ({
-    [String(depth)]: String(currentPriceCenti / 100),
-  }));
-  const [error, setError] = useState<string | null>(null);
-  const canSubmit = existingCombosQ.data !== undefined && !existingCombosQ.isFetching
-    && !existingCombosQ.isError && !create.isPending;
-
-  const submit = async () => {
-    if (!canSubmit) return;
-    setError(null);
-    // Block duplicates: re-adding the same module-set silently makes a new
-    // version (append-only table). Warn + stop, and steer to editing instead.
-    const dup = findDuplicateCombo(baseModel, modules.map((m) => [m]), existingCombosQ.data ?? [], accessories);
-    if (dup) {
-      setError(`This combo already exists for ${baseModel}. Edit it in Products → Combo Pricing.`);
-      return;
-    }
-    const sellingPricesByHeight: Record<string, number | null> = {};
-    let any = false;
-    for (const h of heights) {
-      const raw = (prices[h] ?? '').trim();
-      if (!raw) { sellingPricesByHeight[h] = null; continue; }
-      const n = Number(raw);
-      const sen = Math.round(n * 100);
-      if (!Number.isFinite(n) || n < 0 || !Number.isSafeInteger(sen) || Math.abs(n * 100 - sen) > 0.000001) {
-        setError(`Enter a valid price with up to two decimal places at ${h}".`);
-        return;
-      }
-      sellingPricesByHeight[h] = sen;
-      any = true;
-    }
-    if (!any) { setError('Enter a price for at least one seat height.'); return; }
-    const today = new Date().toISOString().slice(0, 10);
-    try {
-      await create.mutateAsync({
-        baseModel,
-        // Concrete build → each module is its own singleton OR-set slot.
-        modules: modules.map((m) => [m]),
-        accessories,
-        tier: ORDINARY_SOFA_TIER,
-        // SELLING price per seat height (centi). COST is auto-detected
-        // server-side (Σ module SKU costs). Blank heights = null → base price.
-        ...(priceTier === ORDINARY_SOFA_TIER ? { sellingPricesByHeight } : {
-          sellingPricesByHeight: {},
-          tierPrices: { [priceTier]: { sellingPricesByHeight, pwpPricesByHeight: {} } },
-        }),
-        label: accessories.length ? `${modules.join(' + ')} + ${accessorySummary}` : null,
-        effectiveFrom: today,
-        notes: 'Combo created from POS Customize',
-      });
-      onSaved();
-    } catch (e) {
-      setError(`Create failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-
-  return (
-    <div className={styles.dialogBackdrop} style={{
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)',
-      display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
-      padding: '8vh 16px', zIndex: 1000,
-    }} onClick={() => { if (!create.isPending) onClose(); }}>
-      <div className={styles.dialogPanel} role="dialog" aria-modal="true" aria-label="Add to Combo Price" onClick={(e) => e.stopPropagation()} style={{
-        background: 'var(--c-paper)', borderRadius: 'var(--radius-md)',
-        padding: 24, width: '100%', maxWidth: 600,
-        display: 'flex', flexDirection: 'column', gap: 16,
-      }}>
-        <h3 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 'var(--fs-18)' }}>
-          Add to Combo Price
-        </h3>
-        <p style={{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
-          Sets a fixed selling price for this {modules.length}-compartment set at each
-          seat height. It applies when a build includes these modules{accessorySummary ? ' and sofa accessories' : ''}.
-          Leave a size blank to use its normal module prices. Fabric add-on, legs
-          and other add-ons are charged separately.
-        </p>
-        <p style={{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
-          {priceTier === ORDINARY_SOFA_TIER
-            ? 'Saved as Price 2: used for every fabric. Set a price for dearer fabrics in Products → Combo Pricing.'
-            : `Saved as ${SOFA_TIER_NAME[priceTier]}: used only for fabrics of that price${priceTier === 'PRICE_1' ? '' : ' or above'}. Set the other prices in Products → Combo Pricing.`}
-        </p>
-        {accessorySummary && <p style={{ margin: 0 }}>These sofa accessories are covered by the combo price. Extra pieces are charged separately.</p>}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 'var(--fs-12)', textTransform: 'uppercase', letterSpacing: 1, color: 'var(--fg-soft)' }}>
-            Prices by seat height (RM)
-          </span>
-          <div className={styles.comboPrices} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(76px, 1fr))', gap: 8 }}>
-            {heights.map((h) => (
-              <div key={h}>
-                <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', textAlign: 'center' }}>
-                  {h}{/^\d/.test(h) ? '"' : ''}
-                </div>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  inputMode="decimal"
-                  aria-label={`Selling price at ${h} inches`}
-                  disabled={create.isPending}
-                  value={prices[h] ?? ''}
-                  onChange={(e) => setPrices((cur) => ({ ...cur, [h]: e.target.value }))}
-                  placeholder="—"
-                  style={{ ...inputStyle, textAlign: 'right', fontFamily: 'var(--font-mono)' }}
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-        <div style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
-          {baseModel} · Modules: {modules.join(' · ')}
-          {accessorySummary && <div>Included sofa accessories: {accessorySummary}</div>}
-        </div>
-        {existingCombosQ.isError ? (
-          <div role="alert">
-            Could not check existing combos. Retry before creating a combo.
-            <Button variant="ghost" disabled={existingCombosQ.isFetching} onClick={() => { void existingCombosQ.refetch(); }}>Retry</Button>
-          </div>
-        ) : existingCombosQ.isFetching ? <div role="status">Checking existing combos…</div> : null}
-        {error && <div role="alert">{error}</div>}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <Button variant="ghost" onClick={onClose} disabled={create.isPending}>Cancel</Button>
-          <Button variant="primary" onClick={() => { void submit(); }} disabled={!canSubmit}>
-            {create.isPending ? 'Creating…' : 'Create combo'}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// Seat-height fallback if the Maintenance config fails to load (same default
-// the Backend Combo Pricing panel uses).
-const COMBO_HEIGHTS_FALLBACK = ['24', '26', '28', '30', '32', '35'];
 
 const inputStyle: CSSProperties = {
   fontFamily: 'var(--font-sans)',

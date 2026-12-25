@@ -3,13 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ComponentProps } from 'react';
-import type { Cell, SofaPriceTier, SofaProductPricing } from '@2990s/shared';
+import { matchComboSubset, type Cell, type SofaPriceTier, type SofaProductPricing } from '@2990s/shared';
 import { useCart } from '../state/cart';
 import type { SofaAccessoryOption, PlacedAccessory } from '../lib/sofa-accessories';
 import type { SofaComboRule } from '../lib/products/sofa-combos-queries';
 
 const state = vi.hoisted(() => ({
-  role: 'sales_director',
   canMaintain: true,
   combos: {
     data: [] as SofaComboRule[] | undefined,
@@ -26,19 +25,14 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('../lib/supabase', () => ({ supabase: {} }));
-vi.mock('../lib/staff', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../lib/staff')>()),
-  useStaff: () => ({ data: { role: state.role } }),
-}));
 // The real hook's role + Houzs resolved-permission rules are covered in
-// houzs-perms.test.tsx. Here the canvas must consume that answer, even when
-// Houzs reports the owner's legacy POS role as "sales".
+// houzs-perms.test.tsx. Here the canvas must consume that answer and nothing
+// else: Houzs reports the owner's own POS role as "sales".
 vi.mock('../lib/houzs-perms', () => ({
   useMaintainAccess: () => ({ canMaintain: state.canMaintain, isLoading: false }),
 }));
 vi.mock('../lib/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/queries')>()),
-  useCreateSofaCombo: () => ({ mutateAsync: state.create, isPending: false }),
   useCreateSofaQuickPick: () => ({ mutateAsync: state.saveShared, isPending: false }),
 }));
 vi.mock('../lib/personal-quick-picks', () => ({ useAddPersonalQuickPick: () => ({ mutateAsync: state.savePersonal, isPending: false }) }));
@@ -47,13 +41,14 @@ vi.mock('../lib/products/sofa-combos-queries', () => ({
     state.readCombos(filters);
     return state.combos;
   },
+  useCreateSofaCombo: () => ({ mutateAsync: state.create, isPending: false }),
+  useUpdateSofaCombo: () => ({ isPending: false }),
 }));
 vi.mock('../lib/products/mfg-products-queries', () => ({
-  useMaintenanceConfig: () => ({
-    data: { data: { sofaSizes: ['24', '28', { value: '26', active: false }] } },
-    isPending: false, isLoading: false, isError: false,
-  }),
+  useMfgProducts: () => ({ data: undefined }),
+  useMaintenanceConfig: () => ({ data: { data: { sofaSizes: ['24', '28', { value: '26', active: false }] } } }),
 }));
+vi.mock('../lib/products/product-models-queries', () => ({ useProductModels: () => ({ data: undefined }) }));
 
 import { CustomBuilder } from './CustomBuilder';
 import { cellsFromComboModules } from '../lib/sofa-combo-cells';
@@ -74,7 +69,6 @@ beforeAll(() => {
 
 const clients: QueryClient[] = [];
 beforeEach(() => {
-  state.role = 'sales_director';
   state.canMaintain = true;
   state.combos.data = [];
   state.combos.isPending = false;
@@ -132,18 +126,30 @@ function mount(overrides: Partial<Props> = {}) {
   };
 }
 
+const customizer = (over: Partial<NonNullable<Props['modelCustomizer']>> = {}): NonNullable<Props['modelCustomizer']> => ({
+  compartments: [], sellingRows: [], sizes: ['24', '28'], legHeights: [], specials: [], fabricIds: [], accessories: [], accessoriesNeeded: [],
+  modelId: 'model', modelName: 'TANNAH', modelCode: '8210', ...over,
+});
+const selling = (dialog: HTMLElement, height = '24"') => within(dialog).getByRole('textbox', { name: `Selling price at ${height}` });
+const type = (dialog: HTMLElement, value: string, height?: string) => fireEvent.change(selling(dialog, height), { target: { value } });
+const press = (dialog: HTMLElement, name: string) => fireEvent.click(within(dialog).getByRole('button', { name }));
+const tierOf = (dialog: HTMLElement) => within(within(dialog).getByRole('group', { name: 'Price tier' }))
+  .getAllByRole('button').find((b) => b.getAttribute('aria-pressed') === 'true')!.textContent;
+
 describe('Customize · Add to Combo Price', () => {
-  it.each(['sales_director', 'sales'])('uses granted pricing access for the %s role', (role) => {
-    state.role = role;
-    const view = mount();
-    const dialog = view.open();
-    expect(within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' })).toHaveValue(3152.63);
-    expect(within(dialog).queryByRole('spinbutton', { name: 'Selling price at 26 inches' })).not.toBeInTheDocument();
-    expect(state.readCombos).toHaveBeenCalledWith({ baseModel: 'TANNAH', customerId: null });
+  it('is Combo Pricing’s form, filled in from the canvas', () => {
+    const dialog = mount({ baseModel: '8210', modelCustomizer: customizer() }).open();
+    expect(within(dialog).getByLabelText('Model')).toHaveValue('TANNAH');
+    expect(within(dialog).getByRole('group', { name: 'Modules (2 slots)' })).toHaveTextContent('1A(LHF) + 2A(RHF)');
+    expect(within(dialog).getByRole('group', { name: 'Sofa accessories' })).toHaveTextContent('None');
+    expect(selling(dialog)).toHaveValue('3,152.63');
+    // the heights the Model sells, one to a row, with a PWP price beside each
+    expect(within(dialog).getAllByRole('textbox', { name: /^PWP price at/ }).map((i) => i.getAttribute('aria-label')))
+      .toEqual(['PWP price at 24"', 'PWP price at 28"']);
+    expect(state.readCombos).toHaveBeenCalledWith({ baseModel: '8210', customerId: null });
   });
 
   it('keeps pricing creation hidden from an ordinary salesperson', () => {
-    state.role = 'sales';
     state.canMaintain = false;
     mount();
     expect(screen.queryAllByRole('button', { name: 'Add to Combo Price' })).toHaveLength(0);
@@ -154,7 +160,7 @@ describe('Customize · Add to Combo Price', () => {
     const dialog = mount({
       depth: '37', cells: cellsFromComboModules([['1A(LHF)'], ['2A(RHF)']], '37'),
     }).open();
-    expect(within(dialog).getByRole('spinbutton', { name: 'Selling price at 37 inches' })).toHaveValue(3152.63);
+    expect(selling(dialog, '37"')).toHaveValue('3,152.63');
   });
 
   it('excludes recliner upgrades and other add-ons from the reusable module price', () => {
@@ -164,7 +170,7 @@ describe('Customize · Add to Combo Price', () => {
       cells, pricing: { ...PRICING, reclinerUpgradeSen: 99_000 },
       legSurchargeRm: 100, extraAmountRm: 200,
     }).open();
-    expect(within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' })).toHaveValue(3152.63);
+    expect(selling(dialog)).toHaveValue('3,152.63');
   });
 
   it.each([
@@ -197,8 +203,7 @@ describe('Customize · Add to Combo Price', () => {
     expect(screen.queryByRole('dialog', { name: 'Add to Combo Price' })).not.toBeInTheDocument();
 
     view.rerender({ sellingDataReady: true, modelCustomizerState: 'ready', pricing: PRICING });
-    const dialog = view.open();
-    expect(within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' })).toHaveValue(3152.63);
+    expect(selling(view.open())).toHaveValue('3,152.63');
   });
 
   it('saves a leather sofa’s price for leather only, not as every fabric’s combo price', async () => {
@@ -209,39 +214,58 @@ describe('Customize · Add to Combo Price', () => {
       },
     }).open();
     let dialog = leather({});
-    expect(within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' })).toHaveValue(8000);
-    expect(dialog).toHaveTextContent('Saved as Price 4 (FL)');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create combo' }));
+    expect(tierOf(dialog)).toBe('P4 (FL)');
+    expect(selling(dialog)).toHaveValue('8,000.00');
+    press(dialog, 'Create combo');
     await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+    const none = { sellingPricesByHeight: { 24: null, 28: null } };
     expect(state.create.mock.calls[0]![0]).toMatchObject({
-      tier: 'PRICE_2', sellingPricesByHeight: {},
-      tierPrices: { PRICE_4: { sellingPricesByHeight: { '24': 800_000, '28': null }, pwpPricesByHeight: {} } },
+      tier: 'PRICE_2', ...none,
+      tierPrices: { PRICE_1: none, PRICE_3: none, PRICE_4: { sellingPricesByHeight: { 24: 800_000, 28: null } } },
     });
     cleanup();
     // The same fabric on a Model with no leather price sells at Price 2, so that is what is saved.
     dialog = leather({ compartments: PRICING.compartments });
-    expect(dialog).toHaveTextContent('Saved as Price 2: used for every fabric.');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create combo' }));
+    expect(tierOf(dialog)).toBe('P2');
+    press(dialog, 'Create combo');
     await waitFor(() => expect(state.create).toHaveBeenCalledTimes(2));
-    expect(state.create.mock.calls[1]![0]).toMatchObject({ sellingPricesByHeight: { '24': 315_263 } });
-    expect(state.create.mock.calls[1]![0]).not.toHaveProperty('tierPrices');
+    expect(state.create.mock.calls[1]![0]).toMatchObject({ sellingPricesByHeight: { 24: 315_263 }, tierPrices: { PRICE_4: none } });
   });
 
   it('saves a Price 1 fabric’s sofa at Price 2 unless Price 1 has prices of its own', () => {
     const at = (tierPricesSen: Partial<Record<SofaPriceTier, number>>) => mount({
       pricing: { ...PRICING, fabricTier: 'PRICE_1', compartments: PRICING.compartments.map((row) => ({ ...row, tierPricesSen })) },
     }).open();
-    expect(at({})).toHaveTextContent('Saved as Price 2: used for every fabric.');
+    expect(tierOf(at({}))).toBe('P2');
     cleanup();
-    expect(at({ PRICE_2: 400_000 })).toHaveTextContent('Saved as Price 1: used only for fabrics of that price. Set');
+    expect(tierOf(at({ PRICE_2: 400_000 }))).toBe('P1');
+  });
+
+  it('sets Price 1 to 4 and the PWP price together (owner 2026-12-25)', async () => {
+    const dialog = mount().open();
+    type(dialog, '2,990');
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'PWP price at 24"' }), { target: { value: '1990' } });
+    for (const [tier, value] of [['P1', '2790'], ['P3 (HL)', '4990'], ['P4 (FL)', '5990']] as const) {
+      press(dialog, tier);
+      expect(selling(dialog)).toHaveValue('');
+      type(dialog, value);
+    }
+    press(dialog, 'Create combo');
+    await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+    expect(state.create.mock.calls[0]![0]).toMatchObject({
+      tier: 'PRICE_2', sellingPricesByHeight: { 24: 299_000 }, pwpPricesByHeight: { 24: 199_000 },
+      tierPrices: {
+        PRICE_1: { sellingPricesByHeight: { 24: 279_000 } },
+        PRICE_3: { sellingPricesByHeight: { 24: 499_000 } },
+        PRICE_4: { sellingPricesByHeight: { 24: 599_000 } },
+      },
+    });
   });
 
   it('saves the current modules and entered selling amount in sen, then closes', async () => {
     const dialog = mount().open();
-    const price = within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' });
-    expect(price).toHaveAttribute('step', '0.01');
-    fireEvent.change(price, { target: { value: '2990.75' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create combo' }));
+    type(dialog, '2990.75');
+    press(dialog, 'Create combo');
     await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
     const payload = state.create.mock.calls[0]![0];
     expect(payload).toMatchObject({
@@ -259,18 +283,34 @@ describe('Customize · Add to Combo Price', () => {
       label: null, effectiveFrom: '2026-10-01', deletedAt: null, notes: '',
       createdAt: '2026-10-01', updatedAt: '2026-10-01', createdBy: null,
     }];
-    const dialog = mount().open();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create combo' }));
-    await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent(/already exists/i));
+    let dialog = mount().open();
+    press(dialog, 'Create combo');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/already exists/i);
+    cleanup();
+    // One way round of a combo that sells both ways round: a second row there would
+    // price left and right apart.
+    state.combos.data[0]!.modules = [['1A(LHF)', '1A(RHF)'], ['2A(LHF)', '2A(RHF)']];
+    dialog = mount().open();
+    press(dialog, 'Create combo');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('already exists on TANNAH: 1A(LHF) / 1A(RHF) + 2A(LHF) / 2A(RHF).');
     expect(state.create).not.toHaveBeenCalled();
   });
 
-  it.each(['', '-1', '2990.001'])('rejects an invalid selling amount %j', (price) => {
+  it.each([
+    ['', 'Enter a selling price for at least one seat height.'],
+    ['-1', 'Check the selling price at 24".'],
+    ['29x0', 'Check the selling price at 24".'],
+  ])('rejects an invalid selling amount %j', (price, message) => {
     const dialog = mount().open();
-    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' }), { target: { value: price } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create combo' }));
-    expect(within(dialog).getByRole('alert')).toHaveTextContent(/Enter a/);
+    type(dialog, price);
+    press(dialog, 'Create combo');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(message);
     expect(state.create).not.toHaveBeenCalled();
+  });
+
+  it('leaves the price of a sofa that has none blank, not at RM 0', () => {
+    const dialog = mount({ pricing: { ...PRICING, compartments: PRICING.compartments.map((row) => ({ ...row, priceSen: 0 })) } }).open();
+    expect(selling(dialog)).toHaveValue('');
   });
 
   it.each(['loading', 'error'] as const)('blocks creation while duplicate checks are %s', (status) => {
@@ -284,7 +324,7 @@ describe('Customize · Add to Combo Price', () => {
     fireEvent.click(create);
     expect(state.create).not.toHaveBeenCalled();
     if (status === 'error') {
-      fireEvent.click(within(dialog).getByRole('button', { name: /Retry/i }));
+      press(dialog, 'Try again');
       expect(state.combos.refetch).toHaveBeenCalledOnce();
     }
   });
@@ -292,12 +332,46 @@ describe('Customize · Add to Combo Price', () => {
   it('retains the entered price when creation fails so it can be retried', async () => {
     state.create.mockRejectedValueOnce(new Error('Permission denied'));
     const dialog = mount().open();
-    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' }), { target: { value: '2990' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create combo' }));
+    type(dialog, '2990');
+    press(dialog, 'Create combo');
     await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent(/Permission denied/));
-    expect(within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' })).toHaveValue(2990);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create combo' }));
+    expect(selling(dialog)).toHaveValue('2990');
+    press(dialog, 'Create combo');
     await waitFor(() => expect(state.create).toHaveBeenCalledTimes(2));
+  });
+});
+
+// Owner 2026-12-25: 「我可以选择加一个 toggle，就是镜像它的 LHF」. The Uborr and Pllao sets had
+// been made twice by hand, one combo for each side.
+describe('Add to Combo Price · Mirror', () => {
+  const mirror = (dialog: HTMLElement) => within(dialog).queryByRole('switch', { name: /^Mirror LHF ↔ RHF/ });
+  const savedModules = async (dialog: HTMLElement) => {
+    press(dialog, 'Create combo');
+    await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
+    return state.create.mock.calls[0]![0].modules;
+  };
+
+  it('is off to start with, and saves the sofa this way round only', async () => {
+    const dialog = mount().open();
+    expect(mirror(dialog)).toHaveAttribute('aria-checked', 'false');
+    expect(dialog).toHaveTextContent('Sells at this price this way round only.');
+    expect(await savedModules(dialog)).toEqual([['1A(LHF)'], ['2A(RHF)']]);
+  });
+
+  it('adds every module’s other hand when it is on', async () => {
+    const dialog = mount().open();
+    fireEvent.click(mirror(dialog)!);
+    expect(within(dialog).getByRole('group', { name: 'Modules (2 slots)' })).toHaveTextContent('1A(LHF) / 1A(RHF) + 2A(LHF) / 2A(RHF)');
+    expect(dialog).toHaveTextContent('Sells at this price built either way round.');
+    const modules = await savedModules(dialog);
+    expect(modules).toEqual([['1A(LHF)', '1A(RHF)'], ['2A(RHF)', '2A(LHF)']]);
+    expect(matchComboSubset(['2A(LHF)', '1A(RHF)'], modules)).not.toBeNull();
+  });
+
+  it.each([[['1A(LHF)', '1NA', '1A(RHF)']], [['4FT']]])('is not offered for %j, the same set the other way round, and says so', (modules) => {
+    const dialog = mount({ cells: cellsFromComboModules(modules.map((m) => [m]), '24') }).open();
+    expect(mirror(dialog)).not.toBeInTheDocument();
+    expect(dialog).toHaveTextContent('The mirrored sofa is the same set, so it sells at this price too.');
   });
 });
 
@@ -308,29 +382,35 @@ const pieces: PlacedAccessory[] = [
 ];
 const withAccessories: Partial<Props> = {
   initialAccessories: pieces,
-  modelCustomizer: { compartments: [], sellingRows: [], sizes: ['24'], legHeights: [], specials: [], fabricIds: [], accessories: [cushion], accessoriesNeeded: [], modelId: 'model', modelName: 'TANNAH', modelCode: 'TANNAH' },
+  modelCustomizer: customizer({ sizes: ['24'], accessories: [cushion] }),
 };
 
 describe('sofa accessories saved and priced with the sofa', () => {
   it('seeds and saves the whole sofa + accessory package, keeping its quantities', async () => {
     const dialog = mount(withAccessories).open();
-    expect(within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' })).toHaveValue(3653.13);
-    expect(within(dialog).getByText(/Included sofa accessories:/)).toHaveTextContent('BC06 × 2');
-    fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Selling price at 24 inches' }), { target: { value: '3300.25' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create combo' }));
+    expect(selling(dialog)).toHaveValue('3,653.13');
+    expect(within(dialog).getByRole('group', { name: 'Sofa accessories' })).toHaveTextContent('BC06 × 2');
+    type(dialog, '3300.25');
+    press(dialog, 'Create combo');
     await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
-    expect(state.create.mock.calls[0]![0]).toMatchObject({ accessories: [{ modelId: 'bc06', qty: 2 }], sellingPricesByHeight: { '24': 330025 } });
+    expect(state.create.mock.calls[0]![0]).toMatchObject({
+      accessories: [{ modelId: 'bc06', qty: 2 }], sellingPricesByHeight: { '24': 330025 }, label: '1A(LHF) + 2A(RHF) + BC06 × 2',
+    });
   });
 
-  it.each(['sales_director', 'sales'])('saves the exact accessory layout for %s', async (role) => {
-    state.role = role;
+  // Owner 2026-12-25: 「我 save quick pick 的话是 save 给全部人的」.
+  it.each([
+    ['for everyone when they may edit Products', true, 'Save for everyone'],
+    ['under “Yours” for anyone else', false, 'Save to “Yours”'],
+  ] as const)('saves the exact accessory layout %s', async (_who, canMaintain, button) => {
+    state.canMaintain = canMaintain;
     const view = mount(withAccessories);
     fireEvent.click(within(view.container.querySelector('footer')!).getByRole('button', { name: 'Save as Quick Pick' }));
-    const dialog = screen.getByRole('dialog', { name: 'Save as Quick Pick' });
-    fireEvent.click(within(dialog).getByRole('button', { name: role === 'sales' ? 'Save to “Yours”' : 'Save to shared' }));
-    const save = role === 'sales' ? state.savePersonal : state.saveShared;
+    press(screen.getByRole('dialog', { name: 'Save as Quick Pick' }), button);
+    const [save, other] = canMaintain ? [state.saveShared, state.savePersonal] : [state.savePersonal, state.saveShared];
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
     expect(save.mock.calls[0]![0].layout).toEqual({ cells: closedCells(), accessories: pieces });
+    expect(other).not.toHaveBeenCalled();
   });
 
   it('charges covered pieces once and leaves extra pieces at their exact selling price', () => {

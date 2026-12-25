@@ -961,38 +961,17 @@
   margin-top: 4px;
 }
 
-/* Quick Pick delete affordance — top-LEFT so it never collides with the
-   top-right "Edit in Customize" pill / L-R flip chip on the selected card. */
-.qpDeleteQuickPick {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  display: inline-flex;
+/* The picked Quick Pick's actions, one under the other below the card body.
+   Small, secondary, don't fight Add to Cart. */
+.qpActions { padding: 0 12px 8px; }
+.qpAction {
+  display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--line);
-  background: #fff;
-  border-radius: 999px;
-  color: var(--fg-soft);
-  cursor: pointer;
-  z-index: 2;
-  opacity: 0.65;
-  transition: opacity 120ms ease, color 120ms ease;
-}
-.qpDeleteQuickPick:hover {
-  opacity: 1;
-  color: var(--c-burnt);
-}
-
-/* "Edit in Customize →" link — appears below the card body when a saved
-   Quick Pick card is selected. Small, secondary, doesn't fight Add to Cart. */
-.qpEditCombo {
-  display: block;
-  width: calc(100% - 24px);
-  margin: 0 12px 12px;
-  padding: 5px 8px;
+  gap: 4px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 0;
   background: none;
   border: none;
   border-top: 1px solid var(--line);
@@ -1002,7 +981,25 @@
   cursor: pointer;
   letter-spacing: 0.02em;
 }
-.qpEditCombo:hover { color: var(--c-burnt); }
+.qpAction:hover { color: var(--c-burnt); }
+.qpAction:disabled { opacity: 0.5; cursor: default; }
+.qpAsk {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  text-align: center;
+}
+.qpAsk > span { display: flex; }
+.qpAsk .qpAction { border-top: 0; font-weight: var(--w-semibold); color: var(--c-burnt); }
+.qpProblem {
+  margin: 4px 0;
+  font-size: 11px;
+  color: var(--c-error);
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .qpAction { min-height: 44px; }
+}
 
 /* L/R flip chip — small pill on the picked L-shape card's top-right. */
 .qpFlip {
@@ -1035,8 +1032,7 @@
 }
 .qpFlipBtnActive { background: var(--c-orange); color: #fff; }
 
-/* Mirror (L↔R flip) control on the selected saved Quick Pick card. Top-left so
-   it never collides with the top-right delete affordance. */
+/* Mirror (L↔R flip) control on the selected saved Quick Pick card. */
 .qpMirrorBtn {
   position: absolute;
   top: 8px;
@@ -1441,8 +1437,7 @@
   .qpCardSub { overflow-wrap: anywhere; }
   .qpFlipBtn,
   .qpMirrorBtn,
-  .qpEditCombo,
-  .qpDeleteQuickPick { min-width: 44px; min-height: 44px; }
+  .qpAction { min-width: 44px; min-height: 44px; }
   .qpMirrorBtn { left: auto; right: 8px; }
   .qpHero { order: -1; min-height: 230px; height: 230px; border-radius: var(--radius-md); }
   .qpHeroFrame { padding: var(--space-4) var(--space-5); min-height: 0; }

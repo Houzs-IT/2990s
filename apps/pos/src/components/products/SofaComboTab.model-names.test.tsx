@@ -73,6 +73,7 @@ describe('SofaComboTab model names', () => {
     fireEvent.change(screen.getByDisplayValue('Choose a model'), { target: { value: '7218' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add Module' }));
     fireEvent.click(screen.getByText('2A(LHF)', { selector: 'button' }));
+    fireEvent.change(screen.getByLabelText('Selling price at 24"'), { target: { value: '2990' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ baseModel: '7218', modules: [['2A(LHF)']] }));
   });

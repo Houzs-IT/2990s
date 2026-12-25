@@ -39,6 +39,22 @@ describe('isolated mobile POS simulation', () => {
     } finally { network.mockRestore(); }
   });
 
+  it('lets only whoever may edit Products change the Quick Picks everyone sees, as Houzs does', async () => {
+    const pick = { baseModel: 'BOOQIT', modules: [['2NA']], depth: '24', label: 'New' };
+    const labels = async () => (await (await send('/sofa-quick-picks?baseModel=BOOQIT')).json()).picks.map((p: { label: string }) => p.label);
+    const before = await labels();
+    expect((await send('/sofa-quick-picks', 'POST', pick)).status).toBe(403);
+    localStorage.setItem('2990:simulation:persona', 'director');
+    try {
+      const saved = await (await send('/sofa-quick-picks', 'POST', pick)).json();
+      expect(await labels()).toEqual(['New', ...before]);
+      await send(`/sofa-quick-picks/${saved.id}`, 'DELETE');
+      expect(await labels()).toEqual(before);
+    } finally {
+      localStorage.removeItem('2990:simulation:persona');
+    }
+  });
+
   it('keeps combos made in Combo Pricing by Houzs\'s rules: a set is its modules and sofa accessories', async () => {
     const live = async () => (await (await send('/pos-pools/sofa-combos?baseModel=LINEA')).json()).rules as Array<Record<string, any>>;
     const pieces = [{ modelId: 'demo-model-back-cushion', qty: 3 }];

@@ -347,12 +347,21 @@ function slotsEqual(
   return comboSlotsKey(a) === comboSlotsKey(b);
 }
 
+/** Can every way of filling `slots` be sold by this combo? */
+const sellsEvery = (slots: ComboSlots, combo: ComboSlots, built: string[] = []): boolean =>
+  (slots.length === 0
+    ? matchComboSubset(built, combo) !== null
+    : slots[0]!.every((code) => sellsEvery(slots.slice(1), combo, [...built, code])));
+
 /**
- * Find an existing combo whose (baseModel, slot-set) matches `slots`, ignoring
- * slot + intra-slot order (comboSlotsKey). Soft-deleted rows are skipped.
+ * Find an existing combo of this Model that already sells the whole set: as many
+ * modules, the same accessories, and every way of filling `slots`. That is the same
+ * slot-set in any order, or one side of a combo that sells both ways round (owner
+ * 2026-12-25: a second row there would price left and right apart). Soft-deleted
+ * rows are skipped.
  *
- * Used by BOTH POS create paths (Combo Pricing "New combo" + the in-configurator
- * "Create Combo") to BLOCK adding a duplicate: the combo table is append-only, so
+ * The POS combo form (Combo Pricing "New combo" + the canvas's "Add to Combo
+ * Price") uses it to BLOCK adding a duplicate: the combo table is append-only, so
  * re-adding the same module-set silently makes a new effective ROW (a version),
  * which reads as a confusing "duplicate". This lets the UI warn + stop instead,
  * and steer the user to edit the existing combo. Returns the first match or null.
@@ -373,14 +382,16 @@ export function findDuplicateCombo<
   existing: readonly T[],
   accessories?: readonly SofaComboAccessory[],
 ): T | null {
-  const target = comboSlotsKey(slots);
+  const target = normalizeComboModules(slots);
   const targetAccessories = normalizeComboAccessories(accessories);
   if (!targetAccessories) return null;
   const accessoriesKey = comboAccessoriesKey(targetAccessories);
   for (const c of existing) {
     if (c.deletedAt) continue;
     if (c.baseModel !== baseModel) continue;
-    if (comboSlotsKey(c.modules) === target && comboAccessoriesKey(c.accessories) === accessoriesKey) return c;
+    if (comboAccessoriesKey(c.accessories) !== accessoriesKey) continue;
+    const combo = normalizeComboModules(c.modules);
+    if (combo.length === target.length && sellsEvery(target, combo)) return c;
   }
   return null;
 }
