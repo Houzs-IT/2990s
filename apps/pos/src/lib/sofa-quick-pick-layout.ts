@@ -1,6 +1,7 @@
 import { cellBbox, cellEdges, cellsBbox, computeSofaPrice, edgeContacts, findModule, mirrorCode, mirrorModules, sofaTierWalk, type Cell, type Depth, type SofaPriceTier, type SofaProductPricing } from '@2990s/shared';
 import { cellsFromComboModules } from './sofa-combo-cells';
 import { accessoriesTotalSen, pricedAccessories, type PlacedAccessory, type SofaAccessoryOption } from './sofa-accessories';
+import { unchargedModules } from './sofa-offer';
 
 /** Saved geometry keeps accessory attachments stable, including repeated modules. */
 export interface SofaQuickPickLayout {
@@ -67,7 +68,9 @@ export function reflowSofaQuickPickCells(cells: readonly Cell[], from: Depth, to
   return out;
 }
 
-/** Combo-covered pieces are already in the sofa price; charge only extras. */
+/** Combo-covered pieces are already in the sofa price; charge only extras.
+ *  `uncharged`: modules nothing charges for, so `totalSen` is short and the layout
+ *  can't be sold (sofa-offer.ts). */
 export function priceSofaQuickPickLayout(
   layout: SofaQuickPickLayout,
   depth: Depth,
@@ -79,7 +82,10 @@ export function priceSofaQuickPickLayout(
   });
   const includedAccessoryIds = new Set(sofaPrice.groups.flatMap((group) => group.comboMatchedAccessoryIds ?? []));
   const accessoryPriceSen = accessoriesTotalSen(layout.accessories.filter((piece) => !includedAccessoryIds.has(piece.id)), options);
-  return { sofaPrice, includedAccessoryIds, accessoryPriceSen, totalSen: sofaPrice.total + accessoryPriceSen };
+  return {
+    sofaPrice, includedAccessoryIds, accessoryPriceSen, totalSen: sofaPrice.total + accessoryPriceSen,
+    uncharged: unchargedModules(sofaPrice.groups, layout.cells, depth, pricing),
+  };
 }
 
 /** What this layout costs more, in RM, in a fabric of each Price 1-4 than in

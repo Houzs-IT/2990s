@@ -107,6 +107,17 @@ describe('saved Quick Pick accessory layout', () => {
     expect(price.sofaPrice.total + children.reduce((sum, line) => sum + line.unitPriceSen * line.qtyPerSofa, 0)).toBe(price.totalSen);
   });
 
+  // 1A + 1NA + 1A with only the 1NA priced used to sell at RM 990 (owner 2026-12-25).
+  it('names the modules nothing charges for, so a pick is never sold for part of itself', () => {
+    const pick = resolveSofaQuickPickLayout([['1A(LHF)'], ['1NA'], ['1A(RHF)']], null, '24');
+    const priced = (codes: string[]): SofaProductPricing => ({
+      compartments: codes.map((compartmentId) => ({ compartmentId, active: true, priceSen: 99_000 })), bundles: [], reclinerUpgradeSen: 0, combos: [],
+    });
+    expect(priceSofaQuickPickLayout(pick, '24', priced(['1NA']), options)).toMatchObject({ totalSen: 99_000, uncharged: ['1A(LHF)', '1A(RHF)'] });
+    // One hand priced prices the other.
+    expect(priceSofaQuickPickLayout(pick, '24', priced(['1NA', '1A(LHF)']), options)).toMatchObject({ totalSen: 297_000, uncharged: [] });
+  });
+
   it('does not grant an accessory-inclusive combo when the saved pick is missing a required piece', () => {
     const saved = makeSofaQuickPickLayout([{ id: 'sofa', moduleId: '2NA', x: 0, y: 0, rot: 0 }], [
       { id: 'only-one', modelId: 'back', cellId: 'sofa', slot: 0 },

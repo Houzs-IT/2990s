@@ -75,6 +75,7 @@ import {
   type SofaAccessoryRole,
 } from '../lib/sofa-accessories';
 import { completeWithoutArms } from '../lib/sofa-arms-optional';
+import { describeUncharged, seatInches, sofaOffer, unchargedModules } from '../lib/sofa-offer';
 import styles from './CustomBuilder.module.css';
 
 const ROOM_W_CM = 600;   // 6 m wide
@@ -972,6 +973,24 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     ...pricing, accessories: pricedAccessories(accessories, accessoryById),
   }), [cells, depth, pricing, accessories, accessoryById]);
   const includedAccessoryIds = useMemo(() => new Set(priceResultSen.groups.flatMap((g) => g.comboMatchedAccessoryIds ?? [])), [priceResultSen]);
+  // What can be picked at this seat size, and what on the canvas nothing charges
+  // for (owner 2026-12-25, lib/sofa-offer.ts). Marketing lays out a sofa to buy,
+  // so everything on in Modular shows there. Until the combos have loaded, a
+  // module priced only in a combo looks the same as one with no price at all.
+  const offer = useMemo(
+    () => (layoutOnly || !modelCustomizer ? null : sofaOffer(
+      modelCustomizer.compartments.map((c) => c.normalizedCode), depth, pricing,
+      (modelId) => { const o = accessoryById.get(modelId); return !!o && isPriced(o); },
+    )),
+    [layoutOnly, modelCustomizer, depth, pricing, accessoryById],
+  );
+  const noPrice = useMemo(
+    () => (!offer || !sellingDataReady ? null : describeUncharged(
+      unchargedModules(priceResultSen.groups, cells, depth, pricing), depth, offer,
+      (modelId) => accessoryById.get(modelId)?.code ?? modelId,
+    )),
+    [offer, sellingDataReady, priceResultSen, cells, depth, pricing, accessoryById],
+  );
   const priceResult = useMemo(() => {
     const rm = (v: number | null | undefined): number | null | undefined =>
       v == null ? v : v / 100;
@@ -1106,6 +1125,9 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
       // canonicalConversion so it is unit-testable without mounting this page.
       const addCells = canonicalConversion(groupCells, bundle, depth, nextCellId);
       if (!addCells) return;
+      // Never into modules nothing charges for at this seat size: the sofa as
+      // laid out may have a price where the rewritten one has none.
+      if (offer && unchargedModules(computeSofaPrice(addCells, depth, pricing).groups, addCells, depth, pricing).length > 0) return;
       ops.push({ removeIds: groupIds, addCells });
     });
 
@@ -1126,7 +1148,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     setSelectedId(null);
     setSelectedGroupIds(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- cells/accessoryById are read for the remap only; this effect is driven by priceResult/analyses, as before
-  }, [priceResult, analyses, draftDelta, editingGroupIds, depth, layoutOnly]);
+  }, [priceResult, analyses, draftDelta, editingGroupIds, depth, layoutOnly, offer, pricing]);
   const violationCellIds = useMemo(() => {
     const set = new Set<string>();
     for (const a of analyses) {
@@ -1258,7 +1280,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
   const unpricedPieces = useMemo(() => unpricedAccessories(accessories, accessoryById), [accessories, accessoryById]);
   // Pieces on the canvas, in ringgit — added to the Total, sold as their own lines.
   const accessoriesRm = accessoriesTotalSen(accessories.filter((p) => !includedAccessoryIds.has(p.id)), accessoryById) / 100;
-  const canAdd = sellingDataReady && modelCustomizerState === 'ready' && cells.length > 0 && allClosed && !stillNeeded && unpricedPieces.length === 0
+  const canAdd = sellingDataReady && modelCustomizerState === 'ready' && cells.length > 0 && allClosed && !stillNeeded && !noPrice && unpricedPieces.length === 0
     && (!onSwapConfirm || effectiveBuildCount === 1)
     && (!onAddToOrderConfirm || effectiveBuildCount === 1);
 
@@ -1529,7 +1551,11 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
              * resolves from the customizer's per-row defaultPriceCenti
              * (cents → ringgit). Legacy pricing.compartments still
              * supplies the price when no customizer hit exists, so partial
-             * migrations (commander mid-edit) don't blank every cell. */
+             * migrations (commander mid-edit) don't blank every cell.
+             *
+             * When selling, ticked is not enough (owner 2026-12-25): `offer`
+             * keeps the ones with a price at this seat size, and as TBC the
+             * ones a combo prices together. */
             const customizerByNormId = new Map(
               (modelCustomizer?.compartments ?? []).map((cc) => [cc.normalizedCode, cc] as const),
             );
@@ -1544,14 +1570,22 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
               .filter((nc) => !stdIds.has(nc))
               .map((nc) => findModule(nc))
               .filter((m): m is SofaModuleSpec => !!m);
-            const allModules = [...SOFA_MODULES, ...customModuleSpecs];
+            const allModules = [...SOFA_MODULES, ...customModuleSpecs].filter((m) => {
+              if (offer) return offer.prices.has(m.id);
+              if (modelCustomizer) return customizerByNormId.has(m.id);
+              return pricing.compartments.find((cc) => cc.compartmentId === m.id)?.active;
+            });
+            if (offer && allModules.length === 0) {
+              if (!sellingDataReady) return <p className={styles.hint} role="status">Loading modules…</p>;
+              const seat = seatInches(depth);
+              return (
+                <p className={styles.hint} role="status">
+                  No module has a price{seat ? ` at ${seat}` : ''} yet.{(modelCustomizer?.sizes.length ?? 0) > 1 ? ' Try another seat size.' : ''}
+                </p>
+              );
+            }
             return PALETTE_GROUPS.map((g) => {
-              const items = allModules.filter((m) => m.group === g).filter((m) => {
-                if (modelCustomizer) {
-                  return customizerByNormId.has(m.id);
-                }
-                return pricing.compartments.find((cc) => cc.compartmentId === m.id)?.active;
-              });
+              const items = allModules.filter((m) => m.group === g);
               if (items.length === 0) return null;
               return (
                 <div key={g} className={styles.paletteGroup}>
@@ -1561,9 +1595,13 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                     const customRow = customizerByNormId.get(m.id);
                     // Prefer the customizer's defaultPriceCenti (cents → RM).
                     // Both sources are SEN now (2026-08-17), so both divide.
-                    const priceRm = customRow?.priceSen != null && customRow.priceSen > 0
-                      ? Math.round(customRow.priceSen / 100)
-                      : legacyRow != null && legacyRow.priceSen > 0 ? legacyRow.priceSen / 100 : null;
+                    // `offer` has read them already, a price on the other hand too.
+                    const offeredSen = offer?.prices.get(m.id);
+                    const priceRm = offer
+                      ? (offeredSen != null ? Math.round(offeredSen / 100) : null)
+                      : customRow?.priceSen != null && customRow.priceSen > 0
+                        ? Math.round(customRow.priceSen / 100)
+                        : legacyRow != null && legacyRow.priceSen > 0 ? legacyRow.priceSen / 100 : null;
                     return (
                       <button
                         key={m.id}
@@ -1674,7 +1712,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
         </div>
         {!layoutOnly && (
           <div className={styles.mobilePreviewPrice}>
-            {allClosed && cells.length > 0 ? 'Total ' : 'Provisional '}
+            {allClosed && cells.length > 0 && !noPrice ? 'Total ' : 'Provisional '}
             {fmtRM(priceResult.total + (sofaFabricDelta + legSurchargeRm) * priceResult.groups.length + extraAmountRm + specialsRm + accessoriesRm)}
           </div>
         )}
@@ -1716,6 +1754,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             {allClosed && stillNeeded && (
               <span className={styles.notMatchPill}>{stillNeeded.full}{stillNeededWhere ? ` — ${stillNeededWhere}` : ''}</span>
             )}
+            {noPrice && <span className={styles.notMatchPill}>{noPrice.full}</span>}
             {unpricedPieces.length > 0 && (
               <span className={styles.notMatchPill}>
                 No selling price: {unpricedPieces.map((o) => o.code).join(', ')}
@@ -2393,7 +2432,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
 
         {!layoutOnly && <ToolbarPlacement target={toolbarTarget}><PriceBarTag className={`${styles.priceBar} ${toolbarTarget ? styles.toolbarPriceBar : ''}`} aria-label="Configuration total and actions">
           <div>
-            <span className="t-eyebrow">{allClosed && cells.length > 0 ? 'Total' : 'Provisional'}</span>
+            <span className="t-eyebrow">{allClosed && cells.length > 0 && !noPrice ? 'Total' : 'Provisional'}</span>
             {/* extraAmountRm and the add-ons are per-unit on the LEAD group only
                 (see handleAdd), so they're added ONCE here — not × groups.length
                 like fabric/leg. */}
@@ -2458,6 +2497,8 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                   ? `Resolve · ${analyses.find((a) => !a.closed)?.reason ?? 'sofa not closed'}`
                   : stillNeeded
                     ? `Resolve · ${stillNeeded.short}`
+                  : noPrice
+                    ? `Resolve · ${noPrice.short}`
                   : (onSwapConfirm || onAddToOrderConfirm) && priceResult.groups.length !== 1
                     ? (onSwapConfirm ? 'One sofa per exchange' : 'One sofa at a time')
                     : onSwapConfirm
