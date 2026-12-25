@@ -168,6 +168,16 @@ When porting this to React + Vite + RR7:
 
 ## Approved deviations from prototype
 
+### Sofa compartments · only what has a price · 25 December 2026
+
+Owner requested that a compartment on in Modular shows on the POS only when it can be
+sold: it has a price at the chosen seat size, or it is part of a combo that has one there.
+The Custom build's module list follows the seat size. A module priced only in a combo
+reads TBC in place of its price. A sofa holding a module without a price, or TBC modules
+that make no combo, reads Provisional, names the modules and the sets they are priced in,
+and cannot be added to the cart; a Quick Pick like that shows no price. A seat size with
+nothing priced says so in the module list.
+
 ### Sofa price by fabric, and Fabric Add-on · 25 December 2026
 
 Owner requested that a sofa have a selling price of its own for each fabric tier, "like

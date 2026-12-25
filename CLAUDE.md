@@ -1103,14 +1103,31 @@ derived from a drift rejection (server 1,980 − L(LHF) 990 − STOOL 0) — kep
 here because the derivation is the only thing that makes the figure
 trustworthy. Don't rebuild the table without deciding who owns retiring it.
 
-⚠️ **ACCEPTED DEFECT (2026-08-14): a custom-shape build on a Model with no
-module prices books at RM 0.** A client price of 0 means "not provided", so the
-drift gate is carved out and the server keeps its own (also zero) recompute —
-nothing refuses the order. A custom Telluc has really booked two sofas at RM 0
-plus delivery. The accepted control is that Telluc and Pllao offer no
-custom-build entry point in the POS, so a salesperson does not reach it in
-normal use. That control is **behavioural, not enforced** — the code path is
-still live. If sofas ever start selling at RM 0, this is why.
+✅ **Since 2026-12-25 the tablet offers and sells only what it can charge for**
+(`apps/pos/src/lib/sofa-offer.ts`). Before that a custom shape with an unpriced
+module went out at RM 0 for it, an accepted defect since 2026-08-14: a custom
+Telluc really booked two sofas at RM 0 plus delivery. Owner's rule: a compartment
+on in Modular shows in the Custom build only when it has a selling price at the
+chosen **seat size**, or is part of a combo priced there; then it reads TBC.
+- 🔑 **By seat size, not by compartment.** 9081 has 30" and 36" on with everything
+  ticked; at 36" only its 2S is priced, so 36" offers only the 2S. And in the chosen
+  fabric: its own Price 1-4, else the nearest cheaper, as the total is priced.
+- 🔑 **Every question goes to the engine** (`computeSofaPrice`, `pickComboMatch`),
+  never to a second set of rules, so what shows and what is charged cannot differ: a
+  price on the other hand counts, a deleted or future combo does not. A combo counts
+  only if it can be finished here: every slot has a compartment that is on and that
+  the canvas can draw, and its accessories can be added (an exchange and Add to this
+  order cannot add any).
+- **A build with a module nothing charges for cannot be added**, from the Custom
+  build or a Quick Pick, and says which one. That stops TBC pieces laid out as no
+  combo, and modules left on the canvas after a change of seat size. The
+  auto-convert never rewrites a sofa into such a module.
+- **To bring a hidden compartment back**, price it at that seat size in SKU Master, or
+  make the combo in Products › Combo Pricing › New combo. The canvas's own Add to
+  Combo Price only has what the canvas offers.
+- Marketing's Build components is not filtered: it buys, it does not sell.
+- ⚠️ The tablet only. For a client price of 0 Houzs still keeps its own (also zero)
+  recompute, so an order sent another way can book at RM 0.
 
 ⚠️ **We still don't know WHY Houzs values those builds higher.** 2990's own
 `loadModelSofaModulePrices` (`mfg-pricing-recompute.ts:651`) reads the *same*

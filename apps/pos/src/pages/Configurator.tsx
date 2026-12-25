@@ -43,6 +43,7 @@ import { cellsFromComboModules } from '../lib/sofa-combo-cells';
 import { planSwapSeed, clampDepth, reflowOnDepthChange, type SwapCellIn } from '../lib/sofa-swap-seed';
 import { priceSofaQuickPickLayout, resolveSofaQuickPickLayout, sofaTierExtras, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
 import { sofaTierOfFabric } from '../lib/sofa-price-tiers';
+import { describeUncharged } from '../lib/sofa-offer';
 import {
   useCart,
   sofaAccessoryConfig,
@@ -1176,8 +1177,8 @@ export const Configurator = () => {
   const priceForLayout = useCallback((modules: string[][], layout?: SofaQuickPickLayout | null, savedDepth?: string): number | null => {
     const resolved = resolveSofaQuickPickLayout(modules, layout, activeDepth, false, sofaAccessoryOptions, savedDepth as Depth | undefined);
     if (resolved.cells.length === 0) return null;
-    const { totalSen } = priceSofaQuickPickLayout(resolved, activeDepth, effectiveSofaPricing, sofaAccessoryOptions);
-    return totalSen > 0 ? totalSen / 100 : null;
+    const { totalSen, uncharged } = priceSofaQuickPickLayout(resolved, activeDepth, effectiveSofaPricing, sofaAccessoryOptions);
+    return totalSen > 0 && uncharged.length === 0 ? totalSen / 100 : null;
   }, [activeDepth, effectiveSofaPricing, sofaAccessoryOptions]);
 
   // ── Sofa PWP voucher (2026-06-02) — redeem control lifted to the shared top
@@ -1224,6 +1225,9 @@ export const Configurator = () => {
     () => sofaTierExtras(qpLayout, activeDepth, effectiveSofaPricing, sofaAccessoryOptions),
     [qpLayout, activeDepth, effectiveSofaPricing, sofaAccessoryOptions],
   );
+  // A picked layout with a module nothing charges for has no price (owner
+  // 2026-12-25, lib/sofa-offer.ts). Said once the prices and combos are in.
+  const qpNoPrice = pickedQP && sofaCustomizer.data && sofaCombosQ.data ? describeUncharged(qpPrice.uncharged, activeDepth) : null;
   const qpAccessoriesInvalid = qpLayout.accessories.some((piece) => !sofaAccessoryOptions.has(piece.modelId))
     || unpricedAccessories(qpLayout.accessories, sofaAccessoryOptions).length > 0
     || pruneAccessories(qpLayout.accessories, qpCells, sofaAccessoryOptions, activeDepth).length !== qpLayout.accessories.length;
@@ -2015,7 +2019,7 @@ export const Configurator = () => {
     }
     return pickedQP.label!;
   })();
-  const qpPickPrice = pickedQP ? qpPrice.totalSen / 100 : 0;
+  const qpPickPrice = pickedQP && !qpNoPrice ? qpPrice.totalSen / 100 : 0;
 
   // Fabric-tier add-on (migration 0124): per-item flat Δ from the chosen
   // fabric's SELLING tier — replaces the old per-fabric surcharge. The server
@@ -2047,7 +2051,7 @@ export const Configurator = () => {
       onClear={() => setSofaLegValue(null)}
     />
   ) : null;
-  const sofaTotal = (pickedQP
+  const sofaTotal = qpNoPrice ? 0 : (pickedQP
     ? qpPickPrice + sofaFabricDelta
     : (pickedSofaRow?.price ?? 0) + (pickedSofaRow ? sofaFabricDelta : 0)) + sofaSpecialDelta + sofaLegSurcharge + effectiveExtraRm;
 
@@ -2475,7 +2479,7 @@ export const Configurator = () => {
       </div>
     )}
     {isSofa && mode === 'quick' && (pickedQP != null || pickedSofaRow != null)
-      && (qpStillNeeded || qpAccessoriesInvalid || qpAccessoriesNeedCart) && (
+      && (qpStillNeeded || qpAccessoriesInvalid || qpAccessoriesNeedCart || qpNoPrice) && (
       <div
         role="status"
         className={noticeClass}
@@ -2490,7 +2494,8 @@ export const Configurator = () => {
           ? 'This Quick Pick includes sofa accessories. Add the complete set through a new order.'
           : qpAccessoriesInvalid
             ? 'Some saved sofa accessories are unavailable, unpriced or no longer fit. Open Customize to review this layout.'
-            : <>{qpStillNeeded?.full}{isSwapMode
+            : !qpStillNeeded ? `${qpNoPrice?.full} Pick another layout or seat size.`
+            : <>{qpStillNeeded.full}{isSwapMode
               ? ' — this order doesn’t have them, and pieces can only be added on a new order.'
               : isAddToOrderMode
                 ? ' — pieces can only be added on a new order.'
