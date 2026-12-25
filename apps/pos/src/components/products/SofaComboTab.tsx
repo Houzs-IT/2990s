@@ -36,7 +36,7 @@
 import { Fragment, useMemo, useState, type CSSProperties } from 'react';
 import { Plus, Minus, Pencil, Trash2, History, X, FlipHorizontal2 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { ORDINARY_SOFA_TIER, SOFA_MODULES, SOFA_PRICE_TIERS, normalizeCompartmentCode, buildComboLabel, comboSlotsKey, findDuplicateCombo, maintValues, mirrorCode, mirrorModules, sofaTierWalk, type SofaPriceTier } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, SOFA_MODULES, SOFA_PRICE_TIERS, normalizeCompartmentCode, buildComboLabel, comboSlotsKey, findDuplicateCombo, maintValues, mirrorCode, mirrorModules, type SofaPriceTier } from '@2990s/shared';
 import {
   useSofaCombos,
   useCreateSofaCombo,
@@ -50,6 +50,9 @@ import { useProductModels, type ProductModelRow } from '../../lib/products/produ
 import { sofaComboCharges } from '../../lib/products/sofa-tier-charges';
 import { comboAccessoryChoices, fmtAccessoryPrice, isPriced } from '../../lib/sofa-accessories';
 import { SOFA_TIER_NAME, SOFA_TIER_SHORT, type ComboTierPricesWire } from '../../lib/sofa-price-tiers';
+import {
+  byHeight, comboName, eitherWayRound, hasPrice, heightLabel, listedAt, ownTier, pricedTiers, pricesAt, sellsFrom, sellsInstead, withoutTier, type HeightPrices,
+} from '@2990s/shared/pos/sofa-combo-rule';
 import { SofaTierHint, SofaTierToggle } from './SofaTierToggle';
 
 // Seat heights mirror the live Maintenance pool (Products → Maintenance
@@ -350,44 +353,6 @@ function useSofaModels(enabled = true) {
 // while the Model sells DEFAULT. So a combo shows the heights its Model sells
 // (Modular › sizes), and any other that already has a price.
 
-type HeightPrices = Record<string, number | null>;
-
-/** The tier a combo's own prices are for; its other tiers' are in tierPrices. */
-const ownTier = (rule: SofaComboRule | undefined): SofaPriceTier => rule?.tier ?? ORDINARY_SOFA_TIER;
-
-/** A combo's prices at one fabric tier; undefined = not priced there. */
-const pricesAt = (rule: SofaComboRule | undefined, tier: SofaPriceTier): { selling?: HeightPrices; pwp?: HeightPrices } => {
-  if (tier === ownTier(rule)) return { selling: rule?.sellingPricesByHeight, pwp: rule?.pwpPricesByHeight };
-  const at = rule?.tierPrices?.[tier];
-  return { selling: at?.sellingPricesByHeight, pwp: at?.pwpPricesByHeight };
-};
-
-const hasPrice = (prices: HeightPrices | undefined): boolean => Object.values(prices ?? {}).some((sen) => sen != null);
-
-/** The tiers a combo has a price of its own at, a PWP one included. */
-const pricedTiers = (rule: SofaComboRule): SofaPriceTier[] => SOFA_PRICE_TIERS.filter((t) => {
-  const { selling, pwp } = pricesAt(rule, t);
-  return hasPrice(selling) || hasPrice(pwp);
-});
-
-/** The tiers a fabric of one tier may be sold at, nearest first: a cheaper one
- *  where its own is blank, and Price 2 where Price 1 is. */
-const sellsFrom = (tier: SofaPriceTier): SofaPriceTier[] =>
-  (tier === 'PRICE_1' ? ['PRICE_1', ORDINARY_SOFA_TIER] : sofaTierWalk(tier));
-
-/** Is this combo on a tier's list? It is where it sells there, at its own price or
- *  another tier's. One priced for leather only is not sold in an ordinary fabric. */
-const listedAt = (rule: SofaComboRule, tier: SofaPriceTier): boolean =>
-  sellsFrom(tier).some((t) => hasPrice(pricesAt(rule, t).selling)) || pricedTiers(rule).includes(tier);
-
-const comboName = (rule: SofaComboRule): string => rule.label || buildComboLabel(rule.modules);
-
-/** 24, 26, 43, then the ones in words: DEFAULT, Flat. */
-const byHeight = (a: string, b: string): number =>
-  (parseFloat(a) || Infinity) - (parseFloat(b) || Infinity) || a.localeCompare(b);
-
-const heightLabel = (h: string): string => (/^\d/.test(h) ? `${h}"` : h);
-
 /** Prices as someone types them, for the heights that have one. */
 const typedPrices = (prices: HeightPrices | undefined): Record<string, string> => Object.fromEntries(
   Object.entries(prices ?? {}).flatMap(([h, sen]) => (sen == null ? [] : [[
@@ -589,14 +554,12 @@ function DeleteModal({ rule, modelName, tier, onClose }: {
   const [error, setError] = useState<string | null>(null);
   const busy = update.isPending || remove.isPending;
   const others = pricedTiers(rule).filter((t) => t !== tier);
-  const { [tier]: _deleted, ...tierPrices } = rule.tierPrices ?? {};
-  const without: SofaComboRule = { ...rule, tierPrices, ...(tier === ownTier(rule) ? { sellingPricesByHeight: {}, pwpPricesByHeight: {} } : {}) };
+  const without = withoutTier(rule, tier);
   // The tier its fabrics sell at then, asked of the pricing engine: modules with a
   // price of their own at this tier don't join a cheaper tier's combo.
   const { data: skus } = useMfgProducts({ category: 'SOFA' });
   const chargedThen = sofaComboCharges(skus ?? [], [without]);
-  const next = sellsFrom(tier).slice(1).find((t) => Object.entries(pricesAt(without, t).selling ?? {})
-    .some(([h, sen]) => sen != null && chargedThen(without, h, tier) === sen));
+  const next = sellsInstead(without, tier, chargedThen);
 
   const run = async (deletion: () => Promise<unknown>) => {
     setError(null);
@@ -613,7 +576,7 @@ function DeleteModal({ rule, modelName, tier, onClose }: {
     pricesByHeight: rule.pricesByHeight ?? {},
     sellingPricesByHeight: without.sellingPricesByHeight,
     pwpPricesByHeight: without.pwpPricesByHeight ?? {},
-    tierPrices,
+    tierPrices: without.tierPrices,
     label: rule.label,
     effectiveFrom: rule.effectiveFrom,
     notes: rule.notes || null,
@@ -717,7 +680,7 @@ export function ComposerModal({
   // takes its modules' other hand as well. What was ticked stays as it was.
   const [mirrored, setMirrored] = useState(false);
   const slots = mirrored
-    ? modules.map((slot) => [...new Set(slot.flatMap((code) => [code, mirrorCode(code)]))])
+    ? eitherWayRound(modules)
     : modules;
   const [label, setLabel] = useState(editing?.label ?? '');
   const [effectiveFrom, setEffectiveFrom] = useState(editing?.effectiveFrom ?? todayIso());

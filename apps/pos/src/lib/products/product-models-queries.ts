@@ -4,9 +4,8 @@
 // ----------------------------------------------------------------------------
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import type { AllowedOptions, ProductModelRow } from '@2990s/shared/pos/product-models';
 import type { MfgCategory } from './mfg-products-queries';
-import type { SofaAccessoryPlacement } from '../sofa-accessories';
-
 import { authedFetch } from '../apiClient';
 
 // Model metadata also appears on the selling catalogue and its cached raw
@@ -16,56 +15,7 @@ const invalidateCatalog = (qc: QueryClient) => Promise.all([
   qc.invalidateQueries({ queryKey: ['mfg-catalog-request'] }),
 ]);
 
-export type ProductModelRow = {
-  id: string;
-  /** PR #65 — required for SOFA/BEDFRAME/MATTRESS; drives the SKU-name template. */
-  branding: string | null;
-  model_code: string;
-  name: string;
-  category: MfgCategory;
-  description: string | null;
-  photo_url: string | null;
-  allowed_options: AllowedOptions;
-  active: boolean;
-  created_at: string;
-  updated_at: string;
-};
-
-/** Per-category allowed-options pool. Empty `{}` = no restriction. */
-export type AllowedOptions = {
-  sizes?:                 string[];   // SOFA seat sizes OR BEDFRAME/MATTRESS sizes
-  compartments?:          string[];   // SOFA only
-  divan_heights?:         string[];   // BEDFRAME
-  total_heights?:         string[];   // BEDFRAME
-  gaps?:                  string[];   // BEDFRAME
-  leg_heights?:           string[];
-  specials?:              string[];
-  /** SOFA + BEDFRAME — enabled fabric COLOUR codes (fabric_colours.colour_id,
-   *  e.g. 'CG-002'). Ticked per-Model in the Modular drawer; the single ON/OFF
-   *  authority for which fabrics this Model offers. */
-  fabrics?:               string[];
-  /** MATTRESS only — drives the (WxLx{thickness}CM) substitution in the
-      auto-generated SKU name. Set at New Model time or edited later via
-      the Model detail page. */
-  mattress_thickness_cm?: number;
-  /** SOFA only — Sofa Accessory MODEL ids offered on this Model's canvas
-   *  (owner 2026-10-16, lib/sofa-accessories.ts). */
-  sofa_accessories?:      string[];
-  /** SOFA only — the kinds (SofaAccessoryRole, out of those sofa_accessories
-   *  offers) each sofa must carry before it can be ordered; absent = nothing.
-   *  #819 stored accessory MODEL ids here and #818 a word ('full_set' / 'arms' /
-   *  'back_cushions'); both still read (lib/sofa-accessories.ts). */
-  sofa_accessories_needed?: string[] | string;
-  /** SOFA only — true: a sofa of this Model is complete without an arm at each
-   *  end, so the Custom build lets it be ordered as built (owner 2026-12-12,
-   *  lib/sofa-arms-optional.ts). Absent = each end needs an arm. */
-  arms_optional?:         boolean;
-  /** FABRIC_ACCESSORY only — where the piece goes on the sofa. */
-  placement?:             SofaAccessoryPlacement;
-  /** FABRIC_ACCESSORY only — false: not on the sofa, sold on its own from the
-   *  catalogue (owner 2026-10-24). Absent = on the sofa. */
-  on_sofa?:               boolean;
-};
+export type { AllowedOptions, ProductModelRow };
 
 export type ModelSkuRow = {
   id: string;

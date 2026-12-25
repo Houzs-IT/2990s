@@ -11,11 +11,19 @@
 // never locked out by a default that is there for everyone else.
 //
 // ── WHOSE PERMISSIONS ───────────────────────────────────────────────────────
-// The person's, as Houzs last gave them. An AI app brings no Houzs session, and
-// one is never kept here, so what Houzs says is written down (`vouch`) each time
-// the person opens the POS, and holds for fourteen days. Someone who has left cannot
-// sign in to the POS, so their AI app stops by itself within that time; switching
-// them off on the page stops it at once.
+// The person's, as Houzs last gave them. It is written down (`vouch`) each time they
+// open the POS, and asked again when it is more than ten minutes old (`freshen`), with
+// the session below. Without one it holds for an hour. Someone who has left, or whose
+// access was taken away, is stopped there; switching them off on the page stops them at once.
+//
+// ── THEIR SESSION IN HOUZS ──────────────────────────────────────────────────
+// Orders, products and prices are Houzs's, so an app needs a session there. Houzs gives
+// this connector one of its own for the person (`linkHouzs`, POST /pos/connector-login
+// over there): it opens the POS's own routes only, and it ends with the person's others,
+// when they change their password or sign out everywhere. Their apps end with it then, and
+// have to be allowed again. It is asked for with their own sign-in, at Allow or the next
+// time they open the POS, and kept here locked (AES-GCM, for that person's row only).
+// Cutting off their last app, or switching them off, ends it.
 //
 // ── KEYS ────────────────────────────────────────────────────────────────────
 // Stored as SHA-256 hashes. They open this connector only. An app swaps its refresh
@@ -26,13 +34,14 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { POS_MARKETING_CAP, SALES_VIEW_ALL_CAP } from '@2990s/shared/marketing-access';
 import type { Env } from '../env';
-import { HR_READ, type HouzsCaller } from './houzs-identity';
+import { HR_MANAGE, HR_READ, SO_DATE_OFF, SO_FOR_OTHERS, resolveHouzsCaller, type HouzsCaller } from './houzs-identity';
 
 export const LEVELS = ['off', 'read', 'change'] as const;
 export type Level = (typeof LEVELS)[number];
 
 const DAY = 86_400_000;
-const VOUCHED_FOR = 14 * DAY;
+const VOUCHED_FOR = 3_600_000;
+const FRESH_FOR = 10 * 60_000;
 const ACCESS_FOR = 12 * 3_600_000;
 const REFRESH_FOR = 90 * DAY;
 const OLD_KEY_FOR = 10 * 60_000;
@@ -50,6 +59,7 @@ const must = <T>(r: { data: T; error: { message: string } | null }): T => {
 };
 const iso = (ms: number): string => new Date(ms).toISOString();
 const text = (v: unknown): string | null => (v == null ? null : String(v));
+const bytes = (s: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(s) as Uint8Array<ArrayBuffer>;
 
 /* ── keys ─────────────────────────────────────────────────────────────────── */
 
@@ -59,6 +69,25 @@ export const newKey = (): string => b64url(crypto.getRandomValues(new Uint8Array
 export const hashOf = async (s: string): Promise<string> => [...(await sha256(s))].map((x) => x.toString(16).padStart(2, '0')).join('');
 /** PKCE S256. */
 export const challengeOf = async (verifier: string): Promise<string> => b64url(await sha256(verifier));
+const fromB64url = (s: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (x) => x.charCodeAt(0)) as Uint8Array<ArrayBuffer>;
+
+const seal = async (env: Env, what: string): Promise<CryptoKey> =>
+  crypto.subtle.importKey('raw', bytes(`ai-connector ${what}:${env.SUPABASE_SERVICE_ROLE_KEY}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+
+/** Something written into a link: anyone can read it, nobody can change it, and it runs out. */
+export async function sealUp(env: Env, what: string, v: unknown[], lasts: number): Promise<string> {
+  // The last part only makes each link its own.
+  const body = b64url(bytes(JSON.stringify([...v, Date.now() + lasts, newKey()])));
+  return `${body}.${b64url(new Uint8Array(await crypto.subtle.sign('HMAC', await seal(env, what), bytes(body))))}`;
+}
+/** Null when it was not sealed here for this, or its time is over. */
+export async function openUp<T extends unknown[]>(env: Env, what: string, sealed: string): Promise<T | null> {
+  const [body, mark] = sealed.split('.');
+  if (!body || !mark || !/^[\w-]+\.[\w-]{43}$/.test(sealed)) return null;
+  if (!await crypto.subtle.verify('HMAC', await seal(env, what), fromB64url(mark), bytes(body))) return null;
+  const v = JSON.parse(new TextDecoder().decode(fromB64url(body))) as unknown[];
+  return Date.now() < Number(v.at(-2)) ? v.slice(0, -2) as T : null;
+}
 
 /* ── settings and people ──────────────────────────────────────────────────── */
 
@@ -77,15 +106,15 @@ export const saveSettings = async (sb: SupabaseClient, v: Partial<{ paused: bool
   must(await sb.from('ai_connector_settings').update({ ...v, updated_by_name: by, updated_at: iso(Date.now()) }).eq('id', 1));
 };
 
-/** Switch one tool. Written only over the list it was read from, so two managers switching
- *  two tools at the same moment both get their way. */
-export async function switchTool(sb: SupabaseClient, name: string, on: boolean, by: string): Promise<void> {
+/** Switch tools on or off. Written only over the list it was read from, so two managers
+ *  switching different tools at the same moment both get their way. */
+export async function switchTools(sb: SupabaseClient, names: string[], on: boolean, by: string): Promise<void> {
   for (let i = 0; i < 5; i += 1) {
     const { toolsOff, updatedAt } = await readSettings(sb);
-    const rest = toolsOff.filter((n) => n !== name);
+    const rest = toolsOff.filter((n) => !names.includes(n));
     const r = must(await sb.from('ai_connector_settings').update({
       // Never the same time twice: the time is how a change in between is noticed.
-      tools_off: on ? rest : [...rest, name], updated_by_name: by, updated_at: iso(Math.max(Date.now(), Date.parse(updatedAt!) + 1)),
+      tools_off: on ? rest : [...rest, ...names], updated_by_name: by, updated_at: iso(Math.max(Date.now(), Date.parse(updatedAt!) + 1)),
     }).eq('id', 1).eq('updated_at', updatedAt!).select('id').maybeSingle());
     if (r) return;
   }
@@ -97,14 +126,18 @@ export interface Person {
   setByName: string | null; setAt: string | null;
   /** The person as Houzs last vouched for them; null until they have used the POS since 0237. */
   caller: HouzsCaller | null; vouchedAt: string | null;
+  /** Their session in Houzs, locked: only `openLock` reads it. */
+  houzsKey: string | null;
+  /** Houzs has just said that session is over. */
+  ended?: true;
 }
-const PERSON = 'user_id, name, title, level, set_by_name, set_at, facts, facts_at';
+const PERSON = 'user_id, name, title, level, set_by_name, set_at, facts, facts_at, houzs_key';
 
 const personOf = (r: Row): Person => {
   const f = r.facts as { permissions?: string[]; capabilities?: Record<string, boolean>; scmConfigWriter?: boolean } | null;
   return {
     userId: Number(r.user_id), name: String(r.name), title: text(r.title), level: (r.level as Level | null) ?? null,
-    setByName: text(r.set_by_name), setAt: text(r.set_at), vouchedAt: text(r.facts_at),
+    setByName: text(r.set_by_name), setAt: text(r.set_at), vouchedAt: text(r.facts_at), houzsKey: text(r.houzs_key),
     caller: f && {
       userId: Number(r.user_id), name: String(r.name), email: '', positionName: text(r.title),
       permissions: f.permissions ?? [], capabilities: f.capabilities ?? {}, scmConfigWriter: f.scmConfigWriter === true,
@@ -120,7 +153,7 @@ export const readPeople = async (sb: SupabaseClient): Promise<Person[]> =>
   ((must(await sb.from('ai_connector_people').select(PERSON).order('name')) ?? []) as Row[]).map(personOf);
 
 /** Only what the routes behind the tools ask about. */
-const KEPT_KEYS = ['*', HR_READ];
+const KEPT_KEYS = ['*', HR_READ, HR_MANAGE, SO_FOR_OTHERS, SO_DATE_OFF];
 const KEPT_CAPS = [POS_MARKETING_CAP, SALES_VIEW_ALL_CAP, 'org.director', 'org.sales.staff'];
 
 /** Write down what Houzs has just said about this person. Their level is not touched. */
@@ -133,6 +166,78 @@ export async function vouch(sb: SupabaseClient, caller: HouzsCaller): Promise<vo
       scmConfigWriter: caller.scmConfigWriter,
     },
   }, { onConflict: 'user_id' }));
+}
+
+/* ── their session in Houzs ───────────────────────────────────────────────── */
+
+const lock = async (env: Env): Promise<CryptoKey> =>
+  crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', bytes(`ai-connector houzs:${env.SUPABASE_SERVICE_ROLE_KEY}`)), 'AES-GCM', false, ['encrypt', 'decrypt']);
+/** Locked for one person's row: moved to another, it does not open. */
+async function lockUp(env: Env, userId: number, key: string): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  return `${b64url(iv)}.${b64url(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: bytes(String(userId)) }, await lock(env), bytes(key))))}`;
+}
+export async function openLock(env: Env, userId: number, locked: string): Promise<string | null> {
+  try {
+    const [iv, key] = locked.split('.') as [string, string];
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64url(iv), additionalData: bytes(String(userId)) }, await lock(env), fromB64url(key)));
+  } catch { return null; }
+}
+
+const inHouzs = (env: Env, path: string, key: string): Promise<Response> => fetch(`${env.HOUZS_API_ROOT.replace(/\/+$/, '')}${path}`, {
+  method: 'POST', headers: { authorization: `Bearer ${key}`, 'X-Company-Id': env.HOUZS_COMPANY_ID }, signal: AbortSignal.timeout(20_000),
+});
+
+/** Ask Houzs, with the person's own sign-in, for the session their apps work with. False: not now, and the
+ *  tools that need it say to open the POS, which asks again. */
+export async function linkHouzs(env: Env, sb: SupabaseClient, userId: number, bearer: string): Promise<boolean> {
+  const res = await inHouzs(env, '/pos/connector-login', bearer).catch((e: unknown) => { console.error('[ai-connector] Houzs gave no session:', e); return null; });
+  const { token } = (res?.ok ? await res.json().catch(() => ({})) : {}) as { token?: string };
+  if (!token) { if (res) console.error('[ai-connector] Houzs gave no session:', res.status); return false; }
+  const kept = must(await sb.from('ai_connector_people').update({ houzs_key: await lockUp(env, userId, token), houzs_key_at: iso(Date.now()) })
+    .eq('user_id', userId).is('houzs_key', null).select('user_id').maybeSingle());
+  // Two tabs asked at the same moment: one session is enough.
+  if (!kept) await inHouzs(env, '/auth/logout', token).catch(() => null);
+  return true;
+}
+
+/** Forget their session, and end it over there too. */
+export async function unlinkHouzs(env: Env, sb: SupabaseClient, userId: number): Promise<void> {
+  const p = await readPerson(sb, userId);
+  if (!p?.houzsKey) return;
+  must(await sb.from('ai_connector_people').update({ houzs_key: null, houzs_key_at: null }).eq('user_id', userId).eq('houzs_key', p.houzsKey));
+  const key = await openLock(env, userId, p.houzsKey);
+  if (key) await inHouzs(env, '/auth/logout', key).catch(() => null);
+}
+
+export const CONNECT_AGAIN = 'Houzs ended the sign-in this app works through, as it does after a changed password. Please connect this app again (its settings in Claude or ChatGPT), then ask again.';
+/** Houzs no longer knows the session: forget it, and what was written down about them with it. It lives as long as
+ *  it is used, so someone ended it, and their apps end too. An app that a colleague connected would otherwise be
+ *  back the next time they open the POS, however often they change their password. */
+export async function houzsEnded(sb: SupabaseClient, p: Pick<Person, 'userId' | 'houzsKey'>): Promise<void> {
+  if (!p.houzsKey) return;
+  const mine = must(await sb.from('ai_connector_people').update({ houzs_key: null, houzs_key_at: null, facts: null })
+    .eq('user_id', p.userId).eq('houzs_key', p.houzsKey).select('user_id').maybeSingle());
+  // Another call noticed it first, or there is a new session by now.
+  if (!mine) return;
+  for (const c of await readConnections(sb, p.userId)) {
+    if (await endConnection(sb, c.id, 'Houzs')) await logEvent(sb, c, 'disconnect', 'their sign-in in Houzs ended');
+  }
+}
+
+/** This person, with what Houzs says of them no more than ten minutes old, where there is a session to ask with. */
+export async function freshen(env: Env, sb: SupabaseClient, p: Person | null): Promise<Person | null> {
+  if (!p?.houzsKey || (p.caller && p.vouchedAt && Date.now() - Date.parse(p.vouchedAt) < FRESH_FOR)) return p;
+  const key = await openLock(env, p.userId, p.houzsKey);
+  const r = key ? await resolveHouzsCaller(key, env.HOUZS_API_ROOT, env.HOUZS_COMPANY_ID) : null;
+  // Houzs could not be asked: what it said last holds for now.
+  if (r && !r.ok && r.status === 503) return p;
+  if (!r?.ok || r.caller.userId !== p.userId) {
+    await houzsEnded(sb, p);
+    return { ...p, houzsKey: null, caller: null, ended: true };
+  }
+  await vouch(sb, r.caller);
+  return { ...p, name: r.caller.name || p.name, title: r.caller.positionName, caller: r.caller, vouchedAt: iso(Date.now()) };
 }
 
 export const setLevel = async (sb: SupabaseClient, userId: number, name: string, level: Level | null, by: string): Promise<void> => {
@@ -148,8 +253,9 @@ export const levelOf = (s: Settings, own: Level | null, caller: HouzsCaller): Le
 /** What an AI app may do for this person right now, and if nothing, why, in words for them. */
 export function standing(s: Settings, p: Person | null, now: number): { level: Level; caller: HouzsCaller; why: null } | { level: 'off'; why: string } {
   if (s.paused) return { level: 'off', why: 'The AI Connector is paused. Whoever manages it can switch it back on in the POS, under AI Connector.' };
+  if (p?.ended) return { level: 'off', why: CONNECT_AGAIN };
   if (!p?.caller || !p.vouchedAt || now - Date.parse(p.vouchedAt) > VOUCHED_FOR) {
-    return { level: 'off', why: 'Please open the POS (pos.2990shome.com) and sign in once, then ask again. For safety this is needed every 14 days.' };
+    return { level: 'off', why: 'Please open the POS (pos.2990shome.com), signed in as yourself, then ask again. This app works through that sign-in.' };
   }
   const level = levelOf(s, p.level, p.caller);
   return level === 'off'
@@ -161,25 +267,15 @@ export function standing(s: Settings, p: Person | null, now: number): { level: L
 
 export interface SignIn { clientId: string; app: string; redirectUri: string; state: string | null; codeChallenge: string }
 
-const seal = async (env: Env): Promise<CryptoKey> =>
-  crypto.subtle.importKey('raw', new TextEncoder().encode(`ai-connector sign-in:${env.SUPABASE_SERVICE_ROLE_KEY}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
-const fromB64url = (s: string): Uint8Array => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (x) => x.charCodeAt(0));
-
 /** What an app asks for, sealed into the link to the "Allow?" page. Anyone can ask, so
  *  nothing is written down until a member of staff answers. */
-export async function sealSignIn(env: Env, s: SignIn): Promise<string> {
-  // The last part only makes each link its own: allowSignIn gives one link one code.
-  const body = b64url(new TextEncoder().encode(JSON.stringify([s.clientId, s.app, s.redirectUri, s.state, s.codeChallenge, Date.now() + SIGN_IN_FOR, newKey()])));
-  return `${body}.${b64url(new Uint8Array(await crypto.subtle.sign('HMAC', await seal(env), new TextEncoder().encode(body))))}`;
-}
+export const sealSignIn = (env: Env, s: SignIn): Promise<string> =>
+  sealUp(env, 'sign-in', [s.clientId, s.app, s.redirectUri, s.state, s.codeChallenge], SIGN_IN_FOR);
 
 /** Null when it was not sealed here, or its fifteen minutes are over. */
 export async function openSignIn(env: Env, sealed: string): Promise<SignIn | null> {
-  const [body, mark] = sealed.split('.');
-  if (!body || !mark || !/^[\w-]+\.[\w-]{43}$/.test(sealed)) return null;
-  if (!await crypto.subtle.verify('HMAC', await seal(env), fromB64url(mark), new TextEncoder().encode(body))) return null;
-  const [clientId, app, redirectUri, state, codeChallenge, until] = JSON.parse(new TextDecoder().decode(fromB64url(body))) as [string, string, string, string | null, string, number];
-  return Date.now() < until ? { clientId, app, redirectUri, state, codeChallenge } : null;
+  const v = await openUp<[string, string, string, string | null, string]>(env, 'sign-in', sealed);
+  return v && { clientId: v[0], app: v[1], redirectUri: v[2], state: v[3], codeChallenge: v[4] };
 }
 
 /** The person says yes: the code their app exchanges, or null when this link was already answered with one. */

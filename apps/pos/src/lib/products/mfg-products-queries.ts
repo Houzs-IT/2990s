@@ -10,6 +10,8 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MaintPoolEntry, SofaPriceTier } from '@2990s/shared';
+import type { SeatHeightPrice } from '@2990s/shared/pos/seat-height-selling';
+import type { MaintenanceConfig, PricedOption } from '@2990s/shared/pos/product-models';
 import { authedFetch } from '../apiClient';
 
 /* ────────────────────────── Types ────────────────────────────────────── */
@@ -25,26 +27,7 @@ export type MfgCategory =
 
 export type { SofaPriceTier };
 
-export type SeatHeightPrice = {
-  height: string;
-  /** COST (Backend-owned). Optional: an entry may be selling-only (a POS grid
-      price for a slot Backend hasn't costed). resolveSeatHeightSen skips
-      cost-absent entries so cost never falls to a fabricated 0. */
-  priceSen?: number;
-  /** Missing tier means legacy row — treat as PRICE_2 (HOOKKA's historic default,
-      kept so we don't have to one-shot migrate existing data). */
-  tier?: SofaPriceTier;
-  /** Buyer SELLING price (sen) the POS Edit-Price grid authors (Chairman
-      2026-06-01). `priceSen` stays COST (Backend-owned). Unset on cost-only rows
-      → the selling read falls through to the flat module sell_price_sen.
-
-      `null` is DIFFERENT from absent, and the difference is load-bearing: the
-      company-2 retail write lock on scm.mfg_products reads key presence as
-      intent, so an explicit null is "the operator cleared this" while an absent
-      key is "this writer wasn't touching retail — carry the old price forward".
-      See upsertHeightTierSelling in pages/Products.tsx. */
-  sellingPriceSen?: number | null;
-};
+export type { SeatHeightPrice };
 
 export type MfgProductRow = {
   id: string;
@@ -94,121 +77,13 @@ export type MfgProductRow = {
   source_doc_no?: string | null;
 };
 
-/* PR #216 — Commander 2026-05-27: parallel cost-side editor. Operation
- * can input estimated `costSen` next to each `priceSen` on Maintenance
- * surcharge rows. Read by computeMfgLineCost() in @2990s/shared. Opt-in
- * per row — absence keeps cost-side surcharge at 0.
- *
- * PR — Commander 2026-05-28: commander's mental model treats the legacy
- * `priceSen` field as COST (the benchmark / purchase price recorded on
- * Backend) — it must NEVER surface on POS. POS now writes a parallel
- * `sellingPriceSen` field that sales_director sets via the POS Maintenance
- * editor. Backend keeps reading priceSen as before; POS read paths show
- * sellingPriceSen and fall through to "—" when unset. Both are optional on
- * the wire so existing rows stay shape-identical until first edit. */
-export type PricedOption = {
-  value: string;
-  priceSen: number;
-  costSen?: number;
-  /** Selling price authored on POS by sales_director. Independent of priceSen
-   *  (which commander on Backend treats as cost benchmark). View-only on POS
-   *  for non-director roles. */
-  sellingPriceSen?: number;
-  /** Owner spec 2026-06-12 — inactive options hide from NEW-entry pickers
-   *  only; price/cost lookups keep resolving them for existing docs. */
-  active?: boolean;
-};
-
 /* Owner spec 2026-06-12 — string-pool entries are either a plain string
  * (= active, historic shape) or { value, active } once toggled off on the
  * Backend Maintenance tab. Unwrap via maintValues / maintActiveValues from
  * @2990s/shared. */
 export type { MaintPoolEntry } from '@2990s/shared';
 
-export type MaintenanceConfig = {
-  divanHeights:    PricedOption[];
-  legHeights:      PricedOption[];
-  totalHeights:    PricedOption[];
-  gaps:            MaintPoolEntry[];
-  specials:        PricedOption[];
-  sofaLegHeights:  PricedOption[];
-  sofaSpecials:    PricedOption[];
-  sofaSizes:       MaintPoolEntry[];
-  // PR #50 — master pools that drive Model.allowed_options ticking + the
-  // "+ Add Code" wizard. Optional on the wire because old maintenance rows
-  // don't have them; the UI seeds defaults on first read.
-  bedframeSizes?:    MaintPoolEntry[];   // ['K','Q','S','SS','SK','SP'] — bedframe size codes
-  sofaCompartments?: MaintPoolEntry[];   // ['1A(LHF)','1A(RHF)','1NA',...] — sofa compartment codes
-  mattressSizes?:    MaintPoolEntry[];   // ['K','Q','S','SS']
-  // BRANDING pool — simple value list (no prices). Mirror of the Backend
-  // MaintenanceConfig field: POS reads the same /maintenance-config blob, so
-  // surfacing it here keeps the POS Maintenance tab's Products Maintenance group
-  // in parity with Backend (and an admin edit on either side stays in sync).
-  // Optional on the wire; absent/empty = empty pool.
-  brandings?:        MaintPoolEntry[];   // ['HILTON','SEALY','2990S',...]
-  // SUPPLY CATEGORY pool (owner spec 2026-06-12) — simple value list. Mirror of
-  // the Backend field; on Backend it feeds the Suppliers list filter chips + the
-  // supplier form's Supply Category toggles. POS has no Suppliers page, but
-  // surfaces the pool for view/edit parity. Optional; absent/empty = empty pool.
-  supplierCategories?: MaintPoolEntry[]; // ['Sofa','Bedframe','Mattress',...]
-  // PR #220 (Commander 2026-05-27): per-compartment design metadata — POS
-  // module designs (image + description + default price) brought into the
-  // Maintenance UI for back-office reference. Keyed by compartment code,
-  // so the parallel `sofaCompartments: string[]` order/membership stays
-  // the source of truth for existing readers (ProductModelDetail, generator).
-  // All fields optional; the UI auto-seeds defaults from SOFA_MODULES when
-  // absent — commander overrides land here only on Save.
-  sofaCompartmentMeta?: Record<string, {
-    imageKey?: string;          // 'sofa-modules/1A(LHF).png' — relative to /public
-    description?: string;       // free-text label commander may override
-    defaultPriceCenti?: number; // cents (1 RM = 100). 0/absent = no default.
-  }>;
-  // PR (Commander 2026-05-28): commander-editable Quick Presets. Mirror of
-  // the field on the Backend MaintenanceConfig — POS reads the same blob
-  // via /maintenance-config/resolved?scope=master so the New Combo dialog,
-  // POS Configurator Quick Pick, and POS Customize sidebar all stay in
-  // sync. Falls back to DEFAULT_SOFA_QUICK_PRESETS when absent. The id is
-  // the stable preset_id Sofa Combo Rules reference — never rename after
-  // a combo has been saved with it.
-  sofaQuickPresets?: {
-    id: string;
-    label: string;
-    modules: string[];
-    sortOrder?: number;
-    active?: boolean;
-    defaultTier?: SofaPriceTier;
-  }[];
-  // PR #92 — Commander 2026-05-26: "King, 6FT, 183 那些，如果我要改的话，怎
-  // 么样去改呢？" The size code alone (K/Q/S/...) used to be the only thing
-  // editable in Maintenance; label ("6FT") + dimensions ("183X190CM") were
-  // hardcoded in lib/size-info.ts. Override map lets commander edit them
-  // per-code from the same Bedframe Sizes / Mattress Sizes tab. Empty/
-  // missing entry falls back to the static SIZE_INFO map for backwards
-  // compat with deployments that haven't customised yet.
-  sizeLabels?: Record<string, { label?: string; dimensions?: string }>;
-  // PR #72 — Per-category SKU code + name templates. Commander 2026-05-26:
-  // wants to customise the format himself instead of relying on hardcoded
-  // generators. Optional; the server falls back to its built-in defaults
-  // when these are empty so existing Models keep working.
-  //
-  // Available placeholders (substituted at generate-time):
-  //   {branding}       Model.branding (may be empty)
-  //   {model_code}     Model.model_code
-  //   {model_name}     Model.name (whitespace-trimmed)
-  //   {size}           Size code   (K/Q/S/SS/SK/SP) — BEDFRAME, MATTRESS
-  //   {size_label}     Size label  (6FT, 5FT, 3FT, 3.5FT, 200X200CM, ...)
-  //   {dimensions}     "WxLCM"     (BEDFRAME: 183X190CM, etc.)
-  //   {width}          width cm    (MATTRESS dim parts)
-  //   {length}         length cm
-  //   {thickness}      mattress thickness cm (from Model.allowed_options)
-  //   {compartment}    Sofa compartment code (1A(LHF), 1A(RHF), ...)
-  bedframeCodeFormat?: string;   // default: '{model_code}-({size})'
-  bedframeNameFormat?: string;   // default: '{branding} BEDFRAME ({size_label}) ({dimensions})'
-  sofaCodeFormat?:     string;   // default: '{model_code}-{compartment}'
-  sofaNameFormat?:     string;   // default: '{model_name} {compartment}'
-  mattressCodeFormat?: string;   // default: '{model_code} MATT ({size})'
-  mattressNameFormat?: string;   // default: '{model_name} ({width}x{length}x{thickness}CM)'
-};
+export type { MaintenanceConfig, PricedOption };
 
 export type MaintenanceResolved = {
   data: MaintenanceConfig | null;
@@ -502,12 +377,11 @@ export function useMaintenanceConfigHistory(scope = 'master') {
 }
 
 /**
- * Maintenance-is-master cascade rename (Loo 2026-06-04). Renames a sofa
- * compartment code text ATOMICALLY across the whole stack: SKU master
- * (code+name), every doc-line snapshot (SO/DO/SI/GRN/PO/PI/PR/consignment),
- * Modular allowed_options, combos, quick picks, in-flight carts and the
- * maintenance config blobs. Backed by the rename_sofa_compartment()
- * SECURITY DEFINER function (migration 0149); admin only.
+ * Rename a sofa compartment that nothing uses yet (owner 2026-10-02, 只准改没用过的).
+ * Houzs refuses one that a SKU, an order, stock or a combo already has: the code is part
+ * of every SKU's own. `apply` is what makes it rename: without it Houzs only answers what
+ * it would do, and says ok. The POS did not send it until 2026-12-26, so its list took the
+ * new code while the SKUs, Models and combos kept the old one.
  */
 export function useRenameSofaCompartment() {
   const qc = useQueryClient();
@@ -515,11 +389,11 @@ export function useRenameSofaCompartment() {
     mutationFn: async (args: { from: string; to: string }) => {
       return authedFetch<{ ok: boolean; result: unknown }>(
         `/maintenance-config/sofa-compartments/rename`,
-        { method: 'POST', body: JSON.stringify(args) },
+        { method: 'POST', body: JSON.stringify({ ...args, apply: true }) },
       );
     },
     onSuccess: () => {
-      // The cascade touches SKUs, models, combos and the config itself.
+      // It is renamed in the list, Models, combos and Quick Picks.
       qc.invalidateQueries({ queryKey: ['maintenance-config'] });
       qc.invalidateQueries({ queryKey: ['mfg-products'] });
       qc.invalidateQueries({ queryKey: ['product-models'] });

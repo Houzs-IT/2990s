@@ -2,7 +2,7 @@ import { splitVoucherAcrossLines } from '@2990s/shared/voucher-split';
 import { PAYMENT_METHOD_CODES } from '@2990s/shared/payment-methods';
 import { missingVariantAxes } from '@2990s/shared/so-variant-rule';
 import { buildSpecialsPoolFromAddons, computeMfgLinePrice, type MfgPricingProduct } from '@2990s/shared/mfg-pricing';
-import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode, type SofaPriceTier } from '@2990s/shared';
+import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode, todayMY, type SofaPriceTier } from '@2990s/shared';
 import { meetsProceedGate, meetsProcessingDatePaymentGate } from '@2990s/shared/order-rules';
 import { splitSofaBuildIntoModuleLines } from '@2990s/shared/so-sofa-split';
 import { planVoucher } from '../lib/voucher-apply';
@@ -45,7 +45,7 @@ function applyModelOptions(store: Store) {
 const audit: Array<{ method: string; path: string; status: number }> = [];
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const now = () => new Date().toISOString();
-const today = () => now().slice(0, 10);
+const today = todayMY;
 const uid = (kind: string) => {
   // A same-Wi-Fi HTTP preview is not a secure context, so randomUUID may be
   // absent even though getRandomValues is available. These are fictional
@@ -466,7 +466,9 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
     const id = path.split('/')[2];
     if (method === 'GET') return json({ quotes: store.quotes });
     if (method === 'POST') { const quote = { id: uid('quote'), created_by: 'demo-sales', showroom_id: 'demo-showroom', customer_name: body.customerName, customer_phone: body.customerPhone ?? null, customer_email: body.customerEmail ?? null, cart: body.cart, addons: [], subtotal: body.subtotal, addon_total: 0, total: body.total, pricing_version: 'simulation', expires_at: null, promoted_to_order_id: null, created_at: now(), updated_at: now() }; store.quotes.push(quote); save(); return json(quote, 201); }
-    if (method === 'DELETE') store.quotes = store.quotes.filter((q) => q.id !== id);
+    // Houzs cancels a quote and has no DELETE for it.
+    if (method === 'DELETE') return failure('not_found', 'There is no such route.', 404);
+    if (method === 'PATCH' && path.endsWith('/cancel')) { store.quotes = store.quotes.filter((q) => q.id !== id); save(); return json({ quote: { id } }); }
     if (method === 'PATCH') { const quote = store.quotes.find((q) => q.id === id); if (quote) Object.assign(quote, body, { updated_at: now() }); }
     save(); return json({ ok: true });
   }
@@ -574,6 +576,8 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
       const next = { ...order.salesOrder };
       for (const [key, column] of Object.entries(map)) if (key in body) next[column] = body[key];
       if (body.processingDate !== undefined || body.internalExpectedDd !== undefined) next.processing_date = next.internal_expected_dd = body.processingDate ?? body.internalExpectedDd;
+      // Like Houzs: the Processing Date taken off takes the delivery date with it.
+      if (order.salesOrder.processing_date && !next.processing_date && !('customerDeliveryDate' in body)) next.customer_delivery_date = null;
       const hasDateChange = ['processingDate', 'internalExpectedDd', 'customerDeliveryDate'].some((key) => key in body);
       if (hasDateChange || body.proceededAt) { const issue = dateIssue(next, order.items); if (issue) return issue; }
       if (body.proceededAt && !meetsProceedGate({ hasCustomerName: !!next.debtor_name, hasEmail: !!next.email, hasAddress: !!next.address1, hasPostcode: !!next.postcode, hasDeliveryDate: !!next.customer_delivery_date, paid: next.paid_sen_total, total: next.total_revenue_sen })) return failure('proceed_incomplete', 'Complete customer details, address, delivery date and 50% payment before proceeding.', 409);

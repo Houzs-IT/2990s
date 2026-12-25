@@ -13,7 +13,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const person = (userId: number, name: string, title: string, level: string | null, manager = false): Row =>
   ({ userId, name, title, level, manager, setByName: level ? 'Director' : null, setAt: level ? ago(9000) : null });
-const tool = (name: string, title: string, area: string, kind: string, about: string, who: string): Row => ({ name, title, area, kind, about, who, on: true });
+const tool = (area: string, kind: string, name: string, title: string, about: string, who = 'Those who can open Maintain', removes = false): Row => ({ name, title, area, kind, removes, about, who, on: true });
 const call = (at: number, userId: number, kind: string, title: string, what: string, status: string, over: Row = {}): Row =>
   ({ id: `sim-call-${at}`, at: ago(at), userId, app: userId === 2 ? 'ChatGPT' : 'Claude', kind, title, what, status, note: null, lines: [], ...over });
 
@@ -25,11 +25,16 @@ const seed = () => ({
     { id: 'sim-app-2', userId: 2, app: 'ChatGPT', createdAt: ago(4_000), lastUsedAt: null },
   ] as Row[],
   tools: [
-    tool('list_products', 'Look up products', 'Products and stories', 'read', 'The sofas, mattresses, bedframes and dining sets, each with its series and whether its story is written.', 'Everyone allowed (products not on the POS yet: only Marketing, and those who can open Maintain)'),
-    tool('showroom_displays', 'See what is on display', 'Showrooms', 'read', 'Every piece on the floor at each showroom: layout, fabric, colour, size, quantity and remarks.', 'Marketing, and those who can open Maintain'),
-    tool('commission_rules', 'Read the commission rules', 'Commission', 'read', 'The rates, targets, KPI items, override and who is on the scheme. Read only: an AI can never change commission.', 'Those who can open Commission'),
-    tool('set_series', 'Put products in a series', 'Products and stories', 'change', 'Moves one or more products into Signature, Beyond, Atelier or Non-series.', 'Marketing, and those who can open Maintain'),
-    tool('create_voucher', 'Create a voucher campaign', 'Voucher campaigns', 'change', 'Sets up a new campaign, switched off. A person switches it on in Products, Campaign Promos.', 'Those who can open Maintain'),
+    tool('My orders', 'read', 'find_orders', 'Find orders', 'Customer orders with their total, what is paid, dates and stage. Each person sees the orders Houzs lets them see.', 'Everyone allowed'),
+    tool('My orders', 'change', 'record_payment', 'Record a payment', 'Records money collected from the customer on an order, with its slip or receipt.', 'Everyone allowed'),
+    tool('My orders', 'change', 'swap_order_sofa', 'Exchange a sofa', 'Exchanges a sofa on an order for another layout, seat size, fabric or model.', 'Everyone allowed'),
+    tool('Selling', 'read', 'price_check', 'Work out a price', 'What a set of items comes to, worked out as the tablet does it. Nothing is saved.', 'Everyone allowed'),
+    tool('Selling', 'change', 'create_order', 'Place an order', "Places a customer's order, with everything the tablet's handover asks.", 'Everyone allowed, except the marketing account'),
+    tool('Selling', 'change', 'delete_quote', 'Delete a saved quote', 'Takes a quote off the list of saved quotes.', 'Everyone allowed', true),
+    tool('Products and stories', 'read', 'list_products', 'Look up products', 'The sofas, mattresses, bedframes and dining sets, each with its series and whether its story is written.', 'Everyone allowed (products not on the POS yet: only Marketing, and those who can open Maintain)'),
+    tool('Products and stories', 'change', 'set_series', 'Put products in a series', 'Moves one or more products into Signature, Beyond, Atelier or Non-series.', 'Marketing, and those who can open Maintain'),
+    tool('Showrooms and launches', 'read', 'showroom_displays', 'See what is on display', 'Every piece on the floor at each showroom: layout, fabric, colour, size, quantity and remarks.', 'Marketing, and those who can open Maintain'),
+    tool('Commission', 'read', 'commission_rules', 'Read the commission rules', 'The rates, targets, KPI items, override and who is on the scheme.', 'Those who can open Commission'),
   ] as Row[],
   calls: [
     call(3, 1, 'change', 'Put products in a series', "Put 2 products in 2990's Beyond", 'waiting', { lines: [{ what: 'ELKE', from: "2990's Signature", to: "2990's Beyond" }, { what: 'HOOLU', from: 'Non-series', to: "2990's Beyond" }] }),
@@ -60,7 +65,7 @@ export function aiConnectorDispatch(path: string, method: string, body: Row, par
     if (method === 'POST') return body.allow && proof === 'pin' && body.pin === '000000' ? json({ error: 'wrong_pin', reason: 'That is not your PIN.' }, 403) : json({ redirect: '/ai-connector' });
     return json({ name: me.name, app: id === 'demo-code' ? 'Claude Code' : 'Claude', returnsTo: id === 'demo-code' ? 'localhost' : 'claude.ai', level, paused: store.paused, proof });
   }
-  if (rest === '/tools') return json({ tools: store.tools.map((t) => ({ ...t, yours: me.manager || t.who.startsWith('Everyone allowed') || (persona === 'marketing' && t.who.startsWith('Marketing')) })) });
+  if (rest === '/tools' && method === 'GET') return json({ tools: store.tools.map((t) => ({ ...t, yours: me.manager || t.who.startsWith('Everyone allowed') || (persona === 'marketing' && t.who.startsWith('Marketing')) })) });
   if (rest === '/activity') {
     const who = me.manager ? Number(params.get('who') ?? 0) : me.userId;
     const show = params.get('show');
@@ -77,6 +82,7 @@ export function aiConnectorDispatch(path: string, method: string, body: Row, par
   if (rest === '/settings') { Object.assign(store, body, { updatedByName: me.name }); return json({ ok: true }); }
   const who = store.people.find((p) => rest === `/people/${p.userId}`);
   if (who) { Object.assign(who, { level: body.level, setByName: body.level ? me.name : null }); return json({ ok: true }); }
+  if (rest === '/tools') { store.tools.forEach((t) => { if (t.area === body.area && t.kind === body.kind) t.on = body.on; }); return json({ ok: true }); }
   const switched = store.tools.find((t) => rest === `/tools/${t.name}`);
   if (switched) { switched.on = body.on; return json({ ok: true }); }
   return null;

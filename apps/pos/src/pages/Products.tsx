@@ -3035,13 +3035,12 @@ export const MaintenanceTab = ({
     if (!draft) return;
     const effectiveFrom = window.prompt('Effective from (YYYY-MM-DD)?', new Date().toISOString().slice(0, 10));
     if (!effectiveFrom) return;
-    // Maintenance-is-master cascade (Loo 2026-06-04: "what maintenance change
-    // all will follow"). Detect in-place compartment code RENAMES (same row,
-    // new text, old code gone from the list, new code not previously there)
-    // and run the atomic cascade BEFORE appending the new config row, so the
-    // SKU master, every doc snapshot, Modular ticks, combos and quick picks
-    // all carry the new name the moment the save lands. Master scope only —
-    // supplier scopes are surcharge overlays, never the code authority.
+    // Maintenance-is-master (Loo 2026-06-04: "what maintenance change all will
+    // follow"). Detect in-place compartment code RENAMES (same row, new text,
+    // old code gone from the list, new code not previously there) and have Houzs
+    // rename them BEFORE appending the new config row: it refuses a code that is
+    // in use, and then nothing here is saved. Master scope only — supplier
+    // scopes are surcharge overlays, never the code authority.
     if (scope === 'master') {
       // ACTIVE toggles — entries may be { value, active } objects; the rename
       // cascade compares VALUES only (an active flip is not a rename).
@@ -3062,8 +3061,8 @@ export const MaintenanceTab = ({
         // eslint-disable-next-line no-alert
         const ok = confirm(
           `Rename compartment code${renames.length > 1 ? 's' : ''}?\n\n${summary}\n\n` +
-          `This cascades EVERYWHERE: SKU codes + names, sales orders (incl. history), ` +
-          `delivery orders, invoices, GRN/PO lines, Modular ticks, Combos and Quick Picks.`,
+          `Only a code nothing uses yet can be renamed: one that a SKU, an order, stock or a ` +
+          `combo already has is refused. For that, add a new compartment instead.`,
         );
         if (!ok) return;
         for (const r of renames) {

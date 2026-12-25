@@ -80,6 +80,7 @@ import { hr } from './routes/hr';
 import { salesAnalysis } from './routes/sales-analysis';
 import { supabaseAuth } from './middleware/auth';
 import { readOnlyGuard } from './middleware/read-only';
+import { sweepUploads } from './lib/ai/files';
 import { reapOnce } from './lib/reaper';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -254,6 +255,12 @@ export default {
         }
       })());
       return;
+    }
+
+    // Once a day, at 4am: what was sent for an AI app and is over two days old (lib/ai/files.ts).
+    const at = new Date(event.scheduledTime);
+    if (at.getUTCHours() === 20 && at.getUTCMinutes() < 10) {
+      ctx.waitUntil(sweepUploads(env, Date.now()).then((gone) => console.log(JSON.stringify({ event: 'ai_uploads_swept', gone })), (e: unknown) => console.error('[ai-connector] sweep', e)));
     }
 
     const workerId = `cron-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;

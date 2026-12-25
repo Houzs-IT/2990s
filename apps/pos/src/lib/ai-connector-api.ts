@@ -12,7 +12,7 @@ import { refusalMessage } from './marketing-api';
 export type AiLevel = 'off' | 'read' | 'change';
 export interface AiApp { id: string; userId: number; app: string; createdAt: string; lastUsedAt: string | null }
 export interface AiMe { name: string; manager: boolean; level: AiLevel; paused: boolean; address: string; apps: AiApp[] }
-export interface AiTool { name: string; title: string; area: string; kind: 'read' | 'change'; about: string; who: string; on: boolean; yours: boolean }
+export interface AiTool { name: string; title: string; area: string; kind: 'read' | 'change'; removes: boolean; about: string; who: string; on: boolean; yours: boolean }
 export interface AiPerson {
   userId: number; name: string; title: string | null;
   /** Their own level; null follows the default. */
@@ -113,6 +113,10 @@ export const useSetLevel = () => useSetting<{ userId: number; name: string; leve
 export const useSaveAiSettings = () => useSetting<{ paused?: boolean; defaultLevel?: AiLevel }, AiPeople>('people', (v) => call('/settings', 'PUT', v), (d, v) => ({ ...d, ...v }));
 export const useSwitchTool = () => useSetting<{ name: string; on: boolean }, AiTool[]>(
   'tools', (v) => call(`/tools/${v.name}`, 'PUT', { on: v.on }), (d, v) => d.map((t) => (t.name === v.name ? { ...t, on: v.on } : t)),
+);
+/** One half of a part of the POS: all it looks up, or all it changes. */
+export const useSwitchArea = () => useSetting<{ area: string; kind: 'read' | 'change'; on: boolean }, AiTool[]>(
+  'tools', (v) => call('/tools', 'PUT', v), (d, v) => d.map((t) => (t.area === v.area && t.kind === v.kind ? { ...t, on: v.on } : t)),
 );
 export const useDisconnectApp = () => useSetting<string, AiMe>('me', (id) => call(`/apps/${id}/disconnect`, 'POST', {}), (d, id) => ({ ...d, apps: d.apps.filter((x) => x.id !== id) }));
 

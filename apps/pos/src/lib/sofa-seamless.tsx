@@ -4,6 +4,7 @@ import {
   EDGE_W, EDGE_N, EDGE_E, EDGE_S,
   type Cell, type Depth, type Rot, type Bbox, type SofaModuleSpec, type EdgeIdx,
 } from '@2990s/shared';
+import { isFunctionalSeat } from '@2990s/shared/pos/sofa-canonical';
 import type { ArtBbox } from './sofa-art';
 
 /* ─── Code-drawn seamless sofa (generic composite) ───────────────────
@@ -44,7 +45,7 @@ const ART_BODY_UNITS = 70;
  *  otherwise paint the generic non-functional art and DROP the badge. We keep
  *  them off the PNG composite and re-draw the badge + footrest on the seamless
  *  body instead. */
-export const isFunctionalSeat = (id: string): boolean => /\([PRL]\)/.test(id);
+export { isFunctionalSeat };
 export const functionalBadge = (id: string): string => id.match(/\(([PRL])\)/)?.[1] ?? '';
 
 /** `cushions` = the dashed sections drawn on the slot: its seat cushions, or a

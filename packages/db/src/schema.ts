@@ -3494,6 +3494,9 @@ export const aiConnectorPeople = pgTable('ai_connector_people', {
   setAt:     timestamp('set_at', { withTimezone: true }),
   facts:     jsonb('facts'),
   factsAt:   timestamp('facts_at', { withTimezone: true }),
+  /** The connector's own session at Houzs for this person, sealed. */
+  houzsKey:   text('houzs_key'),
+  houzsKeyAt: timestamp('houzs_key_at', { withTimezone: true }),
 }, (t) => ({
   levelChk: check('ai_connector_people_level_chk', sql`${t.level} IN ('off', 'read', 'change')`),
 }));

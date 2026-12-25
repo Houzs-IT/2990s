@@ -42,6 +42,20 @@
 }
 .link:disabled { opacity: 0.5; cursor: default; }
 
+/* ── a part of the POS: its tools fold out below its name, its two switches stay beside it ── */
+.area { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-5); border-top: 1px solid var(--line); }
+.rows > .area:first-child { border-top: none; }
+.area > .more { grid-column: 1 / -1; grid-row: 1; }
+.area > .more > summary { align-items: flex-start; padding: 14px 0; padding-right: 320px; }
+.area > .more > summary svg { margin-top: 3px; }
+.area > .more > .rows { margin: 0 0 var(--space-3) 24px; border-top: 1px solid var(--line); }
+.area > .more:not([open]) > summary .caption { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.area > .more[open] > summary .caption { display: none; }
+.areaSide { grid-column: 2; grid-row: 1; align-self: start; display: grid; grid-template-columns: 148px 148px; column-gap: var(--space-3); padding-top: 4px; }
+.half { grid-column: 2; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); min-height: 44px; }
+.half .status { align-self: center; }
+.half[data-kind='read'] { grid-column: 1; }
+
 /* ── controls ────────────────────────────────────────────────────────────── */
 .select, .search {
   min-height: 44px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
@@ -62,11 +76,13 @@
 .level:has(:focus-visible) { outline: 2px solid var(--c-orange); outline-offset: 2px; }
 
 .switch { flex: none; display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0; border: none; background: none; cursor: pointer; font: inherit; font-size: var(--fs-13); color: var(--c-ink); }
-.switchWord { min-width: 24px; text-align: right; }
+.switchWord { min-width: 34px; text-align: right; }
 .track { position: relative; width: 44px; height: 26px; border-radius: var(--radius-pill); background: var(--fg-soft); transition: background 160ms; }
 .track::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform 160ms; }
 .switch[aria-checked='true'] .track { background: var(--c-success); }
 .switch[aria-checked='true'] .track::after { transform: translateX(18px); }
+.switch[data-some] .track { background: var(--c-orange); }
+.switch[data-some] .track::after { transform: translateX(9px); }
 .switch:focus-visible, .link:focus-visible, .tab:focus-visible, .select:focus-visible, .search:focus-visible { outline: 2px solid var(--c-orange); outline-offset: 2px; }
 
 /* ── activity ────────────────────────────────────────────────────────────── */
@@ -99,6 +115,9 @@
   .row { flex-wrap: wrap; gap: 8px var(--space-4); }
   .person .side { flex: 1 1 100%; justify-content: space-between; }
   .when { width: auto; flex: 1 1 100%; }
+  .area > .more > summary { padding-right: 0; padding-bottom: 4px; }
+  .areaSide { grid-column: 1 / -1; grid-row: 2; justify-content: start; padding: 0 0 8px 24px; }
+  .areaSide { grid-template-columns: auto auto; }
   .when br { display: none; }
   .askCard { padding: var(--space-5); }
 }

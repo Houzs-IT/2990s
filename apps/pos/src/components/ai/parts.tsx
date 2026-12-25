@@ -7,9 +7,10 @@ import a from './ai.module.css';
 export const LEVELS: AiLevel[] = ['off', 'read', 'change'];
 export const LEVEL_NAME: Record<AiLevel, string> = { off: 'Off', read: 'Read only', change: 'Can change' };
 
-export const Switch = ({ on, label, onChange }: { on: boolean; label: string; onChange: (on: boolean) => void }) => (
-  <button type="button" role="switch" aria-checked={on} aria-label={label} className={a.switch} onClick={() => onChange(!on)}>
-    <span className={a.switchWord} aria-hidden="true">{on ? 'On' : 'Off'}</span>
+/** `some`: a switch over several things that are not all the same. Pressing it switches them all on. */
+export const Switch = ({ on, label, onChange }: { on: boolean | 'some'; label: string; onChange: (on: boolean) => void }) => (
+  <button type="button" role="switch" aria-checked={on === true} aria-label={on === 'some' ? `${label}, some are on` : label} className={a.switch} data-some={on === 'some' || undefined} onClick={() => onChange(on !== true)}>
+    <span className={a.switchWord} aria-hidden="true">{on === 'some' ? 'Some' : on ? 'On' : 'Off'}</span>
     <span className={a.track} aria-hidden="true" />
   </button>
 );
