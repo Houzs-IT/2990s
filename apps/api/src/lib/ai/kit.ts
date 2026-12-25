@@ -165,9 +165,17 @@ export const mustChange = (lines: Line[], otherwise = NOTHING): Line[] => {
   return some;
 };
 
-/** Many small saves, ten at a time. */
-export async function inTens<T>(list: T[], save: (x: T) => Promise<unknown>): Promise<void> {
-  for (let i = 0; i < list.length; i += 10) await Promise.all(list.slice(i, i + 10).map(save));
+/** Many small saves of one change, ten at a time. When one is refused, the ones made before it are counted. */
+export async function inTens<T>(d: Doing, list: T[], what: string, save: (x: T) => Promise<unknown>): Promise<void> {
+  let made = 0;
+  for (let i = 0; i < list.length; i += 10) {
+    const some = await Promise.allSettled(list.slice(i, i + 10).map(save));
+    made += some.filter((x) => x.status === 'fulfilled').length;
+    const bad = some.find((x) => x.status === 'rejected');
+    if (!bad) continue;
+    if (made) d.did(`${made} of ${list.length} ${what} are changed`);
+    throw bad.reason;
+  }
 }
 
 /** Today in Malaysia, YYYY-MM-DD. */

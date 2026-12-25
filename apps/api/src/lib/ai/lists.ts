@@ -68,6 +68,8 @@ const pickOption = async (k: Kit, list: ListName, asked: string): Promise<{ opti
   const all = (await optionsOf(k, true))[LISTS[list]] ?? [];
   return { all, option: pick(all, asked, (o) => [o.label, o.value], `choice in ${list}`) };
 };
+/** The postcodes are one table for both companies in Houzs, with their warehouse for a city. */
+const SHARED = 'Houzs uses the same list of postcodes, so it changes there too.';
 const placesArg = { city: words(100).optional(), state: words(100).optional() };
 
 export const LIST_TOOLS: Tool[] = [
@@ -184,7 +186,7 @@ export const LIST_TOOLS: Tool[] = [
       const found = all.filter((l) => (!a.postcode || l.postcode.startsWith(a.postcode)) && (!a.city || l.city.toLowerCase().includes(a.city.toLowerCase())) && (!a.state || same(l.state, a.state)));
       return {
         total: found.length, ...(found.length > 200 ? { note: 'Only the first 200 are here. Narrow it down.' } : {}),
-        postcodes: found.slice(0, 200).map((l) => filled({ postcode: l.postcode, city: l.city, state: l.state, warehouse: houses.find((h) => h.id === l.warehouseId)?.name ?? state(l.state)?.warehouse?.name })),
+        postcodes: found.slice(0, 200).map((l) => filled({ postcode: l.postcode, city: l.city, state: l.state, warehouse: l.warehouseId ? houses.find((h) => h.id === l.warehouseId)?.name : state(l.state)?.warehouse?.name })),
       };
     },
   }),
@@ -198,7 +200,7 @@ export const LIST_TOOLS: Tool[] = [
       const row = { postcode: a.postcode, city: all.find((l) => same(l.city, a.city) && same(l.state, a.state))?.city ?? a.city, state: known?.state ?? a.state, stateCode: known?.stateCode ?? (a.state_code ?? '').toUpperCase(), country: known?.country ?? (a.country || 'Malaysia') };
       if (all.some((l) => l.postcode === row.postcode && l.city === row.city && l.state === row.state)) throw new Refusal(`${row.postcode} ${row.city}, ${row.state} is in the list already.`);
       if (!row.stateCode) throw new Refusal(`${a.state} is not in the list yet. Say its short code too, in state_code.`);
-      return { title: `Add the postcode ${row.postcode}`, lines: [{ what: 'Postcode', from: '', to: `${row.postcode} ${row.city}, ${row.state}${known ? '' : ` (${row.stateCode}), ${row.country}`}` }], calls: [{ to: 'houzs', method: 'POST', path: '/localities', body: row }] };
+      return { title: `Add the postcode ${row.postcode}`, lines: [{ what: 'Postcode', from: '', to: `${row.postcode} ${row.city}, ${row.state}${known ? '' : ` (${row.stateCode}), ${row.country}`}` }], note: SHARED, calls: [{ to: 'houzs', method: 'POST', path: '/localities', body: row }] };
     },
   }),
   change({
@@ -210,7 +212,7 @@ export const LIST_TOOLS: Tool[] = [
       if (!found.length) throw new Refusal(`${a.postcode} is not in the list.`);
       if (found.length > 1) throw new Refusal(`${a.postcode} is in the list more than once: ${found.map((l) => `${l.city}, ${l.state}`).join('; ')}. Say which city.`);
       const l = found[0]!;
-      return { title: `Delete the postcode ${l.postcode}`, lines: [{ what: 'Postcode', from: `${l.postcode} ${l.city}, ${l.state}`, to: '' }], calls: [{ to: 'houzs', method: 'DELETE', path: `/localities/${l.id}` }] };
+      return { title: `Delete the postcode ${l.postcode}`, lines: [{ what: 'Postcode', from: `${l.postcode} ${l.city}, ${l.state}`, to: '' }], note: SHARED, calls: [{ to: 'houzs', method: 'DELETE', path: `/localities/${l.id}` }] };
     },
   }),
   change({
@@ -231,7 +233,8 @@ export const LIST_TOOLS: Tool[] = [
         const moving = rows.filter((l) => (l.warehouseId ?? null) !== (to?.id ?? null));
         return {
           title: `Set the warehouse for ${city}, ${state}`, lines: mustChange([{ what: `Warehouse for ${city} (${rows.length} postcodes)`, from: now, to: to?.name ?? 'the state\'s' }]),
-          run: async (d) => { await inTens(moving, (l) => d.send({ to: 'houzs', method: 'PATCH', path: `/localities/${l.id}`, body: { warehouseId: to?.id ?? '' } })); },
+          note: SHARED,
+          run: (d) => inTens(d, moving, 'postcodes', (l) => d.send({ to: 'houzs', method: 'PATCH', path: `/localities/${l.id}`, body: { warehouseId: to?.id ?? '' } })),
         };
       }
       const now = byState.find((m) => m.state === state);
@@ -253,7 +256,8 @@ export const LIST_TOOLS: Tool[] = [
       const moving = rows.filter((l) => l.country !== a.to_country);
       return {
         title: `Move ${state} to ${a.to_country}`, lines: mustChange([{ what: `Country of ${state} (${rows.length} postcodes)`, from: [...new Set(rows.map((l) => l.country))].join(', '), to: a.to_country }]),
-        run: async (d) => { await inTens(moving, (l) => d.send({ to: 'houzs', method: 'PATCH', path: `/localities/${l.id}`, body: { country: a.to_country } })); },
+        note: SHARED,
+        run: (d) => inTens(d, moving, 'postcodes', (l) => d.send({ to: 'houzs', method: 'PATCH', path: `/localities/${l.id}`, body: { country: a.to_country } })),
       };
     },
   }),

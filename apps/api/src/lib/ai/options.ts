@@ -569,6 +569,7 @@ async function saveAll(d: Doing, plans: BulkPlan[]): Promise<string | void> {
       const r = await d.send<{ autoCreatedSkus?: string[]; autoCreateFailed?: string[] }>({ to: 'houzs', method: 'PATCH', path: `/product-models/${encodeURIComponent(p.id)}`, body: p.patch });
       made.push(...(r.autoCreatedSkus ?? []));
       failed.push(...(r.autoCreateFailed ?? []));
+      if (p.shelve?.skuIds.length && plans.length === 1) d.did('its options are saved');
     }
     for (const id of p.shelve?.skuIds ?? []) await d.send({ to: 'houzs', method: 'PATCH', path: `/mfg-products/${encodeURIComponent(id)}`, body: { posActive: p.shelve!.on } });
     if (plans.length > 1) d.did(`${p.name} is saved`);

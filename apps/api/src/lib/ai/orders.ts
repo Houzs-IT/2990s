@@ -376,7 +376,7 @@ export const ORDER_TOOLS: Tool[] = [
   }),
   change({
     name: 'move_order_back', title: 'Move an order back to editing', area: 'My orders', who: MOVES_BACK, may: movesBack,
-    about: 'Takes the processing date off an order that has proceeded, so that it can be edited again.',
+    about: 'Takes the processing date off an order that has proceeded, so that it can be edited again. Its delivery date goes with it.',
     args: { order: orderArg },
     plan: async (k, a) => {
       const o = await openOrder(k, a.order);
@@ -384,7 +384,9 @@ export const ORDER_TOOLS: Tool[] = [
       if (!date) throw new Refusal(`${o.doc} has no processing date to take off.`);
       if (date < today()) throw new Refusal(`The processing date (${date}) has passed, so ${o.doc} stays as it is.`);
       return {
-        title: `Move ${o.doc} for ${customerOf(o.so)} back to editing`, lines: [{ what: 'Processing date', from: date, to: '' }],
+        title: `Move ${o.doc} for ${customerOf(o.so)} back to editing`, // Houzs keeps the two dates together: with one gone it clears the other.
+        lines: changed([{ what: 'Processing date', from: date, to: '' }, { what: 'Delivery date', from: ymd(o.so.customer_delivery_date), to: '' }]),
+        note: 'To send it off again it needs both dates.',
         calls: [{ to: 'houzs', method: 'PATCH', path: at(o.doc), body: { ...soProcessingDatePayload(null), version: Number(o.so.version) } }],
       };
     },

@@ -382,6 +382,22 @@ describe('sending a story to a customer', () => {
   });
 });
 
+describe('what a series says', () => {
+  it('saves only what was changed, and not over what someone else saved meanwhile', async () => {
+    const mkt = await app('mkt');
+    const p = await mkt.propose('edit_series', { series: 'Beyond', name: "2990's Beyond Plus", tone: 'Warm' });
+    expect(p.shown).toContain("Name: 2990's Beyond → 2990's Beyond Plus. Tone: empty → Warm.");
+    expect(await p.yes()).toBe("Done. Change what 2990's Beyond says.");
+    const beyond = () => db.tables.product_series!.find((s) => s.series === 2)!;
+    expect(beyond()).toMatchObject({ name: "2990's Beyond Plus", description: '', tone: 'Warm', features: '', updated_by_name: 'Mei' });
+    const late = await mkt.propose('edit_series', { series: 'Beyond', features: 'Recliner' });
+    Object.assign(beyond(), { features: 'Headrest', updated_at: '2026-12-26T09:00:00Z' });
+    expect(await late.yes()).not.toMatch(/^Done/);
+    expect(beyond().features).toBe('Headrest');
+    expect(await mkt.refused('edit_series', { series: 'Beyond', tone: 'Warm' })).toMatch(/Nothing to change/);
+  });
+});
+
 describe('the item names to choose from', () => {
   it('saves the list of one category for all its products', async () => {
     const mkt = await app('mkt');

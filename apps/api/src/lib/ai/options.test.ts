@@ -261,6 +261,17 @@ describe('photos', () => {
     expect(await boss.refused('delete_product_photo', { compartment: '1A(LHF)' })).toMatch(/it shows its drawing/);
     expect(await boss.refused('delete_product_photo', { product: 'BOOQIT' })).toBe('BOOQIT has no photo.');
     expect(await boss.refused('set_product_photo', { photo_file })).toMatch(/Say whose photo/);
+
+    const all = await screen('GET', '/product-models');
+    const cfg = await lists();
+    instead['GET /product-models'] = () => ({ ...all, models: all.models.map((m: any) => (m.id === 'demo-model-booqit' ? { ...m, photo_url: 'x' } : m)) });
+    instead['GET /maintenance-config/resolved'] = () => ({ data: { ...cfg, sofaCompartmentMeta: { ...cfg.sofaCompartmentMeta, '1A(LHF)': { ...cfg.sofaCompartmentMeta?.['1A(LHF)'], imageKey: 'sofa-compartments/1.jpg' } } }, effectiveFrom: '2026-01-01', pendingEffectiveFrom: null });
+    for (const at of ['/product-models/demo-model-booqit/photo', '/maintenance-config/sofa-compartments/1A(LHF)/photo', '/maintenance-config/sofa-compartments/1A%28LHF%29/photo']) instead[`DELETE ${at}`] = () => ({ ok: true });
+    expect(await (await boss.propose('delete_product_photo', { product: 'BOOQIT' })).yes()).toBe('Done. Take the photo off BOOQIT.');
+    expect(seen.at(-1)).toMatchObject({ method: 'DELETE', path: '/product-models/demo-model-booqit/photo' });
+    const drawn = await boss.propose('delete_product_photo', { compartment: '1A(LHF)' });
+    expect(drawn.shown).toContain('Its drawing');
+    expect(await drawn.yes()).toMatch(/^Done/);
     expect(await boss.refused('set_product_photo', { product: 'BOOQIT', photo_file: await boss.file('application/pdf', 'a.pdf') })).toMatch(/not a photo/);
   });
 });

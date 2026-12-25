@@ -62,7 +62,11 @@ describe('the customer, the dates and the money', () => {
     expect(await boss.refused('proceed_order', { order: 'DEMO-SO-0000', processing_date: inDays(4) })).toMatch(/has proceeded already/);
     const sales = await app('sales');
     expect((await sales.look('move_order_back', { order: 'DEMO-SO-0000' })).refused).toBeTruthy();
-    expect((await boss.propose('move_order_back', { order: 'DEMO-SO-0000' })).shown).toContain(inDays(3));
+    const back = await boss.propose('move_order_back', { order: 'DEMO-SO-0000' });
+    expect(back.shown).toContain(`Processing date: ${inDays(3)} → empty. Delivery date: ${inDays(40)} → empty.`);
+    expect(await back.yes()).toMatch(/^Done/);
+    expect(orders()[0]!.salesOrder).toMatchObject({ processing_date: null, customer_delivery_date: null });
+    expect(await boss.refused('move_order_back', { order: 'DEMO-SO-0000' })).toMatch(/has no processing date/);
   });
 
   it('records a payment only with its slip', async () => {

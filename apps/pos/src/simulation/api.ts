@@ -576,6 +576,8 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
       const next = { ...order.salesOrder };
       for (const [key, column] of Object.entries(map)) if (key in body) next[column] = body[key];
       if (body.processingDate !== undefined || body.internalExpectedDd !== undefined) next.processing_date = next.internal_expected_dd = body.processingDate ?? body.internalExpectedDd;
+      // Like Houzs: the Processing Date taken off takes the delivery date with it.
+      if (order.salesOrder.processing_date && !next.processing_date && !('customerDeliveryDate' in body)) next.customer_delivery_date = null;
       const hasDateChange = ['processingDate', 'internalExpectedDd', 'customerDeliveryDate'].some((key) => key in body);
       if (hasDateChange || body.proceededAt) { const issue = dateIssue(next, order.items); if (issue) return issue; }
       if (body.proceededAt && !meetsProceedGate({ hasCustomerName: !!next.debtor_name, hasEmail: !!next.email, hasAddress: !!next.address1, hasPostcode: !!next.postcode, hasDeliveryDate: !!next.customer_delivery_date, paid: next.paid_sen_total, total: next.total_revenue_sen })) return failure('proceed_incomplete', 'Complete customer details, address, delivery date and 50% payment before proceeding.', 409);
