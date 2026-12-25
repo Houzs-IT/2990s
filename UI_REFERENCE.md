@@ -168,6 +168,14 @@ When porting this to React + Vite + RR7:
 
 ## Approved deviations from prototype
 
+### Custom build · two bases make an L · 25 December 2026
+
+Owner approved that a 7FT with a 6FT turned against it (8212) is one sofa on the
+canvas, sold at the price of its set. The sofas sold by length have no backrest and no
+arms, so two of them join on any side, whichever way one was turned. The L gets the
+outline, measurements, Rotate whole sofa and Add to Combo Price every other sofa has.
+Modules with a back or an arm join by their sides only, as before.
+
 ### Sofa compartments · only what has a price · 25 December 2026
 
 Owner requested that a compartment on in Modular shows on the POS only when it can be

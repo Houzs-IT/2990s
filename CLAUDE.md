@@ -1144,7 +1144,7 @@ price.
 ⚠️ **This file is duplicated across the Houzs boundary and nothing enforces that
 the copies agree.** Ours is `packages/shared/src/sofa-build.ts`; theirs is
 `backend/src/scm/shared/sofa-build.ts` (plus a second copy at
-`frontend/src/vendor/shared/sofa-build.ts`). The POS prices a sofa with our
+`shared/src/vendor/shared/sofa-build.ts`). The POS prices a sofa with our
 copy; the Houzs server re-prices it with theirs; **the drift gate then compares
 the two.** If the copies disagree the gate is measuring the difference between
 two implementations, not catching a tampered client.
@@ -1186,14 +1186,26 @@ place one. This cannot be fixed from this repo — it needs the module porting
 into Houzs, or the palette entry gating off. Do not assume a headrest build
 prices correctly server-side.
 
-**Ours only, on purpose — the length-sold sofas (2026-10-16).** `7FT` / `6FT` /
-`5FT` / `4FT` (model 8210) are in our `SOFA_MODULES` and not in theirs; without
-them our Custom palette for 8210 was empty. Pricing doesn't need them over there:
-their `groupPrice` reads a cell's price by code from the Model SKU (`compRow`),
-and their order routes never call `findModule` (checked on origin/main
-`60e1631ec`). An unknown module only loses its adjacency, so each one is priced
-on its own — it would matter only if a combo spanned two of them. `fixedLength`
-(the length is the name at every seat depth) and `bare` live only in our copy.
+**The length-sold sofas are in BOTH copies (Houzs #6859, 2026-12-25).** `7FT` /
+`6FT` / `5FT` / `4FT` (8210, 8212) are in our `SOFA_MODULES`, and in Houzs's
+`LENGTH_MODULES`: kept apart there because their `SOFA_MODULES` also fills the
+ERP's pickers and the PO layout drawing, which gives every piece a backrest.
+Until then they were ours only. One piece is priced by its SKU code, so 8210 sold
+fine; but Houzs could not see two of them touch, never found 8212's 7FT + 6FT
+combo, and refused the order.
+- 🔑 **A shape the canvas can place goes to Houzs FIRST.** One that only we know
+  sells until a combo spans it, and is refused from that day.
+- **Two of them join on any side** (`hasConnectingContact`), whichever way one was
+  turned: 8212 is a straight 7FT with a 6FT turned to make the L (owner
+  2026-12-25). Every other module still joins by its sides only.
+- The same nine layouts and set price are pinned in both repos: here "two bare
+  bases turned into an L" (`sofa-build.test.ts`), there
+  `backend/tests/sofaLengthPieces.test.ts`.
+- `designLines` and the bare rule in `analyzeSofa` are ours only: nothing in
+  Houzs draws these or asks whether they are complete.
+- 8212's `CURVE` is in neither copy: the canvas leaves it out until the owner
+  gives its size and shape.
+
 **8210 is a BARE BASE** (owner 2026-10-16): no backrest and no arms — back cushions
 (any number), sand backs and arms are Sofa Accessories added on the canvas, and a
 base is a whole sofa with or without arms (`analyzeSofa`). Its dashed lines are a
