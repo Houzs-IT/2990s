@@ -25,7 +25,8 @@
     "./phone": "./src/phone.ts",
     "./schemas": "./src/schemas/index.ts",
     "./maintenance-pools": "./src/maintenance-pools.ts",
-    "./marketing-access": "./src/marketing-access.ts"
+    "./marketing-access": "./src/marketing-access.ts",
+    "./pos/*": "./src/pos/*.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

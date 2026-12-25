@@ -464,7 +464,9 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
     const id = path.split('/')[2];
     if (method === 'GET') return json({ quotes: store.quotes });
     if (method === 'POST') { const quote = { id: uid('quote'), created_by: 'demo-sales', showroom_id: 'demo-showroom', customer_name: body.customerName, customer_phone: body.customerPhone ?? null, customer_email: body.customerEmail ?? null, cart: body.cart, addons: [], subtotal: body.subtotal, addon_total: 0, total: body.total, pricing_version: 'simulation', expires_at: null, promoted_to_order_id: null, created_at: now(), updated_at: now() }; store.quotes.push(quote); save(); return json(quote, 201); }
-    if (method === 'DELETE') store.quotes = store.quotes.filter((q) => q.id !== id);
+    // Houzs cancels a quote and has no DELETE for it.
+    if (method === 'DELETE') return failure('not_found', 'There is no such route.', 404);
+    if (method === 'PATCH' && path.endsWith('/cancel')) { store.quotes = store.quotes.filter((q) => q.id !== id); save(); return json({ quote: { id } }); }
     if (method === 'PATCH') { const quote = store.quotes.find((q) => q.id === id); if (quote) Object.assign(quote, body, { updated_at: now() }); }
     save(); return json({ ok: true });
   }

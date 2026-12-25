@@ -1,22 +1,26 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { sofaModulePricesFromSkus, normalizeCompartmentCode, representativeArtCode } from '@2990s/shared/sofa-build';
-import { ORDINARY_SOFA_TIER, comboChargedPrices, maintActiveValues, type MfgSeatHeightPrice, type DefaultFreeGift, type FreeItemEligibility, type FreeItemCampaign, type RuleTarget, type SofaComboTierPrices, type SofaPriceTier } from '@2990s/shared';
+import { representativeArtCode } from '@2990s/shared/sofa-build';
+import {
+  MFG_SIZE_CODE_TO_LIB, bedframeOptionsOf, modelOf, sizesOf, sofaLegsOf, sofaModelOf,
+  type BedframeOptionRow, type FabricColourRow, type FabricLibraryRow, type MfgAllowedOptions, type MfgCatalogApiRow, type MfgCatalogCategory, type ProductSizeRow,
+  type SofaCompartmentRow, type SofaLegOption, type SofaModelData, type SpecialAddonCompartmentPrice, type SpecialAddonGroup, type SpecialAddonRow,
+} from '@2990s/shared/pos/catalogue';
+import { ORDINARY_SOFA_TIER, comboChargedPrices, maintActiveValues, type DefaultFreeGift, type FreeItemEligibility, type FreeItemCampaign, type RuleTarget, type SofaComboTierPrices, type SofaPriceTier } from '@2990s/shared';
 import { authedFetch, authedFetchRaw, API_URL, IS_HOUZS, HOUZS_COMPANY_ID, houzsApiRoot, posApiBase } from './apiClient';
 import { useMaintenanceConfig, type MaintenanceResolved } from './products/mfg-products-queries';
 import { placeParams, type SalesPlaceEntry } from './sales-place';
 import { comboTierPricesOf, type ComboTierPricesWire } from './sofa-price-tiers';
 import { fetchPairedPos, isPosDeviceRequiredError } from './pos-device';
-import {
-  DEFAULT_ARM_WIDTH_CM,
-  guessAccessoryRole,
-  readAccessoryOnSofa,
-  readAccessoryPlacement,
-  readSofaAccessoriesNeeded,
-  readSofaAccessoryIds,
-  type SofaAccessoryOption,
-} from './sofa-accessories';
-import { readArmsOptional } from './sofa-arms-optional';
+import { readAccessoryOnSofa, readSofaAccessoryIds } from './sofa-accessories';
 import type { DatedUpgradePrices } from './upgrade-prices';
+
+/* What the catalogue says, and what a product can be ordered with, is worked out in
+   @2990s/shared/pos/catalogue: the AI Connector offers by the same rules. */
+export { POS_PICKABLE_SIZE_CODES, classifyCompartmentCode, sizeIdToMfgCode } from '@2990s/shared/pos/catalogue';
+export type {
+  BedframeOptionRow, FabricColourRow, FabricLibraryRow, MfgAllowedOptions, MfgCatalogApiRow, MfgCatalogCategory, ProductSizeRow, SofaLegOption,
+  SpecialAddonChoice, SpecialAddonCompartmentPrice, SpecialAddonGroup, SpecialAddonRow,
+} from '@2990s/shared/pos/catalogue';
 
 /* ─── Houzs seam helpers (P4.3) ───────────────────────────────────────────
  * The configurator resolves a SKU (mfg_products.id) → its Model's
@@ -25,23 +29,10 @@ import type { DatedUpgradePrices } from './upgrade-prices';
  * picker without downloading the two complete admin lists.
  * allowed_options is a pure GATE (which options may be offered), never a
  * price, so this resolution touches no pricing math. */
-export type MfgAllowedOptions = {
-  fabrics?:       string[];
-  specials?:      string[];
-  sizes?:         string[];
-  gaps?:          string[];
-  leg_heights?:   string[];
-  divan_heights?: string[];
-  total_heights?: string[];
-  compartments?:  string[];
-};
-
 async function fetchModelAllowedOptions(productId: string, qc: QueryClient): Promise<MfgAllowedOptions | null> {
   // The selling-only catalog endpoint already joins the model. Loading both
   // complete admin lists made every fabric/leg/special picker repeat two requests.
-  const sku = await fetchMfgLeadSku(productId, qc);
-  const model = Array.isArray(sku?.product_models) ? sku.product_models[0] : sku?.product_models;
-  return model?.allowed_options ?? null;
+  return modelOf(await fetchMfgLeadSku(productId, qc))?.allowed_options ?? null;
 }
 
 function fetchMasterMaintenance(qc: QueryClient): Promise<MaintenanceResolved> {
@@ -72,34 +63,6 @@ function fetchMasterMaintenance(qc: QueryClient): Promise<MaintenanceResolved> {
  * pwp_price_sen). It never sends base_price_sen / cost_price_sen, and
  * seat_height_prices arrives with its per-height cost (priceSen) already
  * removed — so nothing here can fall back to, or leak, a cost. */
-export interface MfgCatalogApiRow {
-  id:                 string;
-  code:               string;
-  name:               string;
-  category:           MfgCatalogCategory;
-  description:        string | null;
-  branding:           string | null;
-  size_label:         string | null;
-  size_code:          string | null;
-  sell_price_sen:     number | null;
-  pwp_price_sen:      number | null;
-  seat_height_prices: MfgSeatHeightPrice[] | null;
-  included_addons:    { addonId: string; qty: number }[] | null;
-  base_model:         string | null;
-  model_id:           string | null;
-  retail_product_id:  string | null;
-  status:             string;
-  pos_active:         boolean | null;
-  product_models:     {
-    id:              string;
-    name:            string;
-    model_code:      string;
-    photo_url:       string | null;
-    active:          boolean;
-    allowed_options: MfgAllowedOptions | null;
-  } | null;
-}
-
 export async function fetchMfgCatalog(params?: Record<string, string>, qc?: QueryClient): Promise<MfgCatalogApiRow[]> {
   const qs = params && Object.keys(params).length > 0 ? `?${new URLSearchParams(params).toString()}` : '';
   const fetchRows = async () => {
@@ -182,7 +145,6 @@ export const useCatalogRealtime = () => {
 
 export interface ProductBundleRow { bundleId: string; active: boolean; price: number }
 export interface ProductCompartmentRow { compartmentId: string; active: boolean; price: number }
-export interface ProductSizeRow { sizeId: string; active: boolean; price: number; pwpPrice: number | null }
 
 function productFromMfgRow(mfg: MfgCatalogApiRow) {
   const pricingKind: 'sofa_build' | 'bedframe_build' | 'size_variants' | 'flat' =
@@ -518,37 +480,6 @@ export const useProductCompartments = (productId: string | undefined) =>
 
 /* ─── Sofa fabric & colour (spec 2026-05-24) ─── */
 
-export interface FabricLibraryRow {
-  id: string;
-  label: string;
-  tier: string;
-  defaultSurcharge: number;
-  active: boolean;
-  sortOrder: number;
-  // The fabric ADD-ON's level per context (migration 0124), PRICE_1/2/3.
-  // Distinct from the display `tier` ('standard'/'premium').
-  sofaTier: string | null;
-  bedframeTier: string | null;
-  /** The Price 1-4 a sofa in this series sells at while its colour is open
-   *  (owner 2026-12-25). null = Price 1. */
-  sofaPriceTier?: SofaPriceTier | null;
-}
-export interface FabricColourRow {
-  fabricId: string;
-  colourId: string;
-  label: string;
-  /** The showroom swatch card's name - the fabric's whole Description in the
-   *  Fabrics table ("HOME-01 Cream" on BROWNIE-01). Houzs sends it for the POS
-   *  picker only; null when the Description is blank or just the code, or
-   *  from a Houzs that does not send it yet. */
-  cardName?: string | null;
-  swatchHex: string | null;
-  /** The Price 1-4 a sofa in this colour sells at (owner 2026-12-25). null =
-   *  Price 1. */
-  sofaPriceTier?: SofaPriceTier | null;
-  active: boolean;
-  sortOrder: number;
-}
 export interface ProductFabricRow {
   fabricId: string;
   active: boolean;
@@ -665,14 +596,6 @@ export interface BedframeColourRow {
   surcharge: number;
   sortOrder: number;
 }
-export interface BedframeOptionRow {
-  id: string;
-  kind: string; // 'gap'|'leg_height'|'divan_height'|'total_height'|'special'
-  value: string;
-  surcharge: number;
-  sortOrder: number;
-}
-
 // Colours offered for a given bedframe Model = global active bedframe_colours
 // intersected with the Model's active product_bedframe_colours ticks.
 export const useBedframeColours = (productId: string | undefined) =>
@@ -733,8 +656,6 @@ export const useBedframeOptions = () =>
  * rule. Returns the SAME BedframeOptionRow[] shape as useBedframeOptions with
  * `id = value` so the configurator's byKind grouping + edit-hydration are
  * unchanged. Legacy (non-mfg) products have no Model link → no restriction. */
-type CfgPricedOption = { value: string; priceSen?: number; sellingPriceSen?: number };
-
 export const useBedframeCustomizerData = (productId: string | undefined) => {
   const qc = useQueryClient();
   return useQuery({
@@ -746,64 +667,16 @@ export const useBedframeCustomizerData = (productId: string | undefined) => {
 
       // Per-Model allowed_options (mfg products only; legacy UUID products have
       // no Model link → empty = no restriction, same as the old global pool).
-      let allowed: { gaps?: string[]; leg_heights?: string[]; divan_heights?: string[] } = {};
-      if (productId.startsWith('mfg-')) {
-        allowed = (await fetchModelAllowedOptions(productId, qc)) ?? {};
-      }
+      const allowed = productId.startsWith('mfg-') ? await fetchModelAllowedOptions(productId, qc) : null;
 
       // Master maintenance config = the POS Master-Admin Special Add-ons pool.
       // Houzs GET /maintenance-config/resolved?scope=master → { data, ... };
       // `data` IS the resolved config blob (same as the old history `config`).
       const resolved = await fetchMasterMaintenance(qc);
-      const cfg = (resolved?.data ?? {}) as unknown as {
-        gaps?: Array<string | CfgPricedOption>;
-        legHeights?: CfgPricedOption[];
-        divanHeights?: CfgPricedOption[];
-      };
-
-      const rows: BedframeOptionRow[] = [];
-      let order = 0;
-      const gate = (pool: string[] | undefined) =>
-        (pool?.length ?? 0) > 0 ? new Set(pool) : null;
-
-      // gaps — plain strings, NO surcharge (gap has no price contribution).
-      const gapAllow = gate(allowed.gaps);
-      for (const g of cfg.gaps ?? []) {
-        const value = typeof g === 'string' ? g : g?.value;
-        // ACTIVE toggles (owner spec 2026-06-12) — inactive options never
-        // surface on NEW POS orders; saved orders display their stored value.
-        if (typeof g === 'object' && g !== null && (g as { active?: boolean }).active === false) continue;
-        if (!value || (gapAllow && !gapAllow.has(value))) continue;
-        rows.push({ id: value, kind: 'gap', value, surcharge: 0, sortOrder: order++ });
-      }
-
-      // leg_height / divan_height — surcharge (RM) = sellingPriceSen / 100.
-      const pushPriced = (
-        list: CfgPricedOption[] | undefined,
-        kind: 'leg_height' | 'divan_height',
-        pool: string[] | undefined,
-      ) => {
-        const allow = gate(pool);
-        for (const o of list ?? []) {
-          if (!o?.value || (allow && !allow.has(o.value))) continue;
-          // ACTIVE toggles (owner spec 2026-06-12) — skip deactivated options.
-          if ((o as { active?: boolean }).active === false) continue;
-          rows.push({
-            id: o.value, kind, value: o.value,
-            surcharge: Math.round(o.sellingPriceSen ?? 0) / 100,
-            sortOrder: order++,
-          });
-        }
-      };
-      pushPriced(cfg.legHeights, 'leg_height', allowed.leg_heights);
-      pushPriced(cfg.divanHeights, 'divan_height', allowed.divan_heights);
-
-      return rows;
+      return bedframeOptionsOf(allowed, resolved?.data);
     },
   });
 };
-
-export interface SofaLegOption { value: string; surcharge: number }
 
 /* Sofa leg-height options for the configurator — the master maintenance
  * `sofaLegHeights` pool (set + priced in POS Master-Admin → Special Add-ons,
@@ -821,58 +694,15 @@ export const useSofaLegHeights = (productId: string | undefined) => {
     queryFn: async (): Promise<SofaLegOption[]> => {
       if (!productId) return [];
 
-      // allowedLegs === null  → no restriction (offer every leg)
-      // allowedLegs === []     → offer NO legs (explicitly turned all off)
-      // allowedLegs === [...]   → offer exactly those legs
-      let allowedLegs: string[] | null = null;
-      if (productId.startsWith('mfg-')) {
-        const ao = await fetchModelAllowedOptions(productId, qc);
-        // Empty-semantics (owner 2026-06-16): the leg_heights KEY being ABSENT
-        // means "unconfigured → offer ALL legs" (sensible default for a brand-new
-        // Model). The key being PRESENT — even as [] — means it was explicitly
-        // configured, so it offers EXACTLY that set; an empty [] = offer NO legs.
-        // This lets staff turn every leg off in the Allowed Options drawer and
-        // actually hide them all (previously [] wrongly meant "show all").
-        if (ao && 'leg_heights' in ao && Array.isArray(ao.leg_heights)) {
-          allowedLegs = ao.leg_heights;
-        }
-      }
-
+      // The leg_heights KEY being absent means "unconfigured → offer ALL legs"; present, even
+      // as [], it was configured and offers EXACTLY that set (owner 2026-06-16).
+      const allowed = productId.startsWith('mfg-') ? await fetchModelAllowedOptions(productId, qc) : null;
       // Houzs GET /maintenance-config/resolved?scope=master → { data, ... }.
       const resolved = await fetchMasterMaintenance(qc);
-      const list = ((resolved?.data ?? {}) as unknown as { sofaLegHeights?: CfgPricedOption[] }).sofaLegHeights ?? [];
-      // null → no gate (all); [] → empty gate (none); [...] → that subset.
-      const gate = allowedLegs === null ? null : new Set(allowedLegs);
-      return list
-        // ACTIVE toggles (owner spec 2026-06-12) — deactivated leg heights
-        // never surface on NEW POS orders.
-        .filter((o) => o?.value && (o as { active?: boolean }).active !== false && (!gate || gate.has(o.value)))
-        .map((o) => ({ value: o.value, surcharge: Math.round(o.sellingPriceSen ?? 0) / 100 }));
+      return sofaLegsOf(allowed, resolved?.data);
     },
   });
 };
-
-/** Maps HOOKKA mfg_products.size_code → size_library.id (seeded in seed-libraries.sql).
- *  Only the 4 standard bed sizes have library entries at MVP; SK/SP/7FT etc. are ignored
- *  until size_library is extended to include them. */
-const MFG_SIZE_CODE_TO_LIB: Record<string, string> = {
-  K: 'king', Q: 'queen', S: 'single', SS: 'super-single',
-};
-
-/** Inverse of MFG_SIZE_CODE_TO_LIB: size_library.id → mfg size_code (UPPERCASE).
- *  Used to feed the unified rule matcher a cart line's variant size_code
- *  (the booked SKU's size_code equals this, so client/server stay drift-safe). */
-const SIZE_ID_TO_MFG: Record<string, string> = Object.fromEntries(
-  Object.entries(MFG_SIZE_CODE_TO_LIB).map(([code, id]) => [id, code]),
-);
-export const sizeIdToMfgCode = (sizeId: string | null | undefined): string | null =>
-  sizeId ? (SIZE_ID_TO_MFG[sizeId] ?? null) : null;
-
-/** The mfg size_codes a POS line can actually carry (each maps to a size_library
- *  id, so a cart line can be configured + booked at that size). SK/SP SKUs exist
- *  but aren't tablet-pickable, so a rule targeting them would never match — the
- *  RuleTargetPicker only offers these to avoid that dead/confusing config. */
-export const POS_PICKABLE_SIZE_CODES: ReadonlySet<string> = new Set(Object.keys(MFG_SIZE_CODE_TO_LIB));
 
 export const useProductSizes = (productId: string | undefined) => {
   const qc = useQueryClient();
@@ -916,14 +746,7 @@ export const useProductSizes = (productId: string | undefined) => {
         // 2026-06-01). Empty/absent sizes = no restriction (show all). Combined
         // with the per-SKU pos_active "Visible" flag below in sibsToRows so an
         // OFF size disappears from the picker instead of staying selectable.
-        const modelRel = Array.isArray(mfgRow.product_models)
-          ? mfgRow.product_models[0]
-          : mfgRow.product_models;
-        const allowedSizesArr = ((modelRel as { allowed_options?: { sizes?: string[] } } | null)
-          ?.allowed_options?.sizes) ?? null;
-        const allowedSizes = Array.isArray(allowedSizesArr) && allowedSizesArr.length > 0
-          ? new Set(allowedSizesArr.map((s) => s.toUpperCase()))
-          : null;
+        const allowed = modelOf(mfgRow)?.allowed_options ?? null;
 
         // 2a — retail bridge exists: use admin-configured product_size_variants
         // via the existing pos-pools passthrough (already {sizeId,active,price,
@@ -936,37 +759,12 @@ export const useProductSizes = (productId: string | undefined) => {
           // Fall through to mfg siblings if the retail link exists but has no variants yet.
         }
 
-        // Helper: map sibling rows → ProductSizeRow[]. Drops sizes the Master
-        // Admin turned OFF in Modular — a size is kept only if it's in the
-        // Model's allowed_options.sizes (when restricted) AND its SKU is
-        // pos_active (the "Visible" flag the catalog also honors). A kept size's
-        // `active` still follows `status` so a cost-discontinued one greys out.
-        // Case-insensitive size_code lookup guards older lowercase imports.
-        const sibsToRows = (sibs: Array<{ size_code: string | null; sell_price_sen: number | null; pwp_price_sen: number | null; status: string; pos_active: boolean | null }>) =>
-          sibs
-            .filter((s) => {
-              const sc = (s.size_code ?? '').toUpperCase();
-              if (!sc || !(sc in MFG_SIZE_CODE_TO_LIB)) return false;
-              if (s.pos_active === false) return false;          // OFF via Visible / catalog flag
-              if (allowedSizes && !allowedSizes.has(sc)) return false; // OFF in Modular allowed_options
-              return true;
-            })
-            .map((s) => ({
-              sizeId: MFG_SIZE_CODE_TO_LIB[(s.size_code!).toUpperCase()] as string,
-              // Surviving size: greys out only if cost-discontinued (status).
-              active: (s.status as string) === 'ACTIVE',
-              // SELLING price only (#625 cost strip — no base_price_sen fallback).
-              price: s.sell_price_sen != null ? Math.round(s.sell_price_sen / 100) : 0,
-              // PWP (换购, 0128) base price per size, whole MYR. 0 / null = not set.
-              pwpPrice: s.pwp_price_sen ? Math.round(s.pwp_price_sen / 100) : null,
-            }));
-
         // 2b — derive sizes from mfg_products siblings (same model_id — set by
-        // generate-skus). sibsToRows drops sizes turned OFF in Modular /
+        // generate-skus). sizesOf drops sizes turned OFF in Modular /
         // pos_active so they vanish from the picker (Chairman 2026-06-01).
         if (mfgRow.model_id) {
           const siblings = await fetchMfgCatalog({ modelId: mfgRow.model_id }, qc);
-          const rows = sibsToRows(siblings);
+          const rows = sizesOf(siblings, allowed);
           if (rows.length > 0) return rows;
         }
 
@@ -975,7 +773,7 @@ export const useProductSizes = (productId: string | undefined) => {
         // denormalised text that generate-skus stamps on every sibling.
         if (mfgRow.base_model && mfgRow.category) {
           const siblings = await fetchMfgCatalog({ baseModel: mfgRow.base_model, category: mfgRow.category }, qc);
-          const rows = sibsToRows(siblings);
+          const rows = sizesOf(siblings, allowed);
           if (rows.length > 0) return rows;
         }
 
@@ -1092,8 +890,6 @@ export const useCategoriesAll = () =>
  * same JWT; using the JS client here saves the extra hop and avoids a new
  * POS-specific endpoint. If RLS gets added later, swap to a Worker route.
  * ───────────────────────────────────────────────────────────────────────── */
-
-export type MfgCatalogCategory = 'SOFA' | 'BEDFRAME' | 'MATTRESS' | 'ACCESSORY' | 'FABRIC_ACCESSORY' | 'SERVICE';
 
 export interface MfgCatalogRow {
   /** Selling-only source retained for immediate catalog-to-product navigation. */
@@ -1225,71 +1021,13 @@ export const useMfgCatalogSnapshot = () => useQuery(mfgCatalogQuery);
  * legacy pricing.compartments filter + bundled /sofa-modules/*.png assets.
  * ─────────────────────────────────────────────────────────────────────── */
 
-export interface ResolvedSofaCompartment {
-  /** Raw code as commander typed it (canonical parens form, e.g. '1A(LHF)'). */
-  code:        string;
-  /** Canonicalized code (parens form) — matches shared SOFA_MODULES.id. */
-  normalizedCode: string;
-  /** Free-text label for the palette card. */
-  label:       string;
-  /** Per-Model module SELLING price in sen (1 RM = 100), from this Model's
-   *  module SKU `sell_price_sen`. 0 = unpriced (no SKU price set yet). */
-  priceSen:    number;
+export interface ResolvedSofaCompartment extends SofaCompartmentRow {
   /** Fully-resolved image URL — Worker proxy when uploaded, /sofa-modules/<id>.png
    *  fallback otherwise. null = no image. */
   imageUrl:    string | null;
-  /** POS palette group (1-seater / 2-seater / Corner / L-Shape / Accessory / Other). */
-  group:       'Other' | '1-seater' | '2-seater' | 'Corner' | 'L-Shape' | 'Accessory';
 }
-
-export interface SofaCustomizerData {
-  /** Compartments commander ticked on this Model, intersected with the master
-   *  compartment pool. Each row carries the resolved photo + price + label. */
-  compartments: ResolvedSofaCompartment[];
-  /** Raw per-module SELLING rows for this Model (code + flat sell_price_sen +
-   *  per-(size,tier) seat_height_prices). The Configurator builds the price book
-   *  of one seat size from these (sofaModulePriceBookFromSkus) so the grid's
-   *  prices reach the live total + palette; the query itself stays
-   *  depth-agnostic. */
-  sellingRows: Array<{
-    code: string;
-    sellPriceSen: number | null;
-    seatHeightPrices: MfgSeatHeightPrice[] | null;
-  }>;
-  /** Seat-size inches commander ticked (24/26/28/30/32/35). */
-  sizes:        string[];
-  /** Leg height options ticked (subset of master pool). */
-  legHeights:   string[];
-  /** Special options ticked. */
-  specials:     string[];
-  /** Fabric COLOUR codes ticked on this Model (allowed_options.fabrics, e.g.
-   *  'CG-002'). Empty = no fabrics enabled → picker shows "No fabrics enabled".
-   *  The Configurator maps these → their series via fabric_colours, then filters
-   *  the colour swatches to this set. */
-  fabricIds:    string[];
-  /** Sofa Accessories this Model offers on the canvas (allowed_options.
-   *  sofa_accessories), each resolved to its sellable SKU — lib/sofa-accessories.ts.
-   *  One no longer sold (SKU or Model inactive) is left out. */
-  accessories:  SofaAccessoryOption[];
-  /** The ones that do for what each sofa must carry before it can be ordered:
-   *  every piece of `accessories` of a kind ticked in allowed_options.
-   *  sofa_accessories_needed — alternatives within a kind; empty = nothing. */
-  accessoriesNeeded: SofaAccessoryOption[];
-  /** Modular › Complete without arms (allowed_options.arms_optional): a sofa
-   *  of this Model needs no arm at each end before it can be ordered —
-   *  lib/sofa-arms-optional.ts. Absent = it does. */
-  armsOptional?: boolean;
-  /** The Model row that resolved (so caller can show Model name / branding). */
-  modelId:      string;
-  modelName:    string;
-  modelCode:    string;
-}
-
-interface MaintenanceCompartmentMeta {
-  imageKey?:          string;
-  description?:       string;
-  defaultPriceCenti?: number;
-}
+/** A sofa Model as @2990s/shared works it out, with a picture on each compartment. */
+export interface SofaCustomizerData extends SofaModelData { compartments: ResolvedSofaCompartment[] }
 
 /** Resolve a Maintenance compartment imageKey to a fetchable URL.
  *   - Worker-uploaded photos (`sofa-compartments/{code}/...`) go through the
@@ -1306,19 +1044,6 @@ export function resolveCompartmentPhoto(code: string, imageKey: string | undefin
     return `${API_URL}/maintenance-config/sofa-compartments/${encodeURIComponent(code)}/photo/${encodeURIComponent(imageKey)}`;
   }
   return `/${imageKey}`;
-}
-
-/** Classify a compartment code into the POS palette group. Mirrors
- *  `classifySofaCompartment` from @2990s/shared. Works on the canonical
- *  parens form (and tolerates a stray legacy dash code). */
-export function classifyCompartmentCode(rawCode: string): ResolvedSofaCompartment['group'] {
-  const norm = rawCode.trim();
-  if (/^L[-(]/i.test(norm) || /^L$/i.test(norm)) return 'L-Shape';
-  if (/^CNR$/i.test(norm) || /^CORNER/i.test(norm)) return 'Corner';
-  if (/^STOOL|^Console|^WC-|^HEADREST/i.test(norm)) return 'Accessory';
-  if (/^2/.test(norm)) return '2-seater';
-  if (/^1/.test(norm)) return '1-seater';
-  return 'Other';
 }
 
 /** Fetch + resolve everything the Custom Builder needs per the Model
@@ -1351,9 +1076,7 @@ export const useSofaCustomizerData = (leadSkuId: string | undefined) => {
           // this join, so opening Customize need not fetch the lead SKU again.
           const sku = await fetchMfgLeadSku(leadSkuId, qc);
           if (!sku) return null;
-          const model = Array.isArray(sku.product_models)
-            ? sku.product_models[0]
-            : sku.product_models;
+          const model = modelOf(sku);
           if (!model || sku.category !== 'SOFA') return null;
 
           // Per-Model module SELLING prices use the SAME unfiltered base_model
@@ -1371,112 +1094,20 @@ export const useSofaCustomizerData = (leadSkuId: string | undefined) => {
       ]);
       if (!modelData) return null;
       const { model, skuPriceRows, accessoryRows } = modelData;
-      // Raw per-module SELLING rows. The flat `modulePrices` (depth/tier-agnostic
-      // sell_price_sen) is the fallback; the Configurator rebuilds the price book
-      // of one seat size from `sellingRows`, every fabric tier in it, so the
-      // grid's prices reach the live total + palette.
+      // ⚠️ A module the catalogue prices as null contributes RM 0 to the build. The only
+      // price source is the catalogue: complete it in SKU Master, never beside it (0214).
       //
-      // ⚠️ A module the catalogue prices as null contributes RM 0 to the build,
-      // so Models with unpriced modules quote LOW here and are then refused by
-      // Houzs's drift gate at handover ("tablet RM 990 vs server RM 1,980").
-      // A 2990-side override table (migration 0213) briefly filled those nulls;
-      // it was removed 2026-08-14 in favour of the single drift-adopt step at
-      // handover, so the catalogue is once again the only price source. The
-      // real fix is complete prices in the Houzs catalogue.
-      const sellingRows = skuPriceRows.map((r) => ({
-        code: r.code,
-        sellPriceSen: r.sell_price_sen,
-        seatHeightPrices: r.seat_height_prices,
-      }));
-      const modulePrices = sofaModulePricesFromSkus(sellingRows, model.model_code);
-
-      const allowed = (model.allowed_options ?? {}) as {
-        compartments?: string[];
-        sizes?:        string[];
-        leg_heights?:  string[];
-        specials?:     string[];
-      };
-
-      // Step 2: pull the current effective master maintenance config so we can
-      // resolve compartment images + descriptions. (P4.3) Ported to
-      // GET /maintenance-config/resolved?scope=master, which returns the same
-      // effective-dated master config blob (respecting effective_from) this read
-      // used to select from maintenance_config_history — image/label meta only,
-      // no pricing (module price comes from modulePrices above).
-      const cfg = (resolved.data ?? {}) as {
-        sofaCompartmentMeta?: Record<string, MaintenanceCompartmentMeta>;
-        sofaCompartments?:    string[];
-      };
-      const metaMap = cfg.sofaCompartmentMeta ?? {};
-
-      const tickedCompartments = allowed.compartments ?? [];
-      const compartments: ResolvedSofaCompartment[] = tickedCompartments.map((rawCode) => {
-        const meta = metaMap[rawCode] ?? {};
-        // Legacy bundled SVG fallback — when commander hasn't uploaded a
-        // photo yet, render the design-system's hand-drawn SVG so the
-        // palette card isn't empty. Maintenance UI auto-seeds the imageKey
-        // (defaulting to `sofa-modules/<CANONICAL_ID>.svg`) on read but
-        // stored overrides may omit it.
-        const norm = normalizeCompartmentCode(rawCode);
-        const imageKey = meta.imageKey ?? `sofa-modules/${representativeArtCode(rawCode)}.svg`;
-        return {
-          code:           rawCode,
-          normalizedCode: norm,
-          label:          meta.description ?? rawCode,
-          // Per-Model module SELLING price from this Model's module SKU
-          // (SOFA-SELLING-PLAN). meta is still the source for image + label.
-          priceSen:       modulePrices[norm] ?? 0,
-          imageUrl:       resolveCompartmentPhoto(rawCode, imageKey),
-          group:          classifyCompartmentCode(rawCode),
-        };
-      });
-
-      // Step 3: the Sofa Accessories ticked on this Model (owner 2026-10-16).
-      // Each is a Model with one SKU; ?modelId reads it whatever its status, so
-      // keep only what can be sold — an inactive SKU or Model is refused by
-      // Houzs as unknown_item_code. One switched off "On the sofa" (owner
-      // 2026-10-24) is sold on its own and never goes on a canvas, even while a
-      // sofa Model still ticks it.
-      // The tick is all it takes (owner 2026-12-25). The POS shelf flag is not
-      // read here: Houzs creates every new accessory off the shelf (#4926), so
-      // asking for it too left out pieces the sofa had ticked (8212, 8213).
+      // The accessories ticked on the Model are read whatever their SKU's status; what can be
+      // sold is decided in sofaModelOf. A read that failed says nothing about the piece: left
+      // out, the ones already on the canvas would drop off it, so the last answer stands in.
       const known = qc.getQueryData<SofaCustomizerData | null>(['sofa-customizer-data', leadSkuId])?.accessories ?? [];
-      const accessories: SofaAccessoryOption[] = accessoryRows.flatMap(({ id, rows }) => {
-        // A read that failed says nothing about the piece. Left out, the ones
-        // already on the canvas would drop off it (pruneAccessories).
-        if (!rows) return known.filter((a) => a.modelId === id);
-        const r = rows.find((x) => x.status === 'ACTIVE' && x.product_models?.active !== false);
-        const accModel = r?.product_models;
-        if (!r || !accModel || !readAccessoryOnSofa(accModel.allowed_options)) return [];
-        const placement = readAccessoryPlacement(accModel.allowed_options);
-        return [{
-          modelId:    accModel.id,
-          productId:  r.id,
-          code:       r.code,
-          name:       r.name,
-          priceSen:   r.sell_price_sen,
-          role:       placement?.role ?? guessAccessoryRole(r.name, r.code),
-          armWidthCm: placement?.armWidthCm ?? DEFAULT_ARM_WIDTH_CM,
-        }];
-      });
-      // Needed to order is kept by kind: any piece of a needed kind will do.
-      const neededKinds = readSofaAccessoriesNeeded(model.allowed_options, accessories);
-
+      const data = sofaModelOf(model, skuPriceRows, accessoryRows, resolved.data, known);
+      // No photo uploaded yet: the design-system's hand-drawn SVG, so the palette card isn't empty.
       return {
-        compartments,
-        sellingRows,
-        sizes:      allowed.sizes ?? [],
-        legHeights: allowed.leg_heights ?? [],
-        specials:   allowed.specials ?? [],
-        // Fabric IDs commander ticked on this Model (from allowed_options.fabrics).
-        // Empty array = no fabrics configured → Configurator hides fabric picker.
-        fabricIds:  (allowed as { fabrics?: string[] }).fabrics ?? [],
-        accessories,
-        accessoriesNeeded: accessories.filter((a) => neededKinds.includes(a.role)),
-        armsOptional: readArmsOptional(model.allowed_options),
-        modelId:    model.id,
-        modelName:  model.name,
-        modelCode:  model.model_code,
+        ...data,
+        compartments: data.compartments.map((c) => ({
+          ...c, imageUrl: resolveCompartmentPhoto(c.code, c.imageKey ?? `sofa-modules/${representativeArtCode(c.code)}.svg`),
+        })),
       };
     },
     staleTime: 30_000,
@@ -2136,25 +1767,6 @@ export const useDeleteFreeItemCampaign = () => {
  * Read by any staff; writes go through /special-addons (admin-set role gate +
  * RLS). selling/cost may be NEGATIVE (a deduction). `code` is the stable key
  * reused by allowed_options.specials + variants.specials. */
-export interface SpecialAddonChoice { label: string; extraSen: number; }
-export interface SpecialAddonGroup { label: string; required: boolean; choices: SpecialAddonChoice[]; }
-/** Detect by compartment (owner 2026-10-26): the add-on's price on a sofa that
- *  carries this compartment — the highest wins when several match. */
-export interface SpecialAddonCompartmentPrice { compartment: string; sellingPriceSen: number; }
-export interface SpecialAddonRow {
-  id: string;
-  code: string;
-  label: string;
-  soDescription: string;
-  categories: string[];
-  sellingPriceSen: number;
-  costPriceSen: number;
-  optionGroups: SpecialAddonGroup[];
-  /** [] = one price on every sofa. */
-  compartmentPrices: SpecialAddonCompartmentPrice[];
-  active: boolean;
-  sortOrder: number;
-}
 export interface SpecialAddonInput {
   code: string;
   label: string;

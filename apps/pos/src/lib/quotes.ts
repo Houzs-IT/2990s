@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CartLine } from '../state/cart';
-import { authedFetch } from './apiClient';
+import { IS_HOUZS, authedFetch } from './apiClient';
 
 // Matches the existing public.quotes table shape (text id, jsonb cart).
 export interface QuoteRow {
@@ -81,11 +81,14 @@ export const useUpdateQuote = () => {
   });
 };
 
+/** Take a quote off the list. Houzs cancels it and keeps the record: it has had no
+ *  DELETE here since 2026-08-11, so the old call was a 404 and the quote stayed. */
 export const useDeleteQuote = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
-      await authedFetch(`/quotes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const path = `/quotes/${encodeURIComponent(id)}`;
+      await (IS_HOUZS ? authedFetch(`${path}/cancel`, { method: 'PATCH' }) : authedFetch(path, { method: 'DELETE' }));
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['quotes'] });
