@@ -17,6 +17,7 @@ import { colourCardText, groupFabricSeries, type FabricSeriesName } from '@2990s
 import { readAccessoryOnSofa, readSofaAccessoryIds } from '@2990s/shared/pos/sofa-accessories';
 import { comboTierPricesOf, type ComboTierPricesWire } from '@2990s/shared/pos/sofa-price-tiers';
 import type { SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
+import { missingVariantAxes } from '@2990s/shared/so-variant-rule';
 import { Refusal, pick, same, type Kit } from './kit';
 
 export const CATEGORY_NAME: Record<MfgCatalogCategory, string> = {
@@ -195,3 +196,7 @@ export async function productOf(k: Kit, card: Card): Promise<Product> {
   }
   return { kind: 'flat', card, specials: [], priceSen: card.row.sell_price_sen };
 }
+
+/** The choices an item of an order is still without, in words. */
+export const openChoices = (group: string | null | undefined, variants: Record<string, unknown> | null | undefined): string[] =>
+  missingVariantAxes(group, variants ?? null).map((a) => (a.label === 'Fabrics' ? 'fabric and colour' : a.label.toLowerCase()));

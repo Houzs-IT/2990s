@@ -132,10 +132,12 @@ export function pick<T>(list: T[], asked: string, names: (t: T) => Array<string 
 /* ── saying things ────────────────────────────────────────────────────────── */
 
 /** An amount in sen. */
-export const rm = (sen: unknown): string => `RM ${(Number(sen ?? 0) / 100).toLocaleString('en-MY', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+export const rm = (sen: unknown): string => { const n = Math.round(Number(sen ?? 0)); return `RM ${(n / 100).toLocaleString('en-MY', { minimumFractionDigits: n % 100 ? 2 : 0, maximumFractionDigits: 2 })}`; };
 /** An amount in sen, or none at all. */
 export const rmOr = (sen: number | null | undefined, none: string): string => (sen == null ? none : rm(sen));
 export const sen = (ringgit: number): number => Math.round(ringgit * 100);
+/** An amount in RM. */
+export const myr = (ringgit: unknown): string => rm(sen(Number(ringgit ?? 0)));
 export const pct = (bps: unknown): string => `${Number(bps ?? 0) / 100}%`;
 export const onOff = (v: unknown): string => (v ? 'On' : 'Off');
 /** Leave out what is blank. */
@@ -151,6 +153,11 @@ export const mustChange = (lines: Line[], otherwise = NOTHING): Line[] => {
   if (!some.length) throw new Refusal(otherwise);
   return some;
 };
+
+/** Many small saves, ten at a time. */
+export async function inTens<T>(list: T[], save: (x: T) => Promise<unknown>): Promise<void> {
+  for (let i = 0; i < list.length; i += 10) await Promise.all(list.slice(i, i + 10).map(save));
+}
 
 /** Today in Malaysia, YYYY-MM-DD. */
 export const today = (): string => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);

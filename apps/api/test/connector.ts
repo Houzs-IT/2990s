@@ -39,6 +39,9 @@ export let instead: Record<string, Answer> = {};
 
 interface Simulation { handleSimulationRequest: (url: string, init?: RequestInit) => Promise<Response>; resetSimulation: () => void; getSimulationSnapshot: () => any }
 let simulation: Simulation;
+/** Whom the simulation takes itself to be answering: it asks its browser. */
+const PERSONA: Record<string, string> = { boss: 'director', mkt: 'marketing' };
+let persona = 'director';
 
 const houzs = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
   const url = new URL(String(input instanceof Request ? input.url : input));
@@ -57,6 +60,7 @@ const houzs = async (input: string | URL | Request, init: RequestInit = {}): Pro
   seen.push({ method, path: `${path}${url.search}`, body, headers });
   const mine = instead[`${method} ${path}`] ?? instead[`${method} ${path}${url.search}`];
   if (mine) { const out = mine(body, url); return out instanceof Response ? out : Response.json(out); }
+  persona = PERSONA[token.replace(/^ai-/, '')] ?? 'sales';
   return simulation.handleSimulationRequest(url.toString(), init);
 };
 
@@ -66,12 +70,32 @@ export async function start(tables: Record<string, Array<Record<string, unknown>
   // By a name TypeScript does not follow: the POS is a browser app, with types of its own.
   const at = new URL('../../pos/src/simulation/api.ts', (import.meta as unknown as { url: string }).url).href;
   simulation ??= await import(/* @vite-ignore */ at) as Simulation;
+  vi.stubGlobal('localStorage', { getItem: (key: string) => (key === '2990:simulation:persona' ? persona : null), setItem: () => {}, removeItem: () => {} });
   simulation.resetSimulation();
   vi.stubGlobal('fetch', vi.fn(houzs));
   seen.length = 0;
   instead = {};
   files.clear();
   db.broken.clear();
+  // Migration 0212's two functions: a voucher is taken from the stock, and given back.
+  db.functions = {
+    claim_campaign_promo: (a) => {
+      const c = db.tables.campaign_promos?.find((x) => x.id === a.p_campaign_id && x.active === true && Number(x.stock_used) < Number(x.stock_total));
+      if (!c) throw new Error('campaign_unavailable');
+      c.stock_used = Number(c.stock_used) + 1;
+      const taken = { id: crypto.randomUUID(), campaign_id: c.id, status: 'RESERVED', applied_centi: a.p_applied_centi, redeemed_by_name: a.p_redeemed_by_name, terms_snapshot: c.terms, created_at: new Date().toISOString() };
+      (db.tables.campaign_promo_redemptions ??= []).push(taken);
+      return taken;
+    },
+    release_campaign_promo: (a) => {
+      const r = db.tables.campaign_promo_redemptions?.find((x) => x.id === a.p_redemption_id && x.status !== 'RELEASED');
+      if (!r) return false;
+      Object.assign(r, { status: 'RELEASED', release_reason: a.p_reason });
+      const c = db.tables.campaign_promos!.find((x) => x.id === r.campaign_id)!;
+      c.stock_used = Number(c.stock_used) - 1;
+      return true;
+    },
+  };
   db.unique = { ai_connector_sign_ins: 'id', ai_connector_keys: 'hash' };
   db.defaults = {
     ai_connector_calls: () => ({ ...row(), what: '', note: null, ms: null, change: null, expires_at: null, decided_at: null }),

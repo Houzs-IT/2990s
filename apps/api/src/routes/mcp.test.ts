@@ -739,9 +739,9 @@ describe('changing things', () => {
     const { access_token: k } = await connected('boss');
     const args = { products: ['elke', 'hoolu'], series: 'Atelier' };
     const ask = await call(k, 'set_series', args);
-    const from = db.client().from;
+    const { from, rpc } = db.client();
     let puts = 0;
-    vi.spyOn(db, 'client').mockImplementation(() => ({ from: (t: string) => {
+    vi.spyOn(db, 'client').mockImplementation(() => ({ rpc, from: (t: string) => {
       if (t === 'product_series_models') puts += 1;
       if (puts === 3) db.broken.add('product_series_models'); // read once to check again, then written once a product
       return from(t);

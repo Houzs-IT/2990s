@@ -4,7 +4,7 @@
 // lines in state/cart.ts; ./so-items.ts turns them into the items of a Sales Order.
 // ----------------------------------------------------------------------------
 
-import type { Cell, Depth } from '../index';
+import { buildVariantSummary, orderSofaCellsLeftToRight, summarizeSofaCells, type Cell, type Depth } from '../index';
 import type { AccessoryLine, PlacedAccessory } from './sofa-accessories';
 
 /**
@@ -379,4 +379,89 @@ export const cartCategoryConflict = (
   }
   // Accessory / universal add-on (flat) — pairs with anything.
   return null;
+};
+
+export const cartSubtotal = (lines: CartLine[]): number =>
+  lines.reduce((sum, l) => sum + l.qty * l.config.total, 0);
+
+/**
+ * Display summary for a cart line. For Custom Build sofas (cells present) we
+ * re-derive the label at render time so naming changes — e.g., dropping the
+ * "(1A+1A)" composition jargon from bundle-matched lines — apply to items
+ * already in the cart, not just newly added ones. The selected sofa variants
+ * come from their typed snapshot fields so re-deriving the build label never
+ * drops the fabric, seat depth, legs or special options. Legacy bundle labels
+ * retain their facing direction; other product kinds keep their summary.
+ */
+export const cartSummary = (config: CartConfig): string => {
+  if (config.kind !== 'sofa') return config.summary;
+
+  const fabric = config.fabricLabel?.trim() ?? '';
+  const colour = config.colourLabel?.trim() || config.colourId?.trim() || '';
+  // Old bundle summaries already include these exact fragments. Replace only
+  // the known variant fragments, keeping the bundle name and facing direction.
+  const storedFabric = fabric ? `${fabric}/${config.colourLabel ?? 'Colour KIV'}` : '';
+  const build = config.cells?.length && config.depth
+    ? summarizeSofaCells(config.cells, config.depth, config.seatUpgradeLabel)
+    : config.summary.split(' · ').filter((part) =>
+      part !== (config.depth ? `${config.depth}"` : '') && part !== storedFabric,
+    ).join(' · ');
+  const specialIds = config.specialIds ?? [];
+  const specials = specialIds.length
+    ? specialIds.map((id, index) => config.specialLabels?.[index]?.trim() || id)
+    : config.specialLabels ?? [];
+  const specialChoices = Object.fromEntries(specials.map((label, index) => [
+    label, config.specialChoices?.[specialIds[index] ?? label] ?? [],
+  ]));
+  const variants = buildVariantSummary('sofa', {
+    // A selected colour must never become COLOUR KIV just because an older
+    // snapshot lacks its display label. No selection stays unspecified.
+    fabricCode: colour ? [fabric, colour].filter(Boolean).join(' / ') : undefined,
+    fabricLabel: fabric || undefined,
+    seatHeight: config.depth ? `${config.depth}"` : undefined,
+    sofaLegHeight: config.sofaLegHeight,
+    specials,
+    specialChoices,
+    extraAddonNote: config.extraAddonNote,
+    extraAddonAmountRM: config.extraAddonAmountRM,
+  });
+  const remark = config.remark?.trim();
+  return [build, variants, remark ? `Remark: ${remark}` : ''].filter(Boolean).join(' · ');
+};
+
+/* ─── Cart-line display title (Loo 2026-06-05) ────────────────────────────
+ *
+ * Cart lines snapshot `productName` from the SKU the configurator was opened
+ * with — the catalog card's LEAD per-module SKU (e.g. "SOFA ANNSA 1A(LHF)"),
+ * whichever module code sorts first. That string is wrong as a display title:
+ * it isn't the Model name, and its compartment code has nothing to do with
+ * the build actually configured (a 1B+2A+CNR build still says "1A(LHF)").
+ *
+ * `cartLineTitle` re-derives the title at RENDER time, mirroring how
+ * `cartSummary` re-derives the build label — so lines already sitting in
+ * saved carts/quotes display correctly without a data backfill:
+ *   - sofa with cells → "<Model> · <codes left-to-right>", the same
+ *     vocabulary as the SO line description (pos-handover-so.ts):
+ *     "Annsa · 1A(LHF) + 1A(RHF)"
+ *   - any other mfg-backed line → the clean Model name (the catalog card's
+ *     title; sizes/options live on the summary line below)
+ *   - no Model resolved (legacy UUID line, orphan SKU, catalog still
+ *     loading) → the stored productName, exactly as before
+ */
+export const cartLineTitle = (
+  config: CartConfig,
+  mfgRow: { modelName?: string | null } | undefined,
+): string => {
+  const modelName = mfgRow?.modelName;
+  if (!modelName) return config.productName;
+  if (config.kind === 'sofa' && config.cells && config.cells.length > 0) {
+    // Left-to-right WALK (Loo 2026-06-12), not a raw (x, y) sort — an
+    // L-build reads chaise first, then the corner, then across to the
+    // right arm, matching the SO line description + print surfaces.
+    const codes = orderSofaCellsLeftToRight(config.cells, config.depth ?? '24')
+      .map((c) => c.moduleId)
+      .filter(Boolean);
+    if (codes.length > 0) return `${modelName} · ${codes.join(' + ')}`;
+  }
+  return modelName;
 };

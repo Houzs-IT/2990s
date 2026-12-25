@@ -30,7 +30,7 @@ import { sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { priceSofaQuickPickLayout, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
 import { sofaBuildCompartments, specialSelSurchargeRM, specialSelsSurcharge, type SpecialSel } from '@2990s/shared/pos/special-addons';
 import { z } from 'zod';
-import { SIZE_NAME, fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, type Card, type Fabric, type Product, type Series } from './catalogue';
+import { SIZE_NAME, fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, type Card, type Fabric, type Product } from './catalogue';
 import { Refusal, name, pick, rm, words, type Kit } from './kit';
 
 /* ── what is asked for ────────────────────────────────────────────────────── */
@@ -98,21 +98,29 @@ const only = (a: Asked, takes: Array<keyof Asked>, kind: string): void => {
 
 /* ── PWP ──────────────────────────────────────────────────────────────────── */
 
-export interface PwpCheck { valid: boolean; reason?: string; type?: string; rewardCategory?: string; triggerLabel?: string | null }
-export const pwpCheck = (k: Kit, code: string, q: { rewardCategory: string; rewardModelId?: string | null; rewardComboId?: string }): Promise<PwpCheck> =>
-  k.houzs<PwpCheck>(`/pwp-codes/${encodeURIComponent(code)}?${new URLSearchParams({
+export interface Reward { rewardCategory: string; rewardModelId?: string | null; rewardComboId?: string; sizeCode?: string | null }
+export interface PwpCheck { valid: boolean; reason?: string; type?: string }
+/** What lets an item be bought at its PWP or promo price. No `code` yet: another item in the same basket earns it (./basket.ts). */
+export interface Voucher { code: string; covers: (q: Reward) => Promise<PwpCheck> }
+/** A voucher the customer brings, by its code. */
+const codeVoucher = (k: Kit, code: string): Voucher => ({
+  code: code.toUpperCase(),
+  covers: (q) => k.houzs<PwpCheck>(`/pwp-codes/${encodeURIComponent(code.toUpperCase())}?${new URLSearchParams({
     rewardCategory: q.rewardCategory, ...(q.rewardModelId ? { rewardModelId: q.rewardModelId } : {}), ...(q.rewardComboId ? { rewardComboId: q.rewardComboId } : {}),
-  })}`);
+  })}`),
+});
 const NO_PWP: Record<string, string> = {
+  not_earned: 'No other item here earns a voucher for it. See promotions for which product earns one.',
   not_found: 'There is no voucher under that code.', already_used: 'That voucher was used already.', not_redeemable: 'That voucher cannot be used.',
-  reward_category_mismatch: 'That voucher is for another kind of product.', reward_model_ineligible: 'That voucher does not cover this product.',
+  reward_category_mismatch: 'That voucher is for another kind of product.', reward_model_ineligible: 'That voucher does not cover this product.', reward_combo_ineligible: 'That voucher does not cover this layout.',
 };
-export const pwpNo = (reason?: string): string => (reason && NO_PWP[reason]) || 'That voucher code cannot be used for this item.';
+const pwpNo = (reason?: string): string => (reason && NO_PWP[reason]) || 'That voucher cannot be used for this item.';
+const voucherSaid = (v: Voucher | null): string[] => (v ? [v.code ? `At its PWP price, with voucher ${v.code}` : 'At its PWP price'] : []);
 
 /* ── a sofa ───────────────────────────────────────────────────────────────── */
 
-type Sofa = Extract<Product, { kind: 'sofa' }>;
-const depthsOf = (p: Sofa): Depth[] => (p.model.sizes.length ? [...p.model.sizes].sort((a, b) => parseInt(a, 10) - parseInt(b, 10)) : ['24']);
+export type Sofa = Extract<Product, { kind: 'sofa' }>;
+export const depthsOf = (p: Sofa): Depth[] => (p.model.sizes.length ? [...p.model.sizes].sort((a, b) => parseInt(a, 10) - parseInt(b, 10)) : ['24']);
 export const seatName = (d: string): string => seatInches(d) ?? (d === 'DEFAULT' ? 'its one size' : d);
 
 export function depthOf(p: Sofa, asked?: string): Depth {
@@ -143,7 +151,7 @@ export function modulesIn(text: string): string[] | null {
   return codes.length && codes.every((c) => findModule(c)) ? codes : null;
 }
 
-const labelOf = (modules: string[][]): string => modules.map((slot) => slot[0]).join(' + ');
+export const labelOf = (modules: string[][]): string => modules.map((slot) => slot[0]).join(' + ');
 /** The sofa asked for: a saved layout by its name, or compartments laid out from left to right. */
 function layoutOf(p: Sofa, a: Asked, depth: Depth, options: ReadonlyMap<string, SofaAccessoryOption>): { layout: SofaQuickPickLayout; label: string; saved: boolean } {
   if (!a.layout) {
@@ -189,22 +197,28 @@ function whyNotWhole(p: Sofa, cells: Cell[], pieces: PlacedAccessory[], options:
   return { why: `This sofa is not complete: ${a.reason ?? 'its ends do not match'}.`, waived: false };
 }
 
-/** `onOrder`: the accessory pieces an order already has beside this sofa, where the sofa takes the place of another. */
-export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code: string; description: string; qty: number }>): Promise<Item> {
-  only(a, ['layout', 'mirrored', 'seat_size', 'sofa_accessories', 'fabric', 'colour', 'leg_height', 'special_add_ons', 'extra_charge_rm', 'extra_charge_note'], 'A sofa');
+/** The sofa asked for, laid out: one whole sofa, with its pieces on it. */
+export function laidOut(p: Sofa, a: Asked) {
   const depth = depthOf(p, a.seat_size);
   const options = new Map(p.model.accessories.map((o) => [o.modelId, o]));
+  const picked = layoutOf(p, a, depth, options);
+  const layout = { ...picked.layout, accessories: withPieces(picked.layout, a, options, depth, p.card.name) };
+  const { why, waived } = whyNotWhole(p, layout.cells, layout.accessories, options, depth);
+  if (why) throw new Refusal(why);
+  return { depth, options, picked, layout, waived };
+}
+
+/** `onOrder`: the accessory pieces an order already has beside this sofa, where the sofa takes the place of another. */
+export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code: string; description: string; qty: number }>, voucher: Voucher | null = null): Promise<Item> {
+  only(a, ['layout', 'mirrored', 'seat_size', 'sofa_accessories', 'fabric', 'colour', 'leg_height', 'special_add_ons', 'extra_charge_rm', 'extra_charge_note'], 'A sofa');
+  const { depth, options, picked, waived, layout: laid } = laidOut(p, a);
+  let layout = laid;
   const fabric = pickFabric(p.series, a);
   const [all, addons] = await Promise.all([fabrics(k), fabricAddons(k)]);
   const tier = sofaTierOfFabric(fabric, all.library, all.colours);
-  const picked = layoutOf(p, a, depth, options);
-  let { layout } = picked;
-  layout = { ...layout, accessories: withPieces(layout, a, options, depth, p.card.name) };
-  const whole = whyNotWhole(p, layout.cells, layout.accessories, options, depth);
-  if (whole.why) throw new Refusal(whole.why);
 
   let pricing = pricingOf(p, depth, tier);
-  if (!picked.saved && !whole.waived) {
+  if (!picked.saved && !waived) {
     // The custom build writes a known sofa in its standard compartments, where that is the same sofa.
     const bundle = detectBundle(layout.cells.map((c) => c.moduleId));
     const cells = bundle && canonicalConversion(layout.cells, bundle, depth, newId);
@@ -212,11 +226,11 @@ export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code
   }
   let price = priceSofaQuickPickLayout(layout, depth, pricing, options);
   let pwp = false;
-  if (a.pwp_code) {
+  if (voucher) {
     const covered = price.sofaPrice.groups.flatMap((g) => (g.comboId ? [g.comboId] : []));
     let reason: string | undefined;
     for (const rewardComboId of covered) {
-      const r = await pwpCheck(k, a.pwp_code, { rewardCategory: 'SOFA', rewardComboId });
+      const r = await voucher.covers({ rewardCategory: 'SOFA', rewardComboId });
       if (r.valid) { pwp = true; pricing = pricingOf(p, depth, tier, [rewardComboId]); price = priceSofaQuickPickLayout(layout, depth, pricing, options); break; }
       reason = r.reason;
     }
@@ -246,7 +260,7 @@ export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code
   const label = picked.saved ? picked.label : summarizeSofaCells(layout.cells, depth, null).split(' · ')[0] ?? picked.label;
   const config: SofaConfigSnapshot = {
     kind: 'sofa', productId: p.card.row.id, productName: p.card.row.name, modelId: p.model.modelId, cells: layout.cells, depth, seatUpgradeLabel: null, seatUpgradeFootrest: true,
-    ...fabricFields(fabric), fabricTierDelta: fabric ? delta : 0, ...(pwp ? { pwp: true, pwpCode: a.pwp_code!.toUpperCase() } : {}),
+    ...fabricFields(fabric), fabricTierDelta: fabric ? delta : 0, ...(pwp ? { pwp: true, pwpCode: voucher!.code } : {}),
     ...specialFields(specials), ...(leg ? { sofaLegHeight: leg.value } : {}), ...extraFields(a), ...(layout.accessories.length ? { accessories: layout.accessories } : {}),
     total, summary: `${picked.saved ? label : summarizeSofaCells(layout.cells, depth, null)}${picked.saved ? ` · ${seatInches(depth) ?? depth}` : ''}${fabric ? ` · ${fabric.fabricLabel}/${fabric.colourLabel ?? 'Colour KIV'}` : ''}`,
   };
@@ -259,7 +273,7 @@ export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code
     open: [...(fabric ? (fabric.colourId ? [] : ['colour']) : ['fabric and colour']), ...(p.legs.length && !leg ? ['leg height'] : [])],
     said: [
       `${labelOf(layout.cells.map((c) => [c.moduleId]))}, seat ${seatName(depth)}`, fabricSaid(fabric), ...(leg ? [`Leg ${leg.value}`] : []),
-      ...pieces.map((x) => `${x.qtyPerSofa} × ${x.name}${x.includedInCombo ? ' (in the combo price)' : ` at ${rm(x.unitPriceSen)}`}`), ...saidSpecials(specials), ...saidExtra(a), ...(pwp ? [`PWP voucher ${a.pwp_code!.toUpperCase()}`] : []),
+      ...pieces.map((x) => `${x.qtyPerSofa} × ${x.name}${x.includedInCombo ? ' (in the combo price)' : ` at ${rm(x.unitPriceSen)}`}`), ...saidSpecials(specials), ...saidExtra(a), ...voucherSaid(voucher),
     ],
   };
 }
@@ -270,7 +284,7 @@ export const sumOf = (lines: CartLine[]): number => lines.reduce((n, l) => n + M
 
 /* ── a mattress, a bedframe, an accessory ─────────────────────────────────── */
 
-async function sizedItem(k: Kit, p: Extract<Product, { kind: 'mattress' | 'bedframe' }>, a: Asked): Promise<Item> {
+async function sizedItem(k: Kit, p: Extract<Product, { kind: 'mattress' | 'bedframe' }>, a: Asked, voucher: Voucher | null): Promise<Item> {
   const bed = p.kind === 'bedframe' ? p : null;
   only(a, ['size', 'special_add_ons', 'extra_charge_rm', 'extra_charge_note', ...(bed ? ['fabric', 'colour', 'leg_height', 'gap', 'divan_height'] as const : [])], bed ? 'A bedframe' : 'A mattress');
   const sold = p.sizes.filter((s) => s.active);
@@ -282,8 +296,8 @@ async function sizedItem(k: Kit, p: Extract<Product, { kind: 'mattress' | 'bedfr
   const sizeLabel = SIZE_NAME[size.sizeId]!;
   let base = size.price;
   let pwp: PwpCheck | null = null;
-  if (a.pwp_code) {
-    pwp = await pwpCheck(k, a.pwp_code, { rewardCategory: p.card.category, rewardModelId: p.card.modelId });
+  if (voucher) {
+    pwp = await voucher.covers({ rewardCategory: p.card.category, rewardModelId: p.card.modelId, sizeCode: sizeIdToMfgCode(size.sizeId) });
     if (!pwp.valid) throw new Refusal(pwpNo(pwp.reason));
     if (!size.pwpPrice && pwp.type !== 'promo') throw new Refusal(`${p.card.name} ${sizeLabel} has no PWP price yet. Set it in SKU Master first.`);
     base = size.pwpPrice ?? 0;
@@ -298,7 +312,7 @@ async function sizedItem(k: Kit, p: Extract<Product, { kind: 'mattress' | 'bedfr
   const [gap, leg, divan] = [option('gap', a.gap, 'mattress gap'), option('leg_height', a.leg_height, 'leg height'), option('divan_height', a.divan_height, 'divan height')];
   const more = specialSelsSurcharge(specials) + (a.extra_charge_rm ?? 0) + delta + (leg?.surcharge ?? 0) + (divan?.surcharge ?? 0) + (gap?.surcharge ?? 0);
   const total = base + more;
-  const pwpFields = pwp ? { pwp: true as const, pwpCode: a.pwp_code!.toUpperCase(), pwpTriggerLabel: null, pwpOriginalTotal: size.price + more } : {};
+  const pwpFields = pwp ? { pwp: true as const, pwpCode: voucher!.code, pwpTriggerLabel: null, pwpOriginalTotal: size.price + more } : {};
   const shared = { productId: p.card.row.id, productName: p.card.row.name, sizeId: size.sizeId, modelId: p.card.modelId, category: p.card.category, ...pwpFields, ...extraFields(a), ...specialFields(specials), total };
   const said = [sizeLabel, ...(bed ? [fabricSaid(fabric)] : []), ...(gap ? [`Gap ${gap.value}`] : []), ...(leg ? [`Leg ${leg.value}`] : []), ...(divan ? [`Divan ${divan.value}`] : []), ...saidSpecials(specials)];
   const config: CartConfig = bed ? {
@@ -309,30 +323,28 @@ async function sizedItem(k: Kit, p: Extract<Product, { kind: 'mattress' | 'bedfr
   const lines: CartLine[] = [{ key: lineKey(), qty: pwp ? 1 : a.quantity ?? 1, config }];
   const has = (kind: string) => bed?.options.some((o) => o.kind === kind);
   return {
-    card: p.card, lines, unit: total * 100, total: sumOf(lines), said: [...said, ...saidExtra(a), ...(pwp ? [`PWP voucher ${a.pwp_code!.toUpperCase()}`] : [])],
+    card: p.card, lines, unit: total * 100, total: sumOf(lines), said: [...said, ...saidExtra(a), ...voucherSaid(voucher)],
     open: bed ? [...(fabric ? (fabric.colourId ? [] : ['colour']) : bed.series.length ? ['fabric and colour'] : []), ...(has('gap') && !gap ? ['mattress gap'] : []), ...(has('leg_height') && !leg ? ['leg height'] : []), ...(has('divan_height') && !divan ? ['divan height'] : [])] : [],
   };
 }
 
-function plainItem(p: Extract<Product, { kind: 'flat' | 'accessory' }>, a: Asked): Item {
+function plainItem(p: Extract<Product, { kind: 'flat' | 'accessory' }>, a: Asked, voucher: Voucher | null): Item {
   only(a, p.kind === 'accessory' ? ['fabric', 'colour'] : [], p.card.name);
-  if (a.pwp_code) throw new Refusal('A PWP voucher pays for a sofa, a mattress or a bedframe.');
+  if (a.remark) throw new Refusal(`The tablet has no remark for ${p.card.name}. Put it in the note of the order.`);
+  if (voucher) throw new Refusal('A PWP voucher pays for a sofa, a mattress or a bedframe.');
   if (!p.priceSen && p.kind === 'accessory') throw new Refusal(`${p.card.name} has no selling price yet.`);
   const fabric = p.kind === 'accessory' ? pickFabric(p.series, a) : null;
   const config: CartConfig = p.kind === 'accessory'
-    ? { ...sofaAccessoryConfig({ modelId: p.card.modelId, productId: p.card.row.id, name: p.card.row.name, unitPriceSen: p.priceSen!, fabric }), ...(a.remark ? { remark: a.remark } : {}) } as CartConfig
+    ? sofaAccessoryConfig({ modelId: p.card.modelId, productId: p.card.row.id, name: p.card.row.name, unitPriceSen: p.priceSen!, fabric })
     : { kind: 'flat', productId: p.card.row.id, productName: p.card.row.name, category: p.card.category, total: Math.round((p.priceSen ?? 0) / 100), summary: 'Flat price' };
-  if (a.remark && p.kind !== 'accessory') throw new Refusal(`The tablet has no remark for ${p.card.name}. Put it in the order's note.`);
   const lines: CartLine[] = [{ key: lineKey(), qty: a.quantity ?? 1, config }];
   return { card: p.card, lines, unit: config.total * 100, total: sumOf(lines), said: p.kind === 'accessory' ? [fabricSaid(fabric)] : [], open: p.kind === 'accessory' && !fabric?.colourId ? ['fabric and colour'] : [] };
 }
 
 /** The item a person describes, at today's price. */
-export async function configure(k: Kit, a: Asked): Promise<Item> {
+export async function configure(k: Kit, a: Asked, voucher: Voucher | null = a.pwp_code ? codeVoucher(k, a.pwp_code) : null): Promise<Item> {
   const p = await productOf(k, await pickCard(k, a.product));
-  if (p.kind === 'sofa') return sofaItem(k, p, a);
-  if (p.kind === 'mattress' || p.kind === 'bedframe') return sizedItem(k, p, a);
-  return plainItem(p, a);
+  if (p.kind === 'sofa') return sofaItem(k, p, a, undefined, voucher);
+  if (p.kind === 'mattress' || p.kind === 'bedframe') return sizedItem(k, p, a, voucher);
+  return plainItem(p, a, voucher);
 }
-
-export { sizeIdToMfgCode, type Series };

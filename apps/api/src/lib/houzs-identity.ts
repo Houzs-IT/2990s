@@ -79,6 +79,8 @@ export interface HouzsCaller {
 export const HR_READ = 'scm.hr.read';
 /** Every write: rates, thresholds, profiles, KPI rules, closing a period. */
 export const HR_MANAGE = 'scm.hr.manage';
+/** Placing an order in another salesperson's name. */
+export const SO_FOR_OTHERS = 'scm.so.attribute_other';
 
 /** Byte-for-byte the rule Houzs applies (services/permissions.ts): the wildcard,
  *  or an EXACT match. No prefix matching — `scm.hr` does not imply

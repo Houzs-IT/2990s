@@ -4,7 +4,7 @@
 // Houzs's: it decides whose a person may see, which are locked, and what a price is.
 // ----------------------------------------------------------------------------
 
-import { fabricTierAddon, isValidMalaysianPhone, normalizePhone, splitSofaCode, type FabricTier } from '@2990s/shared';
+import { fabricTierAddon, isValidMalaysianPhone, normalizePhone, splitSofaCode, type FabricTier, type FreeItemCampaign } from '@2990s/shared';
 import { PROCEED_PAID_THRESHOLD, meetsProceedGate } from '@2990s/shared/order-rules';
 import { PAYMENT_METHOD_DEFAULT_LABELS, type PaymentMethodCode } from '@2990s/shared/payment-methods';
 import { modelOf, sizeIdToMfgCode } from '@2990s/shared/pos/catalogue';
@@ -16,14 +16,14 @@ import { orderedSofaPrices } from '@2990s/shared/pos/sofa-fabric-change';
 import { sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { sofaBuildCompartments, specialSelSurchargeRM } from '@2990s/shared/pos/special-addons';
 import { groupSoLinesForDisplay, sortSoLinesByGroupRank } from '@2990s/shared/so-line-display';
-import { missingVariantAxes } from '@2990s/shared/so-variant-rule';
 import { z } from 'zod';
-import { fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, rowsOf, type Card, type Product } from './catalogue';
+import { fabricAddons, fabrics, openChoices, overrideFor, pickCard, pickFabric, productOf, rowsOf, type Card, type Product } from './catalogue';
 import { configure, itemShape, sofaItem, type Item } from './configure';
 import {
   EVERYONE, OWNERS, Refusal, SELLERS, anyone, change, changed, day, dayOf, filled, isSuperAdmin, mustChange, name, pick, read, rm, same, sells, sen, today, words,
   type Doing, type Kit, type Line, type Tool,
 } from './kit';
+import { choices, placeOf, sellers } from './lists';
 
 const SO = '/mfg-sales-orders';
 const at = (doc: string, more = ''): string => `${SO}/${encodeURIComponent(doc)}${more}`;
@@ -86,7 +86,7 @@ function itemsOf(o: Order): OrderItem[] {
   });
 }
 const isService = (i: OrderItem): boolean => text(i.line.item_group) === 'service' || i.line.item_code.startsWith('SVC-');
-const openOf = (i: OrderItem): string[] => [...new Set(i.rows.flatMap((l) => missingVariantAxes(l.item_group, l.variants).map((a) => a.label.toLowerCase())))];
+const openOf = (i: OrderItem): string[] => [...new Set(i.rows.flatMap((l) => openChoices(l.item_group, l.variants)))];
 const choicesOf = (i: OrderItem): Record<string, unknown> => {
   const v = i.line.variants ?? {};
   return filled({
@@ -121,27 +121,6 @@ type Field = keyof typeof FIELDS;
 const COLUMN: Record<Field, string> = { name: 'debtor_name', phone: 'phone', email: 'email', address: 'address1', address_line_2: 'address2', city: 'city', postcode: 'postcode', state: 'customer_state' };
 const LABEL: Record<Field, string> = { name: 'Name', phone: 'Phone', email: 'Email', address: 'Address', address_line_2: 'Address line 2', city: 'City', postcode: 'Postcode', state: 'State' };
 
-export interface Locality { postcode: string; city: string; state: string }
-export const localities = async (k: Kit): Promise<Locality[]> => (await k.houzs<{ localities?: Locality[] }>('/localities')).localities ?? [];
-/** A postcode, city and state that belong together, filled in from the ones given. The POS only offers such sets. */
-export async function placeOf(k: Kit, was: { postcode: string; city: string; state: string }, to: { postcode?: string; city?: string; state?: string }): Promise<{ postcode: string; city: string; state: string }> {
-  if (to.postcode === undefined && to.city === undefined && to.state === undefined) return was;
-  const all = await localities(k);
-  const fits = all.filter((l) => (to.postcode === undefined || l.postcode === to.postcode) && (to.city === undefined || same(l.city, to.city)) && (to.state === undefined || same(l.state, to.state)));
-  if (!fits.length) {
-    const near = to.postcode ? all.filter((l) => l.postcode === to.postcode) : [];
-    throw new Refusal(near.length ? `Postcode ${to.postcode} is ${[...new Set(near.map((l) => `${l.city}, ${l.state}`))].join(' or ')}.` : `${[to.postcode, to.city, to.state].filter(Boolean).join(', ')} is not in the list of Malaysian postcodes. Check it with the customer.`);
-  }
-  const one = (values: string[], what: string, keep: string): string => {
-    const set = [...new Set(values)];
-    if (set.length === 1) return set[0]!;
-    if (set.includes(keep)) return keep;
-    throw new Refusal(`That fits more than one ${what}: ${set.slice(0, 12).join(', ')}. Say which.`);
-  };
-  const state = one(fits.map((l) => l.state), 'state', was.state);
-  const city = one(fits.filter((l) => l.state === state).map((l) => l.city), 'city', was.city);
-  return { state, city, postcode: to.postcode ?? one(fits.filter((l) => l.state === state && l.city === city).map((l) => l.postcode), 'postcode', was.postcode) };
-}
 export const phoneOf = (raw: string): string => {
   const phone = normalizePhone(raw);
   if (!phone || (phone.startsWith('+60') && !isValidMalaysianPhone(phone))) throw new Refusal(`${raw} is not a phone number. Write it as 012-345 6789, or with its country code.`);
@@ -192,11 +171,6 @@ async function asItem(k: Kit, item: Item): Promise<PosHandoffItem> {
 
 export const METHOD = { Card: 'merchant', 'Bank transfer': 'transfer', Installment: 'installment', Cash: 'cash' } as const satisfies Record<string, PaymentMethodCode>;
 export const METHODS = Object.keys(METHOD) as [keyof typeof METHOD, ...Array<keyof typeof METHOD>];
-export interface DropdownOption { id: string; category: string; value: string; label: string; active: boolean; sortOrder?: number; sort_order?: number }
-/** The choices of one of the order form's lists that are switched on. */
-export const choices = async (k: Kit, category: string): Promise<DropdownOption[]> =>
-  ((await k.houzs<{ options?: DropdownOption[] }>('/so-dropdown-options')).options ?? []).filter((o) => o.category === category && o.active !== false);
-
 export const payShape = {
   amount_rm: z.number().positive().max(1_000_000).describe('In RM'), method: z.enum(METHODS),
   bank: words(80, 'Card: the bank or terminal').optional(), transfer_type: words(80, 'Bank transfer: which kind, e.g. DuitNow').optional(),
@@ -204,10 +178,10 @@ export const payShape = {
   slip_file: words(60, 'The file_id upload_link gave for the photo or PDF of the slip or receipt. Every payment needs one').optional(),
 };
 export type Pay = z.infer<z.ZodObject<typeof payShape>>;
-/** A payment as the order form takes it, checked, and in words. */
-export async function payment(k: Kit, p: Pay): Promise<{ method: PaymentMethodCode; fields: Row; said: string; slip: string }> {
+/** A payment as the order form takes it, checked, and in words. A new order does not keep which kind of transfer it was. */
+export async function payment(k: Kit, p: Pay, onNewOrder = false): Promise<{ method: PaymentMethodCode; fields: Row; said: string; slip: string }> {
   const method = METHOD[p.method];
-  const from = async (category: string, asked: string | undefined, what: string): Promise<string | null> => {
+  const from = async (category: 'payment_merchant' | 'online_type', asked: string | undefined, what: string): Promise<string | null> => {
     const all = await choices(k, category);
     if (!asked) throw new Refusal(`A ${p.method.toLowerCase()} payment needs its ${what}${all.length ? `: ${all.map((o) => o.label || o.value).join(', ')}` : ''}.`);
     return pick(all, asked, (o) => [o.label, o.value], what).value;
@@ -219,7 +193,7 @@ export async function payment(k: Kit, p: Pay): Promise<{ method: PaymentMethodCo
   if (method === 'installment' && !months) throw new Refusal(`Say over how many months: ${(await choices(k, 'installment_plan')).map((o) => o.label || o.value).join(', ')}.`);
   const fields: Row = {
     ...(method === 'merchant' ? { merchantProvider: await from('payment_merchant', p.bank, 'bank') } : {}), ...(method === 'merchant' || method === 'installment' ? { installmentMonths: months } : {}),
-    ...(method === 'transfer' ? { onlineType: await from('online_type', p.transfer_type, 'type') } : {}), ...(p.approval_code ? { approvalCode: p.approval_code } : {}),
+    ...(method === 'transfer' && !onNewOrder ? { onlineType: await from('online_type', p.transfer_type, 'type') } : {}), ...(p.approval_code ? { approvalCode: p.approval_code } : {}),
   };
   const said = [`${rm(sen(p.amount_rm))} by ${p.method.toLowerCase()}`, text(fields.merchantProvider ?? fields.onlineType), months ? `${months} months` : '', p.approval_code ? `reference ${p.approval_code}` : '', `slip "${slip.name}"`].filter(Boolean).join(', ');
   return { method, fields, said, slip: p.slip_file };
@@ -248,8 +222,7 @@ async function pickPlace(k: Kit, period: Record<string, string>, asked: string):
 }
 /** Someone whose orders this person may look at. */
 async function pickSeller(k: Kit, asked: string): Promise<{ id: string; name: string }> {
-  const [{ staff }, { reports }] = await Promise.all([k.houzs<{ staff?: Array<{ id: string; name: string; staffCode?: string; active?: boolean }> }>('/staff/pickable'), stats(k, month())]);
-  const all = (staff ?? []).filter((s) => s.active !== false);
+  const [all, { reports }] = await Promise.all([sellers(k), stats(k, month())]);
   return pick([...all, ...(reports ?? []).filter((r) => !all.some((s) => s.id === r.id))], asked, (s) => [s.name, (s as { staffCode?: string }).staffCode], 'salesperson');
 }
 
@@ -631,8 +604,7 @@ function cellsOf(i: OrderItem): Array<{ moduleId: string; x: number; y: number; 
   return [...i.rows].sort((a, b) => n(a.variants?.cellIndex) - n(b.variants?.cellIndex)).map((l) => ({ moduleId: splitSofaCode(l.item_code).sizeCode || l.item_code, x: n(l.variants?.x), y: n(l.variants?.y), rot: n(l.variants?.rot) }));
 }
 /** A free item campaign that is on, by its name. */
-export async function freeCampaign(k: Kit, asked: string, pwpCode?: string): Promise<{ id: string; name: string; maxFreeQty: number }> {
+export async function freeCampaign(k: Kit, asked: string, pwpCode?: string): Promise<FreeItemCampaign> {
   if (pwpCode) throw new Refusal('One item cannot be both a free item and a PWP reward.');
-  const { campaigns } = await k.houzs<{ campaigns?: Array<{ id: string; name: string; active: boolean; maxFreeQty: number }> }>('/free-item-campaigns');
-  return pick((campaigns ?? []).filter((c) => c.active), asked, (c) => [c.name], 'free item campaign that is on');
+  return pick(await k.houzs<FreeItemCampaign[]>('/free-item-campaigns?active=1'), asked, (c) => [c.name], 'free item campaign that is on');
 }

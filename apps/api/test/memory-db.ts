@@ -11,7 +11,9 @@ export interface MemoryDb {
   unique: Record<string, string>;
   /** Tables that fail: `table` for all of it, `table.insert` for one kind of work. */
   broken: Set<string>;
-  client: () => { from: (table: string) => unknown };
+  /** The database's own functions a test needs, by name. One that throws is refused with what it says. */
+  functions: Record<string, (args: Row) => unknown>;
+  client: () => { from: (table: string) => unknown; rpc: (name: string, args: Row) => Promise<unknown> };
 }
 
 const copy = <T>(v: T): T => structuredClone(v);
@@ -22,7 +24,10 @@ const asJsonb = (v: unknown): unknown => (Array.isArray(v) ? v.map(asJsonb) : v 
 const sent = (v: Row): Row => Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(v)) as Row).map(([k, x]) => [k, asJsonb(x)]));
 
 export function memoryDb(): MemoryDb {
-  const db: MemoryDb = { tables: {}, defaults: {}, unique: {}, broken: new Set(), client: () => ({ from }) };
+  const db: MemoryDb = { tables: {}, defaults: {}, unique: {}, broken: new Set(), functions: {}, client: () => ({ from, rpc }) };
+  const rpc = async (name: string, args: Row) => {
+    try { return { data: db.functions[name]!(copy(args)), error: null }; } catch (e) { return { data: null, error: { message: e instanceof Error ? e.message : String(e) } }; }
+  };
 
   function from(table: string) {
     const all = () => (db.tables[table] ??= []);

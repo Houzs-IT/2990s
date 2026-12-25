@@ -1,0 +1,252 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { app, db, instead, orders, screen, seen, start, writes } from '../../../test/connector';
+
+vi.mock('@supabase/supabase-js', async () => (await import('../../../test/connector')).supabase);
+
+const CAMPAIGN = { id: '11111111-1111-4111-8111-111111111111', name: 'RM 50 Home Voucher', value_centi: 5000, stock_total: 10, stock_used: 0, min_purchase_qty: 1, max_per_order: 1, terms: 'One an order.', active: true, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z' };
+beforeEach(() => start({ campaign_promos: [{ ...CAMPAIGN }] }));
+afterEach(() => { vi.unstubAllGlobals(); });
+
+const inDays = (n: number): string => new Date(Date.now() + 8 * 3_600_000 + n * 86_400_000).toISOString().slice(0, 10);
+const SOFA = { product: 'BOOQIT', layout: '1A(LHF) + 1A(RHF)', seat_size: '28', fabric: 'EZ', colour: 'EZ001', leg_height: '6' };
+const NEW = {
+  customer_name: 'Lim Wei Ling', phone: '012-345 6789', email: 'lim@example.com', race: 'Chinese', birthday: '1990-02-03', gender: 'Female',
+  address: '12 Jalan Bukit', postcode: '47300', building_type: 'Condo', emergency_contact: { name: 'Lim Ah Kow', relationship: 'Parent', phone: '012-999 8888' },
+};
+const cash = (amount_rm: number, slip_file: string) => ({ amount_rm, method: 'Cash', slip_file });
+
+describe('looking at products and prices', () => {
+  it('lists what can be sold, and what each thing costs', async () => {
+    const boss = await app('boss');
+    const all = await boss.look('browse_catalog', { category: 'Sofa Accessory' });
+    expect(all).toMatchObject({ total: 1, products: [{ name: 'Square pillow', price: 'RM 39.50' }] });
+
+    const sofa = await boss.look('product_details', { product: 'booqit' });
+    expect(sofa.layouts).toContainEqual({ name: '1A(LHF) + 1NA + 1A(RHF)', kind: 'Quick Pick', price: { 'seat 24″': 'RM 2,990', 'seat 28″': 'RM 2,990' } });
+    expect(sofa.sofa_accessories).toContainEqual({ name: 'Sand back', goes: 'Back support', price: 'RM 160.50' });
+    // Leather sells at its own price, and the prices shown are that fabric's.
+    const leather = await boss.look('product_details', { product: 'BOOQIT', fabric: 'NAPPA-FL', seat_size: '28' });
+    expect(leather).toMatchObject({ prices_are_for: 'NAPPA-FL, its dearest colour', colours: ['LFL-01 Pearl', 'LFL-02 Sand'] });
+    expect(leather.compartments.find((c: any) => c.code === '1NA')).toEqual({ code: '1NA', 'seat 28″': 'RM 2,490' });
+
+    const bed = await boss.look('product_details', { product: 'ARIA' });
+    expect(bed.sizes).toContainEqual({ size: 'Queen', price: 'RM 2,990', price_with_a_pwp_voucher: 'RM 1,490' });
+    expect((await boss.look('product_details', { product: 'AKKA-FIRM' })).comes_with_free).toContain('2 × Contour pillow');
+    expect((await boss.look('product_details', { product: 'Sofa X' })).refused).toMatch(/No product in the Catalog matches/);
+  });
+
+  it('works out a basket as the tablet does: gifts, vouchers earned and used, delivery', async () => {
+    const boss = await app('boss');
+    const one = await boss.look('price_check', { items: [{ product: 'AKKA-FIRM', size: 'King' }] });
+    expect(one).toMatchObject({ products: 'RM 2,990', delivery_fee: 'RM 250', total: 'RM 3,240', smallest_first_payment: 'RM 1,620', vouchers_it_earns: ['AKKA-FIRM earns 1 PWP voucher for a bedframe'] });
+    expect(one.items).toEqual(['1 × AKKA-FIRM, King: RM 2,990', '1 × King waterproof mattress protector: free gift (Sleep essentials)', '2 × Contour pillow: free gift (Sleep essentials)']);
+
+    // The bedframe is bought with the voucher the mattress earns, whichever is named first.
+    const two = await boss.look('price_check', { items: [{ product: 'ARIA', size: 'King', at_voucher_price: true }, { product: 'AKKA-FIRM', size: 'King' }] });
+    expect(two).toMatchObject({ products: 'RM 4,480', total: 'RM 4,730' });
+    expect(two.vouchers_it_earns).toBeUndefined();
+    expect((await boss.look('price_check', { items: [{ product: 'ARIA', size: 'King', at_voucher_price: true }] })).refused).toMatch(/No other item here earns a voucher/);
+    // One mattress pays for one bedframe, not two.
+    expect((await boss.look('price_check', { items: [{ product: 'AKKA-FIRM', size: 'King' }, { product: 'ARIA', size: 'King', at_voucher_price: true }, { product: 'ARIA', size: 'Queen', at_voucher_price: true }] })).refused).toMatch(/earns a voucher/);
+    // A voucher the customer brings.
+    expect(await boss.look('price_check', { items: [{ product: 'ARIA', size: 'King', pwp_code: 'pwp-demo-bed' }] })).toMatchObject({ products: 'RM 1,490' });
+    expect((await boss.look('price_check', { items: [{ product: 'AKKA-FIRM', size: 'King', pwp_code: 'PWP-DEMO-BED' }] })).refused).toBe('That voucher cannot be used for this item.');
+  });
+
+  it('prices a sofa with its pieces, fabric, legs and add-ons', async () => {
+    const boss = await app('boss');
+    const r = await boss.look('price_check', { items: [{ ...SOFA, sofa_accessories: [{ name: 'Back cushion', quantity: 2 }], special_add_ons: [{ name: 'Sofa Full Fabric' }], extra_charge_rm: 80, extra_charge_note: 'Longer legs', remark: 'Call first' }] });
+    // 2 × 1,990, the fabric's 125, the add-on's 250 and the charge of 80, and two cushions at 135.
+    expect(r).toMatchObject({ products: 'RM 4,705', delivery_fee: 'RM 250' });
+    expect(r.items[0]).toMatch(/^1 × BOOQIT · 1A\(LHF\) \+ 1A\(RHF\), .*EZ001.*LONGER LEGS.*Remark: Call first: RM 4,435$/i);
+    expect(r.items[1]).toBe('2 × Back cushion, Sofa accessory · EZ / EZ001 Pearl: RM 270');
+    expect(r.still_to_confirm).toBeUndefined();
+    const refused = async (more: object) => (await boss.look('price_check', { items: [{ ...SOFA, ...more }] })).refused;
+    expect(await refused({ layout: '1A(LHF) + 1NA' })).toMatch(/This sofa is not complete/);
+    expect(await refused({ layout: '3S' })).toMatch(/BOOQIT is not made with|No Quick Pick or combo/);
+    expect(await refused({ seat_size: '32' })).toBe('BOOQIT does not come in seat size 32. It comes in 24″, 28″.');
+    expect(await refused({ size: 'King' })).toBe('A sofa does not take size.');
+    expect(await refused({ extra_charge_rm: 80 })).toMatch(/Say what the extra charge is for/);
+    expect((await boss.look('price_check', { items: [SOFA, { product: 'AKKA-FIRM', size: 'King' }] })).refused).toMatch(/A sofa goes on an order of its own/);
+  });
+
+  it('takes a home voucher and the delivery fee off the products', async () => {
+    const boss = await app('boss');
+    const items = [{ product: 'AKKA-FIRM', size: 'King' }];
+    expect(await boss.look('price_check', { items, home_voucher: 'home', remove_delivery_fee: true, order_add_ons: [{ name: 'Dispose old mattress', quantity: 2 }, { name: 'Staircase', floors: 4, items: 2 }] }))
+      .toMatchObject({ order_add_ons: '2 × Dispose old mattress, Staircase carry, 2 items to floor 4: RM 600', delivery_fee: 'RM 250, RM 250 of it removed and taken off the products', home_voucher: 'RM 50 Home Voucher: less RM 50', total: 'RM 3,540' });
+    expect(await boss.look('price_check', { items, goes_with_order: 'DEMO-SO-0000' })).toMatchObject({ delivery_fee: 'RM 125, at the rate for a second order' });
+    // Free under a campaign: two of the three, and the third is paid for.
+    expect((await boss.look('price_check', { items: [{ product: 'Contour pillow', quantity: 3, free_under: 'complimentary' }] })).items)
+      .toEqual(['1 × Contour pillow: RM 99', '2 × Contour pillow: free under Demo complimentary sleep accessory']);
+    expect((await boss.look('price_check', { items: [{ product: 'ARIA', size: 'King', free_under: 'complimentary' }] })).refused).toMatch(/does not cover/);
+  });
+});
+
+describe('the cart and quotes', () => {
+  it('fills the cart of the tablet, changes it and empties it', async () => {
+    const boss = await app('boss');
+    expect(await boss.look('see_cart')).toMatchObject({ items: [] });
+    const put = await boss.propose('change_cart', { add: [{ product: 'AKKA-FIRM', size: 'King' }, { product: 'ARIA', size: 'King', at_voucher_price: true }] });
+    expect(put.shown).toContain('1 × ARIA, King');
+    expect(writes()).toEqual([]);
+    expect(await put.yes()).toMatch(/^Done/);
+    const cart = (await screen('GET', '/pos-cart')).lines;
+    expect(cart.map((l: any) => [l.config.productName, l.qty, l.config.total])).toEqual([['2990 AKKA-FIRM MATTRESS (183X190X31CM)', 1, 2990], ['ARIA BEDFRAME KING', 1, 1490], ['King waterproof mattress protector', 1, 0], ['Contour pillow', 2, 0]]);
+    // The bedframe carries the very code Houzs gave for the mattress.
+    const codes = (await screen('GET', '/pwp-codes/mine')).codes;
+    expect(codes).toMatchObject([{ cartLineKey: cart[0].key, code: cart[1].config.pwpCode }]);
+
+    expect(await boss.refused('change_cart', { remove: ['AKKA-FIRM'] })).toMatch(/ARIA is bought with the voucher that item earns/);
+    expect(await boss.refused('change_cart', { set_quantity: [{ item: 'ARIA', quantity: 2 }] })).toMatch(/one for each/);
+    expect(await boss.refused('change_cart', { remove: ['3'] })).toMatch(/free gift: it follows/);
+    await (await boss.propose('change_cart', { remove: ['2'], set_quantity: [{ item: 'AKKA-FIRM', quantity: 2 }] })).yes();
+    expect((await boss.look('see_cart'))).toMatchObject({ items: ['1. 2 × AKKA-FIRM, King: RM 5,980', '2. 2 × King waterproof mattress protector: free gift (Sleep essentials)', '3. 4 × Contour pillow: free gift (Sleep essentials)'], subtotal: 'RM 5,980' });
+    await (await boss.propose('change_cart', { empty: true })).yes();
+    expect((await screen('GET', '/pos-cart')).lines).toEqual([]);
+    expect((await screen('GET', '/pwp-codes/mine')).codes).toEqual([]);
+  });
+
+  it('saves a quote, changes it, loads it and deletes it', async () => {
+    const boss = await app('boss');
+    const save = await boss.propose('save_quote', { customer_name: 'Mr Tan', phone: '0123456789', items: [{ ...SOFA, colour: undefined }] });
+    expect(save.shown).toMatch(/Still to confirm: BOOQIT.*fabric and colour/);
+    expect(await save.yes()).toMatch(/^Done/);
+    expect(await boss.look('find_quotes', { search: 'tan' })).toMatchObject({ total: 1, quotes: [{ customer: 'Mr Tan', phone: '+60123456789', total: 'RM 4,105' }] });
+    await (await boss.propose('edit_quote', { quote: 'Mr Tan', add: [{ product: 'Contour pillow', quantity: 2 }] })).yes();
+    expect((await boss.look('find_quotes')).quotes[0]).toMatchObject({ total: 'RM 4,303', subtotal: 'RM 4,303' });
+    await (await boss.propose('change_cart', { load_quote: 'Mr Tan' })).yes();
+    expect((await screen('GET', '/pos-cart')).sourceQuoteId).toBe((await screen('GET', '/quotes')).quotes[0].id);
+    await (await boss.propose('delete_quote', { quote: 'Mr Tan' })).yes();
+    expect((await screen('GET', '/quotes')).quotes).toEqual([]);
+    expect((await boss.look('find_quotes', {})).total).toBe(0);
+  });
+});
+
+describe('placing an order', () => {
+  it('asks for what the handover asks for, before it offers anything', async () => {
+    const boss = await app('boss');
+    const slip = await boss.file();
+    const items = [{ product: 'AKKA-FIRM', size: 'King' }];
+    const why = await boss.refused('create_order', { items, customer_name: 'Lim', phone: '0123456789', payments: [cash(500, slip)] });
+    expect(why).toContain('Email required');
+    expect(why).toContain('Birthday required');
+    expect(why).toContain('Emergency contact name is required');
+    expect(why).toContain('Building type required');
+    expect(why).toContain('Total collected must be at least RM 1,620 (50% deposit)');
+    expect(await boss.refused('create_order', { ...NEW, items, payments: [{ amount_rm: 1620, method: 'Card', bank: 'GHL' }] })).toMatch(/Get a link with upload_link/);
+    expect(await boss.refused('create_order', { ...NEW, items, payments: [{ amount_rm: 1620, method: 'Card', bank: 'GHL', slip_file: slip }] })).toMatch(/approval code/);
+    expect(await boss.refused('create_order', { ...NEW, items, delivery_date: inDays(3), processing_date: inDays(2), payments: [cash(1620, slip)] })).toMatch(/earliest delivery date for these items is/);
+    expect(await boss.refused('create_order', { ...NEW, items: [{ product: 'ARIA', size: 'King' }], delivery_date: inDays(40), processing_date: inDays(20), payments: [cash(3240, slip)] })).toMatch(/For further notice[\s\S]*Still to confirm: ARIA BEDFRAME KING/);
+    expect(await boss.refused('create_order', { ...NEW, items, payments: [cash(5000, slip)] })).toMatch(/exceeds the order total/);
+    expect(orders()).toHaveLength(1);
+  });
+
+  it('places it with its slip, dates, voucher and add-ons, and tidies up', async () => {
+    const boss = await app('boss');
+    await (await boss.propose('save_quote', { customer_name: 'Lim Wei Ling', items: [{ product: 'AKKA-FIRM', size: 'King' }] })).yes();
+    const slip = await boss.file();
+    const seenBefore = writes().length;
+    const ask = await boss.propose('create_order', {
+      ...NEW, quote: 'Lim Wei Ling', home_voucher: 'home', order_add_ons: [{ name: 'Dispose old mattress' }], delivery_date: inDays(40), processing_date: inDays(20),
+      payments: [{ amount_rm: 1000, method: 'Card', bank: 'GHL', approval_code: 'A1', slip_file: slip }, { amount_rm: 700, method: 'Bank transfer', approval_code: 'B2', slip_file: slip }],
+    });
+    expect(ask.shown).toContain('RM 3,290');
+    expect(ask.shown).toContain('RM 1,590');
+    expect(ask.shown).toContain('Lim Wei Ling, +60123456789, lim@example.com, new customer, Chinese, Female, 1990-02-03');
+    expect(ask.shown).toContain('no customer signature');
+    expect(writes()).toHaveLength(seenBefore);
+    const done = await ask.yes();
+    const [, doc] = /Order (DEMO-SO-\d+) is placed\..*The customer has earned: PWP-DEMO-\d+ \(PWP, for a bedframe\)/.exec(done)!;
+
+    const made = orders()[1]!;
+    expect(made.salesOrder).toMatchObject({ debtor_name: 'Lim Wei Ling', phone: '+60123456789', customer_type: 'NEW', postcode: '47300', city: 'Petaling Jaya', customer_state: 'Selangor', building_type: 'Condo', customer_delivery_date: inDays(40), processing_date: inDays(20), emergency_contact_phone: '+60129998888', venue: 'Demo Showroom', total_revenue_sen: 329000, paid_sen_total: 170000 });
+    expect(made.payments).toHaveLength(2);
+    expect(made.items.filter((i) => i.variants?.freeGift)).toHaveLength(2);
+    const sent = writes().find((w) => w.path === '/mfg-sales-orders')!;
+    expect(sent.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
+    expect((sent.body as any).signatureB64).toBeUndefined();
+    expect(db.tables.campaign_promo_redemptions).toMatchObject([{ status: 'APPLIED', applied_centi: 5000, so_doc_no: doc, customer_name: 'Lim Wei Ling', redeemed_by_name: 'Owner' }]);
+    expect((await screen('GET', '/quotes')).quotes).toEqual([]);
+  });
+
+  it('uses a voucher earned in the same order, and removes the delivery fee', async () => {
+    const boss = await app('boss');
+    const slip = await boss.file();
+    const bed = { product: 'ARIA', size: 'King', fabric: 'BF', colour: 'BF-01', gap: '10', leg_height: '2', divan_height: '8' };
+    const facts = await boss.look('product_details', { product: 'ARIA' });
+    const first = (xs: string[]) => xs[0]!.replace(/ \(.*/, '');
+    const items = [{ product: 'AKKA-FIRM', size: 'King' }, { ...bed, gap: first(facts.mattress_gaps), leg_height: first(facts.leg_heights), divan_height: first(facts.divan_heights), at_voucher_price: true }];
+    const ask = await boss.propose('create_order', { ...NEW, items, remove_delivery_fee: true, payments: [cash(4000, slip)] });
+    expect(ask.shown).toMatch(/PWP price/);
+    await ask.yes();
+    const made = orders()[1]!;
+    const pwp = made.items.find((i) => i.item_group === 'bedframe')!;
+    expect(pwp.variants.pwpCode).toMatch(/^PWP-DEMO-/);
+    expect(made.items.reduce((n, i) => n + i.discount_sen, 0)).toBe(25000);
+    expect(made.salesOrder.note).toBe('Delivery fee RM 250 removed at POS by Owner. Discounted from products.');
+  });
+
+  it('fills in a returning customer, and says so', async () => {
+    const boss = await app('boss');
+    const slip = await boss.file();
+    const ask = await boss.propose('create_order', { customer_name: 'demo customer', phone: '012-000 0000', items: [{ product: 'AKKA-FIRM', size: 'King' }], payments: [cash(1620, slip)] });
+    expect(ask.shown).toContain('1 Demo Lane, 47300, Petaling Jaya, Selangor, Landed');
+    expect(ask.shown).toContain('existing customer');
+    expect(ask.shown).toContain('from their last order, DEMO-SO-0000');
+    await ask.yes();
+    expect(orders()[1]!.salesOrder).toMatchObject({ customer_type: 'EXISTING', address1: '1 Demo Lane', emergency_contact_name: 'Demo Contact', customer_delivery_date: null });
+  });
+
+  it('gives the vouchers back when Houzs refuses the order', async () => {
+    const boss = await app('boss');
+    const slip = await boss.file();
+    instead['POST /mfg-sales-orders'] = () => Response.json({ error: 'pricing_drift', itemCode: 'AKKA-FIRM MATT (K)', client: 299000, server: 319000, lineIdx: 0 }, { status: 400 });
+    const items = [{ product: 'AKKA-FIRM', size: 'King' }];
+    const said = await (await boss.propose('create_order', { ...NEW, items, home_voucher: 'home', payments: [cash(1700, slip)] })).yes();
+    expect(said).toMatch(/Houzs prices AKKA-FIRM MATT \(K\) at RM 3,190, not RM 2,990/);
+    expect(db.tables.campaign_promo_redemptions).toMatchObject([{ status: 'RELEASED' }]);
+    expect(db.tables.campaign_promos![0]!.stock_used).toBe(0);
+    expect((await screen('GET', '/pwp-codes/mine')).codes).toEqual([]);
+    // Then the person may take the price Houzs gave, as the tablet offers. Never a lower one.
+    expect(await boss.look('price_check', { items: [{ ...items[0], houzs_price_rm: 3190 }] })).toMatchObject({ products: 'RM 3,190' });
+    expect((await boss.look('price_check', { items: [{ ...items[0], houzs_price_rm: 2000 }] })).refused).toMatch(/only be taken when it is higher/);
+  });
+
+  it('is not for the marketing account, and only the office starts an empty one', async () => {
+    const mkt = await app('mkt');
+    await expect(mkt.look('create_order')).resolves.toMatchObject({ refused: expect.stringMatching(/not for this account|marketing/i) });
+    instead['POST /mfg-sales-orders'] = (body) => ({ docNo: `EMPTY-${body.items.length}` });
+    const boss = await app('boss');
+    const ask = await boss.propose('create_empty_order', { customer_name: 'Office', phone: '0123456789', postcode: '47300', address: '1 Road' });
+    expect(ask.shown).toContain('1 Road, 47300, Petaling Jaya, Selangor');
+    expect(await ask.yes()).toContain('EMPTY-0');
+    const sales = await app('sales');
+    expect((await sales.look('create_empty_order', { customer_name: 'x' })).refused).toBeTruthy();
+  });
+});
+
+describe('Quick Picks', () => {
+  it('saves one for everyone, with its pieces, and prices it again from its name', async () => {
+    const boss = await app('boss');
+    await (await boss.propose('save_quick_pick', { product: 'BOOQIT', layout: '2A(LHF) + 1A(RHF)', seat_size: '28', name: 'Family corner', sofa_accessories: [{ name: 'Back cushion', quantity: 1 }] })).yes();
+    const sent = writes().at(-1)!;
+    expect(sent).toMatchObject({ path: '/sofa-quick-picks', body: { baseModel: 'BOOQIT', modules: [['2A(LHF)'], ['1A(RHF)']], depth: '28', label: 'Family corner' } });
+    expect((await boss.look('price_check', { items: [{ product: 'BOOQIT', layout: 'family corner', seat_size: '24' }] })).items).toHaveLength(2);
+    expect(await boss.refused('save_quick_pick', { product: 'BOOQIT', layout: '2A(LHF) + 1A(RHF)', seat_size: '28', name: 'family corner' })).toMatch(/already has a Quick Pick called/);
+    await (await boss.propose('delete_quick_pick', { product: 'BOOQIT', quick_pick: 'Family corner' })).yes();
+    expect((await boss.look('product_details', { product: 'BOOQIT' })).layouts.some((l: any) => l.name === 'Family corner')).toBe(false);
+  });
+
+  it('keeps a salesperson\'s own to themselves, for an owner to share', async () => {
+    const sales = await app('sales');
+    await (await sales.propose('save_quick_pick', { product: 'BOOQIT', layout: '1A(LHF) + 1A(RHF)', seat_size: '28', name: 'Mine' })).yes();
+    expect(writes().at(-1)).toMatchObject({ path: '/personal-quick-picks', body: { label: 'Mine' } });
+    expect((await sales.look('share_quick_pick', { product: 'BOOQIT', quick_pick: 'Mine' })).refused).toBeTruthy();
+    const boss = await app('boss');
+    await (await boss.propose('share_quick_pick', { product: 'BOOQIT', quick_pick: 'Mine' })).yes();
+    expect((await screen('GET', '/personal-quick-picks')).picks).toEqual([]);
+    expect((await screen('GET', '/sofa-quick-picks?baseModel=BOOQIT')).picks[0]).toMatchObject({ label: 'Mine' });
+    expect(seen.some((s) => s.method === 'DELETE' && s.path.startsWith('/personal-quick-picks/'))).toBe(true);
+  });
+});
