@@ -47,7 +47,7 @@ import { useProductModels, type ProductModelRow } from '../../lib/products/produ
 import { sofaComboCharges } from '../../lib/products/sofa-tier-charges';
 import { comboAccessoryChoices, fmtAccessoryPrice, isPriced } from '../../lib/sofa-accessories';
 import { SOFA_TIER_NAME, SOFA_TIER_SHORT, type ComboTierPricesWire } from '../../lib/sofa-price-tiers';
-import { SofaTierBar, SofaTierToggle } from './SofaTierToggle';
+import { SofaTierHint, SofaTierToggle } from './SofaTierToggle';
 
 // Seat heights mirror the live Maintenance pool (Products → Maintenance
 // → Sofa → Sizes; config key `sofaSizes`). This fallback only shows if that
@@ -195,30 +195,35 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
         )}
       </div>
 
-      {/* Filters */}
+      {/* Filters, with the tier at the right end; under them the count, with what
+          the tier is for. As in SKU Master (owner 2026-12-25). */}
       <div style={{
-        display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px',
+        display: 'flex', flexDirection: 'column', gap: 6, padding: '12px 16px',
         background: 'var(--c-paper)', borderRadius: 'var(--radius-md)',
         border: '1px solid var(--line)',
       }}>
-        <select
-          value={baseModelFilter}
-          onChange={(e) => setBaseModelFilter(e.target.value)}
-          aria-label="Model"
-          style={selectStyle}
-        >
-          <option value="">All models</option>
-          {baseModels.map((m) => <option key={m.code} value={m.code}>{m.name}</option>)}
-        </select>
-        <div style={{ flex: 1 }} />
-        <span style={{
-          fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-13)', color: 'var(--fg-soft)',
-        }}>
-          {total} {total === 1 ? 'rule' : 'rules'}
-        </span>
+        <div style={{ ...splitRow, alignItems: 'center' }}>
+          <select
+            value={baseModelFilter}
+            onChange={(e) => setBaseModelFilter(e.target.value)}
+            aria-label="Model"
+            style={selectStyle}
+          >
+            <option value="">All models</option>
+            {baseModels.map((m) => <option key={m.code} value={m.code}>{m.name}</option>)}
+          </select>
+          <SofaTierToggle value={tier} onChange={setTier} />
+        </div>
+        {/* Reversed, so that on a narrow screen the text stays under the toggle. */}
+        <div style={{ ...splitRow, flexWrap: 'wrap-reverse', alignItems: 'baseline' }}>
+          <span style={{
+            fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-13)', color: 'var(--fg-soft)',
+          }}>
+            {total} {total === 1 ? 'rule' : 'rules'}
+          </span>
+          <SofaTierHint value={tier} />
+        </div>
       </div>
-
-      <SofaTierBar value={tier} onChange={setTier} />
 
       {/* List */}
       {combosQ.isLoading ? (
@@ -1206,6 +1211,14 @@ function ModalShell({
     </div>
   );
 }
+
+/** One thing at each end, the second under the first when there is no room. */
+const splitRow: CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  justifyContent: 'space-between',
+  gap: '8px 24px',
+};
 
 const selectStyle: CSSProperties = {
   fontFamily: 'var(--font-sans)',
