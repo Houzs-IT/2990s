@@ -846,8 +846,7 @@ yet — it says so, and the combo matches nothing until a sofa can carry the pie
 combo's **label is only text**: 8212's first two combos had the pieces typed into the
 label and none in the combo, so the set would have charged them on top. The card's
 "Includes …" line is the real content. Modules and pieces are fixed at create (Houzs's PUT
-keeps the original's); to change them, create a new combo and delete the old one. Delete
-retires one version, so an edited combo's earlier version comes back until it is deleted too.
+keeps the original's); to change them, create a new combo and delete the old one.
 Prices are asked for only at the **seat heights the Model sells** (Modular › sizes), plus any
 that already has one, marked "not sold by …": Maintenance lists 14, and a price at a height
 the Model does not sell never applies (8212's went in under Flat while it sells DEFAULT).
@@ -994,16 +993,24 @@ on top of that price, with levels of its own (No add-on / Add-on A / Add-on B).
   `sellingPriceSen` per height + tier); combos in Combo Pricing (`tier_prices` on the
   combo's own row: vouchers, gifts and delivery rules name a combo by its id, so a tier is
   never a second row).
+- **Combo Pricing keeps the tiers apart** (owner 2026-12-25: with 8212's set priced at P2
+  only, its card was on P1 too, and deleting it there took the P2 price). A tier lists the
+  combos it sells, at their own price or, in grey, the one they sell at there; the others get
+  one line. The bin shows only where the tier has a price of its own, and deletes that price,
+  saved as an edit is. The whole combo goes with its last price or on request, and then EVERY
+  version is retired (`useDeleteSofaCombo`): Houzs's DELETE retires one, and the one before
+  it went back on sale.
 - 🔑 **The rule** (`sofaTierWalk` + `groupPrice`, the same in Houzs's copies): the fabric's
   own tier, else each cheaper one, never a dearer one. A blank P1 has nothing cheaper, so it
   is P2's, module by module and height by height. A module with a price at a nearer tier
   can't join a cheaper tier's combo, so a leather sofa is never sold at the ordinary combo
-  price. Colour KIV = the series' dearest colour. No fabric yet, or one with no tier = P2.
+  price. Colour KIV = the series' dearest colour. No fabric yet ("Confirm later" included),
+  or one with no tier = P2.
 - The grey figures in SKU Master and Combo Pricing are the engine's answer for a blank cell
   (`lib/products/sofa-tier-charges.ts`), not a guess: keep them that way.
 - An order line keeps the tier it was sold at (`variants.sofaPriceTier`, written by Houzs;
-  absent = Price 2, or from before the move). A new fabric in My Orders moves the sofa by the difference between
-  today's prices at the two tiers, and not at all within one tier
+  absent = Price 2, or a line from before the move). A new fabric in My Orders moves the sofa
+  by the difference between today's prices at the two tiers, and not at all within one tier
   (`lib/sofa-fabric-change.ts` shows what Houzs's `tbc-update` books). Read the tier of a
   chosen fabric live (`sofaTierOfFabric`); never store it in the cart.
 - Bedframes have no price per tier: only the add-on.
