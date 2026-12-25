@@ -237,9 +237,10 @@ export const SOFA_MODULES: readonly SofaModuleSpec[] = [
   // depth. The dashed lines are a stitching design, one about every 36cm as the
   // owner sketched them, not seats; `cushions` is only how many back cushions
   // sit at their usual ~60-70cm width. Without a spec the canvas dropped these,
-  // so a Model offering only them showed an empty Custom palette. Pricing
-  // needs no spec — both this file and Houzs's copy price a cell from its
-  // Model SKU ({MODEL}-7FT) by code. Shortest first.
+  // so a Model offering only them showed an empty Custom palette. Shortest first.
+  // ⚠️ Houzs's copy holds the same four sizes (LENGTH_MODULES there). Without
+  // them it cannot see two of them touch, so it never finds their combo and
+  // refuses the order at the combo's price (8212, 2026-12-25).
   { id: '4FT', group: 'By length', label: '4FT · No arms, no back', w: 122, d: 95, cushions: 2, fixedLength: true, bare: true, designLines: 2 },
   { id: '5FT', group: 'By length', label: '5FT · No arms, no back', w: 152, d: 95, cushions: 2, fixedLength: true, bare: true, designLines: 3 },
   { id: '6FT', group: 'By length', label: '6FT · No arms, no back', w: 183, d: 95, cushions: 3, fixedLength: true, bare: true, designLines: 4 },
@@ -926,7 +927,7 @@ const MODULE_EDGES_BASE: Record<string, [EdgeType, EdgeType, EdgeType, EdgeType]
   '1S(L)': ['arm', 'back', 'arm', 'front'],
   // Bare bases sold by length (8210) — no arms, so a clip-on arm (Sofa
   // Accessory) can go on either end. The back stays 'back': it is where the
-  // back cushions go, and nothing joins there.
+  // back cushions go. Two of these join on any side (hasConnectingContact).
   '7FT': ['open', 'back', 'open', 'front'],
   '6FT': ['open', 'back', 'open', 'front'],
   '5FT': ['open', 'back', 'open', 'front'],
@@ -1215,10 +1216,15 @@ export const edgeContacts = (a: Cell, b: Cell, depth: Depth): EdgePair[] => {
  *  (one shoved against another's seat-front) OR back-to-back (backrest against
  *  backrest) are two separate sofas, not one "Whole sofa". Every valid layout
  *  (straight run / L / U / corner) connects via sides, so nothing legit
- *  regresses. */
+ *  regresses.
+ *  Two bare bases are the exception (8212, owner 2026-12-25): with no backrest
+ *  and no arms all four sides are alike, so they join wherever they touch, and a
+ *  6FT turned against a 7FT is the L it is sold as. Which way round it was turned
+ *  can't be seen on it, so it must not decide the price either. */
 const hasConnectingContact = (a: Cell, b: Cell, depth: Depth): boolean => {
   const contacts = edgeContacts(a, b, depth);
   if (contacts.length === 0) return false;
+  if (findModule(a.moduleId)?.bare && findModule(b.moduleId)?.bare) return true;
   const ea = cellEdges(a);
   const eb = cellEdges(b);
   const connectable = (t: EdgeType | undefined): boolean => t === 'arm' || t === 'open';
