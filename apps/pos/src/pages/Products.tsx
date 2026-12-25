@@ -134,7 +134,7 @@ import { StartsFromField, UpgradePriceChanges } from '../components/products/Upg
 import { upgradePricesOn, useUpgradePrices, type UpgradePriceChange } from '../lib/upgrade-prices';
 import { FabricAllowedSection } from '../components/products/FabricAllowedSection';
 import { SofaComboTab } from '../components/products/SofaComboTab';
-import { SofaTierBar } from '../components/products/SofaTierToggle';
+import { SofaTierHint, SofaTierToggle } from '../components/products/SofaTierToggle';
 import { sofaModuleCharges } from '../lib/products/sofa-tier-charges';
 import { PwpRulesTab } from '../components/products/PwpRulesTab';
 import { CampaignPromosTab } from '../components/products/CampaignPromosTab';
@@ -1882,6 +1882,7 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
       a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.code.localeCompare(b.code),
     );
   }, [allRows, productModels, category, supportsModelFilter]);
+  const showModelRail = categoryModels.length > 1;
 
   // Apply Model filter (only when current category supports it + a specific
   // model is picked).
@@ -2088,22 +2089,32 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
           extras behind a "More (N) ▼" pill that opens a searchable popover.
           The currently-selected Model is always promoted into the visible
           row so commander can see the active filter without opening the
-          popover. */}
-      {supportsModelFilter && categoryModels.length > 1 && (
-        <ModelFilterRail
-          models={categoryModels}
-          activeModel={modelFilter}
-          onChange={setModelFilter}
-        />
-      )}
-
-      {isSofaView && <SofaTierBar value={sofaTier} onChange={setSofaTier} />}
-
-      <p className={styles.eyebrow}>
-        {isLoading
-          ? 'Loading products…'
-          : `${rows.length} products · Production configs from SKU sheet`}
-      </p>
+          popover.
+          The sofa price tier is at the end of the same row, and what the tier
+          is for beside the count: neither takes a row of its own (owner
+          2026-12-25). */}
+      <div className={styles.listHead}>
+        {(showModelRail || isSofaView) && (
+          <div className={styles.filterRow}>
+            {showModelRail && (
+              <ModelFilterRail
+                models={categoryModels}
+                activeModel={modelFilter}
+                onChange={setModelFilter}
+              />
+            )}
+            {isSofaView && <SofaTierToggle value={sofaTier} onChange={setSofaTier} />}
+          </div>
+        )}
+        <div className={styles.countRow}>
+          <p className={styles.eyebrow}>
+            {isLoading
+              ? 'Loading products…'
+              : `${rows.length} products · Production configs from SKU sheet`}
+          </p>
+          {isSofaView && <SofaTierHint value={sofaTier} />}
+        </div>
+      </div>
 
       {error && !isLoading && (
         <div className={styles.bannerWarn}>
@@ -2705,10 +2716,9 @@ const ModelFilterRail = ({
       ref={wrapperRef}
       className={styles.categoryChips}
       style={{
-        marginTop: 'var(--space-2)',
+        marginRight: 'auto',
         flexWrap: 'wrap',
         position: 'relative',
-        rowGap: 'var(--space-2)',
       }}
     >
       <CategoryChip

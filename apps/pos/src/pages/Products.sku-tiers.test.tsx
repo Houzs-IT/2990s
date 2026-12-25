@@ -45,6 +45,19 @@ const open = async () => {
 };
 
 describe('SKU Master sofa prices by fabric tier', () => {
+  it('keeps the toggle on the Models’ row, and what the tier is for beside the count', async () => {
+    const other = { ...sku('1NA', []), id: 'id-other', code: 'LOTTI-1NA', name: 'LOTTI 1NA', base_model: 'LOTTI', model_name: 'LOTTI' };
+    const read = api.fetch.getMockImplementation()!;
+    api.fetch.mockImplementation(async (path: string) => (path.startsWith('/mfg-products') ? { products: [...PRODUCTS, other] } : read(path)));
+    await open();
+    const toggle = screen.getByRole('group', { name: 'Price tier' });
+    expect(toggle.parentElement).toContainElement(screen.getByRole('button', { name: 'All Models' }));
+    const count = screen.getByText(/^3 products/).parentElement;
+    expect(count).toHaveTextContent('Used for every fabric');
+    fireEvent.click(screen.getByRole('button', { name: 'P3 (HL)' }));
+    expect(count).toHaveTextContent('Used when the fabric is set to Price 3 (HL)');
+  });
+
   it('shows the tier picked, with what a blank cell sells at instead', async () => {
     await open();
     expect(row('2A(LHF)')).toHaveTextContent('RM 1,990.00');
