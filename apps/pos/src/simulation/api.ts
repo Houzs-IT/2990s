@@ -14,6 +14,7 @@ import { comboTierPricesOf, sofaTierOfFabric } from '../lib/sofa-price-tiers';
 import { monthBoundsMy, rangeBoundsMy } from '../../../api/src/lib/my-time';
 import * as fixtures from './fixtures';
 import { marketingDispatch, resetMarketingSimulation, simulationPersona } from './marketing';
+import { productListsDispatch, resetProductLists } from './product-lists';
 import { orderDeliveryFee, productPromosDispatch, resetProductPromos } from './product-promos';
 import { productStoriesDispatch, resetProductStories } from './product-stories';
 import { commissionDispatch, commissionOrdersDispatch, resetCommissionSimulation } from './commission';
@@ -138,7 +139,7 @@ function createStoredOrder(body: Row, docNo: string): StoredOrder {
     const catalog = fixtures.addons.find((x) => x.id === a.id);
     if (!catalog) continue;
     const qty = catalog.kind === 'floors_items' ? Math.max(0, Number(a.floorsCount ?? 0) - 2) * Number(a.itemsCount ?? 0) : Number(a.qty ?? 1);
-    items.push(lineFromPayload({ itemCode: catalog.serviceSku, itemGroup: 'service', description: catalog.label, qty, unitPriceSen: (catalog.perFloorItem ?? catalog.price) * 100 }, items.length));
+    items.push(lineFromPayload({ itemCode: catalog.serviceSku ?? 'SVC-ADDON', itemGroup: 'service', description: catalog.label, qty, unitPriceSen: (catalog.perFloorItem ?? catalog.price) * 100 }, items.length));
   }
   // As Houzs: whoever was picked, but only for a caller who may book for others.
   const seller = fixtures.SIMULATION_COLLEAGUES.find((s) => s.id === body.salespersonId && simulationPersona() === 'director');
@@ -261,7 +262,7 @@ function catalogPhotos(rows: typeof fixtures.products) {
 async function dispatch(path: string, params: URLSearchParams, method: string, body: Row, headers: Headers, rawBody: string): Promise<Response> {
   const store = getStore();
   if (path === '/simulation/audit') return json(getSimulationAudit());
-  if (path === '/simulation/reset' && method === 'POST') { resetSimulation(); resetMarketingSimulation(); resetCommissionSimulation(); resetProductStories(); resetAiConnector(); resetProductPromos(); return json({ ok: true }); }
+  if (path === '/simulation/reset' && method === 'POST') { resetSimulation(); resetMarketingSimulation(); resetCommissionSimulation(); resetProductStories(); resetAiConnector(); resetProductLists(); resetProductPromos(); return json({ ok: true }); }
   const persona = simulationPersona();
   if (path === '/auth/me') {
     return json({ user: persona === 'marketing'
@@ -277,6 +278,8 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
       : null;
     return json({ staff: [who ? { ...fixtures.SIMULATION_STAFF, ...who } : fixtures.SIMULATION_STAFF, ...(path === '/staff/pickable' ? fixtures.SIMULATION_COLLEAGUES : [])] });
   }
+  const lists = productListsDispatch(path, method, body, params);
+  if (lists) return lists;
   const promos = productPromosDispatch(path, method, body, params, store.redemptions);
   if (promos) return promos;
   const marketing = marketingDispatch(path, method, body);

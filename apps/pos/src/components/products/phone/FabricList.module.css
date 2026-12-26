@@ -1,0 +1,5 @@
+.series { padding: 12px 0; }
+.series a { min-height: 52px; }
+.series [data-plain] { color: var(--fg-muted); }
+/* The field takes the place of the tabs, and stays under the header like them. */
+.search { display: contents; }

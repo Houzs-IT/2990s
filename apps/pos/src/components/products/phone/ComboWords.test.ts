@@ -55,6 +55,19 @@ describe('the history of a combo', () => {
     ]);
   });
 
+  it('shows prices that wait for a day once, as they were saved last', () => {
+    const first = version({ id: 'first' });
+    const wait = (id: string, sen: number, more = {}) => version({ id, effectiveFrom: '2027-01-01', createdAt: `2026-12-2${id}T02:00:00Z`, sellingPricesByHeight: { '24': sen }, ...more });
+    expect(comboHistory([first, wait('1', 459000), wait('2', 479000)], '2026-12-27').map((d) => [d.id, d.waiting, d.changes])).toEqual([
+      ['2', true, [{ what: 'Price 2 · 24″', was: 'RM 4,490', now: 'RM 4,790' }]],
+      ['first', false, [{ what: 'Price 2 · 24″', was: '–', now: 'RM 4,490' }]],
+    ]);
+    // Taken back before it started, the combo itself was never deleted.
+    expect(comboHistory([first, wait('1', 459000, { deletedAt: '2026-12-26T02:00:00Z' })], '2026-12-27')[0]).toEqual(
+      { id: '1', day: '2026-12-26', changes: [{ what: 'Prices for 1 Jan', was: 'RM 4,590', now: 'taken back' }] },
+    );
+  });
+
   it('puts a deleted version on the day it was deleted, and compares nothing with it', () => {
     const gone = version({ id: 'gone', deletedAt: '2026-12-18T17:30:00Z' }); // 01:30 on the 19th in Malaysia
     const again = version({ id: 'again', effectiveFrom: '2026-12-20', createdAt: '2026-12-20T02:00:00Z' });

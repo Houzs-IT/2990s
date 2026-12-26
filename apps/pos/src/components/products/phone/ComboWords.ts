@@ -47,16 +47,21 @@ export function comboHistory(versions: readonly SofaComboRule[], today: string):
     const prices = (v: SofaComboRule | undefined, tier: SofaPriceTier, kind: 'selling' | 'pwp') => (v ? pricesAt(v, tier)[kind] ?? {} : {});
     if (version.deletedAt) {
       const had = pricedTiers(version).flatMap((t) => Object.values(prices(version, t, 'selling')).filter((sen) => sen != null));
-      return [{ id: version.id, day: dayOf(version.deletedAt), changes: [{ what: 'Deleted', was: range(had), now: '–' }] }];
+      const day = dayOf(version.deletedAt);
+      const started = version.effectiveFrom <= day;
+      return [{ id: version.id, day, changes: [{ what: started ? 'Deleted' : `Prices for ${shortDay(version.effectiveFrom)}`, was: range(had), now: started ? '–' : 'taken back' }] }];
     }
-    const before = all.slice(i + 1).find((v) => !v.deletedAt);
+    const waiting = version.effectiveFrom > today;
+    const sameDay = (v: SofaComboRule) => waiting && v.effectiveFrom === version.effectiveFrom;
+    // Saved more than once for a day to come: the last one counts.
+    if (all.slice(0, i).some((v) => !v.deletedAt && sameDay(v))) return [];
+    const before = all.slice(i + 1).find((v) => !v.deletedAt && !sameDay(v));
     const heights = [...new Set([...pricedHeights(version), ...(before ? pricedHeights(before) : [])])].sort(byHeight);
     const changes = SOFA_PRICE_TIERS.flatMap((tier) => (['selling', 'pwp'] as const).flatMap((kind) => heights.flatMap((h) => {
       const [was, now] = [prices(before, tier, kind)[h] ?? null, prices(version, tier, kind)[h] ?? null];
       if (was === now) return [];
       return [{ what: `${SOFA_TIER_NAME[tier]} · ${seatLabel(h)}${kind === 'pwp' ? ' · PWP' : ''}`, was: was === null ? '–' : writeRm(was), now: now === null ? 'blank' : writeRm(now) }];
     })));
-    const waiting = version.effectiveFrom > today;
     return changes.length || waiting ? [{ id: version.id, day: version.effectiveFrom, changes, waiting }] : [];
   });
   return days.sort((a, b) => b.day.localeCompare(a.day));

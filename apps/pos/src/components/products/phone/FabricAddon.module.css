@@ -1,0 +1,10 @@
+.lists { padding-top: 8px; }
+/* The heads stand above the values: at the right are the row's end and its arrow. */
+.head { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; padding: 12px 58px 8px 4px; }
+.head h2 { padding: 0 16px; }
+.head .two { color: var(--fg-muted); font-size: 13px; font-weight: 600; line-height: 1.4; }
+.two { display: flex; gap: 8px; }
+.two span { min-width: 84px; text-align: right; }
+.series .two span { min-width: 66px; }
+.two [data-soft] { color: var(--fg-soft); }
+.lists button { min-height: 56px; }
