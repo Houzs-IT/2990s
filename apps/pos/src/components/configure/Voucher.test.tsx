@@ -2,17 +2,18 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { VoucherButton, type Voucher } from './Voucher';
+import { VoucherButton, VoucherTab, type Voucher } from './Voucher';
 
 afterEach(cleanup);
 
 /** A product page that takes PWP-GOOD and refuses every other code. */
-function Page({ onApply = vi.fn(), ...given }: Partial<Voucher> & { onApply?: (code: string) => void }) {
+function Page({ onApply = vi.fn(), tab, ...given }: Partial<Voucher> & { onApply?: (code: string) => void; tab?: boolean }) {
   const [input, setInput] = useState('');
   const [code, setCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const Shown = tab ? VoucherTab : VoucherButton;
   return (
-    <VoucherButton voucher={{
+    <Shown voucher={{
       input, code, error, applied: code != null, checking: false, ready: null, note: 'Applied · RM 1,490',
       onInput: (text) => { setInput(text); setError(null); },
       remove: () => { setCode(null); setInput(''); },
@@ -75,5 +76,21 @@ describe('the ticket on a phone', () => {
     fireEvent.click(ticket());
     expect(card()).toHaveTextContent('PWP-GOODThis size has no PWP price set.');
     expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled();
+  });
+});
+
+describe('the Promo tab of a sofa', () => {
+  it('keeps the field, with the code that is on under it', () => {
+    render(<Page tab />);
+    const field = screen.getByLabelText('Insert PWP Code');
+    fireEvent.change(field, { target: { value: 'PWP-BAD' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('No such PWP code.');
+    fireEvent.change(field, { target: { value: 'PWP-GOOD' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(field).toHaveValue('');
+    expect(screen.getByText('PWP-GOOD')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove this code' }));
+    expect(screen.queryByText('PWP-GOOD')).not.toBeInTheDocument();
   });
 });

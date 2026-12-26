@@ -187,5 +187,7 @@
   .selectWrap { width: 100%; max-width: none; min-width: 0; }
   .select { font-size: 16px; min-height: 44px; }
   .chip { min-height: 44px; max-width: 100%; }
+  .chipOn:hover { border-color: var(--c-orange); }
+  .chipGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .head { gap: 8px; flex-wrap: wrap; }
 }

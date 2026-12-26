@@ -57,13 +57,15 @@ export interface FabricColourPickerProps {
    *  so-variant-rule), so the order can't reach production unconfirmed. */
   optional?: boolean;
   onClear?: () => void;
+  /** Four series and five colours to a row, for a window of a phone (owner 2026-12-27). */
+  grid?: boolean;
 }
 
 // Fabric + Colour selection for a sofa. Fabric chips show a transparent
 // "+RM" surcharge (or "Included"); colour swatches belong to the chosen
 // fabric (spec 2026-05-24, G3). Controlled — the Configurator owns the state
 // so the topbar LIVE TOTAL + Add-to-Cart gate can read it.
-export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colourId, onChange, category = 'SOFA', addonConfig = null, modelOverride = null, sofaTierExtraRM, enabledColourIds = null, optional = false, onClear }: FabricColourPickerProps) => {
+export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colourId, onChange, category = 'SOFA', addonConfig = null, modelOverride = null, sofaTierExtraRM, enabledColourIds = null, optional = false, onClear, grid = false }: FabricColourPickerProps) => {
   const lib = useFabricLibrary();
   const colours = useFabricColours();
   const savedNames = useFabricSeriesNames();
@@ -156,7 +158,7 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
           <span className={styles.eyebrow}>Fabric</span>
           {optional && <span className={styles.optionalHint}>Optional — can be confirmed later</span>}
         </header>
-        <div className={styles.fabricRow}>
+        <div className={grid ? styles.fabricGrid : styles.fabricRow}>
           {series.map((s) => {
             const on = s.id === selectedSeries?.id;
             const members = grouped.coloursBySeries.get(s.id)!;
@@ -188,7 +190,7 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
             <button
               type="button"
               aria-pressed={fabricId == null}
-              className={`${styles.fabricChip} ${fabricId == null ? styles.fabricChipOn : ''}`}
+              className={`${styles.fabricChip} ${styles.later} ${fabricId == null ? styles.fabricChipOn : ''}`}
               onClick={() => onClear?.()}
             >
               <span className={styles.fabricName}>Confirm later</span>
@@ -198,6 +200,48 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
         </div>
       </section>
 
+      {grid ? selectedSeries && (
+        <section className={styles.block}>
+          <header className={styles.head}>
+            <span className={styles.eyebrow}>Colour</span>
+            {optional && <span className={styles.optionalHint}>Can be KIV — confirmed later</span>}
+          </header>
+          <div className={styles.colourGrid}>
+            {optional && (
+              <span className={styles.colour}>
+                <button
+                  type="button"
+                  aria-pressed={colourId == null}
+                  aria-label="Colour to confirm later"
+                  className={`${styles.swatch} ${styles.kiv} ${colourId == null ? styles.swatchOn : ''}`}
+                  onClick={pickColourKiv}
+                >
+                  KIV
+                </button>
+                <span aria-hidden>KIV<span>Later</span></span>
+              </span>
+            )}
+            {coloursForSeries.map((c) => {
+              const on = c.fabricId === fabricId && c.colourId === colourId;
+              const [code, ...name] = colourCardText(c).split(' ');
+              return (
+                <span key={`${c.fabricId}:${c.colourId}`} className={styles.colour}>
+                  <button
+                    type="button"
+                    aria-pressed={on}
+                    aria-label={colourCardText(c)}
+                    className={`${styles.swatch} ${on ? styles.swatchOn : ''}`}
+                    style={{ background: c.swatchHex ?? '#ccc' }}
+                    onClick={() => pick(c.fabricId, c.colourId, selectedSeries.label)}
+                  />
+                  <span aria-hidden>{code}{name.length > 0 && <span>{name.join(' ')}</span>}</span>
+                  {mixedColourPrices && <small>{changeLabel(priceChange(c.fabricId, c.colourId))}</small>}
+                </span>
+              );
+            })}
+          </div>
+        </section>
+      ) : (
       <section className={styles.block}>
         <header className={styles.head}>
           <span className={styles.eyebrow}>Colour</span>
@@ -248,6 +292,7 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
           })}
         </div>
       </section>
+      )}
     </>
   );
 };

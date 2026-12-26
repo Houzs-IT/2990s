@@ -423,6 +423,41 @@ or signs in: about 1.5 s, once per deploy. `apps/pos/src/lib/app-update.ts`, use
 
 ---
 
+## The POS on a phone (2026-12-27)
+
+Owner 2026-12-27: 49 phone screens approved from drawings and built, **below 768px only** (#933 to
+#943). Tablets and computers are as before, and have to stay so: a phone change goes in
+`@media (max-width: 767px)` or behind `useMediaQuery('(max-width: 767px)')`.
+
+- 🔑 **Parts for phones** are in `apps/pos/src/components/phone/`: `PhoneHeader`, `Window` (a
+  `<dialog>` that slides up) and `FloatingCard`, `BottomBar`, `Segment`, `RowList`, `Stepper`,
+  `LeaveGuard`, `MessageProvider` + `useMessage` (a line at the bottom, with Undo). Use them, not a
+  new sheet.
+- 🔑 **The phone's own edges**: `--edge-top`, `--edge-bottom` and `--edge-bottom-fab` (`main.css`).
+  An installed app has the camera strip and the bottom line inside the page; anything fixed or
+  sticky starts from these.
+- 🔑 **A fixed bar goes in the body** (`BottomBar` does): pages slide in with a transform, and a
+  fixed element inside a transformed one moves with it.
+- Text fields are 16px or more, or iPhones zoom in on them. Anything to tap is 44px high.
+- 🔑 **No screen may ask `staff.role`** (see Handover › Salesperson): `lib/houzs-perms.ts`.
+- **All nine Products tabs have screens of their own on a phone**: `components/products/phone/`,
+  chosen in `pages/Products.tsx`. They use the tablet's queries, saves and rules; a rule both need is
+  in `lib/products/`. A product opened from a list has its own address (`?m=<model id>`).
+- 🔑 **A sofa's price there** goes through `useSaveSkuPrices`: it reads the SKUs again, changes one slot
+  of `seat_height_prices` with `upsertHeightTierSelling` and sends the whole list, one SKU after the other.
+- 🔑 **Option lists (heights, sizes, compartments …) are one block in Houzs**, and a version that waits
+  for a later day has every list as it was when it was made. A save on a phone (`useOptionList`) goes
+  into the waiting versions as well. The tablet's Maintenance saves only the one day: a change made
+  today is gone again on the day an older waiting version starts.
+- **The sofa builder is the same `CustomBuilder`**, only where a module lands differs: + puts it at the
+  sofa's open end, − closes the gap, and the sofa stays inside the room (`lib/sofa-room.ts`). Prices,
+  snapping and `analyzeSofa` know nothing of it. The canonical auto-convert waits until Add module closes.
+- 🔑 **The practice version keeps what Products saves, and the API's tests use it as Houzs**: a change of
+  its data can fail `apps/api`, and a red test stops the deploy. Anything new that it keeps needs its
+  reset in `/simulation/reset` (`simulation/api.ts`), which is where every one of those tests starts.
+
+---
+
 ## Campaign Promos — the one POS feature that talks to 2990, not Houzs
 
 ⚠️ **Read this before touching anything under `campaign-promos`.** Added 2026-08-12 (migration `0212`). It breaks the rule that "the POS talks to Houzs", deliberately, and the reasons are not obvious.
