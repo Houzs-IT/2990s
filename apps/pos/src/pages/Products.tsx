@@ -314,7 +314,7 @@ export const Products = () => {
 
   // Phones have screens of their own (owner 2026-12-27), a list of the nine tabs first.
   // A tab that has none yet shows the tablet's page.
-  if (isPhone && (topTab === 'sku' || !tab)) return <Suspense><PhoneProducts tab={TOP_TABS.find((t) => t === tab)} readonly={readonly} /></Suspense>;
+  if (isPhone && (!tab || ['sku', 'delivery', 'pwp', 'campaignPromos'].includes(topTab))) return <Suspense><PhoneProducts tab={TOP_TABS.find((t) => t === tab)} readonly={readonly} /></Suspense>;
 
   return (
     <div className={styles.page}>

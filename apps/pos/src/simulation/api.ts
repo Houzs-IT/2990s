@@ -14,6 +14,7 @@ import { comboTierPricesOf, sofaTierOfFabric } from '../lib/sofa-price-tiers';
 import { monthBoundsMy, rangeBoundsMy } from '../../../api/src/lib/my-time';
 import * as fixtures from './fixtures';
 import { marketingDispatch, resetMarketingSimulation, simulationPersona } from './marketing';
+import { orderDeliveryFee, productPromosDispatch, resetProductPromos } from './product-promos';
 import { productStoriesDispatch, resetProductStories } from './product-stories';
 import { commissionDispatch, commissionOrdersDispatch, resetCommissionSimulation } from './commission';
 import { aiConnectorDispatch, resetAiConnector } from './ai-connector';
@@ -130,7 +131,7 @@ function refreshTotals(order: StoredOrder) {
 function createStoredOrder(body: Row, docNo: string): StoredOrder {
   const items: Row[] = (body.items ?? []).flatMap(linesFromPayload);
   if (body.applyDeliveryFee) {
-    const fee = (body.crossCategorySourceDocNo ? fixtures.deliveryFees.crossCategoryFee : fixtures.deliveryFees.baseFee) + Math.max(0, Number(body.additionalDeliveryFee ?? 0));
+    const fee = orderDeliveryFee(body);
     if (fee) items.push(lineFromPayload({ itemCode: 'SVC-DELIVERY', itemGroup: 'service', description: 'Delivery fee', qty: 1, unitPriceSen: Math.round(fee * 100) }, items.length));
   }
   for (const a of body.addons ?? []) {
@@ -260,7 +261,7 @@ function catalogPhotos(rows: typeof fixtures.products) {
 async function dispatch(path: string, params: URLSearchParams, method: string, body: Row, headers: Headers, rawBody: string): Promise<Response> {
   const store = getStore();
   if (path === '/simulation/audit') return json(getSimulationAudit());
-  if (path === '/simulation/reset' && method === 'POST') { resetSimulation(); resetMarketingSimulation(); resetCommissionSimulation(); resetProductStories(); resetAiConnector(); return json({ ok: true }); }
+  if (path === '/simulation/reset' && method === 'POST') { resetSimulation(); resetMarketingSimulation(); resetCommissionSimulation(); resetProductStories(); resetAiConnector(); resetProductPromos(); return json({ ok: true }); }
   const persona = simulationPersona();
   if (path === '/auth/me') {
     return json({ user: persona === 'marketing'
@@ -276,6 +277,8 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
       : null;
     return json({ staff: [who ? { ...fixtures.SIMULATION_STAFF, ...who } : fixtures.SIMULATION_STAFF, ...(path === '/staff/pickable' ? fixtures.SIMULATION_COLLEAGUES : [])] });
   }
+  const promos = productPromosDispatch(path, method, body, params, store.redemptions);
+  if (promos) return promos;
   const marketing = marketingDispatch(path, method, body);
   if (marketing) return marketing;
   const stories = productStoriesDispatch(path, method, body, persona !== 'sales');
@@ -418,10 +421,9 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
   }
   if (path === '/addons') return json({ addons: fixtures.addons });
   if (path === '/model-free-gifts') return json(fixtures.modelGifts);
-  if (path === '/free-item-campaigns') return json(fixtures.freeItemCampaigns);
   if (path === '/delivery-fees') return json(fixtures.deliveryFees);
   if (path === '/fabric-tier-addon') return json(fixtures.tierFees);
-  if (['/delivery-fees/special', '/fabric-tier-addon/special', '/fabric-tier-addon/compartment-special'].includes(path)) return json([]);
+  if (['/fabric-tier-addon/special', '/fabric-tier-addon/compartment-special'].includes(path)) return json([]);
   if (path === '/so-dropdown-options') return json({ options: fixtures.dropdownOptions });
   if (path === '/so-settings') return json({ settings: [] });
   if (path === '/localities') return json({ localities: fixtures.localities });
@@ -451,11 +453,9 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
     const scope = code ? { rewardCategory: code.rewardCategory, eligibleRewardModelIds: code.eligibleRewardModelIds, rewardComboIds: code.rewardComboIds, status: code.status, type: code.type } : {};
     return json(valid ? { ...scope, valid: true, pwpPriceSen: code!.type === 'promo' ? 0 : code!.rewardCategory === 'SOFA' ? 199000 : 149000, customerMatches: true } : { ...scope, valid: false, reason: !code ? 'No such PWP code.' : code.status === 'USED' ? 'This PWP code has already been used.' : `This code is for an eligible ${code.rewardCategory.toLowerCase()}.` });
   }
-  if (path === '/campaign-promos') return json({ campaigns: fixtures.campaigns.map((c) => { const stockUsed = store.redemptions.filter((r) => r.campaign_id === c.id && r.status !== 'RELEASED').length; return { ...c, stockUsed, remaining: c.stockTotal - stockUsed }; }) });
-  if (path === '/campaign-promos/redemptions') return json({ redemptions: store.redemptions });
   if (/^\/campaign-promos\/[^/]+\/claim$/.test(path) && method === 'POST') {
     const campaign = fixtures.campaigns.find((c) => c.id === path.split('/')[2]);
-    if (!campaign) return failure('campaign_unavailable', 'Unknown local demo voucher.');
+    if (!campaign?.active) return failure('campaign_unavailable', 'Unknown local demo voucher, or switched off.');
     const remaining = campaign.stockTotal - store.redemptions.filter((r) => r.campaign_id === campaign.id && r.status !== 'RELEASED').length;
     const fingerprint = JSON.stringify(store.cart.lines);
     const outstanding = store.redemptions.filter((r) => r.campaign_id === campaign.id && r.status === 'RESERVED' && r.cart_fingerprint === fingerprint).length;
