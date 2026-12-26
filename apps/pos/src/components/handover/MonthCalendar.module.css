@@ -83,11 +83,12 @@
   background: var(--c-orange);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .cal { padding: var(--space-2); min-width: 0; }
   .nav { width: 44px; height: 44px; }
   .grid { gap: 0; }
   .day, .empty { min-width: 0; min-height: 44px; aspect-ratio: auto; }
+  .day { width: min(100%, 52px); justify-self: center; } /* a phone lying down has wide cells */
 }
 
 /* The card above a field, on phones: a finger-high cell with a 40px circle in it. */

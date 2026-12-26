@@ -134,7 +134,7 @@ export const AddonsPaymentStep = ({
   return (
     <section className={styles.stepBody}>
       <h2 className={styles.stepTitle}>Confirm &amp; payment</h2>
-      <p className={styles.stepLead}>
+      <p className={`${styles.stepLead} ${styles.notOnPhones}`}>
         Review add-ons, record payment, then capture the customer signature to complete the order.
       </p>
 
@@ -191,7 +191,7 @@ export const AddonsPaymentStep = ({
       )}
 
       <h3 className="subTitle">Additional delivery fee (optional)</h3>
-      <p className={styles.stepLead}>
+      <p className={`${styles.stepLead} ${styles.notOnPhones}`}>
         Use this for non-standard delivery situations (outstation, urgent slot,
         oversized item). Leave blank for none.
       </p>
@@ -218,7 +218,7 @@ export const AddonsPaymentStep = ({
       </p>
 
       <h3 className="subTitle">Cross-category — link previous order (optional)</h3>
-      <p className={styles.stepLead}>
+      <p className={`${styles.stepLead} ${styles.notOnPhones}`}>
         If this customer already placed an earlier order for a different category
         (e.g. a mattress) that can&apos;t share this sales order, enter that order&apos;s
         SO number. Delivery here is then charged the reduced cross-category rate
@@ -279,24 +279,19 @@ export const AddonsPaymentStep = ({
       )}
 
       <h3 className="subTitle">Payment method</h3>
-      {/* Two cards per row — same 2×2 grid as before, now driven by the
-          maintenance order. */}
-      {Array.from({ length: Math.ceil(methodCards.length / 2) }, (_, i) =>
-        methodCards.slice(i * 2, i * 2 + 2),
-      ).map((pair) => (
-        <div className="fieldRow" key={pair.map((m) => m.code).join('-')}>
-          {pair.map((m) => (
-            <MethodButton
-              key={m.code}
-              active={form.paymentMethod === m.code}
-              icon={METHOD_ICON[m.code]}
-              label={m.label}
-              hint={METHOD_HINT[m.code]}
-              onClick={() => selectMethod(m.code)}
-            />
-          ))}
-        </div>
-      ))}
+      {/* Two cards per row, in the maintenance order. */}
+      <div className={`fieldRow ${styles.methodGrid}`}>
+        {methodCards.map((m) => (
+          <MethodButton
+            key={m.code}
+            active={form.paymentMethod === m.code}
+            icon={METHOD_ICON[m.code]}
+            label={m.label}
+            hint={METHOD_HINT[m.code]}
+            onClick={() => selectMethod(m.code)}
+          />
+        ))}
+      </div>
       {form.paymentMethod === 'merchant' && (
         <div className={styles.installmentTerm} role="group" aria-label="Merchant">
           <span className={styles.installmentTermLabel}>Merchant</span>
@@ -353,7 +348,7 @@ const MethodButton = ({
     <span className={styles.methodIcon} aria-hidden="true">
       <Icon size={20} strokeWidth={1.75} />
     </span>
-    <span>
+    <span className={styles.methodText}>
       <strong className={styles.methodLabel}>{label}</strong>
       <span className={styles.methodHint}>{hint}</span>
     </span>

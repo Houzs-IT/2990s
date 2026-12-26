@@ -14,7 +14,7 @@ export const SignConfirmStep = ({
 }) => (
   <section className={styles.stepBody}>
     <h2 className={styles.stepTitle}>Sign &amp; confirm</h2>
-    <p className={styles.stepLead}>
+    <p className={`${styles.stepLead} ${styles.notOnPhones}`}>
         Final step — customer reviews the order summary, acknowledges the terms, and signs below to confirm.
     </p>
 

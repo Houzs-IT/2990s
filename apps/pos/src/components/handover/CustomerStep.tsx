@@ -130,7 +130,7 @@ export const CustomerStep = ({
   return (
     <section className={styles.stepBody}>
       <h2 className={styles.stepTitle}>Customer additional info</h2>
-      <p className={styles.stepLead}>
+      <p className={`${styles.stepLead} ${styles.notOnPhones}`}>
         Ask the customer to check their details. The items in your cart are ready for this order.
       </p>
 
