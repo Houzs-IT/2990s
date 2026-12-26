@@ -563,6 +563,10 @@ Loo explicitly requested the complete selling workflow on iPhone and Android, wi
 
 **Release approval · 25 September 2026:** Loo explicitly requested merging and deploying this mobile adaptation to the live POS, with tablets retaining their previous layout. This supersedes the earlier deployment restriction only; live test orders and payments remain prohibited. The phone Catalog uses five category icons and a full-width search below the logo. My Orders uses the approved B compact sales disclosures and A status tabs (Order placed / Proceed / Delivered). At widths of 768px and above, retain the original in-page search, step navigation, full KPI cards, three-lane order board and configurator layout. Simulation remains a separate build and must not enter the production bundle.
 
+### Phone redesign approved · 27 December 2026
+
+Loo drew and tuned 49 phone screens (canvas "2990 POS mobile UI") and asked for them to be built. Below 768px the POS follows those drawings: one compact header row with a back arrow and the page's title, and no step pill in the middle; no content under the camera or the bottom line; a voucher button beside Add to Cart that opens a small window; quantity, edit, delete and price on one row; a fixed total bar on the Cart page; the checkout steps as a trail; payment methods two by two; order details in four tabs; and phone screens for all nine Products tabs. In sofa Customize, on phones, a tap picks the whole sofa, Edit opens single modules, the Add module window stays open, and a new module joins the sofa's open end instead of landing in the middle of the room (this replaces the 9 June 2026 rule on phones only). Short helper sentences that the drawings leave out are removed on phones. Unchanged: every width from 768px up, prices and price checks, permissions, the seven checkout steps, snapping, module pictures, order rules, and the floating order button on the Catalog.
+
 Things that look like improvements but aren't:
 
 - ❌ Don't substitute `shadcn/ui` or `Radix UI` components for the prototype's hand-built ones. The prototype's components match the brand spec; library defaults don't.
