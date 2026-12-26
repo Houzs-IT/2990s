@@ -6,7 +6,7 @@
   width: 100%;
   min-width: 0;
 }
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .root { grid-template-columns: 96px minmax(0, 1fr); }
   .root input, .root select { min-height: 48px; font-size: var(--fs-16) !important; }
 }

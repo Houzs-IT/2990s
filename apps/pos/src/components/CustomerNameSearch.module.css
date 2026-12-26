@@ -69,7 +69,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .list { max-height: min(280px, 40dvh); overscroll-behavior: contain; }
   .item { min-height: 56px; display: grid; grid-template-columns: auto minmax(0, 1fr); }
   .name { white-space: normal; overflow-wrap: anywhere; }
