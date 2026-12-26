@@ -42,6 +42,7 @@ import { authedFetch as apiAuthedFetch, authedFetchRaw, posApiBase } from '../li
 import { readMoney, readMoneyMyr, readPaidTotal, senToMyr } from '../lib/houzs-money-keys';
 import { soMoneyPayload } from '../lib/pos-handover-so';
 import { Topbar } from '../components/Topbar';
+import { HeaderButton } from '../components/phone/HeaderButton';
 import { CountryPhoneInput } from '../components/CountryPhoneInput';
 import { SlipUploadStep } from '../components/SlipUploadStep';
 import { TbcLineEditor, type TbcEditTarget } from '../components/TbcLineEditor';
@@ -1079,11 +1080,20 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
     return map;
   }, [list]);
 
+  const lockAgain = () => {
+    if (sessionKey) sessionStorage.removeItem(sessionKey);
+    window.location.reload();
+  };
+
   return (
     <>
     <Topbar
       centerBelowOnMobile={isPhone}
       centerSlot={isPhone ? <OrderSearch query={query} setQuery={setQuery} /> : undefined}
+      phoneTitle="My orders"
+      phoneBack="/catalog"
+      phoneBackLabel="Back to catalog"
+      phoneActions={<HeaderButton label="Lock again" icon={<ShieldCheck size={20} strokeWidth={1.75} />} onClick={lockAgain} />}
     />
     <main className={styles.shell}>
       <header className={styles.header}>
@@ -1102,12 +1112,9 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
             type="button"
             className={styles.lockBtn}
             aria-label="Lock again"
-            onClick={() => {
-              if (sessionKey) sessionStorage.removeItem(sessionKey);
-              window.location.reload();
-            }}
+            onClick={lockAgain}
           >
-            <ShieldCheck size={14} strokeWidth={1.75} /><span className={styles.lockLabel}>Lock again</span>
+            <ShieldCheck size={14} strokeWidth={1.75} /><span>Lock again</span>
           </button>
         </div>
       </header>

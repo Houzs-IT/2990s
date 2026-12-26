@@ -1591,11 +1591,18 @@ export const Configurator = () => {
     return sum;
   }, [pillowExtras, addonsById]);
 
-  if (product.isLoading) return <p className={styles.empty}>Loading product…</p>;
+  if (product.isLoading) {
+    return (
+      <>
+      {isPhone && <Topbar phoneBack={backToCatalog} />}
+      <p className={styles.empty}>Loading product…</p>
+      </>
+    );
+  }
   if (product.error || !product.data) {
     return (
       <>
-      <Topbar step="cart" />
+      <Topbar step="cart" phoneBack={backToCatalog} />
       <main className={styles.shell}>
         <p className={styles.empty}>
           Product not found. <Link to="/catalog">← Back to catalog</Link>
@@ -2432,8 +2439,9 @@ export const Configurator = () => {
     </>
   ) : undefined;
 
-  // Floating notices hang just below the single-row topbar.
-  const noticeClass = styles.notice;
+  // Floating notices hang just below the single-row topbar, and on a phone below a
+  // sofa's row of seat sizes and Quick Pick / Customize.
+  const noticeClass = `${styles.notice} ${isSofa ? styles.noticeSofa : ''}`;
 
   return (
     <>
@@ -2453,19 +2461,14 @@ export const Configurator = () => {
         : sofaTopbarSlot ?? sizeTopbarSlot ?? bedframeTopbarSlot}
       mobileActionsInPage
       mobileCenterInPage
+      phoneTitle={isSofa ? p.name : undefined}
+      phoneBack={backToCatalog}
     />
-    <div className={styles.mobileProductHeader} onPointerDownCapture={captureDraftBaseline} onKeyDownCapture={captureDraftBaseline} onClickCapture={captureDraftBaseline}>
-      <button type="button" className={styles.mobileBack} onClick={backToCatalog}>
-        <ArrowLeft size={18} strokeWidth={1.75} /> Back
-      </button>
-      {isSofa && <h1>{p.name}</h1>}
-      {isSofa && mode === 'quick' && (
-        <span className={styles.mobilePreviewPrice}>
-          {sofaTotal > 0 ? fmtRM(sofaTotal) : 'Select a layout'}
-        </span>
-      )}
-      {isSofa && <div className={styles.mobileControls}>{sofaCenterSlot}</div>}
-    </div>
+    {isSofa && (
+      <div className={styles.mobileControls} style={mode === 'custom' ? { background: '#FAF6EC' } : undefined} onPointerDownCapture={captureDraftBaseline} onKeyDownCapture={captureDraftBaseline} onClickCapture={captureDraftBaseline}>
+        {sofaCenterSlot}
+      </div>
+    )}
     {/* TBC sofa exchange — the only error surface in swap mode (the floor
         rule + server rejects land here, above the canvas). */}
     {isSwapMode && swapError && (

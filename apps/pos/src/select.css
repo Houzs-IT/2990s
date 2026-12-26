@@ -1,8 +1,9 @@
 /* Dropdowns. A <select> keeps the look its own screen gives it, and its list opens
    in the POS's style instead of the browser's plain one (owner 2026-12-25). It is
    still the real control: the arrow keys, typing to find a choice and screen readers
-   work as they did. Chrome and Edge allow this; Safari does not yet, so there the
-   block is skipped and the list is the iPad's own. lib/select-keys.ts goes with it. */
+   work as they did. Chrome and Edge allow this, and Safari does since version 27; on an
+   older iPad or iPhone the block is skipped and the list is its own. lib/select-keys.ts
+   goes with it. */
 @supports (appearance: base-select) {
   select,
   ::picker(select) {
@@ -138,6 +139,32 @@
   @media (pointer: coarse) {
     option {
       min-height: 44px;
+    }
+  }
+
+  /* Phones: rounder, and big enough for a finger. */
+  @media (max-width: 767px) {
+    :where(select) {
+      min-height: 48px;
+      border-color: var(--line);
+      border-radius: 14px;
+    }
+
+    ::picker(select) {
+      border-radius: 18px;
+    }
+
+    option {
+      min-height: 44px;
+      padding: 8px 12px;
+      border-radius: 12px;
+      font-size: 16px;
+    }
+
+    option:checked {
+      background: var(--phone-tint);
+      color: var(--c-burnt);
+      font-weight: 600;
     }
   }
 

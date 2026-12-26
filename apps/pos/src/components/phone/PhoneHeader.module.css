@@ -1,0 +1,46 @@
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  padding-top: var(--edge-top);
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+.row { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 8px 4px 4px; }
+.picture {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 42px;
+  margin-right: 8px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--c-paper);
+}
+.picture img { width: 100%; height: 100%; object-fit: contain; }
+.titles { flex: 1 1 auto; min-width: 0; line-height: 1.25; }
+.titles h1 {
+  margin: 0;
+  overflow: hidden;
+  font: 700 18px/1.25 var(--font-sans);
+  letter-spacing: -0.005em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.titles p { margin: 0; overflow: hidden; color: var(--fg-muted); font-size: 12px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+
+/* One text button at the end of the row, such as "Change all". */
+.pill {
+  flex: 0 0 auto;
+  min-height: 44px;
+  margin-right: 4px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: #fff;
+  color: var(--c-burnt);
+  font: 600 14px/1.2 var(--font-sans);
+  white-space: nowrap;
+}
+.pill:disabled { opacity: 0.35; }

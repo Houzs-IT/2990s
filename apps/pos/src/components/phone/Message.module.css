@@ -1,0 +1,32 @@
+.host {
+  position: fixed;
+  inset: auto 12px calc(var(--edge-bottom) + var(--above));
+  z-index: 50;
+  pointer-events: none;
+}
+.message {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 4px 4px 4px 16px;
+  border-radius: 14px;
+  background: var(--c-ink);
+  box-shadow: 0 8px 24px rgba(34, 31, 32, 0.24);
+  color: #fff;
+  font: 400 14px/1.35 var(--font-sans);
+  pointer-events: auto;
+  animation: message 280ms cubic-bezier(.22, 1, .36, 1);
+}
+.message span { flex: 1 1 auto; min-width: 0; padding: 6px 0; overflow-wrap: anywhere; }
+.message button {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--phone-undo);
+  font: 700 14px/1.2 var(--font-sans);
+}
+@keyframes message { from { opacity: 0; transform: translateY(12px); } }

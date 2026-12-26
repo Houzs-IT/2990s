@@ -1324,7 +1324,7 @@
 
 /* Phone layouts use the same configuration state, options and add callbacks.
    Larger surfaces retain their established two-column composition. */
-.mobileProductHeader,
+.mobileControls,
 .mobileActionBar,
 .mobilePreviewPrice { display: none; }
 
@@ -1335,55 +1335,36 @@
     min-height: 0;
     height: auto;
     width: 100%;
-    padding: var(--space-3) var(--space-3) calc(112px + env(safe-area-inset-bottom, 0px));
+    padding: var(--space-3) var(--space-3) calc(var(--edge-bottom) + 85px);
     animation: phoneConfigEnter 320ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .sofaShell { display: flex; flex-direction: column; gap: var(--space-3); }
   /* The custom builder owns a fixed action bar. Animate its content instead,
      because a transformed ancestor temporarily captures fixed descendants. */
   .customShell { animation: none; }
-  .mobileProductHeader {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    background: var(--bg);
-  }
-  .mobileProductHeader h1 {
-    flex: 1;
-    min-width: 0;
-    margin: 0;
-    font-family: var(--font-title);
-    font-size: var(--fs-16);
-    overflow-wrap: anywhere;
-  }
   .mobilePreviewPrice { display: block; color: var(--c-burnt); font-size: 18px; font-weight: 700; }
-  .mobileBack {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    min-height: 44px;
-    border: none;
-    padding: var(--space-2);
-    background: transparent;
-    color: var(--fg);
-    font: inherit;
-  }
+  /* Seat sizes and Quick Pick / Customize: a row that stays under the header. */
   .mobileControls {
-    width: 100%;
+    position: sticky;
+    top: calc(var(--edge-top) + 49px);
+    z-index: 29;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    background: var(--bg);
   }
+  .notice { top: calc(var(--edge-top) + 57px); }
+  .noticeSofa { top: calc(var(--edge-top) + 123px); }
   .mobileControls .topbarBack { display: none; }
   .depthTabs,
   .modeTabs { max-width: 100%; }
   .depthTabs { flex-wrap: wrap; }
   .depthTab,
   .modeTab { min-height: 44px; padding: var(--space-2) var(--space-3); }
+  .header > button:first-child { display: none; } /* the arrow is in the header bar */
   .header,
   .headerWide { margin-bottom: var(--space-3); gap: var(--space-2); }
   .headerWide { align-items: flex-start; flex-direction: column; }
@@ -1457,7 +1438,7 @@
     left: 0;
     right: 0;
     z-index: 35;
-    padding: var(--space-3) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+    padding: var(--space-3) var(--space-3) var(--edge-bottom);
     background: var(--c-paper);
     border-top: 1px solid var(--line);
     box-shadow: var(--shadow-2);

@@ -45,7 +45,7 @@ export const Quotes = () => {
 
   return (
     <>
-    <Topbar step="cart" />
+    <Topbar step="cart" phoneTitle="Saved quotes" phoneBack="/catalog" phoneBackLabel="Back to catalog" />
     <main className={styles.shell}>
       <header className={styles.header}>
         <Link to="/catalog">

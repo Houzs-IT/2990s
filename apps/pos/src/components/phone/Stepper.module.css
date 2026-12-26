@@ -1,0 +1,15 @@
+.stepper { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; }
+.stepper button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.stepper button:disabled { opacity: 0.35; }
+.stepper button > span { display: grid; place-items: center; width: var(--circle); height: var(--circle); border-radius: var(--radius-pill); }
+.stepper .minus { border: 1px solid rgba(34, 31, 32, 0.24); background: #fff; color: var(--c-ink); }
+.stepper .plus { background: var(--c-burnt); color: #fff; }
+.value { min-width: 28px; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }
