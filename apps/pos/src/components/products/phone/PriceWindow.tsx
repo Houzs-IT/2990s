@@ -10,7 +10,8 @@ export interface PriceField {
   id: string;
   /** "Price", "PWP price" */
   label: string;
-  /** What is saved now in every place this save would write to, in sen; null = blank. */
+  /** What is saved now in every place this save would write to, in sen; null = blank. The
+   *  first is shown until something is typed: the place the window was opened at. */
   saved: readonly (number | null)[];
   /** Where − and + start while it is blank, in sen. */
   from?: number | null;
@@ -43,11 +44,13 @@ export function PriceWindow({ title, sub, fields, start, onSave, onClose, childr
   children?: ReactNode;
 }) {
   const [at, setAt] = useState(start ?? fields[0]!.id);
-  const [values, setValues] = useState<Record<string, number | null>>(() => Object.fromEntries(fields.map((f) => [f.id, f.saved[0] ?? null])));
+  const [typed, setTyped] = useState<Record<string, number | null>>({});
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   const field = fields.find((f) => f.id === at) ?? fields[0]!;
+  const values = Object.fromEntries(fields.map((f) => [f.id, f.id in typed ? typed[f.id]! : f.saved[0] ?? null]));
+  const put = (sen: number | null) => setTyped({ ...typed, [field.id]: sen });
   const sen = values[field.id] ?? null;
   const had = field.saved.filter((s): s is number => s !== null);
   const [low, high] = [Math.min(...had), Math.max(...had)];
@@ -56,6 +59,9 @@ export function PriceWindow({ title, sub, fields, start, onSave, onClose, childr
   const changes: Record<string, number | null> = {};
   let count = 0;
   for (const f of fields) {
+    // The price in sight goes to every place that is ticked. The one on the other tab only
+    // when it was typed: its places may each have a price of their own.
+    if (f.id !== field.id && !(f.id in typed)) continue;
     const value = values[f.id] ?? null;
     const changed = f.saved.filter((s) => s !== value).length;
     if (changed) { changes[f.id] = value; count += changed; }
@@ -90,7 +96,7 @@ export function PriceWindow({ title, sub, fields, start, onSave, onClose, childr
             {saving ? 'Saving…' : !count ? 'Save' : count > 1 ? `Save ${count} prices` : only === null ? 'Save as blank' : `Save ${writeRm(only)}`}
           </PhoneButton>
           {field.clear && sen !== null && (
-            <PhoneButton look="text" onClick={() => setValues({ ...values, [field.id]: null })}>{field.clear}</PhoneButton>
+            <PhoneButton look="text" onClick={() => put(null)}>{field.clear}</PhoneButton>
           )}
         </>
       )}
@@ -111,7 +117,7 @@ export function PriceWindow({ title, sub, fields, start, onSave, onClose, childr
         label={field.label}
         sen={sen}
         from={field.from ?? 0}
-        onChange={(next) => setValues((v) => ({ ...v, [field.id]: next === 0 ? null : next }))}
+        onChange={(next) => put(next === 0 ? null : next)}
         onEnter={() => void save()}
       />
       <p className={styles.now} aria-live="polite">

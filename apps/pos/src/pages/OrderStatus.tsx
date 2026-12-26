@@ -44,7 +44,7 @@ import { soMoneyPayload } from '../lib/pos-handover-so';
 import { Topbar } from '../components/Topbar';
 import { HeaderButton } from '../components/phone/HeaderButton';
 import { MessageProvider, useMessage } from '../components/phone/Message';
-import { LeaveOrder } from '../components/orders/LeaveOrder';
+import { LeaveGuard } from '../components/phone/LeaveGuard';
 import { OrderTabs, StillNeeds, type OrderCheck, type OrderTab } from '../components/orders/OrderTabs';
 import { CountryPhoneInput } from '../components/CountryPhoneInput';
 import { SlipUploadStep } from '../components/SlipUploadStep';
@@ -2023,7 +2023,7 @@ const OrderDetail = ({ order, isPhone, onClose }: {
     const previousOverflow = document.body.style.overflow;
     detailRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (detailRef.current?.querySelector('dialog[open]')) return; // LeaveOrder has the keys
+      if (detailRef.current?.querySelector('dialog[open]')) return; // LeaveGuard has the keys
       if (e.key === 'Escape') onClose();
       if (e.key !== 'Tab') return;
       const controls = Array.from(detailRef.current?.querySelectorAll<HTMLElement>(
@@ -2613,7 +2613,7 @@ const OrderDetail = ({ order, isPhone, onClose }: {
             </span>
           )}
         </footer>
-        {isPhone && <LeaveOrder when={unsaved} saved={leavingSaved} />}
+        {isPhone && <LeaveGuard when={unsaved} saved={leavingSaved}>What you changed on this order is not saved yet.</LeaveGuard>}
       </aside>
     </div>
   );

@@ -1,5 +1,5 @@
 // What the phone screens of Products share: the page, its lists and the header of one product.
-import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { ChevronRight, Search, X } from 'lucide-react';
 import { CategoryArtwork } from '../../CategoryArtwork';
@@ -68,19 +68,25 @@ export function ListHead({ placeholder = 'Search a product or SKU', filter, chip
     const on = row.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (on) row.current!.scrollLeft = on.offsetLeft - (row.current!.clientWidth - on.offsetWidth) / 2;
   }, [loaded, filter.category]);
+  // The letters stay in the field itself. The address, which the list goes by, follows a moment
+  // later: a field that showed it would lose what is typed meanwhile.
+  const field = useRef<HTMLInputElement>(null);
+  const [typed, setTyped] = useState(filter.text);
+  useEffect(() => { if (document.activeElement !== field.current) setTyped(filter.text); }, [filter.text]);
+  const type = (text: string) => { setTyped(text); filter.setText(text); };
   return (
     <div className={styles.listHead}>
       <label className={styles.search}>
         <Search size={18} strokeWidth={1.75} />
-        <input type="search" inputMode="search" enterKeyHint="search" autoComplete="off" aria-label="Search" placeholder={placeholder}
-          value={filter.text} onChange={(e) => filter.setText(e.target.value)}
+        <input ref={field} type="search" inputMode="search" enterKeyHint="search" autoComplete="off" aria-label="Search" placeholder={placeholder}
+          value={typed} onChange={(e) => type(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
-        {filter.text && <button type="button" aria-label="Clear search" onClick={() => filter.setText('')}><X size={18} strokeWidth={1.75} /></button>}
+        {typed && <button type="button" aria-label="Clear search" onClick={() => type('')}><X size={18} strokeWidth={1.75} /></button>}
       </label>
       {chips && (
         <div ref={row} role="group" aria-label="Category" className={styles.chips}>
           {chips.map((c) => (
-            <button key={c.value} type="button" aria-pressed={!filter.text.trim() && filter.category === c.value} data-alert={c.alert ? '' : undefined} onClick={() => filter.setCategory(c.value)}>
+            <button key={c.value} type="button" aria-pressed={!filter.text.trim() && filter.category === c.value} data-alert={c.alert ? '' : undefined} onClick={() => { setTyped(''); filter.setCategory(c.value); }}>
               {c.label}<span>{c.count}</span>
             </button>
           ))}
@@ -165,7 +171,7 @@ export function ProductHeader({ product, section, sub, children }: { product: Pr
           value={section}
           // In place of this page: the arrow still goes back to the list it was opened from.
           onChange={(to) => void navigate(productAddress(to, product.id), { replace: true })}
-          options={sections.map((s) => ({ value: s, label: SECTIONS[s], ...(s === 'combos' ? { count } : {}) }))}
+          options={sections.map((s) => ({ value: s, label: SECTIONS[s], ...(s === 'combos' && count ? { count } : {}) }))}
         />
       )}
     >
