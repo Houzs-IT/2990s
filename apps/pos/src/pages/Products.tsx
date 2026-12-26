@@ -126,6 +126,7 @@ import {
   type ProductModelRow,
 } from '../lib/products/product-models-queries';
 import { resolveCompartmentMeta, type CompartmentMeta } from '../lib/products/compartment-meta';
+import { hiddenFromPos, inModular } from '../lib/products/modular-list';
 import { modularChipPools, seedModularOptions } from '../lib/products/modular-options';
 import { DrawerShell } from '../components/products/DrawerShell';
 import { ModularBulkDrawer, ModularCategoryMenu } from '../components/products/ModularBulkDrawer';
@@ -314,7 +315,7 @@ export const Products = () => {
 
   // Phones have screens of their own (owner 2026-12-27), a list of the nine tabs first.
   // A tab that has none yet shows the tablet's page.
-  if (isPhone && (!tab || ['sku', 'delivery', 'pwp', 'campaignPromos'].includes(topTab))) return <Suspense><PhoneProducts tab={TOP_TABS.find((t) => t === tab)} readonly={readonly} /></Suspense>;
+  if (isPhone && (!tab || ['sku', 'modular', 'combos', 'delivery', 'pwp', 'campaignPromos'].includes(topTab))) return <Suspense><PhoneProducts tab={TOP_TABS.find((t) => t === tab)} readonly={readonly} /></Suspense>;
 
   return (
     <div className={styles.page}>
@@ -898,12 +899,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
     }
     return map;
   }, [products]);
-  const hiddenFromPos = (m: ProductModelRow): boolean => {
-    if (!isSingleSkuCategory(m.category)) return !m.active;
-    // On the sofa, it is on the tablet wherever a sofa ticks it.
-    if (sofasDecide(m, m.allowed_options)) return !!everyModel && sofasOffering(m.id, everyModel).length === 0;
-    return !modelShownInPos(m.active, skusByModelId.get(m.id) ?? []);
-  };
+  const isHidden = (m: ProductModelRow): boolean => hiddenFromPos(m, skusByModelId.get(m.id) ?? [], everyModel);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -912,9 +908,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
     // drawer, and toggling it off must not make the card vanish (you'd never get
     // it back). Sofa / bedframe / mattress stay active-only here; their inactive
     // models are managed from the Backend portal.
-    const arr = (models ?? []).filter(
-      (m) => m.active || isSingleSkuCategory(m.category),
-    );
+    const arr = (models ?? []).filter(inModular);
     if (!q) return arr;
     return arr.filter(
       (m) =>
@@ -1025,7 +1019,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
                     borderRadius: 'var(--radius-md)',
                     padding: 'var(--space-3)',
                     background: 'var(--c-cream)',
-                    opacity: hiddenFromPos(m) ? 0.6 : 1,
+                    opacity: isHidden(m) ? 0.6 : 1,
                     display: 'flex',
                     gap: 'var(--space-3)',
                     alignItems: 'flex-start',
@@ -1078,7 +1072,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
                     >
                       {m.name}
                     </div>
-                    {hiddenFromPos(m) && (
+                    {isHidden(m) && (
                       <span style={{
                         display: 'inline-flex', alignItems: 'center', gap: 4,
                         marginTop: 3, padding: '1px 8px',
@@ -1160,7 +1154,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
           category={bulkCategory}
           models={grouped.find(([c]) => c === bulkCategory)?.[1] ?? []}
           skusByModelId={skusByModelId}
-          hiddenFromPos={hiddenFromPos}
+          hiddenFromPos={isHidden}
           onClose={() => setBulkCategory(null)}
         />
       )}

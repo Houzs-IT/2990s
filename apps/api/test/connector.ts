@@ -58,7 +58,7 @@ type Answer = (body: any, url: URL) => unknown;
 /** Answers that stand in front of the simulation: "PATCH /venues/1" → its body, or a Response. */
 export let instead: Record<string, Answer> = {};
 
-interface Simulation { handleSimulationRequest: (url: string, init?: RequestInit) => Promise<Response>; resetSimulation: () => void; getSimulationSnapshot: () => any }
+interface Simulation { handleSimulationRequest: (url: string, init?: RequestInit) => Promise<Response>; getSimulationSnapshot: () => any }
 let simulation: Simulation;
 /** Whom the simulation takes itself to be answering: it asks its browser. */
 const PERSONA: Record<string, string> = { boss: 'director', mkt: 'marketing' };
@@ -94,7 +94,7 @@ export async function start(tables: Record<string, Array<Record<string, unknown>
   const at = new URL('../../pos/src/simulation/api.ts', (import.meta as unknown as { url: string }).url).href;
   simulation ??= await import(/* @vite-ignore */ at) as Simulation;
   vi.stubGlobal('localStorage', { getItem: (key: string) => (key === '2990:simulation:persona' ? persona : null), setItem: () => {}, removeItem: () => {} });
-  simulation.resetSimulation();
+  await simulation.handleSimulationRequest('https://h.test/api/scm/simulation/reset', { method: 'POST' });
   vi.stubGlobal('fetch', vi.fn(houzs));
   seen.length = 0;
   instead = {};

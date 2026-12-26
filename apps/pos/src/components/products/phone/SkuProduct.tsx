@@ -174,14 +174,16 @@ function ModulePriceWindow({ product, row, size, sizes, tier, save, onClose }: {
   onClose: () => void;
 }) {
   const [hands, setHands] = useState(row.hands);
-  const [on, setOn] = useState([size]);
+  const [ticked, setOn] = useState([size]);
+  // The size it was opened at first: that is the price in the window until one is typed.
+  const on = [...ticked].sort((a, b) => Number(b === size) - Number(a === size));
   const picked = row.skus.map((sku, i) => ({ sku, name: skuName(row, i) })).filter((_, i) => row.hands.length < 2 || hands.includes(row.hands[i]!));
   const blank = soldWhenBlank(product.skus, picked.map((p) => p.sku.id), on, tier);
   const from = blank && (blank.tier === tier ? 'as its other hand' : `from ${SOFA_TIER_NAME[blank.tier]}`);
   return (
     <PriceWindow
       title={[row.name, handsOf(row)].filter(Boolean).join(' · ')}
-      sub={[product.name, /^\d/.test(on[0]!) ? `seat ${on.map(seatLabel).join(', ')}` : '', SOFA_TIER_NAME[tier]].filter(Boolean).join(' · ')}
+      sub={[product.name, /^\d/.test(size) ? `seat ${ticked.map(seatLabel).join(', ')}` : '', SOFA_TIER_NAME[tier]].filter(Boolean).join(' · ')}
       fields={[{
         id: 'price',
         label: SOFA_TIER_NAME[tier],
@@ -197,7 +199,7 @@ function ModulePriceWindow({ product, row, size, sizes, tier, save, onClose }: {
       onClose={onClose}
     >
       {row.hands.length === 2 && <ChipsRow label="Hand" options={row.hands.map((h) => ({ value: h, label: h }))} on={hands} onChange={setHands} />}
-      {sizes.length > 1 && <ChipsRow label="Seat size" options={sizes.map((s) => ({ value: s, label: seatLabel(s) }))} on={on} onChange={setOn} />}
+      {sizes.length > 1 && <ChipsRow label="Seat size" options={sizes.map((s) => ({ value: s, label: seatLabel(s) }))} on={ticked} onChange={setOn} />}
     </PriceWindow>
   );
 }

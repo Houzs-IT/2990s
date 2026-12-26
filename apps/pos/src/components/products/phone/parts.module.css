@@ -1,5 +1,6 @@
 /* Products on a phone: the warm canvas of the drawings. */
 .page { min-height: calc(100dvh - var(--edge-top) - 49px); padding-bottom: calc(var(--edge-bottom) + 8px); background: #FAF6EC; color: var(--c-ink); font: 400 16px/1.4 var(--font-sans); }
+header:has([role='tablist']) + .page { min-height: calc(100dvh - var(--edge-top) - 93px); } /* the header has tabs under it */
 .withBar { padding-bottom: calc(var(--edge-bottom) + 85px); }
 .viewOnly { flex: 0 0 auto; margin-right: 4px; padding: 5px 10px; border-radius: var(--radius-pill); background: rgba(34, 31, 32, 0.06); color: var(--fg-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
 

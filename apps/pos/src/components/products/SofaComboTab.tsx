@@ -47,11 +47,12 @@ import {
 } from '../../lib/products/sofa-combos-queries';
 import { useMfgProducts, useMaintenanceConfig } from '../../lib/products/mfg-products-queries';
 import { useProductModels, type ProductModelRow } from '../../lib/products/product-models-queries';
+import { accessoryTextOf, comboSave, deletingAt, type AccessoryText } from '../../lib/products/combo-changes';
 import { sofaComboCharges } from '../../lib/products/sofa-tier-charges';
 import { comboAccessoryChoices, fmtAccessoryPrice, isPriced } from '../../lib/sofa-accessories';
 import { SOFA_TIER_NAME, SOFA_TIER_SHORT, type ComboTierPricesWire } from '../../lib/sofa-price-tiers';
 import {
-  byHeight, comboName, eitherWayRound, hasPrice, heightLabel, listedAt, ownTier, pricedTiers, pricesAt, sellsFrom, sellsInstead, withoutTier, type HeightPrices,
+  byHeight, comboName, eitherWayRound, hasPrice, heightLabel, listedAt, ownTier, pricedTiers, pricesAt, sellsFrom, type HeightPrices,
 } from '@2990s/shared/pos/sofa-combo-rule';
 import { SofaTierHint, SofaTierToggle } from './SofaTierToggle';
 
@@ -412,22 +413,10 @@ function PriceCells({ rule, tier, offers, sells }: {
 
 // ─── Sofa accessories ──────────────────────────────────────────────────
 
-type AccessoryText = (pieces: SofaComboRule['accessories'], by?: 'code' | 'name') => string;
-
-/** Writes a combo's pieces as "BC06 × 2 · SB01 × 1", or by name. A piece goes by
- *  its SKU, or by its Model once the SKU is switched off. */
 function useAccessoryText(): AccessoryText {
   const { data: skus } = useMfgProducts({ category: 'FABRIC_ACCESSORY' });
   const { data: models } = useProductModels({ category: 'FABRIC_ACCESSORY' });
-  return useMemo(() => {
-    const known = new Map<string, { code: string; name: string }>();
-    for (const m of models ?? []) known.set(m.id, { code: m.model_code, name: m.name });
-    for (const s of skus ?? []) if (s.model_id) known.set(s.model_id, s);
-    return (pieces, by = 'code') => (pieces ?? [])
-      .map((p) => `${known.get(p.modelId)?.[by] ?? 'accessory'} × ${p.qty}`)
-      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-      .join(' · ');
-  }, [skus, models]);
+  return useMemo(() => accessoryTextOf(models ?? [], skus ?? []), [skus, models]);
 }
 
 /** The accessories a combo of this Model can include, and whether the lists
@@ -553,13 +542,8 @@ function DeleteModal({ rule, modelName, tier, onClose }: {
   const remove = useDeleteSofaCombo();
   const [error, setError] = useState<string | null>(null);
   const busy = update.isPending || remove.isPending;
-  const others = pricedTiers(rule).filter((t) => t !== tier);
-  const without = withoutTier(rule, tier);
-  // The tier its fabrics sell at then, asked of the pricing engine: modules with a
-  // price of their own at this tier don't join a cheaper tier's combo.
   const { data: skus } = useMfgProducts({ category: 'SOFA' });
-  const chargedThen = sofaComboCharges(skus ?? [], [without]);
-  const next = sellsInstead(without, tier, chargedThen);
+  const { others, without, words } = deletingAt(rule, tier, skus ?? []);
 
   const run = async (deletion: () => Promise<unknown>) => {
     setError(null);
@@ -571,16 +555,7 @@ function DeleteModal({ rule, modelName, tier, onClose }: {
     }
   };
   /** Saved as an edit is: a new version, without this tier's prices. */
-  const deleteTier = () => update.mutateAsync({
-    id: rule.id,
-    pricesByHeight: rule.pricesByHeight ?? {},
-    sellingPricesByHeight: without.sellingPricesByHeight,
-    pwpPricesByHeight: without.pwpPricesByHeight ?? {},
-    tierPrices: without.tierPrices,
-    label: rule.label,
-    effectiveFrom: rule.effectiveFrom,
-    notes: rule.notes || null,
-  });
+  const deleteTier = () => update.mutateAsync(comboSave(rule, without));
 
   return (
     <ModalShell title="Delete combo price" onClose={() => { if (!busy) onClose(); }}>
@@ -588,13 +563,7 @@ function DeleteModal({ rule, modelName, tier, onClose }: {
         <span style={chipStyleStrong}>{modelName}</span>
         <span style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-14)', color: 'var(--c-ink)' }}>{comboName(rule)}</span>
       </div>
-      <p style={{ margin: 0, fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-14)', color: 'var(--c-ink)' }}>
-        {others.length === 0
-          ? `${SOFA_TIER_NAME[tier]} is the only price this combo has, so the combo goes with it. Its modules then sell at their own prices.`
-          : `Its ${others.map((t) => SOFA_TIER_NAME[t]).join(', ')} ${others.length === 1 ? 'stays' : 'stay'}. ${next
-            ? `${SOFA_TIER_NAME[tier]} fabrics then sell at its ${SOFA_TIER_NAME[next]}.`
-            : `${SOFA_TIER_NAME[tier]} fabrics then pay for each piece on its own${tier === ORDINARY_SOFA_TIER ? ', and so does a sofa with no fabric chosen yet' : ''}.`}`}
-      </p>
+      <p style={{ margin: 0, fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-14)', color: 'var(--c-ink)' }}>{words}</p>
       {error && <div role="alert" style={noteStyle}>{error}</div>}
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
         <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>

@@ -17,5 +17,3 @@
   text-align: left;
 }
 .needs svg { flex: 0 0 auto; }
-
-.unsaved { margin: 0; padding: 4px 20px 12px; color: var(--fg-muted); font-size: 14px; line-height: 1.45; }

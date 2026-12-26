@@ -114,8 +114,8 @@ describe('PWP and promo rules', () => {
     expect(off.shown).toContain('Switched: On → Off.');
     expect(off.shown).toContain('Vouchers customers already have can still be used.');
     await off.yes();
-    expect(last().body).toEqual({ ...RULE, active: false });
-    expect(await boss.refused('edit_promotion', { promotion: 'PWP 1', on: true })).toMatch(/Nothing to change/);
+    expect(last().body).toEqual({ ...RULE, qtyPerTrigger: 2, rewardSizeCodes: ['K'], active: false });
+    expect(await boss.refused('edit_promotion', { promotion: 'PWP 1', on: false })).toMatch(/Nothing to change/);
     expect(await boss.refused('edit_promotion', { promotion: 'PWP 7' })).toMatch(/No PWP or promo rule matches "PWP 7"/);
   });
 
@@ -162,11 +162,11 @@ describe('free gifts', () => {
     expect(aria).toEqual({ modelId: 'demo-model-aria', gifts: [{ giftProductId: 'mfg-demo-pillow', qty: 3, campaignName: 'Sleep essentials' }] });
 
     await (await boss.propose('add_free_gift', { products: ['ARIA'], gifts: [{ accessory: 'PROTECTOR-Q' }], sizes: ['Queen'] })).yes();
-    expect(last()).toEqual({ method: 'PUT', path: '/model-free-gifts', body: { modelId: 'demo-model-aria', gifts: [{ giftProductId: 'mfg-demo-protector-q', qty: 1, campaignName: null, condition: { scope: 'variant', sizeCodes: ['Q'] } }] } });
+    expect(last()).toEqual({ method: 'PUT', path: '/model-free-gifts', body: { modelId: 'demo-model-aria', gifts: [...aria.gifts, { giftProductId: 'mfg-demo-protector-q', qty: 1, campaignName: null, condition: { scope: 'variant', sizeCodes: ['Q'] } }] } });
     expect(await boss.refused('add_free_gift', { products: ['BOOQIT'], gifts: [{ accessory: 'Contour pillow' }], sizes: ['King'] })).toMatch(/BOOQIT is a sofa/);
     expect(await boss.refused('add_free_gift', { products: ['Contour pillow'], gifts: [{ accessory: 'Contour pillow' }] })).toMatch(/No product matches/);
     expect(await boss.refused('add_free_gift', { products: ['ARIA'], gifts: [{ accessory: 'AKKA-FIRM' }] })).toMatch(/No accessory matches/);
-    expect(await boss.refused('add_free_gift', { products: ['AKKA-FIRM'], gifts: [{ accessory: 'Contour pillow', quantity: 2, campaign_name: 'Sleep essentials' }] })).toMatch(/Nothing to change/);
+    expect(await boss.refused('add_free_gift', { products: ['AKKA-FIRM'], gifts: [{ accessory: 'Contour pillow', quantity: 3, campaign_name: 'Sleep essentials' }] })).toMatch(/Nothing to change/);
   });
 
   it('sets the whole list of one product, or takes it off', async () => {

@@ -33,7 +33,7 @@ beforeEach(() => {
     }
     if (path.startsWith('/mfg-products')) return { products: rows };
     if (path.startsWith('/product-models')) return { models: [{ id: 'm', model_code: 'BOOQIT', name: 'Booqit', category: 'SOFA', active: true, photo_url: null, allowed_options: { sizes: ['24', '28'], compartments: ['1A(LHF)', '1A(RHF)'] } }] };
-    return { combos: [], data: null };
+    return { rules: [], data: null };
   });
 });
 afterEach(cleanup);
