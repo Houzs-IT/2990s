@@ -41,7 +41,7 @@ const ADDON_CFG = { sofaTier2Delta: 125, sofaTier3Delta: 250, bedframeTier2Delta
 
 /* Controlled like the Configurator: the host owns fabricSel so chip taps
    round-trip through onChange / onClear. */
-const Host = ({ onSel, sofaTierExtraRM }: { onSel?: (s: FabricSelection | null) => void; sofaTierExtraRM?: (tier: SofaPriceTier) => number | null }) => {
+const Host = ({ onSel, sofaTierExtraRM, grid }: { onSel?: (s: FabricSelection | null) => void; sofaTierExtraRM?: (tier: SofaPriceTier) => number | null; grid?: boolean }) => {
   const [sel, setSel] = useState<FabricSelection | null>(null);
   const update = (next: FabricSelection | null) => { setSel(next); onSel?.(next); };
   return (
@@ -56,6 +56,7 @@ const Host = ({ onSel, sofaTierExtraRM }: { onSel?: (s: FabricSelection | null) 
       {...(sofaTierExtraRM ? { sofaTierExtraRM } : {})}
       optional
       onClear={() => update(null)}
+      grid={grid}
     />
   );
 };
@@ -151,5 +152,22 @@ describe('FabricColourPicker — a sofa priced by its fabric (owner 2026-12-25)'
       expect(chip(/^CG/)).toHaveTextContent('Changes the sofa price');
       expect(chip(/^EZ/)).toHaveTextContent('+RM 125');
     });
+  });
+});
+
+describe('FabricColourPicker — in a window of a phone (owner 2026-12-27)', () => {
+  it('shows the colours of the series that is chosen, KIV first', () => {
+    const seen: Array<FabricSelection | null> = [];
+    render(<Host grid onSel={(s) => seen.push(s)} />);
+    expect(screen.queryByText('Colour')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^EZ/ }));
+    expect(seen.at(-1)).toMatchObject({ fabricId: 'fab-ez', colourId: 'EZ-003' });
+    expect(screen.getAllByRole('button').flatMap((b) => b.getAttribute('aria-label') ?? []))
+      .toEqual(['Colour to confirm later', 'HOME-03 Grey', 'EZ-007 Sand']);
+    fireEvent.click(screen.getByRole('button', { name: 'Colour to confirm later' }));
+    expect(seen.at(-1)).toMatchObject({ fabricId: 'fab-ez', colourId: null });
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm later/ }));
+    expect(seen.at(-1)).toBeNull();
+    expect(screen.queryByText('Colour')).not.toBeInTheDocument();
   });
 });

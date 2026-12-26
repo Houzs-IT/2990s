@@ -17,8 +17,10 @@
 .dot { top: 1px; right: 1px; width: 14px; height: 14px; background: var(--c-orange); }
 .tick { top: -3px; right: -3px; display: grid; place-items: center; width: 20px; height: 20px; background: var(--c-success); color: #fff; }
 
-/* What is in the card. */
-.row { display: flex; align-items: center; gap: 8px; padding: 8px 8px 0 0; }
+/* The field, and the code from this cart. */
+.card, .tab { display: flex; flex-direction: column; gap: 8px; }
+.card { padding: 8px 8px 0 0; }
+.row { display: flex; align-items: center; gap: 8px; }
 .input {
   flex: 1 1 0;
   width: 100%;
@@ -33,11 +35,11 @@
   text-transform: uppercase;
 }
 .row .apply { min-width: 96px; padding: 0 12px; } /* "Checking…" fits, so nothing moves */
-.error { margin: 8px 8px 0 0; color: var(--c-error); font-size: 13px; line-height: 1.4; }
+.error { margin: 0; color: var(--c-error); font-size: 13px; line-height: 1.4; }
 
-.ready, .applied { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; margin: 8px 8px 0 0; border-radius: 12px; }
+.ready, .applied { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; border-radius: 12px; }
 .ready {
-  width: calc(100% - 8px);
+  width: 100%;
   padding: 6px 16px;
   border: 0;
   background: var(--phone-tint);
@@ -53,3 +55,9 @@
 .applied strong { color: var(--c-success); font-size: 16px; font-weight: 700; }
 .ready small, .applied small { display: block; font-size: 12px; font-weight: 400; line-height: 1.35; }
 .applied small { color: var(--fg-muted); }
+
+/* In Fabric & options: the colours the other way round, on a white window. */
+.tab .input { min-height: 44px; border: 1.5px solid var(--line); border-radius: var(--radius-sm); background: var(--c-paper); }
+.tab .apply { min-height: 44px; border: 1px solid var(--line); background: #fff; color: var(--c-ink); }
+.code { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 4px 14px; border-radius: 14px; background: var(--c-paper); }
+.code strong { min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }

@@ -93,6 +93,7 @@ import { IS_SIMULATION } from '../lib/simulation-mode';
 import { FabricColourPicker, type FabricSelection } from '../components/FabricColourPicker';
 import {
   BedframeOptions,
+  OptionChips,
   OptionSelect,
   emptyBedframeSelection,
   bedframeSurcharge,
@@ -1394,28 +1395,32 @@ export const Configurator = () => {
   const applySofaPwp = async (codeArg?: string) => {
     const code = (codeArg ?? sofaPwpInput).trim().toUpperCase();
     if (!code) return;
+    // A code that is on stays on: only a good one takes its place (a phone keeps the field).
+    const refuse = (why: string) => {
+      if (!sofaPwpApplied) { setSofaPwpCode(null); setSofaPwpComboIds([]); }
+      setSofaPwpErr(why);
+    };
     setSofaPwpInput(code);
     // One code = one redemption (Loo 2026-06-06) — mirror applyInsertedCode's
     // already-on-another-line gate; the server validate can't see the cart.
     const appliedElsewhere = cartLines.some((l) =>
       !(editKey && l.key === editKey) && (l.config as { pwpCode?: string }).pwpCode === code);
     if (appliedElsewhere) {
-      setSofaPwpCode(null); setSofaPwpComboIds([]);
-      setSofaPwpErr('This PWP code is already applied to another item in this cart.');
+      refuse('This PWP code is already applied to another item in this cart.');
       return;
     }
     setSofaPwpChecking(true); setSofaPwpErr(null);
     try {
       const matched = (sofaPricing.combos ?? []).filter((c) => matchComboBuild(sofaComboBuild, c) != null);
-      if (matched.length === 0) { setSofaPwpCode(null); setSofaPwpComboIds([]); setSofaPwpErr('This build does not match any sofa combo.'); return; }
+      if (matched.length === 0) { refuse('This build does not match any sofa combo.'); return; }
       let okCombo: string | null = null;
       for (const c of matched) {
         const res = await validatePwpCode({ code, rewardCategory: 'SOFA', rewardComboId: c.id });
         if (res.valid) { okCombo = c.id; break; }
       }
       if (okCombo) { setSofaPwpCode(code); setSofaPwpComboIds([okCombo]); }
-      else { setSofaPwpCode(null); setSofaPwpComboIds([]); setSofaPwpErr('This PWP code cannot be applied to this build.'); }
-    } catch { setSofaPwpCode(null); setSofaPwpComboIds([]); setSofaPwpErr('Could not validate the code.'); }
+      else refuse('This PWP code cannot be applied to this build.');
+    } catch { refuse('Could not validate the code.'); }
     finally { setSofaPwpChecking(false); }
   };
 
@@ -2080,8 +2085,9 @@ export const Configurator = () => {
   // 2026-06-03 compulsory rule) — the customer may confirm it later. The
   // so-variant-rule legHeight axis still blocks a Processing date / Proceed
   // until it's filled.
+  const LegPicker = isPhone && mode === 'custom' ? OptionChips : OptionSelect; // chips in Fabric & options
   const sofaLegBlock = sofaLegRows.length > 0 ? (
-    <OptionSelect
+    <LegPicker
       label="Leg height"
       opts={sofaLegRows}
       selectedId={sofaLegValue}
@@ -2495,7 +2501,7 @@ export const Configurator = () => {
       phoneBack={backToCatalog}
     />
     {isSofa && (
-      <div className={`${styles.mobileControls} ${sizesOwnRow ? styles.twoRows : ''}`} style={mode === 'custom' ? { background: '#FAF6EC' } : undefined} onPointerDownCapture={captureDraftBaseline} onKeyDownCapture={captureDraftBaseline} onClickCapture={captureDraftBaseline}>
+      <div className={`${styles.mobileControls} ${sizesOwnRow ? styles.twoRows : ''}`} onPointerDownCapture={captureDraftBaseline} onKeyDownCapture={captureDraftBaseline} onClickCapture={captureDraftBaseline}>
         {sofaCenterSlot}
       </div>
     )}
@@ -2746,6 +2752,7 @@ export const Configurator = () => {
             baseModel={p.base_model ?? undefined}
             modelId={(p as { model_id?: string | null }).model_id ?? null}
             pwpBlock={sofaPwpRailSection}
+            voucher={voucher}
             specialAddons={sofaSpecialAddons}
             specialSel={sofaSpecialSel}
             onSpecialSelChange={setSofaSpecialSel}

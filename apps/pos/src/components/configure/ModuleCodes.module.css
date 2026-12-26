@@ -1,0 +1,14 @@
+.seat { position: absolute; z-index: 6; display: grid; place-items: center; pointer-events: none; }
+/* 10px on the screen, however big the room. The seat's colour hides its dashed line behind the code. */
+.seat b {
+  max-width: 100%;
+  padding: 0 4px;
+  background: #F0E6D6;
+  color: var(--c-ink);
+  font: 700 calc(16px * var(--z, 1)) / 1.1 var(--font-sans);
+  letter-spacing: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.seat b span { display: block; font-weight: 600; }
+.narrow b { padding: 4px 0; writing-mode: vertical-rl; }
