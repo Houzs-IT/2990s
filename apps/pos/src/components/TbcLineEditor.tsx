@@ -11,7 +11,7 @@
 // floor rule applies.
 
 import { swapDepthOf } from '../lib/sofa-swap-seed';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
@@ -225,9 +225,11 @@ const friendlyError = (payload: Record<string, unknown>): string => {
   return reason ? String(reason) : (err || 'Save failed.');
 };
 
-export const TbcLineEditor = ({ docNo, target, onSaved, onClose }: {
+export const TbcLineEditor = ({ docNo, target, onTouched, onSaved, onClose }: {
   docNo: string;
   target: TbcEditTarget;
+  /** Something was picked here and is not saved yet. */
+  onTouched?: (touched: boolean) => void;
   onSaved: () => void;
   onClose: () => void;
 }) => {
@@ -426,6 +428,10 @@ export const TbcLineEditor = ({ docNo, target, onSaved, onClose }: {
   const touched = fabricTouched || sofaLeg !== undefined || bfGap !== undefined
     || bfLeg !== undefined || bfDivan !== undefined || specialSel !== undefined
     || extraTouched;
+  useEffect(() => {
+    onTouched?.(touched);
+    return () => onTouched?.(false);
+  }, [onTouched, touched]);
   const deltaRM = fabricDeltaRM + sofaTierDeltaRM + sofaLegDeltaRM + bfDeltaRM + specialsDeltaRM + extraDeltaRM;
   const belowFloor = deltaRM < 0;
 

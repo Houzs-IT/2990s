@@ -1,0 +1,21 @@
+.tabs { flex: 0 0 auto; padding: 8px 12px; border-bottom: 1px solid var(--line); background: #fff; }
+.tabs [role='tab'] { padding: 4px 2px; color: var(--c-ink); line-height: 1.25; }
+
+.needs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--c-burnt);
+  font: 600 13px/1.35 var(--font-sans);
+  letter-spacing: 0;
+  text-align: left;
+}
+.needs svg { flex: 0 0 auto; }
+
+.unsaved { margin: 0; padding: 4px 20px 12px; color: var(--fg-muted); font-size: 14px; line-height: 1.45; }

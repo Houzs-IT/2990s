@@ -148,10 +148,10 @@
 @media (max-width: 767px) {
   .editor { min-width: 0; max-width: 100%; padding: 12px; }
   .actions { flex-wrap: wrap; }
-  .actions > button { min-height: 44px; white-space: normal; }
+  .actions > button { flex: 1 1 auto; min-height: 44px; padding: 0 12px; white-space: normal; }
   .actionsSpacer { display: none; }
-  .swapSearch { min-width: 0; padding: 8px; }
-  .swapSearch input { min-width: 0; min-height: 28px; font-size: 16px; }
+  .swapSearch { min-width: 0; padding: 0 12px; }
+  .swapSearch input { min-width: 0; min-height: 44px; font-size: 16px; }
   .swapRow { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
   .field textarea, .field input { font-size: 16px; min-height: 44px; min-width: 0; }
 }
