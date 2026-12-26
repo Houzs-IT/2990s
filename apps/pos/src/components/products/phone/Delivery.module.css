@@ -1,0 +1,11 @@
+.lists { padding-top: 16px; }
+
+/* The two amounts of a special fee stand under these words. */
+.specialHead { display: flex; align-items: flex-end; gap: 8px; padding: 20px 59px 8px 20px; }
+.specialHead h2 { flex: 1 1 auto; padding: 0; }
+.specialHead span { flex: 0 0 auto; width: 74px; color: var(--fg-muted); font-size: 13px; font-weight: 600; text-align: right; white-space: nowrap; }
+.fees { display: flex; gap: 8px; }
+.fees span { width: 74px; text-align: right; }
+
+.title h2 { padding: 20px 20px 8px; }
+.days { display: inline-block; min-width: 62px; }

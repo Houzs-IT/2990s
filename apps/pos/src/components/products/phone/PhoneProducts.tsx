@@ -6,6 +6,9 @@ import { ProductsHome } from './ProductsHome';
 // Each screen is fetched when it is opened, as the pages of the POS are.
 const PAGES: Partial<Record<TopTab, ComponentType<PhonePageProps>>> = {
   sku: lazy(() => import('./SkuMaster').then((m) => ({ default: m.SkuMaster }))),
+  delivery: lazy(() => import('./Delivery').then((m) => ({ default: m.Delivery }))),
+  pwp: lazy(() => import('./Pwp').then((m) => ({ default: m.Pwp }))),
+  campaignPromos: lazy(() => import('./Vouchers').then((m) => ({ default: m.Vouchers }))),
 };
 
 /** Products below 768px: a list of the nine tabs, and a screen for each. They use the same
