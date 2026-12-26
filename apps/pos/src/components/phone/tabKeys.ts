@@ -25,6 +25,6 @@ export function tabKeys<T extends string>(options: readonly TabOption<T>[], valu
     if (!next) return;
     e.preventDefault();
     onChange(next.value);
-    e.currentTarget.querySelector<HTMLElement>(`[data-tab="${CSS.escape(next.value)}"]`)?.focus();
+    Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-tab]')).find((tab) => tab.dataset.tab === next.value)?.focus();
   };
 }

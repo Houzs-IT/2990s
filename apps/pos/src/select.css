@@ -145,8 +145,6 @@
   /* Phones: rounder, and big enough for a finger. */
   @media (max-width: 767px) {
     :where(select) {
-      min-height: 48px;
-      border-color: var(--line);
       border-radius: 14px;
     }
 
