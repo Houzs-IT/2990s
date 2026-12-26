@@ -14,6 +14,7 @@ import {
 import { comboAccessoryChoices, isPriced } from '@2990s/shared/pos/sofa-accessories';
 import { byHeight, comboName, eitherWayRound, hasPrice, ownTier, pricedTiers, pricesAt, sellsInstead, withoutTier, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
 import { seatInches } from '@2990s/shared/pos/sofa-offer';
+import { orderAddonAmount as rateOf, orderAddonCharge } from '@2990s/shared/pos/order-addons';
 import { SOFA_TIER_NAME } from '@2990s/shared/pos/sofa-price-tiers';
 import { sofaComboCharges, type ComboPriceRow, type SkuPriceRow } from '@2990s/shared/pos/sofa-tier-charges';
 import type { SpecialAddonRow } from '@2990s/shared/pos/catalogue';
@@ -251,15 +252,30 @@ const SETS: Tool[] = [
   }),
   change({
     name: 'delete_combo', title: 'Delete a combo or one of its prices', area: 'Prices', who: MAINTAIN, may: opensMaintain, removes: true,
-    about: 'Stops selling a combo, or takes away only its price for one kind of fabric.',
-    args: { product: name('The sofa, by its name'), combo: name('The combo, by its name'), only_price_level: levelArg.describe('Take away only this price: Price 2 for ordinary fabrics, Price 3 half leather, Price 4 full leather. The whole combo if left out') },
+    about: 'Stops selling a combo, or takes away only its price for one kind of fabric, or takes back the prices set to start on a later day.',
+    args: {
+      product: name('The sofa, by its name'), combo: name('The combo, by its name'), only_price_level: levelArg.describe('Take away only this price: Price 2 for ordinary fabrics, Price 3 half leather, Price 4 full leather. The whole combo if left out'),
+      only_prices_from: day('Take back only the prices set to start on this later day. The combo goes on selling as it does now').optional(),
+    },
     plan: async (k, a) => {
       const all = await combosOf(k);
       const sofa = pickSofa(all, a.product);
       const { c, called } = comboOf(all, sofa, a.combo);
       const tiers = pricedTiers(c);
       const tier = a.only_price_level && LEVEL[a.only_price_level as Level];
-      const says = (t: SofaPriceTier): string => [sayPrices(pricesAt(c, t).selling), sayPrices(pricesAt(c, t).pwp) && `with a PWP voucher ${sayPrices(pricesAt(c, t).pwp)}`].filter(Boolean).join('; ');
+      const says = (t: SofaPriceTier, of = c): string => [sayPrices(pricesAt(of, t).selling), sayPrices(pricesAt(of, t).pwp) && `with a PWP voucher ${sayPrices(pricesAt(of, t).pwp)}`].filter(Boolean).join('; ');
+      if (a.only_prices_from) {
+        if (tier) throw new Refusal('Prices that wait for a later day are taken back whole. Leave only_price_level out.');
+        const coming = (await comboVersions(k, c)).filter((v) => !v.deletedAt && v.effectiveFrom > today());
+        const back = coming.filter((v) => v.effectiveFrom === a.only_prices_from);
+        // Saved more than once for that day, the last one counts.
+        const [counts] = back;
+        if (!counts) throw new Refusal(coming.length ? `${called} has prices set to start on ${[...new Set(coming.map((v) => v.effectiveFrom))].join(', ')}.` : `${called} has no prices set to start on a later day.`);
+        return {
+          title: `Take back the prices of the combo ${called} of ${sofa.name} for ${a.only_prices_from}`, lines: pricedTiers(counts).map((t) => ({ what: `${SOFA_TIER_NAME[t]}, from ${a.only_prices_from}`, from: says(t, counts), to: '' })),
+          note: 'It goes on selling as it does now.', calls: [...back].reverse().map((v) => ({ to: 'houzs', method: 'DELETE', path: `${COMBOS}/${v.id}` })),
+        };
+      }
       if (tier && !tiers.includes(tier)) throw new Refusal(`${called} has no price of its own at ${SOFA_TIER_NAME[tier]}. It has ${tiers.map((t) => SOFA_TIER_NAME[t]).join(', ')}.`);
       const rules = nameItAgain(await rulesNaming(k, c));
       if (tier && tiers.length > 1) {
@@ -312,7 +328,6 @@ const signed = (about: string) => z.number().min(-100_000).max(100_000).describe
 type Service = OrderAddon & { serviceSku?: string | null };
 const CHARGED = { 'for each piece': 'qty', once: 'flat', 'for each item and floor': 'floors_items' } as const;
 const chargedAs = (a: Pick<OrderAddon, 'kind'>): string => Object.entries(CHARGED).find(([, v]) => v === a.kind)![0];
-const rateOf = (a: Pick<OrderAddon, 'kind' | 'price' | 'perFloorItem'>): number => (a.kind === 'floors_items' ? a.perFloorItem ?? 0 : a.price);
 const GENERAL_CODE = 'SVC-ADDON';
 const codeArg = z.string().trim().toUpperCase().regex(/^(SVC-[A-Z0-9-]+)?$/, 'looks like SVC-DISPOSE-WARDROBE').optional().describe(`Books it on its own line in reports, e.g. SVC-DISPOSE-WARDROBE. ${GENERAL_CODE} if left out or ""`);
 
@@ -414,11 +429,11 @@ const ON_TOP: Tool[] = [
   }),
   change({
     name: 'set_order_add_on', title: 'Create or change an order add-on', area: 'Prices', who: MAINTAIN, may: opensMaintain,
-    about: 'Makes a new fee for a whole order, such as disposing of an old wardrobe, or changes the price or service code of one, or switches it on or off.',
-    hint: 'Its name and how it is charged are fixed once it is made. One that is no longer used is switched off.',
+    about: 'Makes a new fee for a whole order, such as disposing of an old wardrobe, or changes the name, price, way of charging or service code of one, or switches it on or off.',
+    hint: 'One that is no longer used is switched off.',
     args: {
-      add_on: name('The one to change, by its name. Leave out to make a new one').optional(), name: name('New: what people see', 120).optional(), about: words(300, 'New: a short line under the name').optional(),
-      charged: z.enum(['for each piece', 'once', 'for each item and floor']).optional().describe('New: "for each piece" if left out. "for each item and floor" is for carrying up the stairs, with the first two floors free'), unit: words(40, 'New: what is counted, e.g. wardrobe').optional(),
+      add_on: name('The one to change, by its name. Leave out to make a new one').optional(), name: name('What people see. Needed for a new one', 120).optional(), about: words(300, 'New: a short line under the name').optional(),
+      charged: z.enum(['for each piece', 'once', 'for each item and floor']).optional().describe('A new one is "for each piece" if left out. "for each item and floor" is for carrying up the stairs, with the first two floors free'), unit: words(40, 'New: what is counted, e.g. wardrobe').optional(),
       icon: z.enum(['recycle', 'arrow-up-from-line', 'wrench', 'package', 'sparkles']).optional().describe('New: the picture beside it'), price_rm: z.number().int().min(1).max(100_000).optional().describe('In whole RM'), service_code: codeArg, on: z.boolean().optional(),
     },
     plan: async (k, a) => {
@@ -432,14 +447,23 @@ const ON_TOP: Tool[] = [
       };
       if (a.add_on) {
         const r = pick(all, a.add_on, (x) => [x.label, x.id], 'order add-on');
-        if (a.name || a.about || a.charged || a.unit || a.icon) throw new Refusal(`Only the price, the service code and on or off can be changed. For anything else, switch ${r.label} off and make a new one.`);
+        if (a.about || a.unit || a.icon) throw new Refusal(`The line under its name, what is counted and its picture cannot be changed. Switch ${r.label} off and make a new one.`);
+        const label = a.name ?? r.label;
+        const twin = all.find((x) => x.id !== r.id && same(x.label, label));
+        if (twin) throw new Refusal(`There is already an order add-on called ${twin.label}.`);
         const code = a.service_code === undefined ? r.serviceSku ?? null : a.service_code || null;
-        const lines = mustChange([{ what: 'Price', from: myr(rateOf(r)), to: myr(a.price_rm ?? rateOf(r)) }, { what: 'Service code', from: r.serviceSku ?? GENERAL_CODE, to: code ?? GENERAL_CODE }, { what: 'Switched', from: onOff(r.enabled), to: onOff(a.on ?? r.enabled) }]);
-        const price = a.price_rm === undefined || a.price_rm === rateOf(r) ? {} : r.kind === 'floors_items' ? { perFloorItem: a.price_rm } : { price: a.price_rm };
+        const [kind, rate] = [a.charged ? CHARGED[a.charged] : r.kind, a.price_rm ?? rateOf(r)];
+        // At RM 0 nothing would go on the order, without a word.
+        if (kind !== r.kind && !rate) throw new Refusal('Say its price, in whole RM.');
+        const charge = kind === r.kind && rate === rateOf(r) ? {} : orderAddonCharge(kind, rate);
+        const lines = mustChange([
+          { what: 'Name', from: r.label, to: label }, { what: 'Price', from: myr(rateOf(r)), to: myr(rate) }, { what: 'Charged', from: chargedAs(r), to: chargedAs({ kind }) }, { what: 'What is counted', from: r.unit ?? '', to: 'unit' in charge ? '' : r.unit ?? '' },
+          { what: 'Service code', from: r.serviceSku ?? GENERAL_CODE, to: code ?? GENERAL_CODE }, { what: 'Switched', from: onOff(r.enabled), to: onOff(a.on ?? r.enabled) },
+        ]);
         const moved = code !== (r.serviceSku ?? null);
         return {
           title: `Change the order add-on ${r.label}`, lines, note: listed(moved ? code : null),
-          run: saved(moved ? code : null, r.label, { to: 'houzs', method: 'PATCH', path: `/addons/${encodeURIComponent(r.id)}`, body: { ...price, ...(moved ? { serviceSku: code } : {}), ...(a.on === undefined || a.on === r.enabled ? {} : { enabled: a.on, showAtHandover: a.on }) } }),
+          run: saved(moved ? code : null, label, { to: 'houzs', method: 'PATCH', path: `/addons/${encodeURIComponent(r.id)}`, body: { ...(label === r.label ? {} : { label }), ...charge, ...(moved ? { serviceSku: code } : {}), ...(a.on === undefined || a.on === r.enabled ? {} : { enabled: a.on, showAtHandover: a.on }) } }),
         };
       }
       if (!a.name) throw new Refusal('Give the new add-on a name, or say which one to change in add_on.');
@@ -456,7 +480,7 @@ const ON_TOP: Tool[] = [
         run: saved(code, a.name, {
           to: 'houzs', method: 'POST', path: '/addons',
           body: {
-            id, label: a.name, description: a.about || null, icon: a.icon ?? 'package', kind, category: null, price: kind === 'floors_items' ? 0 : a.price_rm, perFloorItem: kind === 'floors_items' ? a.price_rm : null, unit: kind === 'flat' ? null : a.unit || null,
+            id, label: a.name, description: a.about || null, icon: a.icon ?? 'package', category: null, unit: a.unit || null, ...orderAddonCharge(kind, a.price_rm),
             stock: null, enabled: a.on ?? true, showAtHandover: a.on ?? true, serviceSku: code, sortOrder: all.reduce((n, x) => Math.max(n, x.sortOrder), 0) + 1,
           },
         }),

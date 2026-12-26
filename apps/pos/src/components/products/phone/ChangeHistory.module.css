@@ -1,0 +1,18 @@
+.waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: calc(100% - 32px);
+  min-height: 44px;
+  margin: 12px 16px 0;
+  padding: 8px 12px 8px 16px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--phone-tint);
+  color: var(--c-burnt);
+  font: 600 14px/1.35 var(--font-sans);
+  letter-spacing: 0;
+  text-align: left;
+}
+.waiting svg { flex: 0 0 auto; }

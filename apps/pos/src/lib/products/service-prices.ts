@@ -11,5 +11,5 @@ export function pricedElsewhere(sku: Pick<MfgProductRow, 'code' | 'category'>, a
   // Each floor of the staircase carry has an SKU of its own; the add-on has the price per floor.
   const ofAddon = code === SVC_ADDON || code === SVC_LIFT_CARRY || code.startsWith(`${SVC_LIFT_CARRY}-F`)
     || (addons ?? []).some((a) => (a.serviceSku?.trim().toUpperCase() || ADDON_ID_TO_SERVICE_SKU[a.id]) === code);
-  return ofAddon ? { name: 'Order Add-ons', address: '/products/specialAddons' } : null;
+  return ofAddon ? { name: 'Order Add-ons', address: '/products/specialAddons?list=order' } : null;
 }

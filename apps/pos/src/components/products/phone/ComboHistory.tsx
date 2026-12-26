@@ -29,7 +29,9 @@ export function ComboHistory({ rule, readonly, onClose }: { rule: SofaComboRule;
           title="Take these prices back?"
           yes="Take them back"
           onYes={async () => {
-            await cancel.mutateAsync(asking.id);
+            // The one that counts last, in case it stops halfway.
+            const saved = (history.data ?? []).filter((v) => !v.deletedAt && v.effectiveFrom === asking.day);
+            for (const { id } of saved.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) await cancel.mutateAsync(id);
             say(`The prices for ${shortDay(asking.day)} will not start`);
           }}
           onClose={() => setAsking(null)}

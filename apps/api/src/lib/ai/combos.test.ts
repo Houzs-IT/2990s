@@ -94,6 +94,14 @@ describe('combo prices', () => {
     expect(now.shown).toContain(`The prices already set to start on ${inDays(9)} take over that day.`);
     expect(await boss.refused('edit_combo', { product: 'BOOQIT', combo, prices: [{ price_rm: 3190 }], starts_on: '2019-12-31' })).toMatch(/started on 2020-01-01.*would never sell/);
 
+    expect(await boss.refused('delete_combo', { product: 'BOOQIT', combo, only_prices_from: inDays(3) })).toBe(`${combo} has prices set to start on ${inDays(9)}.`);
+    const back = await boss.propose('delete_combo', { product: 'BOOQIT', combo, only_prices_from: inDays(9) });
+    expect(back.shown).toContain(`Price 2, from ${inDays(9)}: 24″ RM 3,500, 28″ RM 3,500; with a PWP voucher`);
+    expect(back.shown).toContain('It goes on selling as it does now.');
+    await back.yes();
+    expect(await boss.refused('delete_combo', { product: 'BOOQIT', combo, only_prices_from: inDays(9) })).toBe(`${combo} has no prices set to start on a later day.`);
+    expect((await boss.look('combo_prices', { product: 'BOOQIT', combo })).prices).toMatchObject({ 'Price 2': '24″ RM 2,990, 28″ RM 2,990' });
+
     const layout = { product: 'NORDA', layout: '1A(LHF) + 1A(RHF)', prices: [{ price_rm: 2490 }] };
     await (await boss.propose('create_combo', { ...layout, starts_on: inDays(5) })).yes();
     expect(await boss.refused('create_combo', layout)).toBe(`NORDA already has this combo. It starts to sell on ${inDays(5)} and shows in Combo Pricing from that day.`);
@@ -220,9 +228,21 @@ describe('order add-ons', () => {
     expect(ask.shown).toContain('RM 100 → RM 120');
     await ask.yes();
     expect(writes()).toMatchObject([{ method: 'PATCH', path: '/addons/lift-carry', body: { perFloorItem: 120, enabled: false, showAtHandover: false } }]);
-    expect(await boss.refused('set_order_add_on', { add_on: 'Staircase', name: 'Carry upstairs' })).toMatch(/Only the price, the service code and on or off/);
+    expect(await boss.refused('set_order_add_on', { add_on: 'Staircase', unit: 'chair' })).toMatch(/cannot be changed. Switch Staircase carry off/);
     instead['DELETE /addons/dispose-mattress'] = () => Response.json({ error: 'in_use', reason: 'still referenced by existing orders' }, { status: 409 });
     expect(await (await boss.propose('delete_add_on', { what: 'order add-on', name: 'Dispose old mattress' })).yes()).toMatch(/still referenced by existing orders/);
+  });
+});
+
+describe('the name of an order add-on and how it is charged', () => {
+  it('can be changed, and its amount moves along', async () => {
+    const boss = await app('boss');
+    instead['PATCH /addons/lift-carry'] = () => ({ ok: true });
+    const ask = await boss.propose('set_order_add_on', { add_on: 'Staircase', name: 'Carry upstairs', charged: 'once' });
+    expect(ask.shown).toContain('Name: Staircase carry → Carry upstairs. Charged: for each item and floor → once.');
+    await ask.yes();
+    expect(lastWrite().body).toEqual({ label: 'Carry upstairs', kind: 'flat', price: 100, perFloorItem: null, unit: null });
+    expect(await boss.refused('set_order_add_on', { add_on: 'Staircase', name: 'dispose old MATTRESS' })).toBe('There is already an order add-on called Dispose old mattress.');
   });
 });
 

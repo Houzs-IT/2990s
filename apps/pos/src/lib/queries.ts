@@ -389,10 +389,13 @@ const invalidateAddons = (qc: ReturnType<typeof useQueryClient>) => {
 export const useUpdateAddon = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, patch }: { id: string; patch: { price?: number; perFloorItem?: number | null; enabled?: boolean; showAtHandover?: boolean; serviceSku?: string | null } }) => {
+    mutationFn: async ({ id, patch }: { id: string; patch: { label?: string; kind?: AdminAddonRow['kind']; unit?: string | null; price?: number; perFloorItem?: number | null; enabled?: boolean; showAtHandover?: boolean; serviceSku?: string | null } }) => {
       // Houzs PATCH /addons/:id takes a camelCase partial (only the provided
       // keys). Forward the patch as-is; the server stamps updated_at.
       const body: Record<string, unknown> = {};
+      if (patch.label !== undefined)          body.label = patch.label;
+      if (patch.kind !== undefined)           body.kind = patch.kind;
+      if (patch.unit !== undefined)           body.unit = patch.unit;
       if (patch.price !== undefined)          body.price = patch.price;
       if (patch.perFloorItem !== undefined)   body.perFloorItem = patch.perFloorItem;
       if (patch.enabled !== undefined)        body.enabled = patch.enabled;
@@ -1448,10 +1451,10 @@ const reloadUpgradePrices = (qc: QueryClient, liveKey: string) =>
   Promise.all([liveKey, 'upgrade-prices'].map((key) => qc.invalidateQueries({ queryKey: [key] })));
 
 export type UpgradePriceSchedule = { startsOn: string } & (
-  | { kind: 'amounts'; ref: ''; changes: FabricTierAddonConfigRow }
+  | { kind: 'amounts'; ref: ''; changes: Partial<FabricTierAddonConfigRow> }
   | { kind: 'series'; ref: string; changes: Partial<Omit<DatedUpgradePrices['fabrics'][number], 'id'>> }
   | { kind: 'model' | 'compartment'; ref: string; changes: { tier2Delta: number | null; tier3Delta: number | null } }
-  | { kind: 'special'; ref: string; changes: Omit<DatedUpgradePrices['specialAddons'][number], 'code'> }
+  | { kind: 'special'; ref: string; changes: Partial<Omit<DatedUpgradePrices['specialAddons'][number], 'code'>> }
 );
 
 const upgradePriceWrite = async (path: string, init: RequestInit) => {

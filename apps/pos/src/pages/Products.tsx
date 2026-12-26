@@ -141,6 +141,7 @@ import { SofaComboTab } from '../components/products/SofaComboTab';
 import { SofaTierHint, SofaTierToggle } from '../components/products/SofaTierToggle';
 import { sofaModuleCharges } from '../lib/products/sofa-tier-charges';
 import { exportSkusCsv } from '../lib/products/export-skus';
+import { emptySpecialAddon, oaSlugify, usedOnOrders } from '../lib/products/addons';
 import { PwpRulesTab } from '../components/products/PwpRulesTab';
 import { CampaignPromosTab } from '../components/products/CampaignPromosTab';
 import { RuleTargetPicker, finalizeRuleTargets } from '../components/products/RuleTargetPicker';
@@ -314,8 +315,7 @@ export const Products = () => {
                           null;
 
   // Phones have screens of their own (owner 2026-12-27), a list of the nine tabs first.
-  // A tab that has none yet shows the tablet's page.
-  if (isPhone && (!tab || ['sku', 'modular', 'combos', 'delivery', 'pwp', 'campaignPromos'].includes(topTab))) return <Suspense><PhoneProducts tab={TOP_TABS.find((t) => t === tab)} readonly={readonly} /></Suspense>;
+  if (isPhone) return <Suspense><PhoneProducts tab={TOP_TABS.find((t) => t === tab)} readonly={readonly} /></Suspense>;
 
   return (
     <div className={styles.page}>
@@ -5197,11 +5197,6 @@ const SA_CATEGORIES = ['BEDFRAME', 'MATTRESS', 'SOFA'] as const;
 const senToRm = (sen: number): number => Math.round(sen) / 100;
 const rmToSen = (rm: number): number => Math.round(rm * 100);
 
-const emptySpecialAddon = (): SpecialAddonInput => ({
-  code: '', label: '', soDescription: '', categories: [],
-  sellingPriceSen: 0, costPriceSen: 0, optionGroups: [], compartmentPrices: [], active: true, sortOrder: 0,
-});
-
 export const SpecialAddonsManager = () => {
   const canEdit = useProductsMode() === 'full';
   const list    = useSpecialAddons();
@@ -5526,8 +5521,6 @@ const OA_KINDS: { value: 'qty' | 'flat' | 'floors_items'; label: string }[] = [
   { value: 'flat', label: 'Flat fee (one-shot)' },
   { value: 'floors_items', label: 'Per floor · item (lift)' },
 ];
-const oaSlugify = (s: string): string =>
-  s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50);
 
 const OrderAddonsManager = () => {
   const canEdit = useProductsMode() === 'full';
@@ -5546,9 +5539,7 @@ const OrderAddonsManager = () => {
       await del.mutateAsync(row.id);
     } catch (e) {
       const msg = String((e as { message?: string }).message ?? e);
-      setError(/foreign key|23503|still referenced/i.test(msg)
-        ? `"${row.label}" is used on existing orders — can't delete. Use the Off switch to retire it.`
-        : msg);
+      setError(usedOnOrders(row.label, msg) ?? msg);
     }
   };
   const [draft, setDraft] = useState({
