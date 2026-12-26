@@ -17,7 +17,7 @@ export const SignaturePad = forwardRef<
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // Match the backing bitmap to the phone's taller signing surface. Keep its
   // aspect ratio for this mount so rotating the phone never clears the ink.
-  const [signHeight] = useState(() => window.matchMedia('(max-width: 640px)').matches ? 400 : 200);
+  const [signHeight] = useState(() => window.matchMedia('(max-width: 767px)').matches ? 400 : 200);
   const [hasInk, setHasInk] = useState(false);
   const inked = useRef(false);
   const drawing = useRef(false);

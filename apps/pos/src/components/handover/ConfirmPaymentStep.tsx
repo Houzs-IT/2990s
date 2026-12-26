@@ -95,7 +95,7 @@ export const ConfirmPaymentStep = ({
   return (
     <section className={styles.stepBody}>
       <h2 className={styles.stepTitle}>Confirm payment</h2>
-      <p className={styles.stepLead}>
+      <p className={`${styles.stepLead} ${isFree ? '' : styles.notOnPhones}`}>
         {isFree ? (
           <>This is a <strong>free order</strong> — nothing to collect. No payment amount, slip, or approval code is needed; just record and continue.</>
         ) : (
@@ -124,6 +124,13 @@ export const ConfirmPaymentStep = ({
             className={styles.amountInput}
           />
         </div>
+        {/* Phones leave out the sentence above that gives the range, so it is said here once
+            the amount is outside it. */}
+        {!isFree && (collected < halfTotal || collected > total) && (
+          <p className={styles.amountNote}>
+            Total collected must be between {fmtRM(halfTotal)} (50% deposit) and {fmtRM(total)} (full total).
+          </p>
+        )}
       </div>
 
       <div className={styles.presetRow}>
@@ -166,7 +173,7 @@ export const ConfirmPaymentStep = ({
 
       {/* ── Split payment (Loo 2026-06-06) — extra transactions ───────── */}
       <h3 className="subTitle">Split payment (optional)</h3>
-      <p className={styles.stepLead}>
+      <p className={`${styles.stepLead} ${styles.notOnPhones}`}>
         Customer paying with more than one method? Add each extra transaction —
         the order books every one to the payment ledger.
       </p>

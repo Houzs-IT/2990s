@@ -6,7 +6,7 @@ import styles from '../../pages/Handover.module.css';
 
 /** Collapse only the read-only recap; all checkout fields stay mounted. */
 export function OrderSummaryDisclosure({ total, children }: { total: number; children: ReactNode }) {
-  const mobile = useMediaQuery('(max-width: 640px)');
+  const mobile = useMediaQuery('(max-width: 767px)');
   const [open, setOpen] = useState(false);
   const id = useId();
   return (

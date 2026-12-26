@@ -7,7 +7,7 @@
   align-self: stretch;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .pane { padding: var(--space-4) var(--space-4) 0; gap: var(--space-3); }
   .pane .itemCard { grid-template-columns: 40px minmax(0, 1fr); gap: var(--space-2); }
   .pane .itemPrice { grid-column: 2; }

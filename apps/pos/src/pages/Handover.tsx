@@ -32,6 +32,7 @@ import { Topbar } from '../components/Topbar';
 import { PhaseNav } from '../components/handover/PhaseNav';
 import { StepFooter } from '../components/handover/StepFooter';
 import { runOnce } from '../lib/run-once';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { OrderSummaryPane } from '../components/handover/OrderSummaryPane';
 import { OrderSummaryDisclosure } from '../components/handover/OrderSummaryDisclosure';
 import { CustomerStep } from '../components/handover/CustomerStep';
@@ -101,6 +102,7 @@ export const Handover = () => {
   // Name for the voucher redemption ledger — AuthUser carries only an id.
   const staff = useStaff();
   const { isMarketing } = useMarketingAccess();
+  const phone = useMediaQuery('(max-width: 767px)');
   const lines = useCart((s) => s.lines);
   const clear = useCart((s) => s.clear);
   const adoptServerPrice = useCart((s) => s.adoptServerPrice);
@@ -158,6 +160,11 @@ export const Handover = () => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, [idx]);
   const [serverError, setServerError] = useState<string | null>(null);
+  // Phones: Complete order is in the bar wherever the page stands, and why it was refused,
+  // with the way out, is at the page's end.
+  useEffect(() => {
+    if (phone && serverError) window.scrollTo({ top: document.documentElement.scrollHeight });
+  }, [phone, serverError]);
   /* pricing_drift offer — see the catch in submitHandoffToSo. Holds the ONE
      line the server re-priced, so the salesperson can adopt Houzs's figure
      instead of being stuck behind a rejection they cannot fix from the POS
@@ -667,22 +674,27 @@ export const Handover = () => {
     void goNext();
   };
 
+  const backToCart = (
+    <Link to="/cart" className={styles.backPill} aria-label="Back to cart">
+      <ArrowLeft size={14} strokeWidth={1.75} />
+      <span>Back to cart</span>
+    </Link>
+  );
+
   return (
     <>
       <Topbar step="customer" backTo="/cart" backLabel="Back to cart" />
       <main className={styles.shell}>
         <form className={styles.layout} onSubmit={onSubmit}>
           <div className={styles.main}>
-            <div className={styles.eyebrowRow}>
-              <div className={styles.phaseEyebrow}>
-                <span className={styles.phonePhaseLabel}>STEP {idx + 1} OF {STEPS.length} · {phase === 1 ? 'ADDITIONAL INFO' : 'CONFIRM & PAY'}</span>
-                <span className={styles.tabletPhaseLabel}>PHASE {phase} OF 2 · {phase === 1 ? 'ADDITIONAL INFO' : 'CONFIRM & PAY'}</span>
+            {!phone && (
+              <div className={styles.eyebrowRow}>
+                <div className={styles.phaseEyebrow}>
+                  PHASE {phase} OF 2 · {phase === 1 ? 'ADDITIONAL INFO' : 'CONFIRM & PAY'}
+                </div>
+                {backToCart}
               </div>
-              <Link to="/cart" className={styles.backPill} aria-label="Back to cart">
-                <ArrowLeft size={14} strokeWidth={1.75} />
-                <span>Back to cart</span>
-              </Link>
-            </div>
+            )}
 
             <PhaseNav
               phase={phase}
@@ -756,6 +768,9 @@ export const Handover = () => {
                 </Button>
               </div>
             )}
+
+            {/* Phones: at the end of the page. The first step has it in the bar. */}
+            {phone && idx > 0 && backToCart}
 
             <StepFooter
               isFirst={idx === 0}
