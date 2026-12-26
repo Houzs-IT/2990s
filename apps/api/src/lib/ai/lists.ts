@@ -80,16 +80,16 @@ export const LIST_TOOLS: Tool[] = [
     run: async (k) => {
       const keeps = opensMaintain(k.caller);
       const [options, places, addons, fees, staff] = await Promise.all([optionsOf(k, keeps), venues(k, keeps), orderAddons(k), deliveryFees(k), sellers(k)]);
-      return {
+      return filled({
         ...Object.fromEntries(LIST_NAMES.map((l) => [l.toLowerCase().replace(/ /g, '_'), (options[LISTS[l]] ?? []).map((o) => `${o.label}${o.active ? '' : ' (off)'}`)])),
         races: RACE_OPTIONS, genders: GENDER_OPTIONS,
         venues: places.map((v) => filled({ name: v.name, address: v.address, off: v.active ? '' : 'Off' })),
         order_add_ons: addons.filter((a) => a.enabled && a.showAtHandover).map((a) => filled({
-          name: a.label, about: a.description, price: a.kind === 'floors_items' ? `${myr(a.perFloorItem)} for each item and each floor above the second` : a.kind === 'flat' ? `${myr(a.price)} once` : `${myr(a.price)} for each ${a.unit ?? 'piece'}`,
+          name: a.label, about: a.description, price: a.kind === 'floors_items' ? `${myr(a.perFloorItem)} for each item and each floor above the second` : a.kind === 'flat' ? `${myr(a.price)} once` : `${myr(a.price)} for each ${a.unit && !/^\d+$/.test(a.unit) ? a.unit : 'piece'}`,
         })),
         delivery: { fee: myr(fees.baseFee), second_order_of_another_category: myr(fees.crossCategoryFee), days_needed_for_a_sofa: fees.sofaLeadDays, days_needed_for_a_mattress_or_bedframe: fees.mattressBedframeLeadDays },
         salespeople: staff.map((s) => s.name),
-      };
+      });
     },
   }),
   change({

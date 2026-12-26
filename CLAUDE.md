@@ -689,6 +689,10 @@ the page is POS › System › AI Connector.
   app asked for travels sealed in the link.
 - 🔑 **Sales are given what the POS shows them** (`catalogue` in `ai/stories.ts`): no product that is
   not on the POS yet, no draft or unfinished item, and only the name of a series.
+- 🔑 **An order line comes back under Houzs's own names**: a sofa's `seatHeight` and `legHeight`, not the
+  `depth` and `sofaLegHeight` the POS sends (the simulation renames them too). And a sofa entered or saved
+  again in Houzs ERP is a row for each compartment with no `buildKey`, so a change reaches its own row only:
+  `apartFrom` in `ai/orders.ts` says which others stay.
 - **Photos.** Apps cannot pass on a picture from a chat, so `upload_link` makes a link the person
   opens to send one file (half an hour, that person's calls only, cleared after two days). Every
   payment needs its slip: Houzs refuses one without, cash too, since 2026-10-13.

@@ -254,10 +254,15 @@ async function run(env: Env, c: Connection, name: string, raw: Record<string, un
         await log({ status: 'refused', note: 'Answered already. Nothing was done twice' });
         return past.done ? { text: past.text } : refuse(past.text);
       }
+      // A no that came after the fifteen minutes is still a no: to ask for the change again would be to ask them twice.
+      if (how.answer === 'no' || how.answer === 'none') {
+        await log({ status: 'refused', note });
+        return { text: answered(how.answer) };
+      }
       return refused('Nothing is waiting under that id for this call: it waited more than 15 minutes, the person said no, or it was asked for something else. This call changed nothing. Propose it again if it is still wanted.');
     }
     if (!yes) {
-      return { text: how.answer === 'none' ? 'The question was not answered, so nothing was changed. Ask the person whether they still want it.' : 'The person said no. Nothing was changed.' };
+      return { text: answered(how.answer) };
     }
     const of = TOOLS.find((t) => t.name === kept.tool);
     const why = of?.kind !== 'change' ? 'This change is no longer offered.' : whyNot(of, st, settings.toolsOff);
@@ -321,6 +326,10 @@ async function run(env: Env, c: Connection, name: string, raw: Record<string, un
     return refuse(known ? why : 'Something went wrong here, and nothing was changed. Please try again.');
   }
 }
+
+/** What an app is told when its person did not say yes. */
+const answered = (answer: How['answer']): string =>
+  (answer === 'none' ? 'The question was not answered, so nothing was changed. Ask the person whether they still want it.' : 'The person said no. Nothing was changed.');
 
 const CALL_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** A plan of theirs that is still waiting for an answer. */

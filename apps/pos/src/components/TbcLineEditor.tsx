@@ -337,11 +337,14 @@ export const TbcLineEditor = ({ docNo, target, onSaved, onClose }: {
     [sofaLegOpts.data],
   );
   const [sofaLeg, setSofaLeg] = useState<string | null | undefined>(undefined);
-  const shownSofaLeg = sofaLeg !== undefined ? sofaLeg : ((v.sofaLegHeight as string | undefined) ?? null);
+  // The POS sends a sofa's leg as sofaLegHeight and Houzs keeps it as legHeight,
+  // which is what the printed order and the PO read.
+  const orderedSofaLeg = ((v.legHeight ?? v.sofaLegHeight) as string | undefined) ?? null;
+  const shownSofaLeg = sofaLeg !== undefined ? sofaLeg : orderedSofaLeg;
   const legSurcharge = (rows: BedframeOptionRow[], value: string | null) =>
     rows.find((o) => o.value === value)?.surcharge ?? 0;
   const sofaLegDeltaRM = sofaLeg !== undefined
-    ? legSurcharge(sofaLegRows, sofaLeg) - legSurcharge(sofaLegRows, (v.sofaLegHeight as string | undefined) ?? null)
+    ? legSurcharge(sofaLegRows, sofaLeg) - legSurcharge(sofaLegRows, orderedSofaLeg)
     : 0;
 
   /* ── Bedframe gap / leg / divan (variants store the human LABEL) ──── */

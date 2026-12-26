@@ -17,7 +17,7 @@ describe('combo prices', () => {
     const one = await boss.look('combo_prices', { product: 'booqit', combo: '1A(LHF) + 1NA + 1A(RHF)' });
     // Its leather modules have prices of their own, so leather pays for each piece.
     expect(one.without_a_price_of_its_own_it_sells_at).toEqual({ 'Price 1': '24″ RM 2,990, 28″ RM 2,990', 'Price 3 (HL)': '24″ RM 2,990, 28″ RM 2,990', 'Price 4 (FL)': '24″ RM 8,470, 28″ RM 8,470' });
-    expect(one.history).toHaveLength(1);
+    expect(one.history).toEqual([expect.objectContaining({ starts_on: expect.stringMatching(/^\d{4}-/), saved_on: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) })]);
     expect((await boss.look('combo_prices', { product: 'BOOQIT', combo: 'Nothing' })).refused).toMatch(/No combo of BOOQIT matches/);
     expect((await (await app('sales')).look('combo_prices')).refused).toBeTruthy();
   });

@@ -1,6 +1,6 @@
 import { splitVoucherAcrossLines } from '@2990s/shared/voucher-split';
 import { PAYMENT_METHOD_CODES } from '@2990s/shared/payment-methods';
-import { missingVariantAxes } from '@2990s/shared/so-variant-rule';
+import { canonicalizeVariants, missingVariantAxes } from '@2990s/shared/so-variant-rule';
 import { buildSpecialsPoolFromAddons, computeMfgLinePrice, type MfgPricingProduct } from '@2990s/shared/mfg-pricing';
 import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode, todayMY, type SofaPriceTier } from '@2990s/shared';
 import { meetsProceedGate, meetsProcessingDatePaymentGate } from '@2990s/shared/order-rules';
@@ -96,7 +96,9 @@ function lineFromPayload(row: Row, i: number): Row {
   const unit = money(row, 'unitPrice');
   const discount = money(row, 'discount');
   const product = fixtures.products.find((p) => p.code === row.itemCode);
-  return { id: uid(`line-${i}`), item_code: row.itemCode, item_group: row.itemGroup ?? product?.category.toLowerCase() ?? 'others', description: row.description ?? product?.name ?? row.itemCode, description2: row.description2 ?? (buildVariantSummary(row.itemGroup, row.variants) || null), qty, variants: clone(row.variants ?? {}), remark: row.remark ?? row.variants?.remark ?? null, unit_price_sen: unit, unit_price_centi: unit, discount_sen: discount, discount_centi: discount, total_sen: qty * unit - discount, total_centi: qty * unit - discount, cancelled: false, line_delivery_date: row.lineDeliveryDate ?? null };
+  const group = row.itemGroup ?? product?.category.toLowerCase() ?? 'others';
+  // Under Houzs's own names, as it keeps them: a sofa's depth is its seatHeight, and its sofaLegHeight its legHeight.
+  return { id: uid(`line-${i}`), item_code: row.itemCode, item_group: group, description: row.description ?? product?.name ?? row.itemCode, description2: row.description2 ?? (buildVariantSummary(row.itemGroup, row.variants) || null), qty, variants: canonicalizeVariants(group, clone(row.variants ?? {})), remark: row.remark ?? row.variants?.remark ?? null, unit_price_sen: unit, unit_price_centi: unit, discount_sen: discount, discount_centi: discount, total_sen: qty * unit - discount, total_centi: qty * unit - discount, cancelled: false, line_delivery_date: row.lineDeliveryDate ?? null };
 }
 function linesFromPayload(row: Row, index: number): Row[] {
   if (row.itemGroup !== 'sofa' || !row.variants?.cells?.length) return [lineFromPayload(row, index)];
@@ -601,7 +603,9 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
       const [_, itemId, action] = rest.split('/');
       const item = order.items.find((i) => i.id === itemId); if (!item) return failure('item_not_found', 'Local order item not found.', 404);
       if (action === 'tbc-update') {
-        const variants = { ...item.variants, ...body.variants };
+        const { sofaLegHeight, ...others } = body.variants ?? {};
+        const patch: Row = sofaLegHeight === undefined ? others : { legHeight: sofaLegHeight, ...others };
+        const variants = { ...item.variants, ...patch };
         if (order.salesOrder.processing_date && missingVariantAxes(item.item_group, variants).length) return failure('variants_incomplete', 'Remove the dates before returning required variants to Confirm later.', 409);
         const members = item.variants.buildKey ? order.items.filter((l) => l.variants?.buildKey === item.variants.buildKey) : [item];
         const compartments = item.item_group === 'sofa' ? buildCompartmentsOf(members) : null;
@@ -612,7 +616,7 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
           }, variants) : 0);
         if (delta < 0) return failure('price_floor', 'The edited variants cannot reduce this booked item below its current price.', 409);
         for (const member of members) {
-          member.variants = { ...member.variants, ...body.variants };
+          member.variants = { ...member.variants, ...patch };
           member.description2 = buildVariantSummary(member.item_group, member.variants) || null;
         }
         item.unit_price_sen += delta;

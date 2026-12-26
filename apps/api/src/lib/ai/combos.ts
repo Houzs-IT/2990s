@@ -20,7 +20,7 @@ import type { SpecialAddonRow } from '@2990s/shared/pos/catalogue';
 import { z } from 'zod';
 import { COMBOS, comboRows, comboVersions, maintenance, specialAddons, type ComboWire } from './catalogue';
 import {
-  MAINTAIN, NOTHING, Refusal, change, changed, day, filled, mustChange, myr, name, onOff, opensMaintain, pick, read, ringgit, rm, same, sen, sent, today, words, type Kit, type Line, type Plan, type Tool,
+  MAINTAIN, NOTHING, Refusal, change, changed, day, dayOf, filled, mustChange, myr, name, onOff, opensMaintain, pick, read, ringgit, rm, same, sen, sent, today, words, type Kit, type Line, type Plan, type Tool,
 } from './kit';
 import { deliveryFees, orderAddons, type OrderAddon } from './lists';
 import { comboAmong, compartmentIn, pickCombo, productModels, readTargets, sayTargets, targetArg, type Model } from './targets';
@@ -147,7 +147,7 @@ const SETS: Tool[] = [
         const versions = await comboVersions(k, c);
         return {
           sofa: sofa.name, ...comboFacts(all, sofa, c, sofaComboCharges(all.skus, all.combos as ComboPriceRow[])),
-          history: versions.map((v) => filled({ starts_on: v.effectiveFrom, deleted: v.deletedAt ? 'Deleted' : '', ...Object.fromEntries(pricedTiers(v).map((t) => [SOFA_TIER_NAME[t], sayPrices(pricesAt(v, t).selling)])), notes: v.notes })),
+          history: versions.map((v) => filled({ starts_on: v.effectiveFrom, saved_on: v.createdAt && dayOf(v.createdAt), deleted: v.deletedAt ? 'Deleted' : '', ...Object.fromEntries(pricedTiers(v).map((t) => [SOFA_TIER_NAME[t], sayPrices(pricesAt(v, t).selling)])), notes: v.notes })),
         };
       }
       const charged = sofa ? sofaComboCharges(all.skus, all.combos as ComboPriceRow[]) : undefined;
