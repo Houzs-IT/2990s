@@ -1,0 +1,4 @@
+.partly { display: grid; gap: 2px; margin: 0; padding: 4px 20px 0; font-size: 14px; line-height: 1.45; }
+.partly dt { margin-top: 8px; color: var(--fg-muted); font-size: 12px; font-weight: 600; }
+.partly dd { margin: 0; overflow-wrap: anywhere; }
+.words { margin: 12px 20px 0; color: var(--c-error); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }

@@ -23,7 +23,7 @@ import { aiConnectorDispatch, resetAiConnector } from './ai-connector';
 export const SIMULATION_STORAGE_KEY = '2990:mobile-simulation:v1';
 type Row = Record<string, any>;
 type StoredOrder = { salesOrder: Row; items: Row[]; payments: Row[] };
-type Store = { version: 1; serial: number; cart: { lines: Row[]; sourceQuoteId: string | null }; orders: StoredOrder[]; quotes: Row[]; picks: Row[]; pwp: Row[]; slips: Record<string, Row>; redemptions: Row[]; idempotency: Record<string, { body: string; docNo: string }>; modelOptions?: Record<string, Row>; modelActive?: Record<string, boolean>; skuPosActive?: Record<string, boolean>; skuSeatPrices?: Record<string, Row[]>; fabricSofaTiers?: Record<string, SofaPriceTier>; combos?: Row[]; sharedPicks?: Row[]; specialAddons?: Row[] };
+type Store = { version: 1; serial: number; cart: { lines: Row[]; sourceQuoteId: string | null }; orders: StoredOrder[]; quotes: Row[]; picks: Row[]; pwp: Row[]; slips: Record<string, Row>; redemptions: Row[]; idempotency: Record<string, { body: string; docNo: string }>; modelOptions?: Record<string, Row>; modelActive?: Record<string, boolean>; skuPosActive?: Record<string, boolean>; skuSeatPrices?: Record<string, Row[]>; skuPrices?: Record<string, Row>; fabricSofaTiers?: Record<string, SofaPriceTier>; combos?: Row[]; sharedPicks?: Row[]; specialAddons?: Row[] };
 let memory: Store | undefined;
 // Modular saves (PATCH /product-models/:id, and a SKU's posActive through PATCH
 // /mfg-products/:id) change a fixture Model's allowed_options and active, and a
@@ -32,6 +32,7 @@ const ORIGINAL_MODEL_OPTIONS = new Map(fixtures.models.map((m) => [m.id, JSON.st
 const ORIGINAL_MODEL_ACTIVE = new Map(fixtures.models.map((m) => [m.id, m.active]));
 const ORIGINAL_POS_ACTIVE = new Map(fixtures.products.map((p) => [p.id, p.pos_active]));
 const ORIGINAL_SEAT_PRICES = new Map(fixtures.products.map((p) => [p.id, p.seat_height_prices]));
+const ORIGINAL_PRICES = new Map((fixtures.products as Row[]).map((p) => [p.id, { sell_price_sen: p.sell_price_sen, pwp_price_sen: p.pwp_price_sen }]));
 function applyModelOptions(store: Store) {
   for (const m of fixtures.models as Row[]) {
     m.allowed_options = store.modelOptions?.[m.id] ?? JSON.parse(ORIGINAL_MODEL_OPTIONS.get(m.id) ?? '{}');
@@ -40,6 +41,7 @@ function applyModelOptions(store: Store) {
   for (const p of fixtures.products as Row[]) {
     p.pos_active = store.skuPosActive?.[p.id] ?? ORIGINAL_POS_ACTIVE.get(p.id);
     p.seat_height_prices = store.skuSeatPrices?.[p.id] ?? ORIGINAL_SEAT_PRICES.get(p.id);
+    Object.assign(p, ORIGINAL_PRICES.get(p.id), store.skuPrices?.[p.id]);
   }
 }
 const audit: Array<{ method: string; path: string; status: number }> = [];
@@ -321,6 +323,18 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
   }
   if (/^\/mfg-products\/[^/]+$/.test(path) && method === 'PATCH' && Array.isArray(body.seatHeightPrices)) {
     store.skuSeatPrices = { ...(store.skuSeatPrices ?? {}), [path.split('/')[2]!]: clone(body.seatHeightPrices) };
+    applyModelOptions(store);
+    save();
+    return json({ ok: true, changed: 1 });
+  }
+  // The selling and the PWP price of a SKU that is no sofa module.
+  if (/^\/mfg-products\/[^/]+$/.test(path) && method === 'PATCH' && ('sellPriceSen' in body || 'pwpPriceSen' in body)) {
+    const id = path.split('/')[2]!;
+    store.skuPrices = { ...(store.skuPrices ?? {}), [id]: {
+      ...(store.skuPrices?.[id] ?? {}),
+      ...('sellPriceSen' in body ? { sell_price_sen: body.sellPriceSen } : {}),
+      ...('pwpPriceSen' in body ? { pwp_price_sen: body.pwpPriceSen } : {}),
+    } };
     applyModelOptions(store);
     save();
     return json({ ok: true, changed: 1 });

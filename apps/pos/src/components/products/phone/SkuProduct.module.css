@@ -1,0 +1,40 @@
+.which { position: sticky; top: calc(var(--edge-top) + 93px); z-index: 28; display: grid; gap: 8px; padding: 12px 16px 8px; background: #FAF6EC; }
+.which > div { display: flex; align-items: center; gap: 10px; }
+.which > div > span { flex: 0 0 auto; width: 34px; color: var(--fg-muted); font-size: 12px; font-weight: 600; }
+.which > div > div { flex: 1 1 auto; min-width: 0; }
+.which p { margin: 0; color: var(--c-burnt); font-size: 12px; font-weight: 600; line-height: 1.4; }
+
+.row, .sizeRow { display: flex; align-items: center; gap: 12px; width: 100%; padding: 5px 12px 5px 16px; border: 0; background: #fff; color: var(--c-ink); font: 400 16px/1.3 var(--font-sans); letter-spacing: 0; text-align: left; }
+.row { min-height: 56px; }
+.row + .row, .sizeRow + .sizeRow { border-top: 1px solid var(--line); }
+.name { flex: 1 1 auto; min-width: 0; font-size: 15px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.name small { display: block; color: var(--fg-muted); font-size: 12px; font-weight: 400; }
+.name .away { font-weight: 600; }
+.name .wrong { color: var(--c-burnt); font-weight: 600; }
+
+.price {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 100px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid rgba(34, 31, 32, 0.16);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--c-burnt);
+  font: 700 15px/1.2 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.inherited { color: var(--fg-muted); }
+.none { border: 1px dashed rgba(166, 71, 30, 0.55); }
+
+.columns { display: flex; gap: 8px; padding: 14px 12px 6px 16px; color: var(--c-burnt); font-size: 11px; font-weight: 700; line-height: 1.6; letter-spacing: 0.14em; text-transform: uppercase; }
+.columns span { flex: 0 0 auto; width: 100px; text-align: center; }
+.columns span:first-child { flex: 1 1 auto; width: auto; text-align: left; }
+.table { border-block: 1px solid var(--line); background: #fff; }
+.sizeRow { gap: 8px; min-height: 72px; padding: 8px 12px 8px 16px; }
+.sizeRow .price { height: 44px; }

@@ -13,6 +13,7 @@ import type { MaintPoolEntry, SofaPriceTier } from '@2990s/shared';
 import type { SeatHeightPrice } from '@2990s/shared/pos/seat-height-selling';
 import type { MaintenanceConfig, PricedOption } from '@2990s/shared/pos/product-models';
 import { authedFetch } from '../apiClient';
+import { bodyOf, skuAfter, undoOf, type SkuChange } from './sku-prices';
 
 /* ────────────────────────── Types ────────────────────────────────────── */
 
@@ -105,6 +106,19 @@ export type MaintenanceHistoryRow = {
 
 /* ────────────────────────── Hooks ────────────────────────────────────── */
 
+const skusQuery = (category?: MfgCategory, search?: string) => ({
+  queryKey: ['mfg-products', category ?? 'all', search ?? ''],
+  queryFn: async () => {
+    const params = new URLSearchParams();
+    if (category) params.set('category', category);
+    if (search) params.set('search', search);
+    const res = await authedFetch<{ products: MfgProductRow[] }>(
+      `/mfg-products${params.toString() ? `?${params.toString()}` : ''}`,
+    );
+    return res.products;
+  },
+});
+
 export function useMfgProducts(opts?: {
   category?: MfgCategory;
   search?: string;
@@ -123,16 +137,7 @@ export function useMfgProducts(opts?: {
   enabled?: boolean;
 }) {
   return useQuery({
-    queryKey: ['mfg-products', opts?.category ?? 'all', opts?.search ?? ''],
-    queryFn: async () => {
-      const params = new URLSearchParams();
-      if (opts?.category) params.set('category', opts.category);
-      if (opts?.search) params.set('search', opts.search);
-      const res = await authedFetch<{ products: MfgProductRow[] }>(
-        `/mfg-products${params.toString() ? `?${params.toString()}` : ''}`,
-      );
-      return res.products;
-    },
+    ...skusQuery(opts?.category, opts?.search),
     enabled: opts?.enabled ?? true,
     staleTime: 30_000,
     // Surface schema-missing errors (HTTP 500 'relation does not exist')
@@ -174,6 +179,42 @@ export function useUpdateMfgProductPrices() {
       qc.invalidateQueries({ queryKey: ['mfg-products'] });
     },
   });
+}
+
+/**
+ * Several selling prices in one go, for the phone's SKU Master: one request per SKU, one
+ * after the other, up to the first that is refused. The answer is what puts the saved ones
+ * back, and the error that stopped it. When nothing was saved the error is thrown.
+ *
+ * The list is read again first. A sofa's prices go back whole, so a price someone else
+ * changed meanwhile would otherwise be put back to what this phone still shows.
+ */
+export function useSaveSkuPrices() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (changes: readonly SkuChange[]): Promise<{ undo: SkuChange[]; error: Error | null }> => {
+      const all = skusQuery();
+      const rows = new Map((await qc.fetchQuery({ ...all, staleTime: 0 })).map((r) => [r.id, r]));
+      const undo: SkuChange[] = [];
+      try {
+        for (const change of changes) {
+          const sku = rows.get(change.id);
+          if (!sku) throw new Error(`${change.name} is no longer in the list.`);
+          const body = bodyOf(change, sku);
+          await authedFetch<{ ok: boolean; changed: number }>(`/mfg-products/${sku.id}`, { method: 'PATCH', body: JSON.stringify(body) });
+          undo.push(undoOf(change, sku));
+          const after = skuAfter(sku, body);
+          rows.set(sku.id, after);
+          qc.setQueryData<MfgProductRow[]>(all.queryKey, (old) => old?.map((r) => (r.id === sku.id ? after : r)));
+        }
+        return { undo, error: null };
+      } catch (error) {
+        if (!undo.length) throw error;
+        return { undo, error: error instanceof Error ? error : new Error(String(error)) };
+      }
+    },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: ['mfg-products'] }); },
+  }).mutateAsync;
 }
 
 /* (Removed 2026-06-01) useUpdateMfgProductPosActive — the standalone per-SKU
