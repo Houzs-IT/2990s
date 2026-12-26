@@ -108,6 +108,7 @@ import {
   type SpecialSel,
 } from '../components/SpecialAddonsPicker';
 import { SofaCellsPreview } from '../components/SofaCellsPreview';
+import { VoucherButton, type Voucher } from '../components/configure/Voucher';
 import { Topbar } from '../components/Topbar';
 import styles from './Configurator.module.css';
 
@@ -122,6 +123,7 @@ function pwpReasonText(reason?: string): string {
     default:                         return 'This PWP code cannot be applied.';
   }
 }
+const NO_PWP_PRICE = 'This size has no PWP price set — set it in SKU Master first.';
 
 interface SizeRow {
   id: string;
@@ -871,7 +873,7 @@ export const Configurator = () => {
       const isPromo = res.type === 'promo';
       if (!isPromo && !(pickedSize?.pwpPrice != null && pickedSize.pwpPrice > 0)) {
         setInsertedCode(null);
-        setInsertErr('This size has no PWP price set — set it in SKU Master first.');
+        setInsertErr(NO_PWP_PRICE);
         return;
       }
       setInsertedCode(code);
@@ -1659,6 +1661,31 @@ export const Configurator = () => {
   const sizeTotal = (pwpActive ? redeemedUnitPrice : sizeBase) + extrasTotal
     + specialSelsSurcharge(mattressSpecialSel) + effectiveExtraRm;
 
+  // The code on this product, for the sections below and for the ticket in the bar
+  // of a phone, which takes their place there (owner 2026-12-27).
+  const voucher: Voucher = isSofa ? {
+    input: sofaPwpInput,
+    onInput: (text) => { setSofaPwpInput(text); setSofaPwpErr(null); },
+    apply: applySofaPwp,
+    checking: sofaPwpChecking,
+    error: sofaPwpErr,
+    code: sofaPwpApplied ? sofaPwpCode : null,
+    applied: sofaPwpApplied,
+    remove: () => { setSofaPwpCode(null); setSofaPwpComboIds([]); setSofaPwpInput(''); setSofaPwpErr(null); },
+    ready: sameCartSofa,
+  } : {
+    input: insertCodeInput,
+    onInput: (text) => { setInsertCodeInput(text); setInsertErr(null); },
+    apply: applyInsertedCode,
+    checking: insertChecking,
+    error: insertErr,
+    code: insertedCode,
+    applied: crossPwpActive,
+    note: crossPwpActive ? `Applied · RM ${redeemedUnitPrice.toLocaleString('en-MY')}` : NO_PWP_PRICE,
+    remove: () => { setInsertedCode(null); setInsertedCodeType('pwp'); setInsertCodeInput(''); setInsertErr(null); },
+    ready: sameCartCode && sameCartOk ? { code: sameCartCode, from: pwpEval.triggerLabel } : null,
+  };
+
   /* PWP Code Voucher (0130/0132) — shared section for the bed frame + mattress
      reward configurators (discoverability, Chairman 2026-06-02). Always shown so
      a salesperson can redeem a voucher; a note explains when no PWP price is set.
@@ -1674,7 +1701,7 @@ export const Configurator = () => {
               Applied · RM {redeemedUnitPrice.toLocaleString('en-MY')}
             </span>
           </span>
-          <Button variant="ghost" onClick={() => { setInsertedCode(null); setInsertedCodeType('pwp'); setInsertCodeInput(''); setInsertErr(null); }}>
+          <Button variant="ghost" onClick={voucher.remove}>
             Remove
           </Button>
         </div>
@@ -1694,7 +1721,7 @@ export const Configurator = () => {
               type="text"
               aria-label="Insert PWP Code"
               value={insertCodeInput}
-              onChange={(e) => { setInsertCodeInput(e.target.value); setInsertErr(null); }}
+              onChange={(e) => voucher.onInput(e.target.value)}
               placeholder="PWP-1234ABCD"
               style={{ flex: 1, textTransform: 'uppercase' }}
             />
@@ -2352,7 +2379,7 @@ export const Configurator = () => {
           <button
             type="button"
             className={styles.pwpRemove}
-            onClick={() => { setSofaPwpCode(null); setSofaPwpComboIds([]); setSofaPwpInput(''); setSofaPwpErr(null); }}
+            onClick={voucher.remove}
           >
             Remove
           </button>
@@ -2363,7 +2390,7 @@ export const Configurator = () => {
             <input
               type="text"
               value={sofaPwpInput}
-              onChange={(e) => { setSofaPwpInput(e.target.value); setSofaPwpErr(null); }}
+              onChange={(e) => voucher.onInput(e.target.value)}
               placeholder="Insert PWP Code"
               className={styles.pwpInput}
             />
@@ -2439,9 +2466,12 @@ export const Configurator = () => {
     </>
   ) : undefined;
 
+  // Three seat sizes fit beside Quick Pick / Customize on a phone; more get a row of
+  // their own under it (owner 2026-12-27).
+  const sizesOwnRow = depthOptions.length > 3;
   // Floating notices hang just below the single-row topbar, and on a phone below a
-  // sofa's row of seat sizes and Quick Pick / Customize.
-  const noticeClass = `${styles.notice} ${isSofa ? styles.noticeSofa : ''}`;
+  // sofa's seat sizes and Quick Pick / Customize.
+  const noticeClass = `${styles.notice} ${!isSofa ? '' : sizesOwnRow ? styles.noticeTwoRows : styles.noticeSofa}`;
 
   return (
     <>
@@ -2465,7 +2495,7 @@ export const Configurator = () => {
       phoneBack={backToCatalog}
     />
     {isSofa && (
-      <div className={styles.mobileControls} style={mode === 'custom' ? { background: '#FAF6EC' } : undefined} onPointerDownCapture={captureDraftBaseline} onKeyDownCapture={captureDraftBaseline} onClickCapture={captureDraftBaseline}>
+      <div className={`${styles.mobileControls} ${sizesOwnRow ? styles.twoRows : ''}`} style={mode === 'custom' ? { background: '#FAF6EC' } : undefined} onPointerDownCapture={captureDraftBaseline} onKeyDownCapture={captureDraftBaseline} onClickCapture={captureDraftBaseline}>
         {sofaCenterSlot}
       </div>
     )}
@@ -2679,7 +2709,7 @@ export const Configurator = () => {
                 onClear={() => setFabricSel(null)}
               />
             }
-            pwpBlock={sofaPwpRailSection}
+            pwpBlock={isPhone ? undefined : sofaPwpRailSection}
             specialAddonsBlock={
               <SpecialAddonsPicker addons={sofaSpecialAddons} value={sofaSpecialSel} onChange={setSofaSpecialSel} buildCompartments={qpCompartments} />
             }
@@ -2779,7 +2809,7 @@ export const Configurator = () => {
 
             {/* PWP redeem — shared bed frame + mattress section. Shown once a size
                 is picked (it prices off the size's PWP price). */}
-            {pickedSize && pwpRailSection}
+            {pickedSize && !isPhone && pwpRailSection}
 
             <RailSection title={`About this ${p.category_id}`}>
               {p.detail ? (
@@ -2864,7 +2894,7 @@ export const Configurator = () => {
             {makeFreeRailSection}
 
             {/* PWP redeem — shared bed frame + mattress section (see pwpRailSection). */}
-            {isBedframe && pwpRailSection}
+            {!isPhone && pwpRailSection}
 
             <RailSection title="Build">
               <BedframeOptions
@@ -2960,7 +2990,8 @@ export const Configurator = () => {
 
     </main>
     {(sofaTopbarSlot ?? sizeTopbarSlot ?? bedframeTopbarSlot) && (
-      <div className={styles.mobileActionBar} aria-label="Configuration total and action">
+      <div className={styles.mobileActionBar} aria-label="Configuration total and action" onPointerDownCapture={captureDraftBaseline} onKeyDownCapture={captureDraftBaseline} onClickCapture={captureDraftBaseline}>
+        {isPhone && <VoucherButton voucher={voucher} disabled={!isSofa && !pickedSize} />}
         {sofaTopbarSlot ?? sizeTopbarSlot ?? bedframeTopbarSlot}
       </div>
     )}
