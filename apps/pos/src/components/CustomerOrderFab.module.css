@@ -97,5 +97,5 @@
 }
 
 @media (max-width: 767px) {
-  .fab { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); right: 16px; min-height: 56px; }
+  .fab { bottom: var(--edge-bottom-fab); right: 16px; min-height: 56px; }
 }

@@ -549,7 +549,7 @@
   /* Step content owns the entrance motion; transforming the page would make
      the fixed action footer follow the page until the animation completes. */
   .shell { animation: none; }
-  .layout { display: flex; flex-direction: column; padding-bottom: calc(112px + env(safe-area-inset-bottom)); }
+  .layout { display: flex; flex-direction: column; padding-bottom: calc(var(--edge-bottom) + 85px); }
   .summaryShell { order: -1; }
   .main { padding: var(--space-4); gap: var(--space-4); }
   .eyebrowRow { flex-wrap: wrap; gap: var(--space-2); }

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { dayInWords } from '../phone/days';
 import styles from './MonthCalendar.module.css';
 
 const WEEKDAYS = ['Su','Mo','Tu','We','Th','Fr','Sa'];
@@ -13,11 +14,16 @@ const isoOf = (year: number, month0: number, day: number): string =>
   `${year}-${pad2(month0 + 1)}-${pad2(day)}`;
 
 export const MonthCalendar = ({
-  value, onChange, minDate,
+  value, onChange, minDate, maxDate, marked, card = false,
 }: {
   value: string;                          // YYYY-MM-DD or ''
   onChange: (date: string) => void;
   minDate: Date;
+  maxDate?: string;                       // YYYY-MM-DD, the last day that can be picked
+  /** Another day to show in light orange, with its words under the calendar. */
+  marked?: { date: string; label: string };
+  /** The look of a card that opens above a field (components/phone/CalendarCard). */
+  card?: boolean;
 }) => {
   const initialMonth = value
     ? { year: Number(value.slice(0, 4)), month: Number(value.slice(5, 7)) - 1 }
@@ -38,7 +44,10 @@ export const MonthCalendar = ({
 
   const minIso = isoOf(minDate.getFullYear(), minDate.getMonth(), minDate.getDate());
 
-  const isDisabled = (day: number): boolean => isoOf(view.year, view.month, day) < minIso;
+  const isDisabled = (day: number): boolean => {
+    const iso = isoOf(view.year, view.month, day);
+    return iso < minIso || (!!maxDate && iso > maxDate);
+  };
   const isSelected = (day: number): boolean => isoOf(view.year, view.month, day) === value;
 
   const stepMonth = (delta: number) => {
@@ -54,9 +63,17 @@ export const MonthCalendar = ({
   const minMonthCmp = minDate.getFullYear() * 12 + minDate.getMonth();
   const viewMonthCmp = view.year * 12 + view.month;
   const canPrev = viewMonthCmp > minMonthCmp;
+  const canNext = !maxDate || isoOf(view.year, view.month, 31) < maxDate.slice(0, 7);
+
+  const dayClass = (day: number): string => [
+    styles.day,
+    isSelected(day) ? styles.daySelected : '',
+    marked && !isSelected(day) && isoOf(view.year, view.month, day) === marked.date ? styles.dayMarked : '',
+    isDisabled(day) ? styles.dayDisabled : '',
+  ].join(' ');
 
   return (
-    <div className={styles.cal}>
+    <div className={`${styles.cal} ${card ? styles.card : ''}`}>
       <header className={styles.head}>
         <button
           type="button"
@@ -75,6 +92,7 @@ export const MonthCalendar = ({
           className={styles.nav}
           onClick={() => stepMonth(1)}
           aria-label="Next month"
+          disabled={!canNext}
         >
           <ChevronRight size={16} strokeWidth={1.75} />
         </button>
@@ -89,19 +107,22 @@ export const MonthCalendar = ({
           <button
             type="button"
             key={i}
-            className={`${styles.day} ${isSelected(d) ? styles.daySelected : ''} ${isDisabled(d) ? styles.dayDisabled : ''}`}
+            className={dayClass(d)}
             disabled={isDisabled(d)}
             onClick={() => onChange(isoOf(view.year, view.month, d))}
             aria-current={isSelected(d) ? 'date' : undefined}
+            aria-label={card ? dayInWords(isoOf(view.year, view.month, d)) : undefined}
           >
-            {d}
+            {card ? <span>{d}</span> : d}
           </button>
         ))}
       </div>
-      <div className={styles.legend}>
-        <span className={styles.legendDot} aria-hidden="true" />
-        <span>Selected</span>
-      </div>
+      {(!card || marked) && (
+        <div className={styles.legend}>
+          <span className={styles.legendDot} aria-hidden="true" />
+          <span>{marked ? marked.label : 'Selected'}</span>
+        </div>
+      )}
     </div>
   );
 };

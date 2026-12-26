@@ -1,0 +1,18 @@
+.bar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px var(--edge-bottom);
+  border-top: 1px solid var(--line);
+  background: var(--c-paper);
+  box-shadow: var(--shadow-2);
+  color: var(--c-ink);
+  font: 400 16px/1.4 var(--font-sans);
+}
+.total { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; line-height: 1.1; }
+.total small { color: var(--fg-muted); font-size: 9px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; white-space: nowrap; }
+.total strong { color: var(--c-burnt); font-size: 24px; font-weight: 700; white-space: nowrap; }
+.total sup { margin-right: 2px; color: var(--fg-muted); font-size: 10px; font-weight: 600; vertical-align: 6px; }

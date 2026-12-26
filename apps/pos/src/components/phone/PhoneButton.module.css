@@ -1,0 +1,21 @@
+.button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  font: 600 14px/1.2 var(--font-sans);
+  letter-spacing: 0.02em;
+}
+.button:disabled { opacity: 0.35; cursor: default; }
+.wide { width: 100%; min-height: 52px; font-size: 16px; letter-spacing: 0; }
+.ink { background: var(--c-ink); color: #fff; }
+.orange { background: var(--c-orange); color: var(--c-cream); }
+.burnt { background: var(--c-burnt); color: #fff; }
+.line { border: 1px solid var(--line); background: #fff; color: var(--c-ink); }
+.text, .burntText { min-height: 44px; padding: 0 12px; background: none; color: var(--fg-muted); font-size: 15px; letter-spacing: 0; }
+.burntText { color: var(--c-burnt); }

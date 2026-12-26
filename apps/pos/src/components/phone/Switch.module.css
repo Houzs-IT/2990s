@@ -1,0 +1,22 @@
+.switch { flex: 0 0 auto; display: grid; place-items: center; width: 52px; height: 44px; padding: 0; border: 0; background: none; }
+.switch span {
+  width: 44px;
+  height: 26px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--phone-switch-off);
+  transition: background-color 140ms ease;
+}
+.switch span::before {
+  content: '';
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(34, 31, 32, 0.24);
+  transition: transform 140ms ease;
+}
+.switch[aria-checked='true'] span { background: var(--c-success); }
+.switch[aria-checked='true'] span::before { transform: translateX(18px); }
+.switch:disabled { opacity: 0.45; }

@@ -7,6 +7,7 @@ import { useStaff } from '../lib/staff';
 import { useCanChangePin, useMarketingAccess } from '../lib/houzs-perms';
 import { useCart, cartItemCount, cartSubtotal } from '../state/cart';
 import { HouzsSsoMenu } from './HouzsSsoMenu';
+import { HeaderButton } from './phone/HeaderButton';
 import { IS_HOUZS } from '../lib/apiClient';
 import { IS_SIMULATION } from '../lib/simulation-mode';
 import { usesAndroidSofaLayout } from '../lib/android-sofa-layout';
@@ -49,9 +50,16 @@ interface TopbarProps {
   backTo?: string;
   /** Label for the back pill; defaults to "Back". */
   backLabel?: string;
+  /** Phones only: the page's title, in place of the logo. */
+  phoneTitle?: string;
+  /** Phones only: the back arrow before the title. An address, or what to do. */
+  phoneBack?: string | (() => void);
+  phoneBackLabel?: string;
+  /** Phones only: a <HeaderButton> or two before the cart. */
+  phoneActions?: ReactNode;
 }
 
-export function Topbar({ step, rightSlot, centerSlot, backTo, backLabel, mobileActionsInPage, mobileCenterInPage, mobileMenuSlot, centerBelowOnMobile, sofaConfigurator, productConfigurator }: TopbarProps) {
+export function Topbar({ step, rightSlot, centerSlot, backTo, backLabel, mobileActionsInPage, mobileCenterInPage, mobileMenuSlot, centerBelowOnMobile, sofaConfigurator, productConfigurator, phoneTitle, phoneBack, phoneBackLabel = 'Back', phoneActions }: TopbarProps) {
   const { user, signOut } = useAuth();
   const { data: staff } = useStaff();
   const canChangePin = useCanChangePin();
@@ -99,17 +107,27 @@ export function Topbar({ step, rightSlot, centerSlot, backTo, backLabel, mobileA
   return (
     <>
     {IS_SIMULATION && <div className={styles.simulationBanner}>Local simulation · No live orders or payments</div>}
-    <header ref={headerRef} data-android-configurator={androidProduct ? '' : undefined} data-android-sofa={androidSofa ? '' : undefined} className={`${styles.topbar} ${centerBelowOnMobile ? styles.centerBelowOnMobile : ''}`}>
+    <header ref={headerRef} data-android-configurator={androidProduct ? '' : undefined} data-android-sofa={androidSofa ? '' : undefined} className={`${styles.topbar} ${centerBelowOnMobile ? styles.centerBelowOnMobile : ''} ${backTo || phoneBack ? styles.withBack : ''}`}>
       <div className={styles.left}>
+        {phoneBack && (
+          <span className={styles.phoneOnly}>
+            <HeaderButton
+              label={phoneBackLabel}
+              icon={<ArrowLeft size={20} strokeWidth={1.75} />}
+              {...(typeof phoneBack === 'string' ? { to: phoneBack } : { onClick: phoneBack })}
+            />
+          </span>
+        )}
         {backTo && (
           <Link to={backTo} className={styles.iconBtn} aria-label={backLabel ?? 'Back'}>
             <ArrowLeft size={20} strokeWidth={1.75} />
           </Link>
         )}
-        <Link to="/catalog" className={styles.wordmark} aria-label="2990's POS home">
+        <Link to="/catalog" className={`${styles.wordmark} ${phoneTitle ? styles.mobileHidden : ''}`} aria-label="2990's POS home">
           2990
           <span className={styles.wordmarkRing}>S</span>
         </Link>
+        {phoneTitle && <h1 className={styles.phoneTitle}>{phoneTitle}</h1>}
         <span className={styles.crumb}>POS · Showroom KL</span>
       </div>
 
@@ -188,6 +206,7 @@ export function Topbar({ step, rightSlot, centerSlot, backTo, backLabel, mobileA
         </div>
       </div>
       <div className={styles.mobileNav}>
+        {phoneActions}
         <Link to="/cart" className={styles.mobileCart} aria-label={`Cart, ${count} items`}>
           <ShoppingBag size={20} strokeWidth={1.75} />
           <span>{count}</span>
