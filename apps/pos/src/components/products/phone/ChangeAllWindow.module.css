@@ -1,0 +1,14 @@
+.way { padding: 0 16px; }
+.amount { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 20px 0; }
+.amount output { color: var(--c-burnt); font: 900 38px/1.2 var(--font-mark); letter-spacing: -0.03em; white-space: nowrap; }
+.less, .more { flex: 0 0 auto; display: grid; place-items: center; width: 56px; height: 56px; padding: 0; border-radius: var(--radius-pill); }
+.less { border: 1px solid rgba(34, 31, 32, 0.24); background: #fff; color: var(--c-ink); }
+.more { border: 0; background: var(--c-burnt); color: #fff; }
+.note { margin: 0; padding: 6px 20px 0; color: var(--fg-muted); font-size: 13px; line-height: 1.45; text-align: center; }
+.lines { margin: 14px 16px 0; padding: 4px 14px; border-radius: 14px; background: #FAF6EC; font-variant-numeric: tabular-nums; }
+.lines div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; font-size: 14px; }
+.lines div > span:first-child { min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.lines div > span:last-child { flex: 0 0 auto; color: var(--fg-muted); }
+.lines strong { color: var(--c-burnt); font-weight: 700; }
+.lines p { margin: 0; padding: 4px 0 8px; color: var(--fg-muted); font-size: 12px; line-height: 1.45; }
+.problem { margin: 0 4px 4px; color: var(--c-error); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
