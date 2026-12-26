@@ -1436,17 +1436,11 @@
   .searchBox > svg { width: 16px; }
   .searchInput { font-size: var(--fs-16); }
   .searchClear { width: 44px; height: 44px; flex-shrink: 0; background: transparent; }
-  .lockBtn { width: 44px; min-height: 44px; padding: 0; justify-content: center; }
-  .lockBtn > svg { width: 18px; height: 18px; }
-  .lockLabel { display: none; }
+  .header { display: none; } /* the title and Lock again are in the header bar */
 }
 
 @media (max-width: 640px) {
-  .shell { padding: var(--space-4); padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom)); animation: orderPageEnter 320ms cubic-bezier(0.22, 1, 0.36, 1); }
-  .header { flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-4); }
-  .heading { font-size: var(--fs-24); }
-  .headerRight { gap: var(--space-2); }
-  .lockBtn { min-height: 44px; }
+  .shell { padding: var(--space-4); padding-bottom: calc(var(--edge-bottom) + 8px); animation: orderPageEnter 320ms cubic-bezier(0.22, 1, 0.36, 1); }
   .gate { padding: var(--space-4); }
   .gateCard { padding: var(--space-5) var(--space-4); }
   .kpis { gap: var(--space-3); margin-bottom: var(--space-4); }
@@ -1471,7 +1465,7 @@
   .empty { padding: var(--space-5) var(--space-3); }
   .detailOverlay { z-index: 100; }
   .detail { width: 100%; height: 100dvh; overflow-y: auto; overscroll-behavior: contain; outline: none; }
-  .detailHead { position: sticky; top: 0; z-index: 2; flex-shrink: 0; background: var(--c-paper); padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--space-4) var(--space-3); flex-wrap: wrap; }
+  .detailHead { position: sticky; top: 0; z-index: 2; flex-shrink: 0; background: var(--c-paper); padding: calc(var(--edge-top) + 1px) 12px 10px 16px; flex-wrap: wrap; }
   .detailHead > div:first-child { flex: 1; min-width: 0; }
   .detailTitle { font-size: var(--fs-20); overflow-wrap: anywhere; }
   .detailSub { max-width: 28ch; overflow-wrap: anywhere; }
@@ -1493,7 +1487,7 @@
   .detailItemPrice { grid-column: 3; justify-self: end; }
   .detailKV { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: var(--space-2); }
   .detailKV > span { overflow-wrap: anywhere; }
-  .detailFoot { flex-shrink: 0; padding: var(--space-4) var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom)); }
+  .detailFoot { flex-shrink: 0; padding: var(--space-3) var(--space-3) var(--edge-bottom); }
   .detailCta { flex-wrap: wrap; }
   .detailCta > button { flex: 1; justify-content: center; min-height: 48px; white-space: normal; }
   .detailPrintBtn { min-height: 44px; justify-content: center; }

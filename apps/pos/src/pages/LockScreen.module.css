@@ -503,7 +503,7 @@
 
 @media (max-width: 767px) {
   .shell { height: auto; min-height: 100dvh; overflow: visible; }
-  .panel { padding: calc(24px + env(safe-area-inset-top, 0px)) 20px calc(32px + env(safe-area-inset-bottom, 0px)); overflow: visible; }
+  .panel { padding: calc(var(--edge-top) + 13px) 20px var(--edge-bottom); overflow: visible; }
   .title { font-size: var(--fs-32); }
   .sub { margin-bottom: 20px; }
   .staffSlot { margin-bottom: 20px; }

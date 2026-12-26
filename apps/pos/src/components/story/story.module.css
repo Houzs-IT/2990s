@@ -12,6 +12,11 @@
 .root ::placeholder { color: #6f665c; opacity: 1; }
 
 .stage { position: fixed; inset: 0; z-index: 60; overflow: auto; }
+/* On a phone the page starts under the camera and ends above the line at the bottom. */
+@media (max-width: 767px) {
+  .stage { inset: env(safe-area-inset-top, 0px) 0 0; }
+  .stage > div { padding-bottom: env(safe-area-inset-bottom, 0px); }
+}
 
 /* 2990's Collection: a card for each series, in its story's own colours. */
 .series { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 10px 0 24px; }

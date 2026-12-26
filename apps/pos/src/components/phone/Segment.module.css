@@ -1,0 +1,40 @@
+.segment { display: flex; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--c-paper); }
+.segment button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--fg-muted);
+  font: 600 13px/1.2 var(--font-sans);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.segment button[aria-selected='true'] { background: #fff; color: var(--c-ink); box-shadow: 0 1px 4px rgba(34, 31, 32, 0.14); }
+.segment button:disabled { opacity: 0.4; }
+.tall button { min-height: 42px; font-size: 14px; }
+
+.count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--c-burnt);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.twoLines { border-radius: var(--radius-md); }
+.twoLines button { flex-direction: column; gap: 1px; min-height: 48px; padding: 0 4px; border-radius: 13px; }
+.twoLines button > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.twoLines small { color: var(--fg-muted); font-size: 11px; font-weight: 500; }
+.twoLines .burnt { color: var(--c-burnt); font-weight: 600; }

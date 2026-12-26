@@ -207,9 +207,8 @@
 }
 
 @media (max-width: 767px) {
-  .shell { padding: 20px 16px calc(32px + env(safe-area-inset-bottom, 0px)); }
-  .header { flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
-  .heading { font-size: var(--fs-24); }
+  .shell { padding: 16px 16px calc(var(--edge-bottom) + 8px); }
+  .header { display: none; } /* the title and the arrow are in the header bar */
   .grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .card { padding: 16px; }
   .cardHead { flex-wrap: wrap; }

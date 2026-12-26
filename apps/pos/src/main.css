@@ -19,6 +19,20 @@ body {
   flex-direction: column;
 }
 
+/* The edges of a phone, for the phone rules: under the camera, and above the line at the
+   bottom. The phone says how much; in a browser tab it says 0. */
+:root {
+  --edge-top: max(4px, env(safe-area-inset-top, 0px));
+  --edge-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  --edge-bottom-fab: max(16px, env(safe-area-inset-bottom, 0px));
+  --phone-dim: rgba(34, 31, 32, 0.38);
+  --phone-tint: #FBE4D5;
+  --phone-undo: #F6B08F;
+  --phone-switch-off: rgba(34, 31, 32, 0.26);
+}
+/* The page behind a window (components/phone/useDialog) stands still. */
+html:has(dialog[data-phone-window][open]) { overflow: hidden; }
+
 html { -webkit-text-size-adjust: 100%; scroll-padding-top: 88px; }
 body, #root { min-height: 100dvh; }
 button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
@@ -37,7 +51,8 @@ canvas { max-width: 100%; }
    printed Sales Order comes out blank. */
 @media screen and (max-width: 767px) {
   main { min-width: 0; animation: posPageEnter 320ms cubic-bezier(.22, 1, .36, 1); }
-  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px !important; }
+  /* Below 16px an iPhone zooms in on the field. `data-big` is a price in large type. */
+  input:not([type="checkbox"]):not([type="radio"]):not([data-big]), select, textarea { font-size: 16px !important; }
   input, select, textarea { scroll-margin-block: 100px; }
   button:active:not(:disabled), a:active { transform: scale(.98); transition: transform 100ms ease-out; }
 }
