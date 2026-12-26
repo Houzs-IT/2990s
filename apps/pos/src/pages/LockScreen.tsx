@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth';
 import { IS_HOUZS } from '../lib/apiClient';
 import { isPosDeviceRequiredError, readStoredDevice, type PairingReason } from '../lib/pos-device';
 import { tooManyMessage, type LockScope } from '../lib/houzs-login';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { DevicePairing } from '../components/DevicePairing';
 import { TotpPrompt } from '../components/TotpPrompt';
 import styles from './LockScreen.module.css';
@@ -220,6 +221,8 @@ const allowPage = () => {
 type PairingView = { mode: 'required'; reason: PairingReason } | { mode: 'manual'; initialCode?: string };
 
 export const LockScreen = () => {
+  // A phone is nobody's showroom, so its name is left out there (owner 2026-12-27).
+  const showroom = useMediaQuery('(max-width: 767px)') ? '' : 'Showroom KL · ';
   const staff = useShowroomSalesStaff();
   const { pinLogin, completeTotp } = useAuth();
   const [pairing, setPairing] = useState<PairingView | null>(() => {
@@ -382,7 +385,7 @@ export const LockScreen = () => {
       </aside>
 
       <section className={styles.panel}>
-        <div className={`t-eyebrow ${styles.eyebrow}`}>Showroom KL · Sales Floor</div>
+        <div className={`t-eyebrow ${styles.eyebrow}`}>{`${showroom}Sales Floor`}</div>
         <h1 className={styles.title}>Welcome back.</h1>
         <p className={styles.sub}>
           Pick your name and enter your PIN to start a session.
@@ -492,7 +495,7 @@ export const LockScreen = () => {
 
         <div className={styles.footer}>
           <span className={styles.footerDot} aria-hidden="true" />
-          <span>Showroom KL · synced</span>
+          <span>{`${showroom}synced`}</span>
           {IS_HOUZS && !view && (
             <button
               type="button"

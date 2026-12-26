@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router';
 import {
   ArrowLeft,
@@ -11,9 +12,11 @@ import { Button, IconButton } from '@2990s/design-system';
 import { fmtRM } from '@2990s/shared';
 import { useQuotes, useDeleteQuote, type QuoteRow } from '../lib/quotes';
 import { useFreePwpCodes } from '../lib/products/pwp-queries';
-import { useCart, cartSummary } from '../state/cart';
+import { useCart, cartItemCount, cartSummary } from '../state/cart';
 import { cartLineTitle, useMfgCatalogIndex } from '../lib/cart-display';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { Topbar } from '../components/Topbar';
+import { MessageProvider, useMessage } from '../components/phone/Message';
 import styles from './Quotes.module.css';
 
 const fmtAgo = (iso: string): string => {
@@ -24,7 +27,47 @@ const fmtAgo = (iso: string): string => {
   return `${Math.floor(diff / 1440)}d ago`;
 };
 
-export const Quotes = () => {
+/** The message with Undo is there for six seconds (components/phone/Message). A moment more,
+ *  so that Undo is never too late. */
+const UNDO_MS = 6100;
+
+/** The bin on a phone (owner 2026-12-27): the quote goes off the list at once and is deleted
+ *  when the time for Undo is over. The bin on another quote, or leaving the page, does it
+ *  sooner. If the app is closed before that, the quote is still there. */
+function useBin(deleteQuote: (q: QuoteRow, failed: () => void) => void) {
+  const say = useMessage();
+  const [hidden, setHidden] = useState<string[]>([]);
+  const deleteWaiting = useRef<(() => void) | null>(null);
+  useEffect(() => () => deleteWaiting.current?.(), []);
+
+  const bin = (q: QuoteRow) => {
+    deleteWaiting.current?.();
+    const show = () => setHidden((ids) => ids.filter((id) => id !== q.id));
+    const stop = () => { clearTimeout(timer); deleteWaiting.current = null; };
+    const deleteNow = () => {
+      stop();
+      deleteQuote(q, () => {
+        show();
+        // With another one waiting, this would take its Undo away.
+        if (!deleteWaiting.current) say(`Could not delete the quote for ${q.customer_name}`);
+      });
+    };
+    const timer = setTimeout(deleteNow, UNDO_MS);
+    deleteWaiting.current = deleteNow;
+    setHidden((ids) => [...ids, q.id]);
+    say(`Deleted the quote for ${q.customer_name}`, () => { stop(); show(); });
+  };
+  return { bin, hidden };
+}
+
+export const Quotes = () => (
+  <MessageProvider>
+    <SavedQuotes />
+  </MessageProvider>
+);
+
+const SavedQuotes = () => {
+  const isPhone = useMediaQuery('(max-width: 767px)');
   const navigate = useNavigate();
   const list = useQuotes();
   const del = useDeleteQuote();
@@ -42,6 +85,16 @@ export const Quotes = () => {
     restore(q.cart, q.id);
     navigate('/cart');
   };
+
+  const deleteQuote = (q: QuoteRow, failed = () => {}) => {
+    // Free any RESERVED PWP codes this quote's trigger lines held
+    // (§8.5c) — deleting a quote releases the occupied numbers.
+    for (const l of q.cart ?? []) freePwp.mutate(l.key);
+    del.mutateAsync(q.id).catch(failed);
+  };
+  const { bin, hidden } = useBin(deleteQuote);
+  const quotes = (list.data ?? []).filter((q) => !hidden.includes(q.id));
+  const pieces = (q: QuoteRow) => (isPhone ? cartItemCount(q.cart) : q.cart.length);
 
   return (
     <>
@@ -64,7 +117,7 @@ export const Quotes = () => {
         <p className={styles.empty}>Loading quotes…</p>
       ) : list.error ? (
         <p className={styles.empty}>Failed to load: {String(list.error)}</p>
-      ) : (list.data?.length ?? 0) === 0 ? (
+      ) : quotes.length === 0 ? (
         <div className={styles.empty}>
           <Inbox size={32} strokeWidth={1.5} />
           <p>No saved quotes yet.</p>
@@ -78,7 +131,7 @@ export const Quotes = () => {
       ) : (
         <>
         <div className={styles.grid}>
-          {list.data!.map((q) => (
+          {quotes.map((q) => (
             <article key={q.id} className={styles.card}>
               <div className={styles.cardHead}>
                 <div className={styles.customer}>{q.customer_name}</div>
@@ -106,41 +159,41 @@ export const Quotes = () => {
                 )}
               </ul>
 
-              <div className={styles.totalRow}>
-                <Calendar size={11} strokeWidth={1.75} />
-                <span className={styles.totalLabel}>
-                  {q.cart.length} {q.cart.length === 1 ? 'piece' : 'pieces'}
-                </span>
-                <span className={styles.total}>
-                  <span className={styles.totalUnit}>RM</span>{q.total.toLocaleString('en-MY')}
-                </span>
-              </div>
+              <div className={styles.foot}>
+                <div className={styles.totalRow}>
+                  <Calendar size={11} strokeWidth={1.75} />
+                  <span className={styles.totalLabel}>
+                    {pieces(q)} {pieces(q) === 1 ? 'piece' : 'pieces'}
+                  </span>
+                  <span className={styles.total}>
+                    <span className={styles.totalUnit}>RM</span>{q.total.toLocaleString('en-MY')}
+                  </span>
+                </div>
 
-              <div className={styles.actions}>
-                <button
-                  type="button"
-                  className={`${styles.actionBtn} ${styles.actionBtnGhost}`}
-                  onClick={() => {
-                    if (!confirm(`Delete quote for ${q.customer_name}?`)) return;
-                    // Free any RESERVED PWP codes this quote's trigger lines held
-                    // (§8.5c) — deleting a quote releases the occupied numbers.
-                    for (const l of q.cart ?? []) freePwp.mutate(l.key);
-                    del.mutate(q.id);
-                  }}
-                  disabled={del.isPending}
-                >
-                  <Trash2 size={14} strokeWidth={1.75} />
-                  Delete
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.actionBtn} ${styles.actionBtnPrimary}`}
-                  onClick={() => loadQuote(q)}
-                  disabled={del.isPending}
-                >
-                  <ShoppingCart size={14} strokeWidth={1.75} />
-                  Load to cart
-                </button>
+                <div className={styles.actions}>
+                  <button
+                    type="button"
+                    className={`${styles.actionBtn} ${styles.actionBtnGhost}`}
+                    onClick={() => {
+                      if (isPhone) bin(q);
+                      else if (confirm(`Delete quote for ${q.customer_name}?`)) deleteQuote(q);
+                    }}
+                    disabled={!isPhone && del.isPending}
+                    aria-label={isPhone ? `Delete quote for ${q.customer_name}` : undefined}
+                  >
+                    <Trash2 size={isPhone ? 18 : 14} strokeWidth={1.75} />
+                    {!isPhone && 'Delete'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.actionBtn} ${styles.actionBtnPrimary}`}
+                    onClick={() => loadQuote(q)}
+                    disabled={!isPhone && del.isPending}
+                  >
+                    <ShoppingCart size={14} strokeWidth={1.75} />
+                    Load to cart
+                  </button>
+                </div>
               </div>
             </article>
           ))}

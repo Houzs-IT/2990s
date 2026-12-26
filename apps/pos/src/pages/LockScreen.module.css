@@ -510,6 +510,7 @@
   .pad { max-width: 360px; width: 100%; }
   .padKey { height: 54px; }
   .footer { position: static; padding: 16px 20px; flex-wrap: wrap; }
+  .panel .footerLink { margin: -13px 0; padding: 13px 0; } /* for a finger; it looks the same */
 }
 
 /* "Pair this tablet" sits in the footer as a link-looking button. */

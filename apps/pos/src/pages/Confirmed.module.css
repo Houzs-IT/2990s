@@ -30,7 +30,7 @@
   .actions { padding: var(--space-3); }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .shell { padding: var(--space-5) var(--space-4) calc(var(--edge-bottom) + var(--space-3)); overflow-wrap: anywhere; }
   .shell h1 { font-size: var(--fs-28); }
   .shell p { line-height: 1.6; }

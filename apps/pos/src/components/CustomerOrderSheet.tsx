@@ -15,11 +15,12 @@ import {
   Undo2,
 } from 'lucide-react';
 import { campaignsCoveringLine } from '@2990s/shared';
-import { useCart, cartItemCount, cartSubtotal, cartSummary, isStandaloneAccessory, type CartLine } from '../state/cart';
+import { useCart, accessoryOfKey, cartItemCount, cartSubtotal, cartSummary, isStandaloneAccessory, type CartLine } from '../state/cart';
 import { useCatalog, useActiveFreeItemCampaigns, useSofaCombos, sizeIdToMfgCode, type CatalogProduct, type MfgCatalogRow, type FreeItemCampaignRow } from '../lib/queries';
 import { cartLineTitle, useMfgCatalogIndex } from '../lib/cart-display';
 import { useSaveQuote, useUpdateQuote } from '../lib/quotes';
 import { useFreePwpCodes } from '../lib/products/pwp-queries';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { CountryPhoneInput } from './CountryPhoneInput';
 import styles from './CustomerOrderSheet.module.css';
 
@@ -35,6 +36,7 @@ const fmtMYR = (n: number): string =>
   n.toLocaleString('en-MY', { maximumFractionDigits: 0 });
 
 export const CustomerOrderSheet = ({ open, onClose }: Props) => {
+  const isPhone = useMediaQuery('(max-width: 767px)');
   const sheetRef = useRef<HTMLElement>(null);
   const navigate = useNavigate();
   const lines = useCart((s) => s.lines);
@@ -209,6 +211,7 @@ export const CustomerOrderSheet = ({ open, onClose }: Props) => {
               <CartItem
                 key={line.key}
                 line={line}
+                isPhone={isPhone}
                 product={productsById.get(line.config.productId)}
                 mfgRow={mfgById.get(line.config.productId)}
                 activeCampaigns={activeCampaigns}
@@ -335,6 +338,7 @@ export const CustomerOrderSheet = ({ open, onClose }: Props) => {
 
 interface CartItemProps {
   line: CartLine;
+  isPhone: boolean;
   product: CatalogProduct | undefined;
   /** mfg catalog row for mfg- product ids — Model photo + clean title source. */
   mfgRow: MfgCatalogRow | undefined;
@@ -350,7 +354,7 @@ interface CartItemProps {
   onEdit?: () => void;
 }
 
-const CartItem = ({ line, product, mfgRow, activeCampaigns, comboModulesById, onMakeFree, onRevertFree, onRemove, onDec, onInc, onEdit }: CartItemProps) => {
+const CartItem = ({ line, isPhone, product, mfgRow, activeCampaigns, comboModulesById, onMakeFree, onRevertFree, onRemove, onDec, onInc, onEdit }: CartItemProps) => {
   const photo = mfgRow?.photoUrl ?? product?.thumb_key ?? product?.img_key ?? null;
   const title = cartLineTitle(line.config, mfgRow);
   const lineTotal = line.qty * line.config.total;
@@ -365,7 +369,10 @@ const CartItem = ({ line, product, mfgRow, activeCampaigns, comboModulesById, on
     cells?: Array<{ moduleId?: string }>;
   };
   const alreadyFree = Boolean(cfgAny.freeItemCampaignId);
-  const blocked = Boolean(cfgAny.pwp) || Boolean(cfgAny.isFreeGift);
+  // A cushion or an arm follows its sofa. On a phone it is locked here as on the Cart
+  // page (owner 2026-12-27); the tablet's sheet still shows it like any other line.
+  const ofSofa = isPhone && Boolean(accessoryOfKey(line.config));
+  const blocked = Boolean(cfgAny.pwp) || Boolean(cfgAny.isFreeGift) || ofSofa;
   // mfgRow carries camelCase: modelId + category (uppercase enum e.g. 'SOFA').
   const covering = (blocked || alreadyFree) ? [] : campaignsCoveringLine(
     {
@@ -383,7 +390,72 @@ const CartItem = ({ line, product, mfgRow, activeCampaigns, comboModulesById, on
   const qtyLocked =
     ('pwp' in line.config && line.config.pwp === true) ||
     ('isFreeGift' in line.config && line.config.isFreeGift === true) ||
-    alreadyFree;
+    alreadyFree ||
+    ofSofa;
+  const summary = cartSummary(line.config);
+  const gift = 'isFreeGift' in line.config && line.config.isFreeGift ? line.config.freeGiftCampaign || 'Free gift' : null;
+
+  // On a phone the quantity is in one row with the pencil, the × and the price, and
+  // "make free" is beside the name.
+  const qty = (
+    <div className={styles.itemQty}>
+      <button type="button" onClick={onDec} disabled={ofSofa} aria-label="Decrease">
+        <Minus size={12} strokeWidth={2} />
+      </button>
+      <span>{line.qty}</span>
+      <button
+        type="button"
+        onClick={onInc}
+        disabled={qtyLocked}
+        title={
+          'pwp' in line.config && line.config.pwp === true
+            ? 'PWP — one unit per code'
+            : 'isFreeGift' in line.config && line.config.isFreeGift === true
+              ? 'Free gift — quantity follows the qualifying item'
+              : alreadyFree
+                ? 'Free item — quantity locked'
+                : undefined
+        }
+        aria-label="Increase"
+      >
+        <Plus size={12} strokeWidth={2} />
+      </button>
+    </div>
+  );
+  const makeFree = alreadyFree ? (
+    <button
+      type="button"
+      className={styles.itemMakeFree}
+      aria-label="Remove free gift"
+      title="Revert to normal price"
+      onClick={() => onRevertFree(line.key)}
+    >
+      <Undo2 size={14} strokeWidth={1.75} />
+    </button>
+  ) : singleCampaign ? (
+    <button
+      type="button"
+      className={styles.itemMakeFree}
+      aria-label="Make free gift"
+      title={`Make free · ${singleCampaign.name}`}
+      onClick={() => onMakeFree(line.key, { id: singleCampaign.id, name: singleCampaign.name, maxFreeQty: singleCampaign.maxFreeQty })}
+    >
+      <Gift size={14} strokeWidth={1.75} />
+    </button>
+  ) : covering.length > 1 ? (
+    <select
+      aria-label="Make free under campaign"
+      defaultValue=""
+      onChange={(e) => {
+        const c = covering.find((x) => x.id === e.target.value);
+        if (c) onMakeFree(line.key, { id: c.id, name: c.name, maxFreeQty: c.maxFreeQty });
+      }}
+      className={styles.makeFreeSelect}
+    >
+      <option value="" disabled>Make free…</option>
+      {covering.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+    </select>
+  ) : null;
 
   return (
     <div className={styles.item}>
@@ -398,47 +470,23 @@ const CartItem = ({ line, product, mfgRow, activeCampaigns, comboModulesById, on
         <div className={styles.itemNameRow}>
           <span className={styles.itemName}>{title}</span>
         </div>
-        <div className={styles.itemDetail}>{cartSummary(line.config)}</div>
+        <div className={styles.itemDetail}>{summary}</div>
         {'pwp' in line.config && line.config.pwp && (
           <div className={styles.itemDetail}>
             PWP price{'pwpTriggerLabel' in line.config && line.config.pwpTriggerLabel ? ` · from ${line.config.pwpTriggerLabel}` : ''}
           </div>
         )}
-        {'isFreeGift' in line.config && line.config.isFreeGift && (
-          <div className={styles.itemDetail}>
-            {('freeGiftCampaign' in line.config && line.config.freeGiftCampaign) ? String(line.config.freeGiftCampaign) : 'Free gift'}
-          </div>
-        )}
+        {/* A gift with no campaign name would say "Free gift" twice. */}
+        {gift && !(isPhone && gift === summary) && <div className={styles.itemDetail}>{gift}</div>}
         {alreadyFree && (
           <div className={styles.itemFreeLabel}>
             FREE{cfgAny.freeItemCampaign ? ` · ${cfgAny.freeItemCampaign}` : ''}
           </div>
         )}
-        <div className={styles.itemQty}>
-          <button type="button" onClick={onDec} aria-label="Decrease">
-            <Minus size={12} strokeWidth={2} />
-          </button>
-          <span>{line.qty}</span>
-          <button
-            type="button"
-            onClick={onInc}
-            disabled={qtyLocked}
-            title={
-              'pwp' in line.config && line.config.pwp === true
-                ? 'PWP — one unit per code'
-                : 'isFreeGift' in line.config && line.config.isFreeGift === true
-                  ? 'Free gift — quantity follows the qualifying item'
-                  : alreadyFree
-                    ? 'Free item — quantity locked'
-                    : undefined
-            }
-            aria-label="Increase"
-          >
-            <Plus size={12} strokeWidth={2} />
-          </button>
-        </div>
+        {isPhone ? makeFree : qty}
       </div>
       <div className={styles.itemRight}>
+        {isPhone && qty}
         <div className={styles.itemActions}>
           {onEdit && (
             <button
@@ -450,48 +498,17 @@ const CartItem = ({ line, product, mfgRow, activeCampaigns, comboModulesById, on
               <Pencil size={14} strokeWidth={1.75} />
             </button>
           )}
-          {alreadyFree ? (
+          {!isPhone && makeFree}
+          {!ofSofa && (
             <button
               type="button"
-              className={styles.itemMakeFree}
-              aria-label="Remove free gift"
-              title="Revert to normal price"
-              onClick={() => onRevertFree(line.key)}
+              className={styles.itemRemove}
+              onClick={onRemove}
+              aria-label="Remove"
             >
-              <Undo2 size={14} strokeWidth={1.75} />
+              <X size={14} strokeWidth={1.75} />
             </button>
-          ) : singleCampaign ? (
-            <button
-              type="button"
-              className={styles.itemMakeFree}
-              aria-label="Make free gift"
-              title={`Make free · ${singleCampaign.name}`}
-              onClick={() => onMakeFree(line.key, { id: singleCampaign.id, name: singleCampaign.name, maxFreeQty: singleCampaign.maxFreeQty })}
-            >
-              <Gift size={14} strokeWidth={1.75} />
-            </button>
-          ) : covering.length > 1 ? (
-            <select
-              aria-label="Make free under campaign"
-              defaultValue=""
-              onChange={(e) => {
-                const c = covering.find((x) => x.id === e.target.value);
-                if (c) onMakeFree(line.key, { id: c.id, name: c.name, maxFreeQty: c.maxFreeQty });
-              }}
-              className={styles.makeFreeSelect}
-            >
-              <option value="" disabled>Make free…</option>
-              {covering.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-          ) : null}
-          <button
-            type="button"
-            className={styles.itemRemove}
-            onClick={onRemove}
-            aria-label="Remove"
-          >
-            <X size={14} strokeWidth={1.75} />
-          </button>
+          )}
         </div>
         <span className={styles.itemPrice}>
           <sup>RM</sup>{fmtMYR(lineTotal)}
