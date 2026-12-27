@@ -98,7 +98,22 @@
 
 @media (max-width: 767px) {
   .fabricChip { min-height: 44px; max-width: 100%; }
+  .fabricChipOn:hover { border-color: var(--c-orange); } /* a finger leaves the hover behind */
   .swatch { width: 44px; height: 44px; }
   .colourRow { gap: 12px; }
   .fabricName, .fabricMeta { overflow-wrap: anywhere; }
+
+  .fabricGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .fabricGrid .fabricChip { justify-content: center; min-width: 0; min-height: 50px; padding: 6px 4px 6px 10px; }
+  .fabricGrid .later { grid-column: span 2; }
+  .fabricGrid .fabricName { font-size: 13px; line-height: 1.25; }
+  .fabricGrid .fabricMeta { font-weight: 500; line-height: 1.25; }
+  .colourGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .colour { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; color: var(--fg-muted); font-size: 11px; line-height: 1.2; text-align: center; }
+  .colour > span { width: 100%; }
+  .colour > span > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .colour:has([aria-pressed='true']) { color: var(--c-ink); }
+  .colour small { font-size: 11px; }
+  .colourGrid .swatch { border-radius: var(--radius-sm); }
+  .kiv { border: 1px dashed rgba(34, 31, 32, 0.45); background: #fff; color: var(--fg-muted); font: 700 12px/1 var(--font-sans); }
 }

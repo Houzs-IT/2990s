@@ -961,38 +961,17 @@
   margin-top: 4px;
 }
 
-/* Quick Pick delete affordance — top-LEFT so it never collides with the
-   top-right "Edit in Customize" pill / L-R flip chip on the selected card. */
-.qpDeleteQuickPick {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  display: inline-flex;
+/* The picked Quick Pick's actions, one under the other below the card body.
+   Small, secondary, don't fight Add to Cart. */
+.qpActions { padding: 0 12px 8px; }
+.qpAction {
+  display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--line);
-  background: #fff;
-  border-radius: 999px;
-  color: var(--fg-soft);
-  cursor: pointer;
-  z-index: 2;
-  opacity: 0.65;
-  transition: opacity 120ms ease, color 120ms ease;
-}
-.qpDeleteQuickPick:hover {
-  opacity: 1;
-  color: var(--c-burnt);
-}
-
-/* "Edit in Customize →" link — appears below the card body when a saved
-   Quick Pick card is selected. Small, secondary, doesn't fight Add to Cart. */
-.qpEditCombo {
-  display: block;
-  width: calc(100% - 24px);
-  margin: 0 12px 12px;
-  padding: 5px 8px;
+  gap: 4px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 0;
   background: none;
   border: none;
   border-top: 1px solid var(--line);
@@ -1002,7 +981,25 @@
   cursor: pointer;
   letter-spacing: 0.02em;
 }
-.qpEditCombo:hover { color: var(--c-burnt); }
+.qpAction:hover { color: var(--c-burnt); }
+.qpAction:disabled { opacity: 0.5; cursor: default; }
+.qpAsk {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  text-align: center;
+}
+.qpAsk > span { display: flex; }
+.qpAsk .qpAction { border-top: 0; font-weight: var(--w-semibold); color: var(--c-burnt); }
+.qpProblem {
+  margin: 4px 0;
+  font-size: 11px;
+  color: var(--c-error);
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .qpAction { min-height: 44px; }
+}
 
 /* L/R flip chip — small pill on the picked L-shape card's top-right. */
 .qpFlip {
@@ -1035,8 +1032,7 @@
 }
 .qpFlipBtnActive { background: var(--c-orange); color: #fff; }
 
-/* Mirror (L↔R flip) control on the selected saved Quick Pick card. Top-left so
-   it never collides with the top-right delete affordance. */
+/* Mirror (L↔R flip) control on the selected saved Quick Pick card. */
 .qpMirrorBtn {
   position: absolute;
   top: 8px;
@@ -1328,7 +1324,7 @@
 
 /* Phone layouts use the same configuration state, options and add callbacks.
    Larger surfaces retain their established two-column composition. */
-.mobileProductHeader,
+.mobileControls,
 .mobileActionBar,
 .mobilePreviewPrice { display: none; }
 
@@ -1339,55 +1335,42 @@
     min-height: 0;
     height: auto;
     width: 100%;
-    padding: var(--space-3) var(--space-3) calc(112px + env(safe-area-inset-bottom, 0px));
+    padding: var(--space-3) var(--space-3) calc(var(--edge-bottom) + 85px);
     animation: phoneConfigEnter 320ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .sofaShell { display: flex; flex-direction: column; gap: var(--space-3); }
+  .sofaShell { display: flex; flex-direction: column; gap: var(--space-3); padding-top: var(--space-1); }
   /* The custom builder owns a fixed action bar. Animate its content instead,
      because a transformed ancestor temporarily captures fixed descendants. */
   .customShell { animation: none; }
-  .mobileProductHeader {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    background: var(--bg);
-  }
-  .mobileProductHeader h1 {
-    flex: 1;
-    min-width: 0;
-    margin: 0;
-    font-family: var(--font-title);
-    font-size: var(--fs-16);
-    overflow-wrap: anywhere;
-  }
   .mobilePreviewPrice { display: block; color: var(--c-burnt); font-size: 18px; font-weight: 700; }
-  .mobileBack {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    min-height: 44px;
-    border: none;
-    padding: var(--space-2);
-    background: transparent;
-    color: var(--fg);
-    font: inherit;
-  }
+  /* Seat sizes and Quick Pick / Customize: a row that stays under the header. */
   .mobileControls {
-    width: 100%;
+    position: sticky;
+    top: calc(var(--edge-top) + 49px);
+    z-index: 29;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    background: var(--bg);
   }
+  .notice { top: calc(var(--edge-top) + 57px); }
+  .noticeSofa { top: calc(var(--edge-top) + 123px); }
+  .noticeTwoRows { top: calc(var(--edge-top) + 179px); }
   .mobileControls .topbarBack { display: none; }
   .depthTabs,
   .modeTabs { max-width: 100%; }
   .depthTabs { flex-wrap: wrap; }
   .depthTab,
   .modeTab { min-height: 44px; padding: var(--space-2) var(--space-3); }
+  .twoRows { flex-direction: column; align-items: stretch; }
+  .twoRows .modeTabs { order: -1; }
+  .twoRows .depthTabs { flex-wrap: nowrap; }
+  .twoRows .depthTab,
+  .twoRows .modeTab { flex: 1 1 0; min-width: 0; padding: var(--space-2) var(--space-1); }
+  .header > button:first-child { display: none; } /* the arrow is in the header bar */
   .header,
   .headerWide { margin-bottom: var(--space-3); gap: var(--space-2); }
   .headerWide { align-items: flex-start; flex-direction: column; }
@@ -1434,6 +1417,8 @@
     border-radius: var(--radius-md);
   }
   .qpRailHead { flex-wrap: wrap; gap: var(--space-1); }
+  /* Fabric comes right after the cards here, the voucher being in the bar. */
+  .qpRail > section:first-of-type { margin-top: var(--space-4); border-top: 1px solid var(--line); }
   .qpGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
   .qpCard { min-width: 0; }
   .qpCardBody { min-width: 0; }
@@ -1441,8 +1426,7 @@
   .qpCardSub { overflow-wrap: anywhere; }
   .qpFlipBtn,
   .qpMirrorBtn,
-  .qpEditCombo,
-  .qpDeleteQuickPick { min-width: 44px; min-height: 44px; }
+  .qpAction { min-width: 44px; min-height: 44px; }
   .qpMirrorBtn { left: auto; right: 8px; }
   .qpHero { order: -1; min-height: 230px; height: 230px; border-radius: var(--radius-md); }
   .qpHeroFrame { padding: var(--space-4) var(--space-5); min-height: 0; }
@@ -1456,22 +1440,24 @@
     overflow-wrap: anywhere;
   }
   .mobileActionBar {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
     position: fixed;
     bottom: 0;
     left: 0;
     right: 0;
     z-index: 35;
-    padding: var(--space-3) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+    padding: var(--space-3) var(--space-3) var(--edge-bottom);
     background: var(--c-paper);
     border-top: 1px solid var(--line);
     box-shadow: var(--shadow-2);
   }
-  .mobileActionBar .topbarActions { display: flex; width: 100%; gap: var(--space-3); }
+  .mobileActionBar .topbarActions { display: contents; }
   .mobileActionBar .topbarChip,
   .mobileActionBar .topbarBtnGhost,
   .mobileActionBar .topbarTotalNote { display: none; }
-  .mobileActionBar .topbarTotal { flex: 1; min-width: 0; align-items: flex-start; padding: 0; border: 0; }
+  .mobileActionBar .topbarTotal { order: -1; flex: 1; min-width: 0; align-items: flex-start; padding: 0; border: 0; }
   .mobileActionBar .topbarTotalAmt { font-size: var(--fs-24); white-space: nowrap; }
   .mobileActionBar .topbarBtnPrimary { min-height: 48px; max-width: 58%; white-space: normal; justify-content: center; }
 }

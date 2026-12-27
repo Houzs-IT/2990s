@@ -168,6 +168,109 @@ When porting this to React + Vite + RR7:
 
 ## Approved deviations from prototype
 
+### Combo Pricing · each price tier on its own · 25 December 2026
+
+Owner asked why a set priced at P2 only also showed on P1, and why deleting it there took
+its P2 price. A tier now lists only the combos it sells, at their own price or, in grey, the
+one they sell at there. Under a Model's cards, "Not sold at Price 2" names the others in one
+line each, with the tiers they are priced at and Set a price. The bin shows only where the tier
+has a price of its own. It opens a dialog that says what stays and what those fabrics sell
+at next, with two choices: this tier only, or the combo with every price. A combo saved from
+the form at a tier the page is not on moves the page to that tier.
+
+### Custom build · the base with round corners · 25 December 2026
+
+Owner requested a drawing of 8212's CURVE to use, 230cm long. It is a bare base like the
+ones sold by length, with four round corners and the seam round its seat as a dashed line, drawn from
+the product photo in the approved plan-view colours and strokes. It keeps its round corners
+beside another base, and its back cushions sit between them. It is listed under By length.
+
+### Custom build · two bases make an L · 25 December 2026
+
+Owner approved that a 7FT with a 6FT turned against it (8212) is one sofa on the
+canvas, sold at the price of its set. The sofas sold by length have no backrest and no
+arms, so two of them join on any side, whichever way one was turned. The L gets the
+outline, measurements, Rotate whole sofa and Add to Combo Price every other sofa has.
+Modules with a back or an arm join by their sides only, as before.
+
+### Sofa compartments · only what has a price · 25 December 2026
+
+Owner requested that a compartment on in Modular shows on the POS only when it can be
+sold: it has a price at the chosen seat size, or it is part of a combo that has one there.
+The Custom build's module list follows the seat size. A module priced only in a combo
+reads TBC in place of its price. A sofa holding a module without a price, or TBC modules
+that make no combo, reads Provisional, names the modules and the sets they are priced in,
+and cannot be added to the cart; a Quick Pick like that shows no price. A seat size with
+nothing priced says so in the module list.
+
+### Dropdown lists · 25 December 2026
+
+Owner requested that the lists a dropdown opens "looks nicer, don't be like this plain",
+over a screenshot of the browser's own list. Every `<select>` in the POS keeps its look on
+the page and opens a list like the POS's other menus: a white panel with a 14px radius and
+a soft shadow, rows of 36px (44px by touch) that turn cream under the pointer, the chosen
+one bold with a burnt-orange tick, a slim scroll bar with no arrows, and group names in
+small capitals. The arrow is Lucide's chevron and turns over while the list is open; a
+choice longer than its box fades out before it. SKU Master's "More" list and the staff list
+on the lock screen match. It is still the browser's control (`apps/pos/src/select.css`), so
+the keyboard works as before; a browser that cannot restyle it (Safari on an iPad) shows
+its own list.
+
+### Sofa price by fabric, and Fabric Add-on · 25 December 2026
+
+Owner requested that a sofa have a selling price of its own for each fabric tier, "like
+this" of the Houzs ERP's TIER toggle, and that Fabric Pricing become an add-on on top of
+it. SKU Master's Sofa view and Combo Pricing carry a P1 | P2 | P3 (HL) | P4 (FL) toggle
+over their existing price grids, and open on P2, the ordinary fabrics' price; a figure in
+grey is not a price of its own but what the module or combo sells at there. On both, the
+toggle sits at the right end of the row that picks the Model, and what the tier is for sits
+under it, beside the count, so neither takes a row of its own; on a narrow screen they go
+under the Model. The combo form has the same toggle over its price table. Fabrics gains a
+Sofa price select, one colour at a time or a whole series. Fabric Pricing is renamed Fabric
+Add-on, and its levels read No add-on / Add-on A / Add-on B. On a sofa's fabric chips the
+amount is what choosing that fabric changes on the total: its add-on plus the difference in
+the sofa's own price.
+
+### Sofa accessories · lumbar pillow, and one switch · 25 December 2026
+
+Owner requested that a sofa accessory turned on for a sofa can be added to it, with
+nothing else to set, and that a lumbar pillow attach the same way as a back cushion, on
+the front of the seat. The Custom build offers every accessory its Model ticks. A lumbar
+pillow is a fourth place beside back cushion, back support and extra arm: one a seat to
+start with, no limit, drawn in front of the back cushion, moving and turning with its
+module. A piece dropped anywhere on a seat attaches there. Pieces start after a wide arm
+or a chaise's arm instead of lying over it. In Modular, a sofa accessory that goes on the
+sofa names the sofas that tick it in place of its Show in POS switch.
+
+### AI Connector · a new section and an "Allow?" page · 25 December 2026
+
+Requested by the owner: "帮我 build 一个 MCP，连接 2990 core system … 在那边加一个 tab". Not in the
+prototype. A **System** heading at the end of the Catalog sidebar, one link, `/ai-connector`, in the
+OPEX page's shell and cards, with four tabs: Connect, People, Tools, Activity. Shown only to those it
+is open to; People only to the Owner and Super Admins.
+
+- The level of everyone is three cards (real radio buttons); one person's is a drop-down in their row.
+- A setting saves as it is chosen, says so in a toast, and goes back if it was refused.
+- `/ai-connect` is where Claude or ChatGPT sends someone to press Allow: one card, no Topbar. It asks
+  for the PIN again, or for a new sign-in when the last one was over five minutes ago.
+
+### One combo form, and Quick Picks for everyone · 25 December 2026
+
+Owner requested that the canvas's Add to Combo Price have the format of Combo Pricing's
+form, "since that there are doing the same function", with a toggle that mirrors LHF. It is
+that form now, with the Model, modules and sofa accessories filled in from the canvas and
+read-only: P1 to P4, a selling and a PWP price at each seat height the Model sells, start date,
+label and notes. Mirror LHF ↔ RHF is a pill switch at the right end of the modules row, off to
+start with, and the line under it says which way round the price covers; New combo has it at
+the right end of its Add Module row. What is wrong is said in the form, above its buttons,
+and not in the browser's alert.
+
+The owner also asked why their Quick Pick had a lock. It was the bin, on a pick only they
+could see. Whoever may edit Products now saves Quick Picks for everyone, and Share with
+everyone moves over one saved under "Yours". A card carries no icon until it is picked. Then
+Edit in Customize, Share with everyone and Remove are lines of text under it, and Remove asks
+first.
+
 ### Modular › Complete without arms · 12 December 2026
 
 Owner requested a per-Model switch for sofas made without arms (Uborr: armless seats
@@ -225,6 +328,21 @@ the History title and the New combo model picker show the Model's saved name,
 sorted by name; the base_model code stays the key every combo is saved under.
 A code with no named SKU shows as itself. New combo picks from the list instead
 of free text.
+
+### Sofa Combo Pricing · sofa accessories in New combo · 25 December 2026
+
+Owner requested that New combo add sofa accessories as well as modules. + Add Sofa
+Accessory sits beside + Add Module and opens one card, in the module cards' style, with
+the accessories the chosen model ticks in Modular, each with its code, name, price and a
+44px − / + count. A piece without a selling price can still be added, and the card says
+to set one before the combo applies. The combo card names its pieces on an Includes line;
+History and Edit show them too, read-only in Edit. Tapping text inside the Modules field
+no longer removes Module 1.
+
+The same day the owner could not read the price being typed: 14 seat heights shared one
+row. Prices are a table now, one row a seat height, selling price and PWP price side by
+side in 44px boxes with 16px figures. It lists the heights the chosen model sells, and
+Show all opens the rest. The combo cards and History show those heights only.
 
 ### Customize · Add to Combo Price · 30 October 2026
 
@@ -444,6 +562,10 @@ proportion bar, and the parts underneath with their share
 Loo explicitly requested the complete selling workflow on iPhone and Android, with mobile browser click testing and simulated order creation. Below 768px, the POS may replace tablet rails with category controls or sheets, use full-page long forms, compact product previews, and fixed safe-area configuration/checkout actions. The landscape-only guard and PWA orientation lock are removed. Tablet/desktop presentation, existing business rules, price calculations, module geometry/art, category restrictions, permissions and order transitions remain authoritative. Motion follows the existing timing with reduced-motion support. The dedicated `simulation` build uses fictional local fixtures and blocks external requests; no live order creation or production deployment is authorized by this work. This approval supersedes the older tablet-only layout constraints for phone widths only.
 
 **Release approval · 25 September 2026:** Loo explicitly requested merging and deploying this mobile adaptation to the live POS, with tablets retaining their previous layout. This supersedes the earlier deployment restriction only; live test orders and payments remain prohibited. The phone Catalog uses five category icons and a full-width search below the logo. My Orders uses the approved B compact sales disclosures and A status tabs (Order placed / Proceed / Delivered). At widths of 768px and above, retain the original in-page search, step navigation, full KPI cards, three-lane order board and configurator layout. Simulation remains a separate build and must not enter the production bundle.
+
+### Phone redesign approved · 27 December 2026
+
+Loo drew and tuned 49 phone screens (canvas "2990 POS mobile UI") and asked for them to be built. Below 768px the POS follows those drawings: one compact header row with a back arrow and the page's title, and no step pill in the middle; no content under the camera or the bottom line; a voucher button beside Add to Cart that opens a small window; quantity, edit, delete and price on one row; a fixed total bar on the Cart page; the checkout steps as a trail; payment methods two by two; order details in four tabs; and phone screens for all nine Products tabs. In sofa Customize, on phones, a tap picks the whole sofa, Edit opens single modules, the Add module window stays open, and a new module joins the sofa's open end instead of landing in the middle of the room (this replaces the 9 June 2026 rule on phones only). Short helper sentences that the drawings leave out are removed on phones. Unchanged: every width from 768px up, prices and price checks, permissions, the seven checkout steps, snapping, module pictures, order rules, and the floating order button on the Catalog.
 
 Things that look like improvements but aren't:
 

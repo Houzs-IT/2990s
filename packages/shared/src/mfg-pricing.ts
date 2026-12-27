@@ -68,9 +68,9 @@ export type MaintenanceConfig = {
   sofaSizes:      MaintPoolEntry[];
 };
 
-/** Fabric tier — same enum HOOKKA stores on fabric_trackings. PRICE_3 is a
- *  forward-compat slot; current Commander rules only switch on PRICE_1. */
-export type MfgFabricTier = 'PRICE_1' | 'PRICE_2' | 'PRICE_3';
+/** Fabric tier — the enum on fabric_trackings. PRICE_3 is half leather and
+ *  PRICE_4 full leather in Houzs's converter. */
+export type MfgFabricTier = 'PRICE_1' | 'PRICE_2' | 'PRICE_3' | 'PRICE_4';
 
 /** Per-(height, tier) sofa price entry. Legacy rows without `tier` are
  *  treated as PRICE_2 (HOOKKA's historic default).
@@ -80,12 +80,13 @@ export type MfgFabricTier = 'PRICE_1' | 'PRICE_2' | 'PRICE_3';
  *  Both are optional so an entry can be cost-only (Backend), selling-only (a POS
  *  grid price for a slot Backend hasn't costed), or both. resolveSeatHeightSen
  *  skips entries with no `priceSen` (never fabricates a 0 cost from a selling-only
- *  row); resolveSeatHeightSelling skips entries with no `sellingPriceSen`. */
+ *  row); resolveSeatHeightSelling skips entries with no `sellingPriceSen`, and
+ *  null, which is how the POS grid clears one. */
 export type MfgSeatHeightPrice = {
   height: string;
   priceSen?: number;
   tier?: MfgFabricTier;
-  sellingPriceSen?: number;
+  sellingPriceSen?: number | null;
 };
 
 /** Minimal product shape the compute function needs. Caller projects

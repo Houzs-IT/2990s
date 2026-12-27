@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router';
 import type { MfgCatalogRow } from '../lib/queries';
@@ -8,7 +8,8 @@ const mocks = vi.hoisted(() => ({
   catalog: { data: undefined as MfgCatalogRow[] | undefined, isLoading: true, error: null },
   marketing: vi.fn(() => ({ data: { requests: [{ status: 'pending' }] } })),
   addConfigured: vi.fn(),
-  stories: undefined as unknown,
+  stories: undefined as unknown, storiesLoading: false,
+  ai: undefined as { manager: boolean; level: string } | undefined,
 }));
 
 vi.mock('../lib/queries', () => ({
@@ -27,7 +28,8 @@ vi.mock('../lib/houzs-perms', () => ({
   useMarketingAccess: () => ({ canUseMarketing: true }),
 }));
 vi.mock('../lib/marketing-api', () => ({ useMarketingState: mocks.marketing }));
-vi.mock('../lib/product-story-api', () => ({ useStories: () => ({ data: mocks.stories }) }));
+vi.mock('../lib/product-story-api', () => ({ useStories: () => ({ data: mocks.stories, isLoading: mocks.storiesLoading }) }));
+vi.mock('../lib/ai-connector-api', () => ({ useAiMe: () => ({ data: mocks.ai }) }));
 vi.mock('../lib/apiClient', () => ({ IS_HOUZS: true, authedFetchRaw: vi.fn() }));
 vi.mock('../lib/configurator-route', () => ({ preloadConfiguratorRoute: vi.fn() }));
 vi.mock('../components/Topbar', () => ({ Topbar: () => null }));
@@ -53,6 +55,8 @@ beforeEach(() => {
   mocks.catalog.data = undefined;
   mocks.catalog.isLoading = true;
   mocks.stories = undefined;
+  mocks.storiesLoading = false;
+  mocks.ai = undefined;
   mocks.marketing.mockClear();
   mocks.addConfigured.mockClear();
 });
@@ -71,6 +75,13 @@ describe('Catalog loading', () => {
     expect(mocks.marketing).toHaveBeenLastCalledWith(true);
     expect(screen.getByText('ADDA')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Product launching\s*1/ })).toBeInTheDocument();
+  });
+
+  it('links to the AI Connector only for those it is open to', () => {
+    mocks.catalog.data = [row('ADDA')];
+    mocks.catalog.isLoading = false;
+    const linked = (ai: typeof mocks.ai) => { mocks.ai = ai; cleanup(); renderCatalog(); return screen.queryByRole('link', { name: 'AI Connector' }) !== null; };
+    expect([undefined, { manager: false, level: 'off' }, { manager: false, level: 'read' }, { manager: true, level: 'off' }].map(linked)).toEqual([false, false, true, true]);
   });
 
   it('prioritizes the first card photos and lets the browser defer the rest without changing the crop', () => {
@@ -100,12 +111,33 @@ describe('Catalog loading', () => {
 
     const item = (t: string) => ({ id: 'a', name: 'The name', h: '', t, f: '', two: false, b1: '', b2: '', m: null, p1: null });
     const story = (modelId: string, t: string) => ({ modelId, content: { photos: [], hero: null, items: [item(t)], sections: null, homesOn: true, homes: [] } });
-    mocks.stories = { stories: [story('ADDA', 'Words'), story('BELLA', '')] };
+    mocks.stories = { stories: [story('ADDA', 'Words'), story('BELLA', '')], series: [], seriesOf: {} };
     renderCatalog();
     expect(screen.getAllByRole('link', { name: /View story/ })).toHaveLength(1);
     expect(screen.getByRole('link', { name: 'View story, ADDA' })).toHaveAttribute('href', '/product-story/ADDA');
     expect(screen.getByRole('link', { name: 'Edit info, ADDA' })).toHaveAttribute('href', '/marketing/story/ADDA');
     expect(card()).toBe(before);
+  });
+
+  it('badges a card with its series, or its brand when it is in none, and finds it by either', () => {
+    mocks.catalog.data = [row('ADDA'), row('BELLA')];
+    mocks.catalog.isLoading = false;
+    const badge = (name: string) => within(screen.getByRole('link', { name: new RegExp(name) })).queryByText(/2990/);
+    // Not in yet: no badge, rather than one that changes.
+    mocks.storiesLoading = true;
+    const first = renderCatalog();
+    expect(badge('ADDA')).toBeNull();
+    first.unmount();
+
+    mocks.storiesLoading = false;
+    mocks.stories = { stories: [], series: [{ series: 3, name: "2990's Atelier" }], seriesOf: { ADDA: 3, BELLA: 0 } };
+    renderCatalog();
+    expect(badge('ADDA')).toHaveTextContent("2990's Atelier");
+    expect(badge('ADDA')).toHaveStyle({ background: '#1B0A0D' });
+    expect(badge('BELLA')).toHaveTextContent(/^2990$/);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'atelier' } });
+    expect(screen.queryByText('BELLA')).toBeNull();
+    expect(screen.getByText('ADDA')).toBeInTheDocument();
   });
 
   it('preserves SKU search, category filtering and direct-add accessories', () => {

@@ -370,6 +370,7 @@ You don't need to read them top-to-bottom every session, but `UI_REFERENCE.md` M
 ### File scoping
 - Files under `apps/pos/*` and `apps/backend/*` must never directly import each other.
 - Shared types, Zod schemas, pure pricing/order math → `packages/shared/` (exports: `pricing`, `mfg-pricing`, `sofa-build`, `sofa-combo-pricing`, `fabric-tier-addon`, `pwp`, `order-rules`, `format`, `phone`, `schemas`).
+- Rules the tablet and the AI Connector both work by → `packages/shared/src/pos/` (imported as `@2990s/shared/pos/<file>`). A file of the same name under `apps/pos` only passes it on: change the rule in `packages/shared`.
 - Brand tokens + design primitives → `packages/design-system/`.
 - Drizzle schema + migrations + seeds → `packages/db/`.
 
@@ -404,7 +405,10 @@ or signs in: about 1.5 s, once per deploy. `apps/pos/src/lib/app-update.ts`, use
   waits for running mutations and while offline, and skips Back, which returns to a place
   in a list.
 - 🔑 **Tapping inside one screen (an order's drawer, a price grid) does not update it.** What
-  is unsaved there is not known from outside; the next screen does it.
+  is unsaved there is not known from outside; the next screen does it. A page with tabs needs
+  each tab in its ADDRESS for this: Products kept them in state, so a page left open there
+  never updated, and the owner looked for a new button on yesterday's version. Its tabs are
+  `/products/<tab>` now.
 - 🔑 **Don't go back to `virtual:pwa-register` / `useRegisterSW`.** Once one tab takes the new
   version, it reloads every open tab, half-filled handovers included.
 - 🔑 **The seconds around a deploy:** Cloudflare answers a script it does not have yet with
@@ -416,6 +420,41 @@ or signs in: about 1.5 s, once per deploy. `apps/pos/src/lib/app-update.ts`, use
   "Unable to preload CSS" until someone reopened it. They are a `<link media="print">` in both
   apps' `index.html` now (`app-shell.test.ts` keeps `@import` out).
 - The Backend is not part of this: it has no service worker and keeps its "Reload now" banner.
+
+---
+
+## The POS on a phone (2026-12-27)
+
+Owner 2026-12-27: 49 phone screens approved from drawings and built, **below 768px only** (#933 to
+#943). Tablets and computers are as before, and have to stay so: a phone change goes in
+`@media (max-width: 767px)` or behind `useMediaQuery('(max-width: 767px)')`.
+
+- 🔑 **Parts for phones** are in `apps/pos/src/components/phone/`: `PhoneHeader`, `Window` (a
+  `<dialog>` that slides up) and `FloatingCard`, `BottomBar`, `Segment`, `RowList`, `Stepper`,
+  `LeaveGuard`, `MessageProvider` + `useMessage` (a line at the bottom, with Undo). Use them, not a
+  new sheet.
+- 🔑 **The phone's own edges**: `--edge-top`, `--edge-bottom` and `--edge-bottom-fab` (`main.css`).
+  An installed app has the camera strip and the bottom line inside the page; anything fixed or
+  sticky starts from these.
+- 🔑 **A fixed bar goes in the body** (`BottomBar` does): pages slide in with a transform, and a
+  fixed element inside a transformed one moves with it.
+- Text fields are 16px or more, or iPhones zoom in on them. Anything to tap is 44px high.
+- 🔑 **No screen may ask `staff.role`** (see Handover › Salesperson): `lib/houzs-perms.ts`.
+- **All nine Products tabs have screens of their own on a phone**: `components/products/phone/`,
+  chosen in `pages/Products.tsx`. They use the tablet's queries, saves and rules; a rule both need is
+  in `lib/products/`. A product opened from a list has its own address (`?m=<model id>`).
+- 🔑 **A sofa's price there** goes through `useSaveSkuPrices`: it reads the SKUs again, changes one slot
+  of `seat_height_prices` with `upsertHeightTierSelling` and sends the whole list, one SKU after the other.
+- 🔑 **Option lists (heights, sizes, compartments …) are one block in Houzs**, and a version that waits
+  for a later day has every list as it was when it was made. So a save, on the phone or in the tablet's
+  Maintenance, writes the change into the waiting versions as well (`lib/products/option-list-changes.ts`,
+  `useListVersions`). Never post a whole draft for one day: it is undone when an older version starts.
+- **The sofa builder is the same `CustomBuilder`**, only where a module lands differs: + puts it at the
+  sofa's open end, − closes the gap, and the sofa stays inside the room (`lib/sofa-room.ts`). Prices,
+  snapping and `analyzeSofa` know nothing of it. The canonical auto-convert waits until Add module closes.
+- 🔑 **The practice version keeps what Products saves, and the API's tests use it as Houzs**: a change of
+  its data can fail `apps/api`, and a red test stops the deploy. Anything new that it keeps needs its
+  reset in `/simulation/reset` (`simulation/api.ts`), which is where every one of those tests starts.
 
 ---
 
@@ -611,12 +650,118 @@ sign-in). Tables `product_stories`, `product_story_shares`, `product_story_lists
   prices, colours, what counts as filled in, the long page's order. The sales
   view, photo view, long page, customer page, editor preview and PDF all read it;
   change a rule there, never in one screen.
-- Series 1 Signature / 2 Beyond / 3 Atelier fix the price (2,990 / 3,990 / 4,990)
-  shown in a story. It is display only: orders still price from the SKU Master.
+- **A series belongs to the product, not to its story** (owner 2026-12-25, migration
+  `0236`): 1 Signature / 2 Beyond / 3 Atelier / 0 Non-series, chosen on each row of the
+  Product story list, story or no story, or in the story editor. It has nothing to do
+  with category or price. `product_series_models` holds it (no row = Non-series) and a
+  story follows it; **`product_stories.series` is filled but never read**. The editor
+  sends the series only when it was changed there, so saving words does not undo a
+  choice made from the list meanwhile.
+- **What each series is called and says** (name, description, tone, features) is
+  `product_series`, edited from the four cards above the list. Renaming one renames it on
+  the story pages, links and PDF, less its "2990's", which the logo already says, and on
+  the Catalog cards' badge. The description, tone and features show only on those cards:
+  no customer page has them (owner 2026-12-25: not needed for now).
+- **A Catalog card's badge is the series** (owner 2026-12-25), in its story's colours; a
+  product in none keeps its brand there. The sections, and the toolbar's "All series"
+  filter, still go by BRANDING.
+- **The price a story shows** (`priceOf`, in both `story-model.ts` and the API): Signature
+  2,990 and Beyond 3,990 for every product; **each Atelier design has its own**, typed in
+  the story editor (`content.price`, never under 4,990), and reads "From RM 4,990" until it
+  has one (owner 2026-12-25). Display only: orders still price from the SKU Master, so the
+  two must be kept the same by hand. A Non-series story wears Signature's design with no
+  series name and no price.
 - What a customer is sent is `publicStory`: no staff names, no home photo without
   consent, and no price at all on a link made without it.
 - `story.module.css` undoes the POS's element styles (`p`, `button`, box-sizing)
   inside a story, so the approved design stays exact.
+
+## AI Connector — Claude and ChatGPT, working as one signed-in person (2026-12-25)
+
+Owner 2026-12-25: an MCP server for 2990's, with a page to choose who is allowed, see its tools,
+choose read only or can change, and read its activity. The same day: **every function and every
+button of the POS** has to be possible through it. Apps connect to `https://api.2990shome.com/mcp`;
+the page is POS › System › AI Connector.
+
+| Piece | Where |
+|---|---|
+| The address apps use, its sign-in (OAuth, no scopes) and the page a photo is sent through | `apps/api/src/routes/mcp.ts` |
+| The tools, one file to a part of the POS. `kit.ts` says how one is made | `apps/api/src/lib/ai/`, listed in `lib/ai-tools.ts` |
+| One call: may it, log it, ask the person, make the change | `apps/api/src/lib/ai-run.ts` |
+| Settings, people, keys, their session in Houzs (migrations `0237`, `0238`, `ai_connector_*`) | `apps/api/src/lib/ai-connector.ts` |
+| What the POS page and its "Allow?" screen talk to | `apps/api/src/routes/ai-connector.ts` |
+
+- 🔑 **A new button in the POS needs its tool here**, in the file of that part, with a test. If it
+  calls a Houzs route the connector does not use yet, that route is opened in Houzs FIRST
+  (`backend/src/services/posAiSession.ts` over there), then copied into
+  `apps/api/test/houzs-pos-ai.ts`, which refuses everything else in our tests as Houzs does live.
+- 🔑 **A tool never writes to a table.** It calls the route the screen calls, as that person:
+  2990's own through `Kit.get` and a `Call`, Houzs through `Kit.houzs` and `to: 'houzs'`. So the
+  screen's permission, validation, version and price checks hold. Some routes let in more people than
+  their screen does, so a tool also says who it is for (`may`): whoever the POS opens that screen to.
+- 🔑 **A rule lives once, in `packages/shared/src/pos/`.** What the tablet works out (a sofa's
+  price, a combo's match, the delivery fee, what a handover still needs, commission) is pure code
+  there; the tablet's own files of those names only pass it on. Change it there, never in a tool:
+  a second copy is a second price.
+- 🔑 **Changes: a plan, a yes, then the plan again.** A plan waits fifteen minutes in
+  `ai_connector_calls`. Claude shows the person a form (MCP 2026-07-28 elicitation). An app without
+  forms gets an id and `confirm_change`, the one tool marked as writing; it has to send the change's
+  own words too, because they are what the app shows the person. At the yes the plan is worked out
+  again, and if it is not what they were shown, nothing is made. So every word a tool would change
+  has to be in its `lines`, with what Houzs changes by itself (a processing date taken off takes the
+  delivery date with it), and anything else that matters to the yes in its `note` (the story is live;
+  the postcodes are one list for both companies). Compare them value by value: `jsonb` gives an object's keys back in another order, and
+  `test/memory-db.ts` does the same on purpose.
+- 🔑 **Its session in Houzs is its own** (Houzs #6868): `POST /pos/connector-login`, asked for with
+  the person's sign-in at Allow or the next time they open the POS. It opens the POS's routes and
+  nothing else, a price that differs from Houzs's is refused as a tablet's is, and Houzs records what
+  it does as the AI Connector's. It is kept sealed on that person's row, and ended when their last app
+  is disconnected or they are switched off. Nobody has one until they have opened the POS once since
+  0238; until then the app is told to have them open it.
+- 🔑 **Allow is weeks of access, so it asks who is there:** the PIN again after a PIN sign-in, else
+  an email sign-in within five minutes, and never a "view as" session. Five, because Houzs says when
+  the person last signed in on ANY device, not this session. Until then nothing is stored: what the
+  app asked for travels sealed in the link.
+- 🔑 **Sales are given what the POS shows them** (`catalogue` in `ai/stories.ts`): no product that is
+  not on the POS yet, no draft or unfinished item, and only the name of a series.
+- 🔑 **An order line comes back under Houzs's own names**: a sofa's `seatHeight` and `legHeight`, not the
+  `depth` and `sofaLegHeight` the POS sends (the simulation renames them too). And a sofa entered or saved
+  again in Houzs ERP is a row for each compartment with no `buildKey`, so a change reaches its own row only:
+  `apartFrom` in `ai/orders.ts` says which others stay.
+- **Photos.** Apps cannot pass on a picture from a chat, so `upload_link` makes a link the person
+  opens to send one file (half an hour, that person's calls only, cleared after two days). Every
+  payment needs its slip: Houzs refuses one without, cash too, since 2026-10-13.
+- **A sofa in words** (`ai/layout.ts`): its compartments from the left end to the right; a corner turns
+  it by itself, `turned` brings an end of a 7FT / 6FT sofa forward. A combo is only a set (its
+  slots sorted, either hand), so by its name the tool works out how it can stand and asks when there is
+  more than one way. A combo that has cushions in its price is shown and sold with them on.
+- 🔑 **An open POS does not see a cart changed here.** `lib/cart-sync.ts` reads the cart when someone signs
+  in or the app loads, and writes its own over it afterwards. The tools say to close the POS and open it
+  again (`RELOAD` in `ai/selling.ts`); without that, an order placed from the cart can be placed twice.
+- 🔑 **A voucher code on a cart or a quote may be dead** (used, given back, or cut when a quantity went down).
+  Houzs deletes the codes of a line, never the line. `withCodes` in `ai/basket.ts` puts a live one in its
+  place, as `lib/pwp-code-sync.ts` does on the tablet, and refuses when there is none.
+- **What only a person does:** a customer's signature (an order placed here is printed and signed
+  afterwards), a PIN or a password, and who may use the connector.
+- What Houzs says about a person is asked again when it is more than ten minutes old. Without a
+  session there it holds an hour, and then the app is told to have them open the POS. When Houzs ends
+  the session (a changed password, signed out everywhere) their apps end too, and have to be allowed again.
+- Levels: a person's own, else the default (Off). Managers (Houzs `*`: Owner and Super Admin)
+  start at Can change. The Tools tab switches one tool, or all look-ups or all changes of a part.
+- 🔑 **Claude keeps the list of tools it was given** (Settings › Connectors: Refresh, or disconnect and
+  connect). So `toolsFor` never shortens it for a reason that passes by itself, such as a person who has
+  to open the POS first, and new tools reach nobody until their app asks for the list again.
+- Both protocols are served at the one address: 2026-07-28, and `initialize` for older apps. Only
+  apps that publish who they are on claude.ai, claude.com or chatgpt.com may connect. ChatGPT takes
+  128 tools: `ai-tools.test.ts` keeps us below it.
+- **Tests work the tools end to end** (`apps/api/test/connector.ts`): the POS's own simulation stands
+  in for Houzs, behind the copy of its allowlist, and `memory-db` for our database.
+- **Stock, purchasing, deliveries after the order, invoices and accounts are not here on purpose**:
+  the POS does not have them. Houzs ERP's own connector does, under company 2990.
+- `product_directory` is Houzs's product list, and which of them are on the POS, re-read at most
+  every 30 minutes with the session of whoever opens a POS screen. The story tools find products by
+  name in it; nothing else should.
+- `READ_ONLY_MODE` stops the connector whole, reads and key renewal too: every message is a POST.
 
 ## My orders › showroom or roadshow event (2026-10-30)
 
@@ -705,6 +850,9 @@ Owner 2026-12-23: the salesperson charges the system's delivery fee or removes i
 nothing (`apps/pos/src/lib/delivery-fee-removal.ts`). Removed: product 3,780, fee 250 → the
 customer pays 3,780, products 3,530, service 250. Commission and every target use 3,530.
 
+- 🔑 **The amount paid belongs to a total** (`paymentForTotal`, owner 2026-12-27): whatever moves the
+  total (this, a voucher, an updated price, the cart), an amount from one of the three buttons moves
+  with it. Once it is confirmed as received it stays, is confirmed again, and the customer signs again.
 - Sent as per-line `discountCenti`, added to any voucher share, with `applyDeliveryFee` still
   true, so Houzs books SVC-DELIVERY as usual. The order `note` records who removed it.
 - No sofa cap here, unlike the voucher: Houzs spreads a build's discount over its module rows
@@ -713,6 +861,31 @@ customer pays 3,780, products 3,530, service 250. Commission and every target us
   afterwards, 250 → 125), the goods discount stays 250 and must be corrected by hand.
 - ⚠️ A product / category KPI rule takes its item out of commission goods, so the share of the
   fee on that item would not reduce commission. No such rule was active on 2026-12-23.
+
+## Handover › Salesperson — who may book for a colleague (2026-12-25)
+
+Owner 2026-12-25: open it, so they can book an order for another salesperson. The list is
+open to whoever holds Houzs's `scm.so.attribute_other` (Owner, Super Admin and Managing
+Director hold everything; the IT Admin roles have the key) and everyone else is kept on
+their own name, the owner's rule since 2026-06-05.
+
+- 🔑 **Without that key Houzs ignores the pick and says nothing**: the order, its commission
+  and its target go to the signed-in person. So the list must never be wider than the key.
+  To let a Sales Director or a Sales Manager do it, tick "Attribute SO to another rep" on
+  their role in Houzs ERP (Team › Roles & Permissions); the tablet follows.
+- 🔑 **No screen may go by `staff.role`.** The owner's Title is not in Houzs's role map, so
+  they read as `sales`, which locked them out of one screen after another. Ask `lib/houzs-perms.ts`:
+  `useHasPerm(key)` for one action, `useMaintainAccess`, `useCanViewAllSales`. A test there
+  lists the only files that may compare the role.
+- The list is salespeople only (`/staff/pickable?onlySales=1`), as in Houzs's own order form.
+  The full roster has the office, the drivers and the lorries' own logins in it.
+- The venue does not follow the colleague: it is picked by hand, as it is on most orders.
+- 🔑 Moving an order back takes its dates off in Houzs, and they stay in their fields for Move to
+  Proceed. Save changes leaves them out until one is changed by hand: a Processing Date in ANY save
+  puts the order back into production (owner 2026-12-27).
+- My Orders › "Move back to edit" asks `scm.so.remove_processing_date` the same way. Houzs has
+  let everyone clear a Processing Date before that day since 2026-12-04, but the tablets still
+  offer it to key holders only.
 
 ## OPEX › Commission — delivery fees not collected on old orders (2026-12-23)
 
@@ -733,7 +906,7 @@ report stops when the list cannot be read). A row changes by migration; there is
 Fabric KPI rules start by SO date. Owner 2026-12-25: `2990-SO-2608-046` (placed 2026-08-25,
 upgraded to EMBRACE 2026-11-25) earns its RM 50 in the 16 Nov – 15 Dec period; **that order
 only**, the rule is unchanged for every other order. The list is `public.hr_kpi_order_credits`
-(migration `0236`; apply it BEFORE the API deploys). It adds the KPI amount only: no goods, no
+(migration `0239`; apply it BEFORE the API deploys). It adds the KPI amount only: no goods, no
 upgrade exclusion, and a lock does not record it as an order. A row changes by migration, and
 must be removed by hand if its order is cancelled.
 ⚠️ The report shows this RM 50, but Venture Portal pays it (owner 2026-12-27): do not pay it from the POS report too.
@@ -753,6 +926,8 @@ Generate SKUs — and the catalogue spine lists only `pos_active` SKUs.
   (its BUG-50: gone from both SKU Masters, POs refused). Off only takes the SKUs off the
   tablet, so the product can still be priced and bought; to retire one, deactivate it in
   Houzs ERP. On re-activates a Model switched off the old way.
+- 🔑 **A Sofa Accessory on the sofa has no such switch** (owner 2026-12-25): the sofas
+  that tick it decide — see Sofa Accessories below.
 - Nothing on the order side reads `pos_active` (Houzs `validateItemCodes` goes by status
   + Model active): an SO in Houzs ERP, a free gift and an Order Add-on's SVC line still
   book a SKU that is off the tablet. The catalogue, the My Orders product swap and Houzs's
@@ -825,6 +1000,24 @@ The new POS opts into accessory-aware lists with `includeAccessories=1`. Houzs
 hides inclusive combos and accessory-bearing Quick Picks from older cached POS
 clients, which would otherwise ignore the pieces and misprice the set.
 
+Since 2026-12-25 **New combo** (Products › Combo Pricing) adds the pieces too, not only
+the Custom build's Add to Combo Price: + Add Sofa Accessory lists what the chosen Model
+ticks in Modular › Sofa accessories (`comboAccessoryChoices`), including one not priced
+yet — it says so, and the combo matches nothing until a sofa can carry the piece. A
+combo's **label is only text**: 8212's first two combos had the pieces typed into the
+label and none in the combo, so the set would have charged them on top. The card's
+"Includes …" line is the real content. Modules and pieces are fixed at create (Houzs's PUT
+keeps the original's); to change them, create a new combo and delete the old one.
+Prices are asked for only at the **seat heights the Model sells** (Modular › sizes), plus any
+that already has one, marked "not sold by …": Maintenance lists 14, and a price at a height
+the Model does not sell never applies (8212's went in under Flat while it sells DEFAULT).
+
+🔑 **Whoever may edit Products saves Quick Picks for everyone** (owner 2026-12-25): ask
+`useMaintainAccess`, which is Houzs's own gate on `/sofa-quick-picks`, never the POS role. A
+Houzs Title the POS map does not know reads `sales`, the owner's included, and seven of the
+owner's picks had gone to "Yours", where nobody else sees them. Share with everyone, under a
+picked card of "Yours", moves one over.
+
 Global and personal Quick Picks carry `layout: { cells, accessories }` alongside
 legacy modules/depth. Restore stable cell/piece identities, positions and colours;
 use the saved depth when reflowing to a different seat size. Quick Picks store no
@@ -843,10 +1036,21 @@ Houzs category `FABRIC_ACCESSORY`, shown as "Sofa Accessory" (their #3857). Owne
 catalogue), as pieces that attach to the modules — back cushion (**no limit**, owner
 2026-10-16: a module's usual places first, one a seat, then its back is shared out
 evenly), back support (stacks behind a cushion, one behind each; SB01 "sand back"),
-extra arm (clips onto an armless end; AR01). One switched off "On the sofa" is sold
-on its own instead (2026-10-24, last bullets). Engine + reasons:
+lumbar pillow (owner 2026-12-25: on the front of the seat, in front of its back cushion
+when it has one; no limit either; the 12"×24" long pillow), extra arm (clips onto an
+armless end; AR01). A piece dropped anywhere on a seat takes that seat. One switched off
+"On the sofa" is sold on its own instead (2026-10-24, last bullets). Engine + reasons:
 `apps/pos/src/lib/sofa-accessories.ts`.
 
+- 🔑 **Ticked on a sofa = on that sofa's canvas, with nothing else to switch on** (owner
+  2026-12-25). Houzs creates every accessory off the POS shelf (`pos_active = false`,
+  #4926) and the canvas used to ask for that flag too, so 8212 and 8213 had ticked pieces
+  their palettes never showed. The canvas no longer reads it. On its own card a piece on
+  the sofa names the sofas that tick it, where Show in POS was (`sofasDecide`,
+  `lib/products/show-in-pos.ts`), and "Hidden from POS" on it means no sofa does. A
+  sofa's save — its card or ⋯ › Edit several models — also puts the pieces it offers on
+  the shelf, for the lists that still read it: Marketing's Build components and the KPI
+  item picker.
 - 🔑 **Every piece is its OWN cart line and SO line** — its SKU, its exact
   `sell_price_sen` (or 0 when covered by a verified inclusive combo; never rounded
   — Houzs re-prices from the same field, 0.5% gate),
@@ -856,18 +1060,18 @@ on its own instead (2026-10-24, last bullets). Engine + reasons:
   and edits follow the sofa; the cart locks them.
 - Three settings, all in `allowed_options` (Houzs stores unknown keys as sent and its
   screens keep them): the accessory Model's `placement` (`back` / `back-support` /
-  `arm` + `armWidthCm`; until set, guessed from the name), the sofa Model's
-  `sofa_accessories` (accessory **Model ids**, so a Houzs code rename can't strand them),
-  and the sofa Model's `sofa_accessories_needed` — Modular › **Needed to order**,
-  ticked BY KIND (owner 2026-10-16: "by category, not by its SKU"): `arm` / `back` /
-  `back-support`, shown as Arm rest / Back cushion / Back support. Only the kinds of
-  the Sofa accessories ticked above show ("supposed to be synchronized" — unticking the
-  last piece of a kind drops it here). Every sofa must carry each ticked kind: arm
-  rest = an arm at each end (one built in counts, or one of the Model's arm rests
-  clipped on), back cushion / back support = at least one piece of that kind the Model
-  offers — the pieces of a kind are alternatives. Earlier saves still read: #819 stored
-  accessory Model ids (each reads as its piece's kind), #818 a word (`full_set` /
-  `arms` / `back_cushions`).
+  `lumbar` / `arm` + `armWidthCm`; until set, guessed from the name — a "pillow" is a
+  lumbar pillow), the sofa Model's `sofa_accessories` (accessory **Model ids**, so a
+  Houzs code rename can't strand them), and the sofa Model's `sofa_accessories_needed` —
+  Modular › **Needed to order**, ticked BY KIND (owner 2026-10-16: "by category, not by
+  its SKU"): `arm` / `back` / `back-support` / `lumbar`, shown as Arm rest / Back
+  cushion / Back support / Lumbar pillow. Only the kinds of the Sofa accessories ticked
+  above show ("supposed to be synchronized" — unticking the last piece of a kind drops it
+  here). Every sofa must carry each ticked kind: arm rest = an arm at each end (one built
+  in counts, or one of the Model's arm rests clipped on), any other kind = at least one
+  piece of it the Model offers — the pieces of a kind are alternatives. Earlier saves
+  still read: #819 stored accessory Model ids (each reads as its piece's kind), #818 a
+  word (`full_set` / `arms` / `back_cushions`).
 - 🔑 **"Needed to order" is checked on EVERY path that orders a sofa** (owner: "need
   follow as well"), via `accessoriesStillNeeded`: the Custom canvas, **Quick Pick**,
   **Add to this order** and the **sofa exchange** (Confirm Change). Pieces can only be
@@ -936,6 +1140,48 @@ RM 800 on a sofa with a corner. Products › Special Add-ons › an add-on with 
   Houzs's office SO editor (`SoLineCard`) previews a split module line at the base — the
   server's figure for that line too; office users type their price anyway.
 
+## Sofa price by fabric — Price 1–4 (2026-12-25)
+
+Owner 2026-12-25: a sofa has a selling price of its own for each fabric tier (ordinary
+fabric, HL half leather, FL full leather), and the fabric chosen decides which one the
+whole sofa sells at. What was called Fabric Pricing is now the **Fabric Add-on**: an amount
+on top of that price, with levels of its own (No add-on / Add-on A / Add-on B).
+
+- 🔑 **Price 2 is the ordinary price** (owner 2026-12-25, `ORDINARY_SOFA_TIER`): ordinary
+  fabrics are P2, so every usual price is entered there. They were at P1 until that evening,
+  when Houzs's migration `20261225T2100` moved 2990's modules and combos over; no price
+  changed. P1 is only for a fabric set to Price 1 that sells for less.
+- 🔑 **Three fields on a fabric look alike.** `scm.fabric_trackings.pos_sofa_price_tier` =
+  the price it SELLS at, set in Products › Fabrics › Sofa price (one colour or a whole
+  series). `sofa_price_tier` beside it is Houzs's COST tier: neither side may move the
+  other's price (ruling 2026-09-26); a fabric nobody set on the POS follows it.
+  `fabric_library.sofa_tier` is only the add-on's level, still stored as `PRICE_1`–`3`.
+- The prices: modules in SKU Master under the TIER toggle (`seat_height_prices`
+  `sellingPriceSen` per height + tier); combos in Combo Pricing (`tier_prices` on the
+  combo's own row: vouchers, gifts and delivery rules name a combo by its id, so a tier is
+  never a second row).
+- **Combo Pricing keeps the tiers apart** (owner 2026-12-25: with 8212's set priced at P2
+  only, its card was on P1 too, and deleting it there took the P2 price). A tier lists the
+  combos it sells, at their own price or, in grey, the one they sell at there; the others get
+  one line. The bin shows only where the tier has a price of its own, and deletes that price,
+  saved as an edit is. The whole combo goes with its last price or on request, and then EVERY
+  version is retired (`useDeleteSofaCombo`): Houzs's DELETE retires one, and the one before
+  it went back on sale.
+- 🔑 **The rule** (`sofaTierWalk` + `groupPrice`, the same in Houzs's copies): the fabric's
+  own tier, else each cheaper one, never a dearer one. A blank P1 has nothing cheaper, so it
+  is P2's, module by module and height by height. A module with a price at a nearer tier
+  can't join a cheaper tier's combo, so a leather sofa is never sold at the ordinary combo
+  price. Colour KIV = the series' dearest colour. No fabric yet ("Confirm later" included),
+  or one with no tier = P2.
+- The grey figures in SKU Master and Combo Pricing are the engine's answer for a blank cell
+  (`lib/products/sofa-tier-charges.ts`), not a guess: keep them that way.
+- An order line keeps the tier it was sold at (`variants.sofaPriceTier`, written by Houzs;
+  absent = Price 2, or a line from before the move). A new fabric in My Orders moves the sofa
+  by the difference between today's prices at the two tiers, and not at all within one tier
+  (`lib/sofa-fabric-change.ts` shows what Houzs's `tbc-update` books). Read the tier of a
+  chosen fabric live (`sofaTierOfFabric`); never store it in the cart.
+- Bedframes have no price per tier: only the add-on.
+
 ## Sofa combos — the POS's own table inside Houzs (since 2026-09-26)
 
 **Owner ruling 2026-09-26: Houzs's combos are Houzs's COST; ours are the POS's
@@ -953,9 +1199,9 @@ so selling = cost) overrode ours on the tablet, because the newest
 - Our combos live in Houzs's `scm.pos_sofa_combos` (no cost column), served by
   `/pos-pools/sofa-combos` — GET list, GET `/history`, POST, PUT `/:id`,
   DELETE `/:id` (retire). In houzs mode every POS combo call goes there
-  (`COMBOS_PATH` in `apps/pos/src/lib/products/sofa-combos-queries.ts`, and
-  `useCreateSofaCombo` in `lib/queries.ts`). **Never call Houzs's `/sofa-combos`
-  from the POS** — it still serves company-2 rows, and they are Houzs's.
+  (`COMBOS_PATH` in `apps/pos/src/lib/products/sofa-combos-queries.ts`). **Never
+  call Houzs's `/sofa-combos` from the POS** — it still serves company-2 rows, and
+  they are Houzs's.
 - Only the DB functions `scm.pos_sofa_combo_insert` / `_retire` can write that
   table; a trigger refuses every other writer and every delete, and
   `scm.pos_sofa_combo_audit` records the real person for each create / retire.
@@ -964,8 +1210,22 @@ so selling = cost) overrode ours on the tablet, because the newest
 - ⚠️ `created_by` on any Houzs combo row is the pinned system staff
   `00000000-0000-4000-8000-000000000001` ("Houzs ERP") for EVERY writer since
   late July, POS included. It cannot answer "who did it" — use the audit table.
-- The POS authors combos at `PRICE_1` only, and both the tablet and the server
-  match at `PRICE_1`.
+- A combo row is always `tier = PRICE_2`; its other prices are in `tier_prices` on the same
+  row (since 2026-12-25, see "Sofa price by fabric"). A list read without
+  `ordinaryTier=PRICE_2` is a POS build from before that, and gets them under Price 1 too.
+- **One form, two places** (owner 2026-12-25): New combo and the canvas's Add to Combo
+  Price are both `ComposerModal` (`SofaComboTab.tsx`); the canvas passes its sofa as `draft`.
+- **Mirror LHF ↔ RHF** in that form adds each module's other hand to its slot, so one combo
+  sells the sofa built either way round. Without it the mirrored sofa pays its usual prices:
+  the Uborr and Pllao sets had been made twice by hand, one for each side. A combo's modules
+  are fixed once it is made, so an old one-sided combo is made again with Mirror on.
+- ⚠️ **A save gives a combo a new id** (each save is a version of its own). A rule that names a combo keeps
+  the old id: a PWP or promo reward, a delivery fee, a free item and a default gift then stop covering
+  it until the combo is chosen there again; only what EARNS a voucher still counts, in Houzs. No live
+  rule names a combo (checked 2026-12-26), and the connector says so when one would.
+- A set that a combo already sells is refused as a duplicate, **one side of a two-sided
+  combo included** (`findDuplicateCombo`): a second row there would price left and right
+  apart. Houzs refuses one slot with several codes (`combo_one_piece_set`): a slot is one module.
 
 ---
 
@@ -1002,7 +1262,7 @@ are two grids, each writing a different one:
 | Grid | Writes | Reached by the catalogue? |
 |---|---|---|
 | **Houzs Backend** → SKU "Edit Prices" (`frontend/src/pages/scm-v2/Products.tsx`, `upsertHeightTier`) | `priceSen` = **COST** | ❌ no — `stripSeatHeightCost` deletes it before responding |
-| **our POS** → `/products` SKU pricing (`apps/pos/src/pages/Products.tsx`, `upsertHeightTierSelling`) | `sellingPriceSen` at `PRICE_1` = **SELLING** | ✅ yes |
+| **our POS** → `/products` SKU pricing (`apps/pos/src/pages/Products.tsx`, `upsertHeightTierSelling`) | `sellingPriceSen` at the TIER shown = **SELLING** | ✅ yes |
 
 The 2026-08-13 attempt used the Houzs grid. It saved correctly — into COST. Every
 selling read then ignored it, because `resolveSeatHeightSelling`
@@ -1011,9 +1271,8 @@ cost-only entries. Hence "the schedule row saved, the catalogue kept serving
 null": both halves were true and there was no contradiction to explain.
 
 **So: to price an unpriced module, use OUR POS `/products` grid, not the Houzs
-one.** `SOFA_SELL_TIER` is `PRICE_1`, the same tier every reader queries
-(`sofaModuleSellingPricesFromSkus(..., 'PRICE_1')`), so a value written there is
-live to the catalogue within the 30s refetch. Untested end-to-end at the time of
+one.** Write it under P2, which every other tier falls back to while its own is blank
+(`sofaModulePriceBookFromSkus`); it is live to the catalogue within the 30s refetch. Untested end-to-end at the time of
 writing — price one module and read it back before doing all 62.
 
 (We also DO have Houzs repo access now; the clone is at `Desktop/HouzsERP/Houzs-ERP`.
@@ -1036,14 +1295,31 @@ derived from a drift rejection (server 1,980 − L(LHF) 990 − STOOL 0) — kep
 here because the derivation is the only thing that makes the figure
 trustworthy. Don't rebuild the table without deciding who owns retiring it.
 
-⚠️ **ACCEPTED DEFECT (2026-08-14): a custom-shape build on a Model with no
-module prices books at RM 0.** A client price of 0 means "not provided", so the
-drift gate is carved out and the server keeps its own (also zero) recompute —
-nothing refuses the order. A custom Telluc has really booked two sofas at RM 0
-plus delivery. The accepted control is that Telluc and Pllao offer no
-custom-build entry point in the POS, so a salesperson does not reach it in
-normal use. That control is **behavioural, not enforced** — the code path is
-still live. If sofas ever start selling at RM 0, this is why.
+✅ **Since 2026-12-25 the tablet offers and sells only what it can charge for**
+(`apps/pos/src/lib/sofa-offer.ts`). Before that a custom shape with an unpriced
+module went out at RM 0 for it, an accepted defect since 2026-08-14: a custom
+Telluc really booked two sofas at RM 0 plus delivery. Owner's rule: a compartment
+on in Modular shows in the Custom build only when it has a selling price at the
+chosen **seat size**, or is part of a combo priced there; then it reads TBC.
+- 🔑 **By seat size, not by compartment.** 9081 has 30" and 36" on with everything
+  ticked; at 36" only its 2S is priced, so 36" offers only the 2S. And in the chosen
+  fabric: its own Price 1-4, else the nearest cheaper, as the total is priced.
+- 🔑 **Every question goes to the engine** (`computeSofaPrice`, `pickComboMatch`),
+  never to a second set of rules, so what shows and what is charged cannot differ: a
+  price on the other hand counts, a deleted or future combo does not. A combo counts
+  only if it can be finished here: every slot has a compartment that is on and that
+  the canvas can draw, and its accessories can be added (an exchange and Add to this
+  order cannot add any).
+- **A build with a module nothing charges for cannot be added**, from the Custom
+  build or a Quick Pick, and says which one. That stops TBC pieces laid out as no
+  combo, and modules left on the canvas after a change of seat size. The
+  auto-convert never rewrites a sofa into such a module.
+- **To bring a hidden compartment back**, price it at that seat size in SKU Master, or
+  make the combo in Products › Combo Pricing › New combo. The canvas's own Add to
+  Combo Price only has what the canvas offers.
+- Marketing's Build components is not filtered: it buys, it does not sell.
+- ⚠️ The tablet only. For a client price of 0 Houzs still keeps its own (also zero)
+  recompute, so an order sent another way can book at RM 0.
 
 ⚠️ **We still don't know WHY Houzs values those builds higher.** 2990's own
 `loadModelSofaModulePrices` (`mfg-pricing-recompute.ts:651`) reads the *same*
@@ -1060,7 +1336,7 @@ price.
 ⚠️ **This file is duplicated across the Houzs boundary and nothing enforces that
 the copies agree.** Ours is `packages/shared/src/sofa-build.ts`; theirs is
 `backend/src/scm/shared/sofa-build.ts` (plus a second copy at
-`frontend/src/vendor/shared/sofa-build.ts`). The POS prices a sofa with our
+`shared/src/vendor/shared/sofa-build.ts`). The POS prices a sofa with our
 copy; the Houzs server re-prices it with theirs; **the drift gate then compares
 the two.** If the copies disagree the gate is measuring the difference between
 two implementations, not catching a tampered client.
@@ -1102,14 +1378,29 @@ place one. This cannot be fixed from this repo — it needs the module porting
 into Houzs, or the palette entry gating off. Do not assume a headrest build
 prices correctly server-side.
 
-**Ours only, on purpose — the length-sold sofas (2026-10-16).** `7FT` / `6FT` /
-`5FT` / `4FT` (model 8210) are in our `SOFA_MODULES` and not in theirs; without
-them our Custom palette for 8210 was empty. Pricing doesn't need them over there:
-their `groupPrice` reads a cell's price by code from the Model SKU (`compRow`),
-and their order routes never call `findModule` (checked on origin/main
-`60e1631ec`). An unknown module only loses its adjacency, so each one is priced
-on its own — it would matter only if a combo spanned two of them. `fixedLength`
-(the length is the name at every seat depth) and `bare` live only in our copy.
+**The bare bases are in BOTH copies (Houzs #6859, 2026-12-25).** `7FT` / `6FT` /
+`5FT` / `4FT` (8210, 8212) and `CURVE` (8212) are in our `SOFA_MODULES`, and in Houzs's
+`LENGTH_MODULES`: kept apart there because their `SOFA_MODULES` also fills the
+ERP's pickers and the PO layout drawing, which gives every piece a backrest.
+Until then they were ours only. One piece is priced by its SKU code, so 8210 sold
+fine; but Houzs could not see two of them touch, never found 8212's 7FT + 6FT
+combo, and refused the order.
+- 🔑 **A shape the canvas can place goes to Houzs FIRST.** One that only we know
+  sells until a combo spans it, and is refused from that day.
+- **Two of them join on any side** (`hasConnectingContact`), whichever way one was
+  turned: 8212 is a straight 7FT with a 6FT turned to make the L (owner
+  2026-12-25). Every other module still joins by its sides only.
+- The same nine layouts and set price are pinned in both repos: here "two bare
+  bases turned into an L" (`sofa-build.test.ts`), there
+  `backend/tests/sofaLengthPieces.test.ts`.
+- `designLines` and the bare rule in `analyzeSofa` are ours only: nothing in
+  Houzs draws these or asks whether they are complete.
+- **8212's `CURVE`** is one more bare base, 230cm long (owner 2026-12-25), with round
+  corners drawn from its product photo. `corner` is ours only and is drawing only: it joins, measures
+  and prices as its full rectangle, and back cushions stay off the corners. Its picture is
+  to scale, because the canvas does not stretch an SVG: a new size needs a new
+  `sofa-modules/CURVE.svg` + `.png` (`sofa-round-base.test.ts` says so).
+
 **8210 is a BARE BASE** (owner 2026-10-16): no backrest and no arms — back cushions
 (any number), sand backs and arms are Sofa Accessories added on the canvas, and a
 base is a whole sofa with or without arms (`analyzeSofa`). Its dashed lines are a

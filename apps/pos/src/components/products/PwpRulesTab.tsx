@@ -20,6 +20,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus, Pencil, Trash2, ArrowRight, ArrowDown, Gift, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { buildComboLabel, type DefaultFreeGift, type TargetRefinement } from '@2990s/shared';
+import {
+  cleanGifts, emptyPwpRule, mergeGifts, pwpRuleBody, pwpRuleDraft, pwpRuleProblem, sofaTriggerByModel,
+  type PwpCategory as Cat, type PwpRuleDraft, type PwpRuleType as RuleType, type SofaMode,
+} from '@2990s/shared/pos/promotions';
 import { useProductModels, type ProductModelRow } from '../../lib/products/product-models-queries';
 import { useSofaCombos, type SofaComboRule } from '../../lib/products/sofa-combos-queries';
 import {
@@ -38,12 +42,10 @@ import {
   POS_PICKABLE_SIZE_CODES,
 } from '../../lib/queries';
 import { FreeItemCampaignSection } from './FreeItemCampaignSection';
-import { RuleTargetRefinement, finalizeRefinement } from './RuleTargetPicker';
+import { RuleTargetRefinement } from './RuleTargetPicker';
 import { ACCESSORY_COMBO_TARGET_NOTICE, hasUnsupportedComboTargets, supportsModuleOnlyComboTarget } from '../../lib/sofa-combo-rule-support';
 
 type Mode = 'view' | 'add-only' | 'full';
-// SOFA is matched by Combo (Phase 2); Mattress/Bedframe by Model.
-type Cat = 'MATTRESS' | 'BEDFRAME' | 'SOFA';
 
 const CATEGORIES: { value: Cat; label: string }[] = [
   { value: 'MATTRESS', label: 'Mattress' },
@@ -51,21 +53,11 @@ const CATEGORIES: { value: Cat; label: string }[] = [
   { value: 'SOFA', label: 'Sofa' },
 ];
 
-// SOFA trigger match mode. Reward sofa is always 'combo' (by-Model sofa reward is
-// out of scope — owner 2026-06-20); only the TRIGGER side exposes this toggle.
-type SofaMode = 'combo' | 'model';
-
 const modelLabel = (m: ProductModelRow): string =>
   [m.branding, m.name].filter(Boolean).join(' ') || m.model_code;
 
 const comboLabel = (c: SofaComboRule): string =>
   [c.baseModel, c.label || buildComboLabel(c.modules)].filter(Boolean).join(' · ');
-
-// A SOFA trigger is "by Model" when it carries Model ids but no combo ids — the
-// derived discriminator (no match_mode column; mirrors the server's reserve +
-// /pwp-rules logic). Non-sofa triggers are always by Model.
-const sofaTriggerByModel = (r: { triggerCategory: string; triggerComboIds: string[]; triggerEligibleModelIds: string[] }): boolean =>
-  r.triggerCategory === 'SOFA' && (r.triggerComboIds?.length ?? 0) === 0 && (r.triggerEligibleModelIds?.length ?? 0) > 0;
 
 // ── Free-gift section ─────────────────────────────────────────────────────────
 
@@ -89,16 +81,6 @@ const SIZE_CODE_LABELS: Record<string, string> = { K: 'King', Q: 'Queen', S: 'Si
 const PICKABLE_SIZE_CODES: string[] = [...POS_PICKABLE_SIZE_CODES];
 const toggleInList = (list: string[], v: string): string[] =>
   list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
-
-// Stable signature of a gift's size/compartment condition. Two same-product
-// gifts with DIFFERENT conditions (e.g. a pillow for Queen vs for King) must NOT
-// merge into one — keying gift dedupe on this keeps them as separate entries so
-// adding the King batch never overwrites the Queen one (2026-06-20 fix).
-const giftCondKey = (c?: TargetRefinement | null): string => {
-  if (!c || c.scope === 'model') return '';
-  const norm = (a?: string[]): string => (a ?? []).map((x) => x.trim().toUpperCase()).sort().join('+');
-  return `${c.scope}:${norm(c.sizeCodes)}/${norm(c.compartments)}/${norm(c.comboIds)}`;
-};
 
 const FreeGiftSection = ({ canEdit, gwpOpen, onCloseGwp }: { canEdit: boolean; gwpOpen: boolean; onCloseGwp: () => void }) => {
   const mattress = useProductModels({ category: 'MATTRESS' });
@@ -157,40 +139,6 @@ const FreeGiftSection = ({ canEdit, gwpOpen, onCloseGwp }: { canEdit: boolean; g
   };
   const giftModelLabel = (m: { branding?: string | null; name: string; model_code: string }) =>
     [m.branding, m.name].filter(Boolean).join(' ') || m.model_code;
-
-  // Clean draft rows → storable entries (drop empty, floor qty, trim campaign,
-  // finalize the optional size/compartment condition — an empty refinement
-  // collapses to no condition = whole Model).
-  const cleanGifts = (rows: DefaultFreeGift[]): DefaultFreeGift[] =>
-    rows
-      .filter((g) => g.giftProductId)
-      .map((g) => {
-        const cond = finalizeRefinement(g.condition);
-        return {
-          giftProductId: g.giftProductId,
-          qty: Math.max(1, Math.floor(g.qty)),
-          campaignName: g.campaignName?.trim() || null,
-          ...(cond ? { condition: cond } : {}),
-        };
-      });
-
-  // Append `additions` to `existing`, keyed by (giftProductId, campaignName,
-  // size/compartment condition): a matching key updates its qty, a new key is
-  // appended — so one Model can carry several distinct gifts (e.g. 2 pillows + 1
-  // protector), AND the SAME product under different sizes (pillow for Queen vs
-  // for King) stays as separate entries instead of overwriting each other.
-  const mergeGifts = (existing: DefaultFreeGift[], additions: DefaultFreeGift[]): DefaultFreeGift[] => {
-    const keyOf = (g: DefaultFreeGift) => `${g.giftProductId} ${g.campaignName ?? ''} ${giftCondKey(g.condition)}`;
-    const out = existing.map((g) => ({ ...g }));
-    const at = new Map(out.map((g, i) => [keyOf(g), i] as const));
-    for (const a of additions) {
-      const k = keyOf(a);
-      const i = at.get(k);
-      if (i != null) out[i] = { ...a };
-      else { at.set(k, out.length); out.push({ ...a }); }
-    }
-    return out;
-  };
 
   // ── Per-Model edit modal ──
   const open = (mid: string) => {
@@ -460,43 +408,8 @@ const FreeGiftSection = ({ canEdit, gwpOpen, onCloseGwp }: { canEdit: boolean; g
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-type RuleType = 'pwp' | 'promo';
-
-interface Draft {
-  id?: string;
-  type: RuleType;
-  triggerCategory: Cat;
-  /** Trigger selection — for a SOFA trigger these are combo ids (mode 'combo') OR
-   *  sofa Model ids (mode 'model'); for mattress/bedframe these are Model ids. */
-  triggerModelIds: string[];
-  /** SOFA trigger match mode. Ignored for non-sofa triggers (always by Model). */
-  triggerSofaMode: SofaMode;
-  rewardCategory: Cat;
-  rewardModelIds: string[];   // models (mattress/bedframe) OR combo ids (sofa reward)
-  /** Optional size/compartment refinement (0182). Size codes for a mattress/
-   *  bedframe side; compartments for an any-build sofa trigger. [] = none. */
-  triggerSizeCodes: string[];
-  triggerCompartments: string[];
-  rewardSizeCodes: string[];
-  rewardCompartments: string[];
-  qty: number;
-  active: boolean;
-}
-
-const emptyDraft = (type: RuleType = 'pwp'): Draft => ({
-  type,
-  triggerCategory: 'MATTRESS',
-  triggerModelIds: [],
-  triggerSofaMode: 'combo',
-  rewardCategory: type === 'promo' ? 'MATTRESS' : 'BEDFRAME',
-  rewardModelIds: [],
-  triggerSizeCodes: [],
-  triggerCompartments: [],
-  rewardSizeCodes: [],
-  rewardCompartments: [],
-  qty: 1,
-  active: true,
-});
+/** A rule being made or edited: what is saved of it is @2990s/shared/pos/promotions. */
+type Draft = PwpRuleDraft & { id?: string };
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -579,78 +492,18 @@ export const PwpRulesTab = ({ mode }: { mode: Mode }) => {
 
   const busy = create.isPending || update.isPending || del.isPending;
 
-  const openNew = (type: RuleType = 'pwp') => { setError(null); setDraft(emptyDraft(type)); };
+  const openNew = (type: RuleType = 'pwp') => { setError(null); setDraft(emptyPwpRule(type)); };
   const openEdit = (r: PwpRuleRow) => {
     setError(null);
-    const tCat = (r.triggerCategory as Cat) ?? 'MATTRESS';
-    const rCat = (r.rewardCategory as Cat) ?? 'BEDFRAME';
-    const tSofaMode: SofaMode = sofaTriggerByModel(r) ? 'model' : 'combo';
-    setDraft({
-      id: r.id,
-      type: (r.type as RuleType) ?? 'pwp',
-      triggerCategory: tCat,
-      // SOFA stores combo ids (by Combo) OR sofa Model ids (by Model); other
-      // categories store model ids.
-      triggerModelIds: tCat === 'SOFA' ? (tSofaMode === 'model' ? r.triggerEligibleModelIds : r.triggerComboIds) : r.triggerEligibleModelIds,
-      triggerSofaMode: tSofaMode,
-      rewardCategory: rCat,
-      rewardModelIds: rCat === 'SOFA' ? r.rewardComboIds : r.eligibleRewardModelIds,
-      triggerSizeCodes: r.triggerSizeCodes ?? [],
-      triggerCompartments: r.triggerCompartments ?? [],
-      rewardSizeCodes: r.rewardSizeCodes ?? [],
-      rewardCompartments: r.rewardCompartments ?? [],
-      qty: r.qtyPerTrigger,
-      active: r.active,
-    });
+    setDraft({ id: r.id, ...pwpRuleDraft(r) });
   };
 
   const onSave = async () => {
     if (!draft) return;
     setError(null);
-    if (!Number.isInteger(draft.qty) || draft.qty < 1) {
-      setError('Ratio must unlock at least 1 reward (1 : N, N ≥ 1).');
-      return;
-    }
-    // A sofa trigger needs an explicit selection — "any sofa" has no meaning
-    // (by Combo needs combos; by Model needs Models — empty ≠ "every sofa").
-    if (draft.triggerCategory === 'SOFA' && draft.triggerModelIds.length === 0) {
-      setError(draft.triggerSofaMode === 'model'
-        ? 'Pick at least one trigger Model — any build of it will qualify.'
-        : 'Pick at least one trigger combo for a sofa trigger.');
-      return;
-    }
-    // Reward sofa is by Combo only (by-Model sofa reward is out of scope).
-    if (draft.rewardCategory === 'SOFA' && draft.rewardModelIds.length === 0) {
-      setError('Pick at least one reward combo for a sofa reward.');
-      return;
-    }
-    // Route the selected ids to the right columns. SOFA trigger: by Combo →
-    // triggerComboIds; by Model → triggerEligibleModelIds (mutually exclusive, the
-    // server's reserve/recompute derive the mode from which array is populated).
-    // SOFA reward: always combos. Mattress/bedframe: model ids.
-    const trigByModel = draft.triggerCategory === 'SOFA' && draft.triggerSofaMode === 'model';
-    const trigByCombo = draft.triggerCategory === 'SOFA' && draft.triggerSofaMode === 'combo';
-    if (trigByCombo && hasUnsupportedComboTargets([{ scope: 'combo', comboIds: draft.triggerModelIds }], combosQ.data ?? [])) {
-      setError(ACCESSORY_COMBO_TARGET_NOTICE);
-      return;
-    }
-    const body = {
-      triggerCategory: draft.triggerCategory,
-      triggerEligibleModelIds: draft.triggerCategory !== 'SOFA' || trigByModel ? draft.triggerModelIds : [],
-      triggerComboIds: trigByCombo ? draft.triggerModelIds : [],
-      rewardCategory: draft.rewardCategory,
-      eligibleRewardModelIds: draft.rewardCategory === 'SOFA' ? [] : draft.rewardModelIds,
-      rewardComboIds: draft.rewardCategory === 'SOFA' ? draft.rewardModelIds : [],
-      // Refinement (0182), cleared on the dimension it doesn't apply to. Reward
-      // sofa is by Combo, so a sofa reward never carries a compartment refinement.
-      triggerSizeCodes: draft.triggerCategory === 'MATTRESS' || draft.triggerCategory === 'BEDFRAME' ? draft.triggerSizeCodes : [],
-      triggerCompartments: trigByModel ? draft.triggerCompartments : [],
-      rewardSizeCodes: draft.rewardCategory === 'MATTRESS' || draft.rewardCategory === 'BEDFRAME' ? draft.rewardSizeCodes : [],
-      rewardCompartments: [],
-      qtyPerTrigger: draft.qty,
-      type: draft.type,
-      active: draft.active,
-    };
+    const problem = pwpRuleProblem(draft, combosQ.data ?? []);
+    if (problem) { setError(problem); return; }
+    const body = pwpRuleBody(draft);
     try {
       if (draft.id) await update.mutateAsync({ id: draft.id, ...body });
       else await create.mutateAsync(body);

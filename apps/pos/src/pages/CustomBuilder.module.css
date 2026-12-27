@@ -124,7 +124,6 @@
 .toolbarPriceBar .desktopSaveAction:hover { border-color: var(--line-strong); background: var(--c-paper); }
 .toolbarPriceBar .comboCue { grid-column: 1 / -1; font-size: 10px; margin-top: 0; }
 
-.mobilePaletteHead,
 .mobileCanvasActions,
 .mobileModuleTools,
 .mobilePreviewPrice { display: none; }
@@ -800,83 +799,72 @@
 
 @media (max-width: 767px) {
   .shell { display: block; margin-top: 12px; min-width: 0; }
-  .palette {
-    position: fixed;
-    inset: auto 0 0;
-    width: 100%;
-    max-width: none;
-    max-height: 88dvh;
-    margin: 0;
-    padding: 0 16px calc(24px + env(safe-area-inset-bottom));
-    border-radius: 24px 24px 0 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    animation: phoneSheetEnter 280ms cubic-bezier(.22, 1, .36, 1) both;
-  }
-  .palette::backdrop { background: rgba(34, 31, 32, .38); }
-  .mobilePaletteHead {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 0;
-    background: #fff;
-    border-bottom: 1px solid var(--line);
-  }
-  .mobilePaletteHead h2 { margin: 0; font-size: 18px; }
-  .mobilePaletteHead button {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border: 1px solid var(--line);
-    border-radius: 50%;
-    background: var(--c-paper);
-    color: var(--fg);
-    flex: 0 0 auto;
-  }
-  .paletteItem { min-height: 76px; }
-  .paletteSub { white-space: normal; }
-  .palette input, .palette select, .palette textarea { font-size: 16px; min-height: 44px; }
   .mobileCanvasActions { display: flex; flex-wrap: wrap; gap: 8px; }
   .mobilePreviewPrice { display: block; color: var(--c-burnt); font-size: 18px; font-weight: 700; }
-  .mobileCanvasActions > button { flex: 1 1 auto; min-height: 44px; padding: 10px; }
+  .mobileCanvasActions > button { flex: 1 1 auto; min-height: 44px; padding: 10px; font-size: 14px; }
   .canvasCol { gap: 12px; }
-  .canvasCol > :not(.priceBar):not(.dialogBackdrop) { animation: phoneCanvasEnter 320ms cubic-bezier(.22, 1, .36, 1) both; }
+  .canvasCol > :not(.priceBar):not(.dialogBackdrop):not(dialog) { animation: phoneCanvasEnter 320ms cubic-bezier(.22, 1, .36, 1) both; }
   .canvasHead { align-items: flex-start; gap: 8px; }
   .canvasTitle { font-size: 18px; overflow-wrap: anywhere; }
   .headTools { width: 100%; justify-content: space-between; gap: 6px; }
+  .bundlePill, .notMatchPill, .accessoryNotePill { order: 1; } /* after the buttons, which stay where they are */
   .clearBtn { min-height: 44px; }
-  .stageViewport { min-width: 0; }
-  .tools, .groupTools, .seatCtl { display: none; }
+
+  /* The room (owner 2026-12-27). Its floor is on the part that is not scaled, so that its lines
+     stay thin; in the Add module window the floor is the window's. */
+  .roomPlace { aspect-ratio: 5 / 4; }
+  .stageViewport {
+    min-width: 0;
+    min-height: 0; /* the room in it is bigger than it, until it is scaled */
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background:
+      linear-gradient(rgba(34, 31, 32, 0.05) 1px, transparent 1px) 0 0 / var(--square) var(--square),
+      linear-gradient(90deg, rgba(34, 31, 32, 0.05) 1px, transparent 1px) 0 0 / var(--square) var(--square)
+      #FAF6EC;
+  }
+  .inWindow { overflow: visible; border: 0; background: none; }
+  .stage { overflow: visible; border: 0; background: none; touch-action: pan-y; } /* the floor scrolls the page */
+  .cell { touch-action: none; }
+  .seatCtl { display: none; }
+
+  /* What is picked, or has just been added. */
+  .cellSelected { border-color: transparent; outline: calc(4px * var(--z)) solid var(--c-orange); outline-offset: 1px; }
+  .groupOutline { pointer-events: none; }
+  .groupOutlineActive { border: calc(4px * var(--z)) solid var(--c-orange); background: none; }
+  .stage .accessorySelected { outline: calc(3px * var(--z)) solid var(--c-orange); outline-offset: 0; }
+  .groupDimLabel { font-size: calc(12px * var(--z)); }
+  .groupDimUnit { font-size: calc(10px * var(--z)); }
+  .emptyTitle { font-size: calc(26px * var(--z)); }
+  .emptyBody { font-size: calc(22px * var(--z)); }
+  .tileArt { position: relative; overflow: hidden; }
+
   .mobileModuleTools { display: flex; flex-direction: column; gap: 10px; }
   .mobileModuleTools:empty { display: none; }
-  .mobileModuleTools label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-  .mobileModuleTools select {
-    width: 100%; min-width: 0; min-height: 44px; padding: 10px;
-    font: inherit; font-size: 16px; color: var(--fg);
-    background: #fff; border: 1px solid var(--line); border-radius: 12px;
-  }
-  .mobileModuleTools p { margin: 0; font-size: 12px; color: var(--fg-muted); }
+  .mobileModuleTools > p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--fg-muted); }
   .mobileToolRow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .mobileToolRow > button { min-height: 44px; white-space: normal; }
   .mobileToolRow > span { flex-basis: 100%; font-size: 13px; }
   .priceBar {
     position: fixed; inset: auto 0 0; z-index: 35;
-    padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+    padding: 12px 12px var(--edge-bottom);
     gap: 8px; border-radius: 0; border-width: 1px 0 0;
     background: var(--c-paper); box-shadow: 0 -6px 22px rgba(34, 31, 32, .08);
   }
-  .priceBar > div:first-child { flex: 1; min-width: 0; }
+  .priceBar > div:first-child { flex: 1; min-width: 0; min-height: 55px; } /* with or without a combo under it */
   .priceBar > div:first-child > span { display: block; }
   .footerPrice > span:last-child { font-size: 24px; }
   .priceActions { max-width: 58%; }
   .priceActions > button { min-height: 48px; white-space: normal; padding: 10px 14px; }
   .priceActions .desktopSaveAction { display: none; }
   .comboCue { font-size: 10px; }
+  /* The same bar in a window: at the end of Add module, and over the foot of Fabric & options. */
+  .windowBar { position: relative; z-index: 2; inset: auto; flex: 0 0 auto; }
+  .windowBar .priceActions > button { min-width: 104px; }
+  footer > .windowBar { margin: -10px -20px calc(-1 * var(--edge-bottom)); }
+  .windowBar > .priceActions:first-child { max-width: none; }
+  .windowBar > .priceActions:first-child > button { flex: 1; }
+
   .dialogBackdrop { padding: 12px !important; align-items: center !important; }
   .dialogPanel {
     max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain;
@@ -884,13 +872,12 @@
   }
   .dialogPanel input { font-size: 16px !important; min-height: 44px; min-width: 0; }
   .dialogPanel button { min-height: 44px; }
-  .comboPrices { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
 }
 
 @keyframes phoneSheetEnter { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes phoneCanvasEnter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) {
-  .palette, .dialogPanel, .canvasCol > :not(.priceBar):not(.dialogBackdrop) { animation: none; }
+  .dialogPanel, .canvasCol > :not(.priceBar):not(.dialogBackdrop) { animation: none; }
 }
 
 /* ── Sofa Accessories (owner 2026-10-16, lib/sofa-accessories.ts) ──
@@ -919,6 +906,7 @@
 .accessory:active { cursor: grabbing; }
 .accessoryBack { background: #E9DAC1; }
 .accessorySupport { background: #DCC7A6; border-radius: 4px; }
+.accessoryLumbar { background: #D9BC93; border-radius: 8px; }
 .accessoryArm { background: #CDB38D; border-radius: 8px; }
 .accessorySelected {
   outline: 2px solid var(--c-burnt);

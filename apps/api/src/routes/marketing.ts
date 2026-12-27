@@ -51,7 +51,7 @@ import { Hono, type Context } from 'hono';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { isMarketingMember, SALES_VIEW_ALL_CAP } from '@2990s/shared/marketing-access';
-import { bearerOf, resolveHouzsCaller, type HouzsCaller } from '../lib/houzs-identity';
+import { callerOf, type HouzsCaller } from '../lib/houzs-identity';
 import type { Env, Variables } from '../env';
 
 export const marketing = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -77,7 +77,7 @@ const roleLabel = (caller: HouzsCaller): string =>
   isMarketingMember(caller) ? 'Marketing' : (caller.positionName?.trim() || 'Staff');
 
 async function gate(c: Ctx): Promise<{ ok: true; caller: HouzsCaller } | { ok: false; res: Response }> {
-  const r = await resolveHouzsCaller(bearerOf(c.req), c.env.HOUZS_API_ROOT, c.env.HOUZS_COMPANY_ID);
+  const r = await callerOf(c);
   if (!r.ok) return { ok: false, res: c.json({ error: 'unauthenticated', reason: r.reason }, r.status) };
   if (!canUseMarketing(r.caller)) {
     return { ok: false, res: c.json({ error: 'forbidden', reason: 'not_marketing' }, 403) };

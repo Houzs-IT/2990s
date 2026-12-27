@@ -1,0 +1,20 @@
+.which { padding: 0 16px 4px; }
+.now { margin: 0; padding: 8px 20px 0; color: var(--fg-muted); font-size: 13px; line-height: 1.45; text-align: center; }
+.now strong { color: var(--c-ink); font-weight: 700; }
+.compare {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 16px 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--c-cream);
+  color: var(--c-ink);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.compare strong { flex: 0 0 auto; color: var(--c-success); font-weight: 700; }
+.above { background: var(--phone-tint); }
+.above strong { color: var(--c-burnt); }
+.problem { margin: 0 4px 4px; color: var(--c-error); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }

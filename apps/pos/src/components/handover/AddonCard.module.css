@@ -124,7 +124,7 @@
   border-color: var(--c-orange);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .card { padding: var(--space-3); }
   .summary { grid-template-columns: 36px minmax(0, 1fr) 44px; gap: var(--space-2); }
   .icon { width: 36px; height: 36px; }

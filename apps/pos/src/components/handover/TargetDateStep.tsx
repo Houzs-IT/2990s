@@ -1,6 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { Calendar } from 'lucide-react';
 import { MonthCalendar } from './MonthCalendar';
 import { Field } from './Field';
+import { CalendarCard } from '../phone/CalendarCard';
+import { dayInWords } from '../phone/days';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { todayLocalIso, type HandoverForm } from '../../lib/handover-helpers';
 import { useCartLeadDays } from '../../lib/lead-times';
 import styles from '../../pages/Handover.module.css';
@@ -60,6 +64,17 @@ export const TargetDateStep = ({
 
   const hasTbc = tbcItemNames.length > 0;
 
+  const phone = useMediaQuery('(max-width: 767px)');
+  const [choosing, setChoosing] = useState(false);
+  const processDay = form.processDate ? dayInWords(form.processDate) : 'Choose a date';
+  const processHint = (
+    <p className={styles.methodHint}>
+      When production should start. Pick it deliberately (e.g. a month
+      before delivery) so we don't pull stock too early for a far-out
+      delivery date. Cannot be after the delivery date.
+    </p>
+  );
+
   return (
     <section className={styles.stepBody}>
       <h3 className="subTitle">Delivery target date</h3>
@@ -103,8 +118,38 @@ export const TargetDateStep = ({
 
       {/* Process Date (factory start) — shown once a delivery date is picked.
           Hidden for "For further notice", where both dates stay open.
-          Bounded today..deliveryDate. */}
-      {form.deliveryDate && !form.deliveryDateLater && !hasTbc && (
+          Bounded today..deliveryDate. Phones pick it from a calendar that opens
+          above the field. */}
+      {form.deliveryDate && !form.deliveryDateLater && !hasTbc && (phone ? (
+        <div className="field">
+          <span className="fieldLabel">Processing date (factory start)</span>
+          <div className={styles.dateBox}>
+            <button
+              type="button"
+              className={styles.dateField}
+              aria-haspopup="dialog"
+              aria-expanded={choosing}
+              aria-label={`Processing date (factory start), ${processDay}`}
+              onClick={() => setChoosing(!choosing)}
+            >
+              {processDay}
+              <Calendar size={18} strokeWidth={1.75} />
+            </button>
+            {choosing && (
+              <CalendarCard
+                label="Choose processing date"
+                value={form.processDate}
+                min={todayIso}
+                max={form.deliveryDate}
+                marked={{ date: form.deliveryDate, label: `Delivery ${dayInWords(form.deliveryDate)}` }}
+                onPick={(date) => { update('processDate', date); setChoosing(false); }}
+                onClose={() => setChoosing(false)}
+              />
+            )}
+          </div>
+          {processHint}
+        </div>
+      ) : (
         <Field label="Processing date (factory start)">
           <input
             type="date"
@@ -113,13 +158,9 @@ export const TargetDateStep = ({
             max={form.deliveryDate}
             onChange={(e) => update('processDate', e.target.value)}
           />
-          <p className={styles.methodHint}>
-            When production should start. Pick it deliberately (e.g. a month
-            before delivery) so we don't pull stock too early for a far-out
-            delivery date. Cannot be after the delivery date.
-          </p>
+          {processHint}
         </Field>
-      )}
+      ))}
 
     </section>
   );

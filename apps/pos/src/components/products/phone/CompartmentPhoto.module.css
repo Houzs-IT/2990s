@@ -1,0 +1,18 @@
+.photo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0 20px 12px 22px; }
+.photo > span, .photo > span img { width: 88px; height: 72px; }
+.photo label, .photo button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--c-burnt);
+  font: 600 14px/1.2 var(--font-sans);
+}
+.photo button { color: var(--fg-muted); }
+.photo [data-busy], .photo button:disabled { opacity: 0.5; }
+.photo input { position: absolute; inset: 0; width: 100%; opacity: 0; }
+.photo label:focus-within { outline: 2px solid var(--c-orange); outline-offset: 2px; border-radius: var(--radius-sm); }
+.photo p { flex-basis: 100%; margin: 0; color: var(--c-error); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }

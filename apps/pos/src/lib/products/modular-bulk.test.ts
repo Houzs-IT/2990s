@@ -38,7 +38,7 @@ const cfg = {
 const ARM = { id: 'acc-arm', role: 'arm' as const, onSofa: true };
 const BACK = { id: 'acc-back', role: 'back' as const, onSofa: true };
 const PILLOW = { id: 'acc-pillow', role: 'back' as const, onSofa: false };
-const ctx: BulkContext = { cfg, accessories: [ARM, BACK, PILLOW] };
+const ctx: BulkContext = { cfg, accessories: [ARM, BACK, PILLOW], accessorySkus: [] };
 
 let n = 0;
 const model = (over: Partial<BulkModel> & { allowed_options?: AllowedOptions | null }): BulkModel => {
@@ -199,6 +199,30 @@ describe('sofa accessories and Needed to order', () => {
   });
 });
 
+// Owner 2026-12-25: turned on for a sofa, a piece can be added to it. Its SKU
+// goes on the POS shelf with that save, for the lists that read the shelf.
+describe('a sofa\'s save shelves the accessories it offers', () => {
+  const shelf: BulkContext = { ...ctx, accessorySkus: [
+    { id: 's-arm', model_id: 'acc-arm', pos_active: true },
+    { id: 's-back', model_id: 'acc-back', pos_active: false },
+    { id: 's-pillow', model_id: 'acc-pillow', pos_active: false },
+  ] };
+  const planned = (m: BulkModel, edits: BulkEdits) => bulkPlanOf(bulkView(m, edits, shelf), edits);
+  const tick = (id: string) => withBulkEdit(NO_BULK_EDITS, chip('sofa_accessories', id), true);
+
+  it('the ones off it, never one that is not on the sofa', () => {
+    const m = model({ allowed_options: { sofa_accessories: ['acc-arm', 'acc-pillow'] } });
+    expect(planned(m, tick('acc-back')).shelve).toEqual({ skuIds: ['s-back'], on: true });
+    expect(planned(model({ allowed_options: {} }), tick('acc-arm')).shelve).toBeNull();
+  });
+
+  it('only when the sofa is saved', () => {
+    const m = model({ allowed_options: { sofa_accessories: ['acc-back'], leg_heights: [] } });
+    expect(planChanges(planned(m, tick('acc-back')))).toBe(false);
+    expect(planned(m, withBulkEdit(NO_BULK_EDITS, chip('fabrics', 'CG-001'), true)).shelve).toEqual({ skuIds: ['s-back'], on: true });
+  });
+});
+
 describe('Sofa Accessory: on the sofa, and its own colours', () => {
   it('putting a piece back on the sofa drops its colour list', () => {
     const off = model({ category: 'FABRIC_ACCESSORY', allowed_options: { on_sofa: false, fabrics: ['CG-001'], placement: { role: 'back' } } });
@@ -234,6 +258,17 @@ describe('Show in POS on several single-SKU Models', () => {
 
   it('switching off a Model with no SKU can only deactivate it, as its card does', () => {
     expect(plan(model({ category: 'ACCESSORY', skus: [] }), off)).toMatchObject({ patch: { active: false }, shelve: null });
+  });
+
+  // Owner 2026-12-25: a piece on the sofa is on wherever a sofa ticks it.
+  it('leaves out a Sofa Accessory on the sofa, which has no such switch', () => {
+    const onSofa = model({ category: 'FABRIC_ACCESSORY', skus: [sku('a', { pos_active: false })] });
+    const alone = model({ category: 'FABRIC_ACCESSORY', allowed_options: { on_sofa: false }, skus: [sku('b', { pos_active: false })] });
+    expect(bulkTally(views([onSofa, alone], NO_BULK_EDITS), { kind: 'showInPos' }, ctx)).toEqual({ on: 0, of: 1 });
+    expect(planChanges(plan(onSofa, on))).toBe(false);
+    expect(plan(alone, on)).toMatchObject({ shelve: { skuIds: ['b'], on: true } });
+    // taken off the sofa in the same save, it has one again
+    expect(plan(onSofa, { ...on, onSofa: false })).toMatchObject({ patch: { allowedOptions: { on_sofa: false } }, shelve: { skuIds: ['a'], on: true } });
   });
 
   it('reads mixed while some picked Models are on', () => {

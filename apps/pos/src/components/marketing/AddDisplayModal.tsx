@@ -24,10 +24,7 @@ import {
   type DisplayCopy, type DisplayItem, type DisplayType, type DuplicateSource, type LaunchRequest, type PreparedImage, type SofaLayout,
   type SofaPieces,
 } from './marketing-model';
-import {
-  allowedOr, coloursOf, fabricsFor, preferred, withValue,
-  type MarketingOptions, type ModelOption,
-} from './marketing-options';
+import { displayLists, preferred, withValue, type MarketingOptions } from './marketing-options';
 import { piecesOut, preparePhoto, useAddDisplay, useDisplayPhoto, useEditDisplay, type ShowroomOption } from '../../lib/marketing-api';
 import { ComponentBuilder } from './ComponentBuilder';
 import { DuplicateFrom, FormMoreMenu } from './DuplicateFrom';
@@ -62,28 +59,12 @@ interface AddState {
   product: CopiedProduct | null;
 }
 
-/** The option lists for one type + Model — the Sales Order line's rule: the
- *  Model's ticked options, or the master pool when it ticks none. */
-function listsFor(opts: MarketingOptions, type: DisplayType, model: ModelOption | undefined) {
-  const allowed = model?.allowed ?? null;
-  const fab = fabricsFor(opts, allowed);
-  const sizePool = type === 'bedframe' ? opts.bedframeSizes : opts.mattressSizes;
-  return {
-    fabricSeries: fab.series.map((x) => x.label),
-    coloursOf: (series: string) => coloursOf({ fabricSeries: fab.series, colours: fab.colours }, series),
-    legs: type === 'bedframe' ? allowedOr(opts.bedLegs, allowed?.leg_heights) : allowedOr(opts.sofaLegs, allowed?.leg_heights),
-    seats: allowedOr(opts.seats, type === 'sofa' ? allowed?.sizes : undefined),
-    divans: allowedOr(opts.divans, allowed?.divan_heights),
-    sizes: model?.sizeCodes.length ? model.sizeCodes.map(sizeName) : sizePool,
-  };
-}
-
 /** A fresh form for a type — the design's newAdd(): its first Model, and the
  *  design's defaults (Queen, 4" legs, 28" seat, 10" divan) wherever the live
  *  lists carry them. */
 function freshAdd(opts: MarketingOptions, type: DisplayType): AddState {
   const model = opts.models[type][0];
-  const l = listsFor(opts, type, model);
+  const l = displayLists(opts, type, model);
   const fabric = l.fabricSeries[0] ?? '';
   return {
     type, modelId: model?.id ?? '', size: preferred(l.sizes, 'Queen'), height: '',
@@ -186,7 +167,7 @@ export const AddDisplayModal = ({ showroom, opts, displays, requests, showrooms,
   const model = models.find((m) => m.id === a.modelId);
   /** The copied product, when it is the one picked. */
   const product = model ? null : a.product;
-  const l = useMemo(() => listsFor(opts, a.type, model), [opts, a.type, model]);
+  const l = useMemo(() => displayLists(opts, a.type, model), [opts, a.type, model]);
   const isSofa = a.type === 'sofa';
   const showFabric = a.type === 'sofa' || a.type === 'bedframe';
   const showSize = a.type === 'mattress' || a.type === 'bedframe';
@@ -201,7 +182,7 @@ export const AddDisplayModal = ({ showroom, opts, displays, requests, showrooms,
    *  offer, re-default the rest. */
   const pickModel = (id: string) => {
     const m = models.find((x) => x.id === id);
-    const nl = listsFor(opts, a.type, m);
+    const nl = displayLists(opts, a.type, m);
     const keep = (v: string, list: string[], want: string) => (list.includes(v) ? v : preferred(list, want));
     const fabric = nl.fabricSeries.includes(a.fabric) ? a.fabric : nl.fabricSeries[0] ?? '';
     const colours = nl.coloursOf(fabric);

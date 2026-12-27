@@ -7,8 +7,10 @@ import { Upload, field, label, line, text } from './editor-parts';
 
 const square: CSSProperties = { width: 46, height: 46, padding: 0, border: '1px solid #CFC4AE', borderRadius: 10, background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' };
 const stack: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 };
-const PREVIEW: Record<Series, { bg: string; fg: string; line: string; seg: string; slot: string }> = {
-  1: { bg: '#ECEAE5', fg: '#221F20', line: 'rgba(34,31,32,.18)', seg: 'rgba(255,255,255,.94)', slot: '#F8F7F4' },
+const PLAIN = { bg: '#ECEAE5', fg: '#221F20', line: 'rgba(34,31,32,.18)', seg: 'rgba(255,255,255,.94)', slot: '#F8F7F4' };
+const PREVIEW: Record<Series, typeof PLAIN> = {
+  0: PLAIN,
+  1: PLAIN,
   2: { bg: '#C3D2E3', fg: '#221F20', line: 'rgba(34,31,32,.18)', seg: 'rgba(255,255,255,.94)', slot: '#FFF9EB' },
   3: { bg: '#1B0A0D', fg: '#FFF9EB', line: 'rgba(255,249,235,.22)', seg: 'rgba(27,10,13,.9)', slot: '#34151A' },
 };

@@ -39,6 +39,59 @@ describe('isolated mobile POS simulation', () => {
     } finally { network.mockRestore(); }
   });
 
+  it('lets only whoever may edit Products change the Quick Picks everyone sees, as Houzs does', async () => {
+    const pick = { baseModel: 'BOOQIT', modules: [['2NA']], depth: '24', label: 'New' };
+    const labels = async () => (await (await send('/sofa-quick-picks?baseModel=BOOQIT')).json()).picks.map((p: { label: string }) => p.label);
+    const before = await labels();
+    expect((await send('/sofa-quick-picks', 'POST', pick)).status).toBe(403);
+    localStorage.setItem('2990:simulation:persona', 'director');
+    try {
+      const saved = await (await send('/sofa-quick-picks', 'POST', pick)).json();
+      expect(await labels()).toEqual(['New', ...before]);
+      await send(`/sofa-quick-picks/${saved.id}`, 'DELETE');
+      expect(await labels()).toEqual(before);
+    } finally {
+      localStorage.removeItem('2990:simulation:persona');
+    }
+  });
+
+  it('books an order under the colleague picked only for whoever may, as Houzs does', async () => {
+    const soldBy = async () => {
+      const { docNo } = await (await send('/mfg-sales-orders', 'POST', { ...validOrder(), salespersonId: 'demo-sales-2' })).json();
+      return (await (await send(`/mfg-sales-orders/${docNo}`)).json()).salesOrder.salesperson_id;
+    };
+    expect(await soldBy()).toBe('demo-sales');
+    localStorage.setItem('2990:simulation:persona', 'director');
+    try {
+      expect(await soldBy()).toBe('demo-sales-2');
+    } finally {
+      localStorage.removeItem('2990:simulation:persona');
+    }
+  });
+
+  it('keeps combos made in Combo Pricing by Houzs\'s rules: a set is its modules and sofa accessories', async () => {
+    const live = async () => (await (await send('/pos-pools/sofa-combos?baseModel=LINEA')).json()).rules as Array<Record<string, any>>;
+    const pieces = [{ modelId: 'demo-model-back-cushion', qty: 3 }];
+    const base = { baseModel: 'LINEA', modules: [['7FT']], tier: 'PRICE_2', effectiveFrom: '2026-12-01' };
+    const leather = { PRICE_4: { sellingPricesByHeight: { 24: 650000 }, pwpPricesByHeight: {} } };
+    expect(await live()).toEqual([]);
+
+    const bare = await (await send('/pos-pools/sofa-combos', 'POST', { ...base, sellingPricesByHeight: { 24: 300000 } })).json();
+    const set = await (await send('/pos-pools/sofa-combos', 'POST', { ...base, accessories: pieces, sellingPricesByHeight: { 24: 350000 }, tierPrices: { PRICE_1: { sellingPricesByHeight: { 24: null } }, ...leather } })).json();
+    expect((await live()).map((c) => [c.id, c.accessories])).toEqual(expect.arrayContaining([[bare.id, []], [set.id, pieces]]));
+
+    // An edit is a new version of the same set; deleting it brings the old one back.
+    const edited = await (await send(`/pos-pools/sofa-combos/${set.id}`, 'PUT', { sellingPricesByHeight: { 24: 360000 }, effectiveFrom: '2026-12-02' })).json();
+    expect(edited.accessories).toEqual(pieces);
+    // It keeps the fabric tiers it does not mention; one left empty was never stored.
+    expect(edited.tierPrices).toEqual(leather);
+    expect((await live()).map((c) => c.id).sort()).toEqual([bare.id, edited.id].sort());
+    const history = await (await send(`/pos-pools/sofa-combos/history?baseModel=LINEA&modules=${encodeURIComponent('[["7FT"]]')}&accessories=${encodeURIComponent(JSON.stringify(pieces))}`)).json();
+    expect(history.rules.map((c: { id: string }) => c.id)).toEqual([edited.id, set.id]);
+    await send(`/pos-pools/sofa-combos/${edited.id}`, 'DELETE');
+    expect((await live()).map((c) => c.id).sort()).toEqual([bare.id, set.id].sort());
+  });
+
   it('persists cart and quote edits in a simulation-only storage key', async () => {
     await send('/pos-cart', 'PUT', { lines: [{ key: 'draft-1', qty: 1 }], sourceQuoteId: null });
     const quote = await (await send('/quotes', 'POST', { customerName: 'Demo', cart: [{ key: 'draft-1' }], subtotal: 2990, total: 2990 })).json();
@@ -212,6 +265,21 @@ describe('isolated mobile POS simulation', () => {
     expect(swapped.salesOrder.total_revenue_sen).toBe(324000);
     expect((await send(`/mfg-sales-orders/${docNo}/items/${swapped.items[0].id}/tbc-swap-sofa`, 'POST', { item: sofa })).status).toBe(409);
     expect((await (await send(`/mfg-sales-orders/${docNo}`)).json()).salesOrder.total_revenue_sen).toBe(324000);
+  });
+
+  it('moves a booked sofa to the price of its new fabric’s tier (owner 2026-12-25)', async () => {
+    const cells = buildDefaultSofaCells(['1A(LHF)', '1NA', '1A(RHF)'].map((moduleId) => ({ moduleId })), '28');
+    const sofa = { itemCode: 'BOOQIT-1A(LHF)', itemGroup: 'sofa', qty: 1, unitPriceSen: 299000, variants: { cells, depth: '28' } };
+    const { docNo } = await (await send('/mfg-sales-orders', 'POST', { ...validOrder(), items: [sofa] })).json();
+    const order = async () => (await send(`/mfg-sales-orders/${docNo}`)).json();
+    const itemId = (await order()).items[0].id;
+    const setFabric = (fabricId: string, code: string) => send(`/mfg-sales-orders/${docNo}/items/${itemId}/tbc-update`, 'POST', { variants: { fabricId, colourId: code, fabricCode: code } });
+    // Half leather is Price 3, which BOOQIT has no price for: still the RM 2,990 set.
+    expect((await setFabric('LHL', 'LHL-01')).status).toBe(200);
+    expect((await order()).salesOrder.total_revenue_sen).toBe(299000);
+    // Full leather: 1A 2,990 + 1NA 2,490 + 1A 2,990, since the set has no leather price.
+    expect((await setFabric('LFL', 'LFL-01')).status).toBe(200);
+    expect((await order()).salesOrder.total_revenue_sen).toBe(847000);
   });
 
   it('returns each selected month’s sales summary and defaults to the current Malaysia month', async () => {

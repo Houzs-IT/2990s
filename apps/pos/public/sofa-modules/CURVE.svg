@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 116" width="224" height="116">
+  <title>2990s Sofa Base — CURVE — 230cm, round corners, no backrest, no arms</title>
+  <desc>Top-down plan view. A bare seat base like 7FT, with its four corners rounded (24cm): no backrest and no armrests (back cushions and sand backs are added as Sofa Accessories). The dashed line is the seam round the edge of the seat.</desc>
+  <g transform="translate(20,20)">
+    <rect x="0" y="0" width="184" height="76" rx="19.2" ry="19.2" fill="#F0E6D6" stroke="#2C2C2A" stroke-width="1.4"/>
+    <!-- Seam round the seat -->
+    <rect x="3.2" y="3.2" width="177.6" height="69.6" rx="16" ry="16" fill="none" stroke="#2C2C2A" stroke-width="0.5" stroke-dasharray="2,2"/>
+  </g>
+</svg>

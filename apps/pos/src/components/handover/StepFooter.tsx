@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent } from 'react';
 import { ArrowLeft, ArrowRight, Check, AlertCircle } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import styles from './StepFooter.module.css';
@@ -64,8 +64,16 @@ export const StepFooter = ({
   // Stays visible while they fix things, vanishes once everything passes.
   const showBlockers = !blockedHere && attempted && (muted || (isConfirmStep && !paymentRecorded && !valid)) && blockers.length > 0;
 
+  // Phones: this lies over the page, which keeps as much room free at its end
+  // (Handover.module.css), or the messages would cover the last fields.
+  const wrap = useRef<HTMLDivElement>(null);
+  const messages = blockedHere ? 1 : showBlockers ? blockers.length : 0;
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty('--checkout-bar', `${wrap.current!.offsetHeight}px`);
+  }, [messages]);
+
   return (
-    <div className={styles.wrap}>
+    <div ref={wrap} className={styles.wrap}>
       {blockedHere && (
         <div className={styles.blockers} role="note">
           <AlertCircle size={14} strokeWidth={1.75} />

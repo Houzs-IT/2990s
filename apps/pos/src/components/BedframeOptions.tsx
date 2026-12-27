@@ -295,3 +295,31 @@ export const OptionSelect = ({ label, required, opts, selectedId, onPick, onClea
     </div>
   </div>
 );
+
+/** The same choice as chips, for a window of a phone (owner 2026-12-27). */
+export const OptionChips = ({ label, opts, selectedId, onPick, onClear }: OptionSelectProps) => {
+  const chip = (id: string | null, words: string, extra: number, onClick: () => void) => (
+    <button
+      key={id}
+      type="button"
+      aria-pressed={selectedId === id}
+      className={`${styles.chip} ${selectedId === id ? styles.chipOn : ''}`}
+      onClick={onClick}
+    >
+      <span className={styles.chipVal}>{words}</span>
+      {extra > 0 && <span className={styles.chipMeta}>+{fmtRM(extra)}</span>}
+    </button>
+  );
+  return (
+    <section>
+      <header className={styles.head}>
+        <span className={styles.eyebrow}>{label}</span>
+        {onClear && <span className={styles.opt}>Optional</span>}
+      </header>
+      <div className={styles.chipGrid}>
+        {onClear && chip(null, 'Confirm later', 0, onClear)}
+        {opts.map((o) => chip(o.id, o.value, o.surcharge, () => onPick(o)))}
+      </div>
+    </section>
+  );
+};

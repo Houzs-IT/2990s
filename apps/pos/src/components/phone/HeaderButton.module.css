@@ -1,0 +1,17 @@
+.button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--c-ink);
+  text-decoration: none;
+  cursor: pointer;
+}
+.button:disabled { opacity: 0.35; cursor: default; }
+.burnt { color: var(--c-burnt); }

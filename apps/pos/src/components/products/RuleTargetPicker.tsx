@@ -14,64 +14,14 @@
 import { buildComboLabel, type RuleTarget, type TargetRefinement, type RuleTargetScope } from '@2990s/shared';
 import { useProductModels, type ProductModelRow } from '../../lib/products/product-models-queries';
 import { useSofaCombos, type SofaComboRule } from '../../lib/products/sofa-combos-queries';
-import { POS_PICKABLE_SIZE_CODES } from '../../lib/queries';
-import { ACCESSORY_COMBO_TARGET_NOTICE, supportsModuleOnlyComboTarget } from '../../lib/sofa-combo-rule-support';
+import {
+  ACCESSORY_COMBO_TARGET_NOTICE, combosOfModel, modelCompartments, modelSizeCodes, ruleModelLabel, sizeLabel, supportsModuleOnlyComboTarget,
+} from '@2990s/shared/pos/rule-targets';
+
+export { finalizeRefinement, finalizeRuleTargets } from '@2990s/shared/pos/rule-targets';
 
 const CATEGORY_ORDER = ['SOFA', 'MATTRESS', 'BEDFRAME', 'ACCESSORY'];
-/** mfg size_code → display label. Unknown codes fall through to the raw code. */
-const SIZE_LABEL: Record<string, string> = {
-  K: 'King', Q: 'Queen', S: 'Single', SS: 'Super Single', SK: 'Super King', SP: 'Special',
-};
-const FALLBACK_SIZE_CODES = ['Q', 'K', 'S', 'SS'];
-const sizeLabel = (code: string): string => SIZE_LABEL[code.toUpperCase()] ?? code;
-
-const modelLabel = (m: ProductModelRow): string =>
-  [m.branding, m.name].filter(Boolean).join(' ') || m.model_code;
 const comboLabel = (c: SofaComboRule): string => c.label ?? buildComboLabel(c.modules);
-
-/** The size_codes a mattress/bedframe Model offers (allowed_options.sizes), or
- *  the 4 standard codes when the Model is unrestricted (empty pool). Filtered to
- *  POS-pickable codes so we never offer an SK/SP size that a cart line can't
- *  carry (it would be an un-matchable rule). */
-const modelSizeCodes = (m: ProductModelRow): string[] => {
-  const pool = m.allowed_options?.sizes ?? [];
-  if (pool.length === 0) return FALLBACK_SIZE_CODES;
-  return pool.map((s) => s.toUpperCase()).filter((c) => POS_PICKABLE_SIZE_CODES.has(c));
-};
-/** The compartment codes a sofa Model offers (allowed_options.compartments). */
-const modelCompartments = (m: ProductModelRow): string[] =>
-  (m.allowed_options?.compartments ?? []).map((c) => c.trim()).filter(Boolean);
-
-/** Coerce draft targets to valid, persistable RuleTarget[]: an entry whose
- *  refinement list is empty collapses to scope 'model' (= any variant/build),
- *  so a half-finished "By size/combo/compartment" never ships an empty list
- *  (which the server Zod would reject). */
-export function finalizeRuleTargets(targets: RuleTarget[]): RuleTarget[] {
-  const out: RuleTarget[] = [];
-  for (const t of targets) {
-    if (!t.modelId) continue;
-    if (t.scope === 'variant' && (t.sizeCodes?.length ?? 0) > 0) {
-      out.push({ modelId: t.modelId, scope: 'variant', sizeCodes: t.sizeCodes });
-    } else if (t.scope === 'combo' && (t.comboIds?.length ?? 0) > 0) {
-      out.push({ modelId: t.modelId, scope: 'combo', comboIds: t.comboIds });
-    } else if (t.scope === 'compartment' && (t.compartments?.length ?? 0) > 0) {
-      out.push({ modelId: t.modelId, scope: 'compartment', compartments: t.compartments });
-    } else {
-      out.push({ modelId: t.modelId, scope: 'model' });
-    }
-  }
-  return out;
-}
-
-/** Same idea for a single Free-Gifts condition (model fixed by the row). An
- *  empty/none-picked refinement returns null = whole Model (no condition). */
-export function finalizeRefinement(ref: TargetRefinement | null | undefined): TargetRefinement | null {
-  if (!ref) return null;
-  if (ref.scope === 'variant' && (ref.sizeCodes?.length ?? 0) > 0) return { scope: 'variant', sizeCodes: ref.sizeCodes };
-  if (ref.scope === 'compartment' && (ref.compartments?.length ?? 0) > 0) return { scope: 'compartment', compartments: ref.compartments };
-  if (ref.scope === 'combo' && (ref.comboIds?.length ?? 0) > 0) return { scope: 'combo', comboIds: ref.comboIds };
-  return null;
-}
 
 const chipStyle = (on: boolean): React.CSSProperties => ({
   display: 'inline-flex',
@@ -260,7 +210,7 @@ export function RuleTargetPicker({
           {(byCategory[cat] ?? []).map((m) => {
             const entry = entryFor(m.id);
             const modelCombos = cat === 'SOFA'
-              ? combos.filter((cb) => cb.baseModel?.toUpperCase() === m.model_code.toUpperCase() && !cb.deletedAt)
+              ? combosOfModel(m, combos)
               : [];
             return (
               <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', padding: '4px 0', flexWrap: 'wrap' }}>
@@ -270,7 +220,7 @@ export function RuleTargetPicker({
                     checked={Boolean(entry)}
                     onChange={(e) => upsert(m.id, e.target.checked ? { modelId: m.id, scope: 'model' } : null)}
                   />{' '}
-                  {modelLabel(m)}
+                  {ruleModelLabel(m)}
                 </label>
                 {entry && (
                   <RuleTargetRefinement

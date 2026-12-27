@@ -35,6 +35,11 @@ describe('sofa cart summary', () => {
     expect(cartSummary({ ...sofa, fabricId: undefined, fabricLabel: undefined, colourId: undefined, colourLabel: undefined })).not.toContain('KIV');
   });
 
+  it('writes inches only after a number', () => {
+    expect(cartSummary({ ...sofa, depth: 'Flat' })).toContain('/ SEAT Flat /');
+    expect(cartSummary({ ...sofa, depth: 'DEFAULT' })).toContain('/ SEAT DEFAULT /');
+  });
+
   it('preserves a legacy bundle facing direction while listing each option once', () => {
     const summary = cartSummary({ ...sofa, cells: undefined, summary: '2+L · L shape · R-facing · 28" · EZ/EZ002' });
     expect(summary).toBe('2+L · L shape · R-facing · EZ / EZ002 / SEAT 28" / LEG 6"');

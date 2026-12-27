@@ -20,6 +20,7 @@ import {
   Store,
   Rocket,
   BookOpen,
+  Bot,
   type LucideIcon,
 } from 'lucide-react';
 import { fmtRM } from '@2990s/shared';
@@ -30,11 +31,13 @@ import { useStaff, isPosSalesRole } from '../lib/staff';
 import { useHrAccess, useMaintainAccess, useMarketingAccess } from '../lib/houzs-perms';
 import { useMarketingState } from '../lib/marketing-api';
 import { useStories } from '../lib/product-story-api';
-import { isReady, storyModels } from '../components/story/story-model';
+import { useAiMe } from '../lib/ai-connector-api';
+import { LOOK, isReady, seriesName, storyModels, type Series } from '../components/story/story-model';
 import { authedFetchRaw, IS_HOUZS } from '../lib/apiClient';
 import { useCart, cartHasSofa, cartHasMainNonSofa, type FlatConfigSnapshot } from '../state/cart';
 import { fmtAccessoryPrice } from '../lib/sofa-accessories';
 import { preloadConfiguratorRoute } from '../lib/configurator-route';
+import { CategoryArtwork } from '../components/CategoryArtwork';
 import { Topbar } from '../components/Topbar';
 import { CustomerOrderFab } from '../components/CustomerOrderFab';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -75,40 +78,6 @@ const MOBILE_CATEGORIES = [
   { id: 'sofa', label: 'Sofa' },
   { id: 'accessory', label: 'Accessories' },
 ] as const;
-
-function CategoryArtwork({ category }: { category: typeof MOBILE_CATEGORIES[number]['id'] }) {
-  return (
-    <svg width="42" height="42" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {category === 'all' && <>
-        <rect x="8" y="8" width="13" height="13" rx="3" fill="currentColor" fillOpacity=".12" />
-        <rect x="27" y="8" width="13" height="13" rx="3" />
-        <rect x="8" y="27" width="13" height="13" rx="3" />
-        <rect x="27" y="27" width="13" height="13" rx="3" fill="currentColor" fillOpacity=".12" />
-      </>}
-      {category === 'mattress' && <>
-        <path d="M7 20 25 10 41 19 23 30Z" fill="currentColor" fillOpacity=".08" />
-        <path d="M7 20v9l16 9 18-11v-8M23 30v8M7 25l16 9 18-11" />
-        <path d="m18 19 3 2m6-6 3 2m-5 7 3 2m6-6 3 2" />
-      </>}
-      {category === 'bedframe' && <>
-        <rect x="8" y="8" width="32" height="14" rx="3" fill="currentColor" fillOpacity=".12" />
-        <path d="M8 20 4 34h40l-4-14M4 34v6m40-6v6M8 34v5m32-5v5M11 25h26M9 30h30M17 22l-2 10m16-10 2 10M24 22v10" />
-        <path d="M4 34v3h40v-3" />
-      </>}
-      {category === 'sofa' && <>
-        <rect x="10" y="11" width="28" height="19" rx="5" fill="currentColor" fillOpacity=".08" />
-        <path d="M24 12v15M11 27h26" />
-        <path d="M9 23a4 4 0 0 0-4 4v9h38v-9a4 4 0 0 0-8 0v4H13v-4a4 4 0 0 0-4-4Z" fill="currentColor" fillOpacity=".12" />
-        <path d="M10 36v4m28-4v4" />
-      </>}
-      {category === 'accessory' && <>
-        <path d="M16 9c6 2 14 2 20 0-2 6-2 14 0 20-6-2-14-2-20 0 2-6 2-14 0-20Z" fill="currentColor" fillOpacity=".08" />
-        <path d="M8 20c7 2 14 2 21 0-2 6-2 13 0 19-7-2-14-2-21 0 2-6 2-13 0-19Z" fill="var(--c-cream)" />
-        <path d="M13 25c3 1 8 1 11 0m-11 9c3-1 8-1 11 0" />
-      </>}
-    </svg>
-  );
-}
 
 const productInitial = (name: string): string =>
   name?.trim()?.charAt(0)?.toUpperCase() ?? '?';
@@ -253,6 +222,13 @@ export const Catalog = () => {
     [stories.data],
   );
   const missingStories = stories.data ? storyModels(models.data ?? []).filter((m) => !storied.has(m.id)).length : 0;
+  /* AI CONNECTOR (owner 2026-12-25): for whoever runs it, and whoever it is open to. */
+  const { data: ai } = useAiMe(catalog.data !== undefined);
+  /* A card's badge is the product's series (owner 2026-12-25), or its brand when it
+     is in none. None at all until the series are in: a badge must not change in
+     front of a customer. When they cannot load, every card shows its brand. */
+  const seriesOf = stories.data?.seriesOf;
+  const seriesList = stories.data?.series;
   useMfgCatalogRealtime();
   const allCategories = useCategoriesAll();
 
@@ -363,16 +339,18 @@ export const Catalog = () => {
       }
       if (activeBranding !== 'all' && p.branding !== activeBranding) return false;
       if (q) {
+        const series = seriesOf?.[p.modelKey];
         const hit =
           p.name.toLowerCase().includes(q) ||
           p.skuCodes.some((s) => s.toLowerCase().includes(q)) ||
+          (!!series && seriesName(seriesList, series).toLowerCase().includes(q)) ||
           (p.description?.toLowerCase().includes(q) ?? false) ||
           (p.branding?.toLowerCase().includes(q) ?? false);
         if (!hit) return false;
       }
       return true;
     });
-  }, [cards, activeCat, activeBranding, query, liveCats]);
+  }, [cards, activeCat, activeBranding, query, liveCats, seriesOf, seriesList]);
 
   const brandGroups = useMemo(() => groupByBranding(filtered), [filtered]);
 
@@ -460,7 +438,8 @@ export const Catalog = () => {
         </Link>
         <Link to="/products" className={styles.sideItem}>
           <Package size={16} strokeWidth={1.75} />
-          <span className={styles.sideLabel}>Products</span>
+          {/* The phone's menu has "Products" at its top already: this catalog (owner 2026-12-27). */}
+          <span className={styles.sideLabel}>{isPhone ? 'Products & prices' : 'Products'}</span>
         </Link>
         <Link to="/sales-order-maintenance" className={styles.sideItem}>
           <Settings size={16} strokeWidth={1.75} />
@@ -508,6 +487,16 @@ export const Catalog = () => {
           <BookOpen size={16} strokeWidth={1.75} />
           <span className={styles.sideLabel}>Product story</span>
           {missingStories > 0 && <span className={styles.sideBadge} aria-label={`${missingStories} products have no info yet`}>{missingStories}</span>}
+        </Link>
+      </>
+    )}
+
+    {ai && (ai.manager || ai.level !== 'off') && (
+      <>
+        <div className={styles.sideHeading}>System</div>
+        <Link to="/ai-connector" className={styles.sideItem}>
+          <Bot size={16} strokeWidth={1.75} />
+          <span className={styles.sideLabel}>AI Connector</span>
         </Link>
       </>
     )}
@@ -709,10 +698,13 @@ export const Catalog = () => {
                     </span>
                   </header>
                   <div className={styles.grid}>
-                    {items.map((p, itemIndex) => (
-                      <ProductCard
+                    {items.map((p, itemIndex) => {
+                      const series = seriesOf?.[p.modelKey] ?? 0;
+                      return <ProductCard
                         key={p.modelKey}
                         p={p}
+                        series={series}
+                        badge={stories.isLoading ? null : series ? seriesName(seriesList, series) : p.branding}
                         eagerPhoto={groupIndex === 0 && itemIndex < 4}
                         blocked={
                           (p.categoryId === 'sofa' && hasMainNonSofa) ||
@@ -721,8 +713,8 @@ export const Catalog = () => {
                         addToOrder={addToOrderParam}
                         story={storied.has(p.modelKey)}
                         canEditStory={canUseMarketing}
-                      />
-                    ))}
+                      />;
+                    })}
                   </div>
                 </section>
               ))
@@ -738,7 +730,7 @@ export const Catalog = () => {
   );
 };
 
-interface SellingCardProps { p: CatalogCard; blocked?: boolean; addToOrder?: string; eagerPhoto: boolean }
+interface SellingCardProps { p: CatalogCard; /** 0 = none: the badge is the brand. */ series: Series; badge: string | null; blocked?: boolean; addToOrder?: string; eagerPhoto: boolean }
 
 /** A product with a story keeps its card exactly as it was, with a row under it
  *  that opens the story. */
@@ -755,7 +747,7 @@ const ProductCard = memo(function ProductCard({ story, canEditStory, ...card }: 
   );
 });
 
-function SellingCard({ p, blocked = false, addToOrder, eagerPhoto }: SellingCardProps) {
+function SellingCard({ p, series, badge, blocked = false, addToOrder, eagerPhoto }: SellingCardProps) {
   // PR — Commander wanted a "Configure" affordance even when SKUs are not
   // wired into the production configurator yet. For now the card links to
   // the Configurator route using the lead SKU's id; the Configurator will
@@ -815,8 +807,9 @@ function SellingCard({ p, blocked = false, addToOrder, eagerPhoto }: SellingCard
         {!p.photoUrl && (
           <span className={styles.photoFallback}>{productInitial(p.name)}</span>
         )}
-        {p.branding && (
-          <span className={styles.photoBadge} data-brand={p.branding.toLowerCase()}>{p.branding}</span>
+        {badge && (series
+          ? <span className={styles.photoBadge} style={{ background: LOOK[series].bg, color: LOOK[series].series }}>{badge}</span>
+          : <span className={styles.photoBadge} data-brand={badge.toLowerCase()}>{badge}</span>
         )}
         {!p.photoUrl && (
           // PR — show a small "no photo" hint on the placeholder so commander

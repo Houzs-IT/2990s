@@ -22,8 +22,8 @@ vi.mock('../../lib/customer-search', async (original) => ({
 }));
 vi.mock('../../lib/staff', () => ({
   useAllStaff: () => ({ data: [{ id: 'sales-1', name: 'Sales Person' }], isLoading: false }),
-  useStaff: () => ({ data: { role: 'sales' } }),
 }));
+vi.mock('../../lib/houzs-perms', () => ({ SO_ATTRIBUTE_OTHER: '', useHasPerm: () => false }));
 vi.mock('../../lib/so-maintenance/so-dropdown-options-queries', () => ({
   useSoDropdownValues: (_key: string, fallback: unknown) => fallback,
 }));

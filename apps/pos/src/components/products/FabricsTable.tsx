@@ -5,20 +5,25 @@
 //   1. /fabric-tracking standalone page
 //   2. Products → Maintenance → Fabrics sub-tab
 //
-// Columns: Fabric Code · Description · Supplier Code (editable) · Sofa Tier
-// (cycle PRICE_1/2/3 on click) · Bedframe Tier (cycle on click).
+// Columns: Fabric Code · Series · Description · Supplier Code (editable) · Sofa
+// price (the Price 1-4 a sofa in this fabric sells at) · Bedframe cost tier
+// (Houzs's, cycle on click).
 // ----------------------------------------------------------------------------
 
 import { useState } from 'react';
 import { Layers, Check, X, Trash2 } from 'lucide-react';
+import { Button } from '@2990s/design-system';
+import { SOFA_PRICE_TIERS, type SofaPriceTier } from '@2990s/shared';
+import { SOFA_TIER_NAME, SOFA_TIER_SHORT } from '../../lib/sofa-price-tiers';
 import {
+  fabricSofaTier,
+  useSetFabricSofaTier,
   useUpdateFabricTier,
   useUpdateFabricSupplierCode,
   useUpdateFabricDescription,
   useUpdateFabricSeries,
   useDeleteFabric,
   type FabricTier,
-  type FabricTierField,
   type FabricTrackingRow,
 } from '../../lib/products/fabric-queries';
 import styles from './FabricTracking.module.css';
@@ -32,10 +37,69 @@ const TIER_NEXT: Record<FabricTier, FabricTier> = {
   PRICE_1: 'PRICE_2',
   PRICE_2: 'PRICE_1',
   PRICE_3: 'PRICE_1',
+  PRICE_4: 'PRICE_1',
 };
 
 const tierShort = (t: FabricTier | null): string =>
   t ? `Price ${t.replace('PRICE_', '')}` : '—';
+
+const SofaTierSelect = ({ label, value, disabled, onPick }: {
+  label: string;
+  /** null = nothing chosen yet. */
+  value: SofaPriceTier | null;
+  disabled: boolean;
+  onPick: (tier: SofaPriceTier) => void;
+}) => (
+  <select
+    className={styles.tierSelect}
+    aria-label={label}
+    value={value ?? ''}
+    disabled={disabled}
+    onChange={(e) => onPick(e.target.value as SofaPriceTier)}
+  >
+    {value == null && <option value="" disabled>Choose a price</option>}
+    {SOFA_PRICE_TIERS.map((tier) => <option key={tier} value={tier}>{SOFA_TIER_SHORT[tier]}</option>)}
+  </select>
+);
+
+/** Sets the sofa price of every colour in a series at once. */
+export const SeriesSofaPrice = ({ rows }: { rows: FabricTrackingRow[] }) => {
+  const save = useSetFabricSofaTier();
+  const [series, setSeries] = useState('');
+  const [picked, setPicked] = useState<SofaPriceTier | null>(null);
+  const names = [...new Set(rows.flatMap((r) => (r.series ? [r.series] : [])))].sort((a, b) => a.localeCompare(b));
+  const members = rows.filter((r) => series !== '' && r.series === series);
+  const now = new Set(members.map(fabricSofaTier));
+  const tier = picked ?? (now.size === 1 ? [...now][0]! : null);
+  const set = () => {
+    if (!tier || !confirm(`Sofas in all ${members.length} ${series} fabrics will sell at ${SOFA_TIER_NAME[tier]}. Continue?`)) return;
+    save.mutate({ ids: members.map((r) => r.id), tier }, { onSuccess: () => setPicked(null) });
+  };
+
+  return (
+    <div className={styles.seriesPrice}>
+      <span>Sofa price of a whole series</span>
+      <select
+        className={styles.tierSelect}
+        aria-label="Series"
+        value={series}
+        disabled={save.isPending}
+        onChange={(e) => { setSeries(e.target.value); setPicked(null); }}
+      >
+        <option value="">Choose a series</option>
+        {names.map((name) => <option key={name} value={name}>{name}</option>)}
+      </select>
+      <SofaTierSelect label="Sofa price of the series" value={tier} disabled={!series || save.isPending} onPick={setPicked} />
+      <Button
+        variant="secondary" size="sm" onClick={set}
+        disabled={!series || !tier || save.isPending || (now.size === 1 && now.has(tier))}
+      >
+        {save.isPending ? 'Saving…' : 'Set'}
+      </Button>
+      {save.isError && <span role="alert" className={styles.saveError}>Could not save: {save.error.message}</span>}
+    </div>
+  );
+};
 
 export const FabricsTable = ({
   rows,
@@ -80,8 +144,8 @@ export const FabricsTable = ({
             <th>Series</th>
             <th>Description</th>
             <th>Supplier Code</th>
-            <th>Sofa Tier</th>
-            <th>Bedframe Tier</th>
+            <th>Sofa price</th>
+            <th>Bedframe cost tier</th>
             <th />
           </tr>
         </thead>
@@ -107,13 +171,9 @@ export const FabricsTable = ({
 );
 
 const FabricRow = ({ row }: { row: FabricTrackingRow }) => {
+  const setSofaTier = useSetFabricSofaTier();
   const updateTier = useUpdateFabricTier();
   const deleteFabric = useDeleteFabric();
-
-  const cycleTier = (field: FabricTierField, current: FabricTier | null) => {
-    const next = TIER_NEXT[current ?? 'PRICE_2'];
-    updateTier.mutate({ id: row.id, field, tier: next });
-  };
 
   const onDelete = () => {
     if (confirm(`Delete fabric ${row.fabric_code}? This cannot be undone.`)) {
@@ -128,21 +188,22 @@ const FabricRow = ({ row }: { row: FabricTrackingRow }) => {
       <td><DescriptionCell id={row.id} value={row.fabric_description ?? ''} /></td>
       <td><SupplierCodeCell id={row.id} value={row.supplier_code ?? ''} /></td>
       <td>
-        <button
-          type="button"
-          className={styles.tierPicker}
-          onClick={() => cycleTier('sofaPriceTier', row.sofa_price_tier ?? row.price_tier)}
-          title="Click to cycle PRICE_1 → 2 → 3"
-        >
-          {tierShort(row.sofa_price_tier ?? row.price_tier)}
-        </button>
+        <SofaTierSelect
+          label={`Sofa price of ${row.fabric_code}`}
+          value={setSofaTier.isPending ? setSofaTier.variables.tier : fabricSofaTier(row)}
+          disabled={setSofaTier.isPending}
+          onPick={(tier) => setSofaTier.mutate({ ids: [row.id], tier })}
+        />
+        {setSofaTier.isError && <div role="alert" className={styles.saveError}>Could not save: {setSofaTier.error.message}</div>}
       </td>
       <td>
         <button
           type="button"
           className={styles.tierPicker}
-          onClick={() => cycleTier('bedframePriceTier', row.bedframe_price_tier ?? row.price_tier)}
-          title="Click to cycle PRICE_1 → 2 → 3"
+          onClick={() => updateTier.mutate({
+            id: row.id, field: 'bedframePriceTier', tier: TIER_NEXT[row.bedframe_price_tier ?? row.price_tier ?? 'PRICE_2'],
+          })}
+          title="Click to switch between Price 1 and Price 2"
         >
           {tierShort(row.bedframe_price_tier ?? row.price_tier)}
         </button>

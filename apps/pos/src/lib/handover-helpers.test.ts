@@ -8,7 +8,9 @@ import {
   validateConfirmPayment,
   validateSign,
   extraPaymentComplete,
+  paymentForTotal,
   paymentProofRequired,
+  presetOf,
   computeMinCalendarDate,
   computeAddonTotal,
   firstName,
@@ -375,6 +377,47 @@ describe('validateConfirmPayment', () => {
         merchantProvider: null, installmentMonths: null, slipUploadSessionId: null };
       expect(extraPaymentComplete(cash)).toBe(true);
     });
+  });
+});
+
+/* Owner 2026-12-27: after "Update price" or a voucher the amount stayed on the old figure with
+   "Full payment" lit, and the order was booked with less money than it said. */
+describe('paymentForTotal', () => {
+  const paying = (over: Partial<HandoverForm>): HandoverForm => ({ ...baseForm, paymentTotal: 3780, paymentPreset: 'full', amountPaid: 3780, signed: true, acknowledgedTerms: true, ...over });
+
+  it('fills in the whole total the first time, and changes nothing while the total stays', () => {
+    const first = paymentForTotal({ ...baseForm, paymentPreset: 'full', amountPaid: 0 }, 3780);
+    expect(first).toMatchObject({ paymentTotal: 3780, amountPaid: 3780 });
+    expect(paymentForTotal(paying({ paymentRecorded: true }), 3780)).toBeNull();
+    expect(paymentForTotal(paying({ paymentTotal: NaN }), NaN)).toBeNull();
+  });
+
+  it('moves the amount of a button with the total, and the new total is signed for', () => {
+    expect(paymentForTotal(paying({}), 3280)).toEqual({ paymentTotal: 3280, amountPaid: 3280, paymentRecorded: false, signed: false, acknowledgedTerms: false });
+    expect(paymentForTotal(paying({ paymentPreset: 'half', amountPaid: 1890 }), 3281)).toMatchObject({ amountPaid: 1641 });
+    expect(paymentForTotal(paying({ paymentPreset: 'seventy', amountPaid: 2646 }), 4780)).toMatchObject({ amountPaid: 3346 });
+    expect(paymentForTotal(paying({}), 0)).toMatchObject({ amountPaid: 0 });
+  });
+
+  it('leaves an amount that was typed', () => {
+    expect(paymentForTotal(paying({ paymentPreset: 'custom', amountPaid: 2000 }), 4780)).not.toHaveProperty('amountPaid');
+  });
+
+  it('never claims more than was confirmed as received: that amount stays and is confirmed again', () => {
+    const got = { ...paying({ paymentRecorded: true }), ...paymentForTotal(paying({ paymentRecorded: true }), 4780) };
+    expect(got).toMatchObject({ amountPaid: 3780, paymentPreset: 'custom', paymentRecorded: false, signed: false });
+    expect(presetOf(got.amountPaid, 4780)).toBe('custom');
+    expect(validateConfirmPayment({ ...got, paymentMethod: 'cash' }, 4780, 0)).toBe(false);
+    // It does not follow what comes after either.
+    expect(paymentForTotal(got, 3780)).toMatchObject({ paymentTotal: 3780 });
+    expect(paymentForTotal(got, 3780)).not.toHaveProperty('amountPaid');
+  });
+});
+
+describe('presetOf', () => {
+  it('names the button an amount is that of', () => {
+    expect([2990, 1495, 2093, 2000, 0].map((n) => presetOf(n, 2990))).toEqual(['full', 'half', 'seventy', 'custom', 'custom']);
+    expect(presetOf(0, 0)).toBe('full'); // a free order
   });
 });
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { BUNDLES } from '@2990s/shared';
 import type { SofaAccessoryOption } from '../lib/sofa-accessories';
@@ -33,7 +33,12 @@ describe('Quick Pick card actions', () => {
     expect(select).toHaveBeenCalledExactlyOnceWith(item);
     fireEvent.click(screen.getByRole('button', { name: /Edit in Customize/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Mirror left to right' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Quick Pick' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    const ask = within(screen.getByRole('group', { name: 'Remove Quick Pick' }));
+    fireEvent.click(ask.getByRole('button', { name: 'Keep' }));
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Remove Quick Pick' })).getByRole('button', { name: 'Remove' }));
     expect(edit).toHaveBeenCalledExactlyOnceWith(item);
     expect(remove).toHaveBeenCalledExactlyOnceWith(item);
     expect(mirror).toHaveBeenCalledOnce();
@@ -80,5 +85,51 @@ describe('Quick Pick card actions', () => {
     expect(container.querySelectorAll('[data-accessory-id="saved-cushion"]')).toHaveLength(2);
     // The sofa itself is symmetric, but an accessory on one side can be mirrored.
     expect(screen.getByRole('button', { name: 'Mirror left to right' })).toBeInTheDocument();
+  });
+});
+
+// Owner 2026-12-25: 「明明我 save quick pick 的话是 save 给全部人的」. The bin on the card
+// read as a lock, and the picks saved as his own alone had no way to everyone.
+describe('Quick Picks everyone sees, and one person’s own', () => {
+  const pick = (id: string, source: 'global' | 'personal') => ({ id, source, label: id, modules: [['7FT']], depth: 'DEFAULT' });
+  const shared = pick('Shared', 'global');
+  const own = pick('Own', 'personal');
+  const share = vi.fn();
+  const remove = vi.fn();
+  const show = (picked: { id: string }, canCurate: boolean) => {
+    cleanup();
+    share.mockReset();
+    remove.mockReset();
+    render(
+      <SofaQuickPick isLoading={false} rows={[]} picked={null} onPick={vi.fn()} quickFlip="R" onFlipChange={vi.fn()}
+        depth="DEFAULT" maxDepth="DEFAULT" globalQuickPicks={[shared]} personalQuickPicks={[own]} pickedQuickPickId={picked.id}
+        canCurate={canCurate} onQuickPickShare={share} onQuickPickDelete={remove} />,
+    );
+    return screen.getAllByRole('button').map((b) => b.textContent!.trim()).filter((t) => /^(Edit|Share with|Remove)/.test(t));
+  };
+
+  it('offers a salesperson nothing on a shared pick but to use it, and only Remove on their own', () => {
+    expect(show(shared, false)).toEqual(['Edit in Customize →']);
+    expect(show(own, false)).toEqual(['Edit in Customize →', 'Remove']);
+    expect(screen.getByText(/only you see these/)).toBeInTheDocument();
+  });
+
+  it('lets whoever may edit Products share their own, and remove a shared one for everyone', () => {
+    expect(show(own, true)).toEqual(['Edit in Customize →', 'Share with everyone', 'Remove']);
+    fireEvent.click(screen.getByRole('button', { name: 'Share with everyone' }));
+    expect(share).toHaveBeenCalledExactlyOnceWith(own);
+
+    expect(show(shared, true)).toEqual(['Edit in Customize →', 'Remove']);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(screen.getByRole('group', { name: 'Remove Quick Pick' })).toHaveTextContent('Remove it for everyone?');
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('says so when Houzs refuses, and leaves the card as it was', async () => {
+    show(own, true);
+    share.mockRejectedValue(new Error('403 Forbidden'));
+    fireEvent.click(screen.getByRole('button', { name: 'Share with everyone' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not share it. 403 Forbidden');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Share with everyone' })).toBeEnabled());
   });
 });

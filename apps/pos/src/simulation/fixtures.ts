@@ -1,21 +1,43 @@
+import type { SofaPriceTier } from '@2990s/shared';
+
 /** Fictional, local-only data for exercising the real POS screens. Prices use
  * the existing API's sen/RM units. No live identifiers, customer data or URLs. */
 export const SIMULATION_STAFF = { id: 'demo-sales', staffCode: 'DEMO', staff_code: 'DEMO', name: 'Demo Sales', role: 'sales', initials: 'DS', color: '#AD461B', showroomId: 'demo-showroom', has_pin: true };
+/** The other two sellers of simulation/commission.ts, for the handover's Salesperson. */
+export const SIMULATION_COLLEAGUES = [
+  { ...SIMULATION_STAFF, id: 'demo-sales-2', staffCode: 'DEMO2', staff_code: 'DEMO2', name: 'Second Seller', initials: 'SS' },
+  { ...SIMULATION_STAFF, id: 'demo-sales-3', staffCode: 'DEMO3', staff_code: 'DEMO3', name: 'Floor Lead', initials: 'FL' },
+];
 export const DEMO_PWP_CODE = 'PWP-DEMO-BED';
 const timestamp = '2026-09-01T00:00:00.000Z';
 const fabricCodes = {
   CG: ['CG-001', 'CG-002', 'CG-003', 'CG-004'],
   EZ: Array.from({ length: 12 }, (_, i) => `EZ${String(i + 1).padStart(3, '0')}`),
   BF: Array.from({ length: 18 }, (_, i) => `BF-${String(i + 1).padStart(2, '0')}`).filter((x) => x !== 'BF-15'),
+  LHL: ['LHL-01', 'LHL-02'],
+  LFL: ['LFL-01', 'LFL-02'],
 };
+/** The Price 1-4 sofas in each fabric sell at. As in production, ordinary
+ *  fabrics are Price 2, where the usual prices are. */
+export const fabricSofaTier = (code: string): SofaPriceTier =>
+  code.startsWith('LFL') ? 'PRICE_4' : code.startsWith('LHL') ? 'PRICE_3' : 'PRICE_2';
 export const moduleCodes = ['1A(LHF)', '1A(RHF)', '1B(LHF)', '1B(RHF)', '1NA', '1S', '2A(LHF)', '2A(RHF)', '2NA', 'CNR', 'STOOL'];
-const lengthCodes = ['7FT', '6FT', '5FT', '4FT'];
+const lengthCodes = ['7FT', '6FT', '5FT', '4FT', 'CURVE'];
+const lengthPrices = [329000, 299000, 259000, 229000, 349000];
+// NORDA is on at three seat sizes and priced unevenly, as 9081 was (owner
+// 2026-12-25, lib/sofa-offer.ts): everything at 30", only the 2S at 36", and at
+// 26" the 1A and 2A only as a set. Its canvas offers just that.
+const nordaPrices: Record<string, Record<string, number>> = {
+  '1NA': { '30': 139000 }, '2S': { '26': 269000, '30': 279000, '36': 299000 },
+  '1A(LHF)': { '30': 159000 }, '1A(RHF)': { '30': 159000 }, '2A(LHF)': { '30': 289000 }, '2A(RHF)': { '30': 289000 },
+  'L(LHF)': { '30': 209000 }, 'L(RHF)': { '30': 209000 },
+};
 const gaps = Array.from({ length: 17 }, (_, i) => `${i + 4}`);
 const legs = ['No Leg', '1', '2', '4'];
 const divans = ['4', '5', '6', '8', '10', '12', '14', '16'];
 const commonModel = { active: true, branding: '2990', created_at: timestamp, updated_at: timestamp, photo_url: null, default_free_gifts: [] };
 export const models = [
-  { ...commonModel, id: 'demo-model-booqit', name: 'BOOQIT', model_code: 'BOOQIT', category: 'SOFA', description: 'Modular comfort, arranged your way.', allowed_options: { compartments: moduleCodes, sizes: ['24', '28'], fabrics: [...fabricCodes.CG, ...fabricCodes.EZ], leg_heights: ['6'], specials: ['SOFA-FULL', 'PACK-BACK'], sofa_accessories: ['demo-model-back-cushion', 'demo-model-sand-back', 'demo-model-arm'] } },
+  { ...commonModel, id: 'demo-model-booqit', name: 'BOOQIT', model_code: 'BOOQIT', category: 'SOFA', description: 'Modular comfort, arranged your way.', allowed_options: { compartments: moduleCodes, sizes: ['24', '28'], fabrics: [...fabricCodes.CG, ...fabricCodes.EZ, ...fabricCodes.LHL, ...fabricCodes.LFL], leg_heights: ['6'], specials: ['SOFA-FULL', 'PACK-BACK'], sofa_accessories: ['demo-model-back-cushion', 'demo-model-sand-back', 'demo-model-long-pillow', 'demo-model-arm'] } },
   { ...commonModel, id: 'demo-model-akka', name: 'AKKA-FIRM', model_code: 'AKKA-FIRM', category: 'MATTRESS', description: 'Firm support. Queen and King sizes.', allowed_options: { sizes: ['Q', 'K'], thickness: '31' } },
   { ...commonModel, id: 'demo-model-aria', name: 'ARIA', model_code: 'ARIA', category: 'BEDFRAME', description: 'Choose your fabric, gap, legs and divan height.', allowed_options: { sizes: ['Q', 'K'], fabrics: fabricCodes.BF, gaps, leg_heights: legs, divan_heights: divans, specials: ['DIVAN-COVER', 'HB-COVER', 'DRAWER-L', 'DRAWER-R', 'DRAWER-F', 'HB-STRAIGHT'] } },
   { ...commonModel, id: 'demo-model-protector-k', name: 'King waterproof mattress protector', model_code: 'PROTECTOR-K', category: 'ACCESSORY', description: 'Waterproof protection for a King mattress', allowed_options: {} },
@@ -26,7 +48,8 @@ export const models = [
   { ...commonModel, id: 'demo-model-back-cushion', name: 'Back cushion', model_code: 'DEMO-BC', category: 'FABRIC_ACCESSORY', description: 'Loose back cushion in the sofa fabric', allowed_options: { placement: { role: 'back' } } },
   { ...commonModel, id: 'demo-model-sand-back', name: 'Sand back', model_code: 'DEMO-SB', category: 'FABRIC_ACCESSORY', description: 'Firm support behind a back cushion', allowed_options: { placement: { role: 'back-support' } } },
   { ...commonModel, id: 'demo-model-arm', name: 'Arm rest', model_code: 'DEMO-AR', category: 'FABRIC_ACCESSORY', description: 'Clip-on arm for an armless end', allowed_options: { placement: { role: 'arm', armWidthCm: 20 } } },
-  // A bare base sold by overall length, like 8210 (7FT / 6FT / 5FT / 4FT):
+  // A bare base sold by overall length, like 8210 (7FT / 6FT / 5FT / 4FT) and
+  // 8212, which adds one with round corners (CURVE):
   // no back and no arms of its own — cushions, sand backs and arms are added.
   { ...commonModel, id: 'demo-model-linea', name: 'LINEA', model_code: 'LINEA', category: 'SOFA', description: 'One base, chosen by length.', allowed_options: { compartments: lengthCodes, sizes: ['24', '28'], fabrics: fabricCodes.CG, leg_heights: ['6'], sofa_accessories: ['demo-model-back-cushion', 'demo-model-sand-back', 'demo-model-arm'] } },
   // A Sofa Accessory switched off "On the sofa": sold on its own from the
@@ -36,6 +59,10 @@ export const models = [
   // tablet (Houzs scm/lib/new-sku-pos-active.ts) until Modular's Show in POS
   // turns them on (lib/products/show-in-pos.ts).
   { ...commonModel, id: 'demo-model-throw', name: 'Throw blanket', model_code: 'DEMO-TB', category: 'ACCESSORY', description: 'Knitted throw for the sofa', allowed_options: {} },
+  // The same for a Sofa Accessory — off the tablet's shelf, nothing set on its
+  // card. BOOQIT ticks it, and that is all its canvas asks.
+  { ...commonModel, id: 'demo-model-long-pillow', name: 'Long pillow (12"x24")', model_code: 'DEMO-LP', category: 'FABRIC_ACCESSORY', description: 'Lumbar pillow in the sofa fabric', allowed_options: {} },
+  { ...commonModel, id: 'demo-model-norda', name: 'NORDA', model_code: 'NORDA', category: 'SOFA', description: 'Three seat sizes, not all of them priced.', allowed_options: { compartments: Object.keys(nordaPrices), sizes: ['26', '30', '36'], fabrics: fabricCodes.CG, leg_heights: ['6'] } },
 ];
 const sku = (id: string, code: string, name: string, category: string, modelIndex: number, price: number, size: string | null = null, pwp: number | null = null) => ({
   id, code, name, category, model_id: models[modelIndex]!.id, base_model: models[modelIndex]!.model_code, description: models[modelIndex]!.description ?? 'Fictional demonstration product', branding: '2990', size_code: size, size_label: size === 'K' ? 'King · 183×190 cm' : size === 'Q' ? 'Queen · 152×190 cm' : null,
@@ -43,7 +70,12 @@ const sku = (id: string, code: string, name: string, category: string, modelInde
 });
 const modulePrices = [199000, 199000, 199000, 199000, 149000, 199000, 299000, 299000, 249000, 149000, 99000];
 export const products = [
-  ...moduleCodes.map((code, i) => ({ ...sku(`mfg-demo-booqit-${i}`, `BOOQIT-${code}`, `BOOQIT ${code}`, 'SOFA', 0, modulePrices[i]!), seat_height_prices: ['24', '28'].map((height) => ({ height, tier: 'PRICE_1', sellingPriceSen: modulePrices[i]! })) })),
+  // Full leather (Price 4) costs RM 1,000 more a module; half leather has no
+  // price of its own, so it sells at Price 2.
+  ...moduleCodes.map((code, i) => ({ ...sku(`mfg-demo-booqit-${i}`, `BOOQIT-${code}`, `BOOQIT ${code}`, 'SOFA', 0, modulePrices[i]!), seat_height_prices: ['24', '28'].flatMap((height) => [
+    { height, tier: 'PRICE_2', sellingPriceSen: modulePrices[i]! },
+    { height, tier: 'PRICE_4', sellingPriceSen: modulePrices[i]! + 100000 },
+  ]) })),
   sku('mfg-demo-akka-k', 'AKKA-FIRM MATT (K)', '2990 AKKA-FIRM MATTRESS (183X190X31CM)', 'MATTRESS', 1, 299000, 'K'),
   sku('mfg-demo-akka-q', 'AKKA-FIRM MATT (Q)', '2990 AKKA-FIRM MATTRESS (152X190X31CM)', 'MATTRESS', 1, 299000, 'Q'),
   sku('mfg-demo-aria-k', 'ARIA-(K)', 'ARIA BEDFRAME KING', 'BEDFRAME', 2, 299000, 'K', 149000),
@@ -54,17 +86,23 @@ export const products = [
   sku('mfg-demo-back-cushion', 'DEMO-BC', 'Back cushion', 'FABRIC_ACCESSORY', 6, 13500),
   sku('mfg-demo-sand-back', 'DEMO-SB', 'Sand back', 'FABRIC_ACCESSORY', 7, 16050),
   sku('mfg-demo-arm', 'DEMO-AR', 'Arm rest', 'FABRIC_ACCESSORY', 8, 8000),
-  ...lengthCodes.map((code, i) => ({ ...sku(`mfg-demo-linea-${i}`, `LINEA-${code}`, `LINEA ${code}`, 'SOFA', 9, [329000, 299000, 259000, 229000][i]!), seat_height_prices: ['24', '28'].map((height) => ({ height, tier: 'PRICE_1', sellingPriceSen: [329000, 299000, 259000, 229000][i]! })) })),
+  ...lengthCodes.map((code, i) => ({ ...sku(`mfg-demo-linea-${i}`, `LINEA-${code}`, `LINEA ${code}`, 'SOFA', 9, lengthPrices[i]!), seat_height_prices: ['24', '28'].map((height) => ({ height, tier: 'PRICE_2', sellingPriceSen: lengthPrices[i]! })) })),
   sku('mfg-demo-square-pillow', 'DEMO-SP', 'Square pillow', 'FABRIC_ACCESSORY', 10, 3950),
   { ...sku('mfg-demo-throw', 'DEMO-TB', 'Throw blanket', 'ACCESSORY', 11, 12900), pos_active: false },
+  { ...sku('mfg-demo-long-pillow', 'DEMO-LP', 'Long pillow (12"x24")', 'FABRIC_ACCESSORY', 12, 9500), pos_active: false },
+  // No flat price, as on live: a sofa module is priced by seat size only.
+  ...Object.entries(nordaPrices).map(([code, bySeat], i) => ({ ...sku(`mfg-demo-norda-${i}`, `NORDA-${code}`, `NORDA ${code}`, 'SOFA', 13, 0), seat_height_prices: Object.entries(bySeat).map(([height, sellingPriceSen]) => ({ height, tier: 'PRICE_2', sellingPriceSen })) })),
 ];
 export const categories = [['sofa', 'Sofas', 'sofa'], ['mattress', 'Mattresses', 'bed-double'], ['bedframe', 'Bedframes', 'bed'], ['accessory', 'Accessories', 'package']].map(([id, label, icon], sortOrder) => ({ id, label, icon, tbc: false, sortOrder }));
-export const fabrics = [['CG', 'CG', 'PRICE_1'], ['EZ', 'EZ', 'PRICE_2'], ['BF', 'BF', 'PRICE_1']].map(([id, label, tier], sortOrder) => ({ id, label, tier: 'standard', defaultSurcharge: 0, active: true, sortOrder, sofaTier: tier, bedframeTier: tier }));
+export const fabrics = [['CG', 'CG', 'PRICE_1'], ['EZ', 'EZ', 'PRICE_2'], ['BF', 'BF', 'PRICE_1'], ['LHL', 'NAPPA-HL', 'PRICE_1'], ['LFL', 'NAPPA-FL', 'PRICE_1']].map(([id, label, tier], sortOrder) => ({ id, label, tier: 'standard', defaultSurcharge: 0, active: true, sortOrder, sofaTier: tier, bedframeTier: tier }));
 const colours = ['#e5dfd1', '#c5b9a8', '#8c9291', '#5e6565', '#a39883', '#e6ddd0', '#b8c4b7', '#8b9ea1', '#b7aa9f', '#6e7674', '#747578', '#444c53'];
 export const fabricColours = Object.entries(fabricCodes).flatMap(([fabricId, codes]) => codes.map((colourId, sortOrder) => ({ fabricId, colourId, label: ['Pearl', 'Sand', 'Stone', 'Grey'][sortOrder % 4], swatchHex: colours[sortOrder % colours.length], active: true, sortOrder })));
 const option = (value: string, sellingPriceSen = 0) => ({ value, sellingPriceSen, priceSen: 0, active: true });
 export const maintenance = {
-  gaps, legHeights: legs.map((v) => option(v)), divanHeights: divans.map((v) => option(v, Math.max(0, Number(v) - 8) / 2 * 12500)), totalHeights: [], specials: [], sofaSpecials: [], sofaLegHeights: [option('6')], sofaSizes: ['24', '28'],
+  gaps, legHeights: legs.map((v) => option(v)), divanHeights: divans.map((v) => option(v, Math.max(0, Number(v) - 8) / 2 * 12500)), totalHeights: [], specials: [], sofaSpecials: [], sofaLegHeights: [option('6')],
+  // As many as production lists, and in its order: a screen that cannot fit them
+  // all shows it here. The Models still sell 24 and 28.
+  sofaSizes: ['24', '26', '28', '30', '32', '35', '37', 'Flat', 'DEFAULT', '25', '33', '36', '43', '20'],
   // The master pool also carries the chaise ends, so the Marketing component
   // builder shows its 1-Seater / 2-Seater / Chaise groups. No fixture Model
   // ticks them, so the configurator's own palette is unchanged. LINEA's
@@ -77,11 +115,16 @@ export const maintenance = {
   ]),
 };
 export const sizeLibrary = [{ id: 'queen', label: 'Queen', widthCm: 152, lengthCm: 190, sortOrder: 0 }, { id: 'king', label: 'King', widthCm: 183, lengthCm: 190, sortOrder: 1 }];
-export const combos = [
-  { id: 'demo-combo-corner', label: '1B(LHF) + CNR + 2A(RHF)', modules: [['1B(LHF)'], ['CNR'], ['2A(RHF)']] },
+const booqitCombos = [
+  { id: 'demo-combo-corner', label: '1B(LHF) + CNR + 2A(RHF)', modules: [['1B(LHF)'], ['CNR'], ['2A(RHF)']], tierPrices: { PRICE_4: { sellingPricesByHeight: { '24': 549000, '28': 549000 }, pwpPricesByHeight: {} } } },
   { id: 'demo-combo-straight', label: '1A(LHF) + 1NA + 1A(RHF)', modules: [['1A(LHF)'], ['1NA'], ['1A(RHF)']] },
-].map((c) => ({ ...c, baseModel: 'BOOQIT', tier: null, customerId: null, pricesByHeight: {}, sellingPricesByHeight: { '24': 299000, '28': 299000 }, pwpPricesByHeight: { '24': 199000, '28': 199000 }, effectiveFrom: '2020-01-01', deletedAt: null, notes: '', createdAt: timestamp, updatedAt: timestamp, createdBy: null }));
-export const quickPicks = combos.map((c, sortOrder) => ({ id: `pick-${c.id}`, baseModel: 'BOOQIT', label: c.label, modules: c.modules, depth: '28', sortOrder, createdAt: timestamp, createdBy: null }));
+].map((c) => ({ ...c, baseModel: 'BOOQIT', tier: 'PRICE_2' as const, customerId: null, pricesByHeight: {}, sellingPricesByHeight: { '24': 299000, '28': 299000 }, pwpPricesByHeight: { '24': 199000, '28': 199000 }, effectiveFrom: '2020-01-01', deletedAt: null, notes: '', createdAt: timestamp, updatedAt: timestamp, createdBy: null }));
+/** NORDA's 1A + 2A, priced together at 26" and not one by one. */
+export const combos = [...booqitCombos, {
+  ...booqitCombos[1]!, id: 'demo-combo-norda', label: 'NORDA 1A + 2A', baseModel: 'NORDA',
+  modules: [['1A(LHF)', '1A(RHF)'], ['2A(LHF)', '2A(RHF)']], sellingPricesByHeight: { '26': 349000 }, pwpPricesByHeight: {},
+}];
+export const quickPicks = booqitCombos.map((c, sortOrder) => ({ id: `pick-${c.id}`, baseModel: 'BOOQIT', label: c.label, modules: c.modules, depth: '28', sortOrder, createdAt: timestamp, createdBy: null }));
 export const specialAddons = [
   ['SOFA-FULL', 'Sofa Full Fabric', 25000, 'SOFA'], ['PACK-BACK', 'Separate Backrest Packing', 25000, 'SOFA'],
   ['DIVAN-COVER', 'Divan Fully Cover', 12500, 'BEDFRAME'], ['HB-COVER', 'HB Fully Cover', 12500, 'BEDFRAME'],
@@ -105,7 +148,7 @@ export const modelGifts = [{ modelId: 'demo-model-akka', modelName: 'AKKA-FIRM',
 export const pwpRules = [{ id: 'demo-pwp-rule', triggerCategory: 'MATTRESS', triggerEligibleModelIds: ['demo-model-akka'], triggerComboIds: [], triggerSizeCodes: [], triggerCompartments: [], rewardCategory: 'BEDFRAME', eligibleRewardModelIds: ['demo-model-aria'], rewardComboIds: [], rewardSizeCodes: [], rewardCompartments: [], qtyPerTrigger: 1, type: 'pwp', active: true, createdAt: timestamp, updatedAt: timestamp }];
 export const demoPwp = { code: DEMO_PWP_CODE, ruleId: 'demo-pwp-rule', rewardCategory: 'BEDFRAME', eligibleRewardModelIds: ['demo-model-aria'], rewardComboIds: [], type: 'pwp', status: 'AVAILABLE', cartLineKey: null as string | null, triggerItemCode: null as string | null, sourceDocNo: null as string | null, customerId: null as string | null };
 export const demoRewardCodes = [demoPwp,
-  { ...demoPwp, code: 'PWP-DEMO-SOFA', ruleId: 'demo-pwp-sofa-rule', rewardCategory: 'SOFA', eligibleRewardModelIds: ['demo-model-booqit'], rewardComboIds: combos.map((c) => c.id) },
+  { ...demoPwp, code: 'PWP-DEMO-SOFA', ruleId: 'demo-pwp-sofa-rule', rewardCategory: 'SOFA', eligibleRewardModelIds: ['demo-model-booqit'], rewardComboIds: booqitCombos.map((c) => c.id) },
   { ...demoPwp, code: 'PROMO-DEMO-MATT', ruleId: 'demo-promo-rule', rewardCategory: 'MATTRESS', eligibleRewardModelIds: ['demo-model-akka'], type: 'promo' },
 ];
 export const freeItemCampaigns = [{ id: 'demo-free-pillow', name: 'Demo complimentary sleep accessory', active: true, maxFreeQty: 2, eligible: models.filter((m) => m.category === 'ACCESSORY').map((m) => ({ scope: 'model' as const, modelId: m.id })) }];

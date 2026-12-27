@@ -43,10 +43,10 @@ export function useStaff() {
   });
 }
 
-/** POS roles that curate the GLOBAL Quick Pick layer + create Combos on POS
- *  (mirror of the API WRITE_ROLES on /sofa-quick-picks). Anyone else saving a
- *  Quick Pick saves it to their personal per-device store. One source of truth
- *  so the curator predicate can't drift between Configurator + CustomBuilder. */
+/** The POS-role half of "may edit Products, the combos and the Quick Picks everyone
+ *  sees" (mirror of the 2990 API's WRITE_ROLES). Screens ask useMaintainAccess
+ *  (lib/houzs-perms.ts), never this: on Houzs a Title it does not know reads 'sales',
+ *  the owner's included. */
 export const isGlobalCurator = (role: string | undefined): boolean =>
   role === 'sales_director' || role === 'admin' || role === 'super_admin';
 
@@ -121,9 +121,12 @@ export function useSalesStaff(enabled = true) {
   });
 }
 
-export function useAllStaff() {
+/** Everyone active in this company. `onlySales` is the list for a Salesperson field: Houzs
+ *  leaves out the office, the drivers and the lorries' own logins, as in its own order form
+ *  (owner 2026-07-22), and always keeps the caller. */
+export function useAllStaff({ onlySales = false }: { onlySales?: boolean } = {}) {
   return useQuery<StaffOption[]>({
-    queryKey: ['staff', 'all', 'pickable'],
+    queryKey: ['staff', 'all', 'pickable', { onlySales }],
     staleTime: 5 * 60_000,
     queryFn: async () => {
       // Houzs GET /staff/pickable → { staff:[...] } — the company-SCOPED
@@ -134,7 +137,7 @@ export function useAllStaff() {
       // (Scarlett 2026-07-22 leak).
       const { staff } = await authedFetch<{
         staff: Array<{ id: string; name: string; active?: boolean }>;
-      }>('/staff/pickable');
+      }>(`/staff/pickable${onlySales ? '?onlySales=1' : ''}`);
       return (staff ?? [])
         .filter((s) => s.active !== false)
         .map((s) => ({ id: s.id, name: s.name }))

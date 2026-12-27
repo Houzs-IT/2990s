@@ -34,9 +34,8 @@ import {
   useProductModels,
   type ProductModelRow,
 } from '../../lib/products/product-models-queries';
-import { setSkusOnPos, useMaintenanceConfig, type MfgProductRow } from '../../lib/products/mfg-products-queries';
+import { setSkusOnPos, useMaintenanceConfig, useMfgProducts, type MfgProductRow } from '../../lib/products/mfg-products-queries';
 import { isSingleSkuCategory, productCategoryLabel } from '../../lib/products/product-categories';
-import { modelShownInPos } from '../../lib/products/show-in-pos';
 import { useFabricColours, useFabricLibrary, useSpecialAddons } from '../../lib/queries';
 import { useFabricSeriesNames } from '../../lib/fabric-series-queries';
 import { groupFabricSeries } from '../../lib/fabric-series-groups';
@@ -309,12 +308,15 @@ export const ModularBulkDrawer = ({
   category,
   models,
   skusByModelId,
+  hiddenFromPos,
   onClose,
 }: {
   category: string;
   /** The category's Models, as its section in Modular lists them. */
   models: readonly ProductModelRow[];
   skusByModelId: ReadonlyMap<string, readonly MfgProductRow[]>;
+  /** The mark its card carries. */
+  hiddenFromPos: (m: ProductModelRow) => boolean;
   onClose: () => void;
 }) => {
   const qc = useQueryClient();
@@ -326,6 +328,7 @@ export const ModularBulkDrawer = ({
   const isSofaAccessory = category === 'FABRIC_ACCESSORY';
   // What a sofa's ticked accessory ids offer on its canvas.
   const accessoryModels = useProductModels({ category: 'FABRIC_ACCESSORY', enabled: isSofa });
+  const accessorySkus = useMfgProducts({ category: 'FABRIC_ACCESSORY', enabled: isSofa });
   const fabricLib = useFabricLibrary();
   const fabricColours = useFabricColours();
   const fabricSeriesNames = useFabricSeriesNames();
@@ -343,8 +346,8 @@ export const ModularBulkDrawer = ({
 
   const cfg = masterCfg.data?.data ?? null;
   const ctx = useMemo<BulkContext | null>(
-    () => (cfg ? { cfg, accessories: (accessoryModels.data ?? []).map(bulkAccessoryOf) } : null),
-    [cfg, accessoryModels.data],
+    () => (cfg ? { cfg, accessories: (accessoryModels.data ?? []).map(bulkAccessoryOf), accessorySkus: accessorySkus.data ?? [] } : null),
+    [cfg, accessoryModels.data, accessorySkus.data],
   );
   const pickedRows = useMemo(() => models.filter((m) => picked.has(m.id)), [models, picked]);
   const bulkModels = useMemo(
@@ -511,7 +514,7 @@ export const ModularBulkDrawer = ({
                   style={{ accentColor: 'var(--c-ink)', margin: 0, flexShrink: 0 }}
                 />
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
-                {isFlat && !modelShownInPos(m.active, skusByModelId.get(m.id) ?? []) && (
+                {isFlat && hiddenFromPos(m) && (
                   <EyeOff size={16} strokeWidth={1.75} aria-label="Hidden from POS" style={{ flexShrink: 0, color: 'var(--fg-muted)' }} />
                 )}
               </label>
@@ -534,19 +537,22 @@ export const ModularBulkDrawer = ({
           <p className={pageStyles.eyebrow}>Pick at least one model to change its options.</p>
         ) : isFlat ? (
           <>
-            <BulkSwitch
-              title="Show in POS"
-              detail={showTally.on === showTally.of
-                ? 'On — sales staff can add them to an order.'
-                : showTally.on === 0
-                  ? 'Off — hidden from the POS catalog.'
-                  : `On for ${showTally.on} of ${showTally.of} picked models.`}
-              tally={showTally}
-              changed={changed({ kind: 'showInPos' })}
-              onToggle={() => toggle({ kind: 'showInPos' })}
-              onIcon={<Eye size={16} strokeWidth={1.75} />}
-              offIcon={<EyeOff size={16} strokeWidth={1.75} />}
-            />
+            {/* Not an option of a Sofa Accessory on the sofa (show-in-pos.ts). */}
+            {showTally.of > 0 && (
+              <BulkSwitch
+                title="Show in POS"
+                detail={showTally.on === showTally.of
+                  ? 'On — sales staff can add them to an order.'
+                  : showTally.on === 0
+                    ? 'Off — hidden from the POS catalog.'
+                    : `On for ${showTally.on} of ${showTally.of} picked models.`}
+                tally={showTally}
+                changed={changed({ kind: 'showInPos' })}
+                onToggle={() => toggle({ kind: 'showInPos' })}
+                onIcon={<Eye size={16} strokeWidth={1.75} />}
+                offIcon={<EyeOff size={16} strokeWidth={1.75} />}
+              />
+            )}
             {isSofaAccessory && (
               <BulkSwitch
                 title="On the sofa"
@@ -573,7 +579,8 @@ export const ModularBulkDrawer = ({
             )}
             {isSofaAccessory && (
               <p style={{ ...NOTE, marginTop: 'var(--space-4)' }}>
-                Where a piece goes on the sofa is set on its own card.
+                A piece on the sofa is sold wherever a sofa ticks it, under Sofa
+                accessories. Where it goes on the sofa is set on its own card.
               </p>
             )}
           </>

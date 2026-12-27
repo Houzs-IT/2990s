@@ -166,7 +166,7 @@ const DEDUCTIONS = [
   { docNo: 'SIM-C-2612-11', amountCenti: 12_500, reason: 'Only half the delivery fee was collected' },
 ];
 
-/* An August order upgraded to a KPI fabric in November (0236). */
+/* An August order upgraded to a KPI fabric in November (0239). */
 const KPI_CREDITS = [{
   docNo: 'SIM-C-2608-46', kpiItemId: 'sim-kpi-1', staffId: 'demo-sales', creditedOn: '2026-11-25',
   reason: 'Upgraded to CG on 2026-11-25',

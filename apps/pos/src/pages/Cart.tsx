@@ -9,7 +9,7 @@ export const Cart = () => {
   const navigate = useNavigate();
   return (
     <>
-      <Topbar step="cart" />
+      <Topbar step="cart" phoneTitle="Cart" phoneBack="/catalog" />
       <main className={styles.shell}>
         <header className={styles.header}>
           <IconButton

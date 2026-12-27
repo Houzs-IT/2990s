@@ -2,14 +2,17 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Trash2, BookmarkPlus, Check, Pencil, Plus, Gift, Undo2 } from 'lucide-react';
 import { Button, IconButton, PriceTag } from '@2990s/design-system';
-import { fmtRM, campaignsCoveringLine } from '@2990s/shared';
+import { fmtMoney, fmtRM, campaignsCoveringLine } from '@2990s/shared';
 import { useCart, accessoryOfKey, cartSubtotal, cartSummary, isStandaloneAccessory, type CartLine } from '../state/cart';
 import { cartLineTitle, useMfgCatalogIndex } from '../lib/cart-display';
 import { useSaveQuote } from '../lib/quotes';
 import { useFreePwpCodes } from '../lib/products/pwp-queries';
 import { useActiveFreeItemCampaigns, useSofaCombos, sizeIdToMfgCode, type FreeItemCampaignRow } from '../lib/queries';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { ProductThumb } from './ProductThumb';
 import { CountryPhoneInput } from './CountryPhoneInput';
+import { BottomBar } from './phone/BottomBar';
+import { PhoneButton } from './phone/PhoneButton';
 import styles from './CartContents.module.css';
 
 export type CartContentsVariant = 'page' | 'rail';
@@ -20,6 +23,7 @@ interface Props {
 }
 
 export const CartContents = ({ variant, onContinue }: Props) => {
+  const isPhone = useMediaQuery('(max-width: 767px)') && variant === 'page';
   const navigate = useNavigate();
   const lines = useCart((s) => s.lines);
   const remove = useCart((s) => s.remove);
@@ -77,9 +81,18 @@ export const CartContents = ({ variant, onContinue }: Props) => {
     }
   };
 
+  const savedBanner = savedConfirm && (
+    <div className={styles.savedBanner}>
+      <Check size={16} strokeWidth={1.75} />
+      Quote saved. Open <Link to="/quotes">Saved quotes</Link> to load it later.
+    </div>
+  );
+
   if (lines.length === 0) {
     return (
       <div className={styles.empty}>
+        {/* Saving a quote empties the cart, so this is where its "Quote saved" is seen. */}
+        {isPhone && savedBanner}
         <p>Cart is empty.</p>
         {variant === 'page' && (
           <Link to="/catalog"><Button variant="primary">Browse catalog</Button></Link>
@@ -90,12 +103,7 @@ export const CartContents = ({ variant, onContinue }: Props) => {
 
   return (
     <div className={`${styles.container} ${variant === 'rail' ? styles.rail : styles.page}`}>
-      {savedConfirm && (
-        <div className={styles.savedBanner}>
-          <Check size={16} strokeWidth={1.75} />
-          Quote saved. Open <Link to="/quotes">Saved quotes</Link> to load it later.
-        </div>
-      )}
+      {savedBanner}
 
       <ul className={styles.list}>
         {lines.map((l) => (
@@ -103,6 +111,7 @@ export const CartContents = ({ variant, onContinue }: Props) => {
             key={l.key}
             line={l}
             variant={variant}
+            isPhone={isPhone}
             onRemove={remove}
             onSetQty={setQty}
             onEdit={
@@ -165,10 +174,12 @@ export const CartContents = ({ variant, onContinue }: Props) => {
       )}
 
       <footer className={styles.footer}>
-        <div className={styles.subtotalRow}>
-          <span className="t-eyebrow">Subtotal</span>
-          <PriceTag amount={subtotal} size={variant === 'rail' ? 'md' : 'lg'} />
-        </div>
+        {!isPhone && (
+          <div className={styles.subtotalRow}>
+            <span className="t-eyebrow">Subtotal</span>
+            <PriceTag amount={subtotal} size={variant === 'rail' ? 'md' : 'lg'} />
+          </div>
+        )}
         <div className={styles.actions}>
           <Button variant="secondary" onClick={clearAndFreePwp}>Clear</Button>
           {!savingQuote && variant === 'page' && (
@@ -190,18 +201,27 @@ export const CartContents = ({ variant, onContinue }: Props) => {
               </Button>
             )
           )}
-          <Button variant="primary" onClick={onContinue}>
-            Continue to handover
-          </Button>
+          {!isPhone && (
+            <Button variant="primary" onClick={onContinue}>
+              Continue to handover
+            </Button>
+          )}
         </div>
       </footer>
+
+      {isPhone && (
+        <BottomBar label="Subtotal and next step" name="Subtotal" amount={fmtMoney(subtotal)}>
+          <PhoneButton onClick={onContinue}>Continue to handover</PhoneButton>
+        </BottomBar>
+      )}
     </div>
   );
 };
 
-const Line = ({ line, variant, onRemove, onSetQty, onEdit, activeCampaigns, comboModulesById, onMakeFree, onRevertFree }: {
+const Line = ({ line, variant, isPhone, onRemove, onSetQty, onEdit, activeCampaigns, comboModulesById, onMakeFree, onRevertFree }: {
   line: CartLine;
   variant: CartContentsVariant;
+  isPhone: boolean;
   onRemove: (k: string) => void;
   onSetQty: (k: string, q: number) => void;
   onEdit?: () => void;
@@ -242,6 +262,38 @@ const Line = ({ line, variant, onRemove, onSetQty, onEdit, activeCampaigns, comb
   // Single covering campaign → one button. (TS doesn't narrow covering[0] from a
   // length check, so bind it here instead of asserting inside the JSX.)
   const singleCampaign = covering.length === 1 ? covering[0]! : null;
+  const summary = cartSummary(line.config);
+  const gift = 'isFreeGift' in line.config && line.config.isFreeGift ? line.config.freeGiftCampaign || 'Free gift' : null;
+
+  // On a phone this is beside the name: quantity, pencil, bin and price fill the row below.
+  const makeFree = alreadyFree ? (
+    <IconButton
+      icon={<Undo2 size={16} strokeWidth={1.75} />}
+      aria-label="Remove free gift"
+      title="Revert to normal price"
+      onClick={() => onRevertFree(line.key)}
+    />
+  ) : singleCampaign ? (
+    <IconButton
+      icon={<Gift size={16} strokeWidth={1.75} />}
+      aria-label="Make free gift"
+      title={`Make free · ${singleCampaign.name}`}
+      onClick={() => onMakeFree(line.key, { id: singleCampaign.id, name: singleCampaign.name, maxFreeQty: singleCampaign.maxFreeQty })}
+    />
+  ) : covering.length > 1 ? (
+    <select
+      aria-label="Make free under campaign"
+      defaultValue=""
+      onChange={(e) => {
+        const c = covering.find((x) => x.id === e.target.value);
+        if (c) onMakeFree(line.key, { id: c.id, name: c.name, maxFreeQty: c.maxFreeQty });
+      }}
+      className={styles.makeFreeSelect}
+    >
+      <option value="" disabled>Make free…</option>
+      {covering.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+    </select>
+  ) : null;
 
   return (
   <li className={`${styles.line} ${variant === 'rail' ? styles.lineRail : ''}`}>
@@ -252,22 +304,20 @@ const Line = ({ line, variant, onRemove, onSetQty, onEdit, activeCampaigns, comb
     />
     <div className={styles.lineMain}>
       <div className={styles.lineName}>{title}</div>
-      <div className={styles.lineSummary}>{cartSummary(line.config)}</div>
+      <div className={styles.lineSummary}>{summary}</div>
       {'pwp' in line.config && line.config.pwp && (
         <div className={styles.lineSummary}>
           PWP price{'pwpTriggerLabel' in line.config && line.config.pwpTriggerLabel ? ` · from ${line.config.pwpTriggerLabel}` : ''}
         </div>
       )}
-      {'isFreeGift' in line.config && line.config.isFreeGift && (
-        <div className={styles.lineSummary}>
-          {('freeGiftCampaign' in line.config && line.config.freeGiftCampaign) ? line.config.freeGiftCampaign : 'Free gift'}
-        </div>
-      )}
+      {/* A gift with no campaign name would say "Free gift" twice. */}
+      {gift && !(isPhone && gift === summary) && <div className={styles.lineSummary}>{gift}</div>}
       {alreadyFree && (
         <div className={styles.lineSummary}>
           FREE{cfgAny.freeItemCampaign ? ` · ${cfgAny.freeItemCampaign}` : ''}
         </div>
       )}
+      {isPhone && makeFree}
     </div>
     <div className={styles.qtyBox}>
       <button
@@ -299,34 +349,7 @@ const Line = ({ line, variant, onRemove, onSetQty, onEdit, activeCampaigns, comb
           onClick={onEdit}
         />
       )}
-      {alreadyFree ? (
-        <IconButton
-          icon={<Undo2 size={16} strokeWidth={1.75} />}
-          aria-label="Remove free gift"
-          title="Revert to normal price"
-          onClick={() => onRevertFree(line.key)}
-        />
-      ) : singleCampaign ? (
-        <IconButton
-          icon={<Gift size={16} strokeWidth={1.75} />}
-          aria-label="Make free gift"
-          title={`Make free · ${singleCampaign.name}`}
-          onClick={() => onMakeFree(line.key, { id: singleCampaign.id, name: singleCampaign.name, maxFreeQty: singleCampaign.maxFreeQty })}
-        />
-      ) : covering.length > 1 ? (
-        <select
-          aria-label="Make free under campaign"
-          defaultValue=""
-          onChange={(e) => {
-            const c = covering.find((x) => x.id === e.target.value);
-            if (c) onMakeFree(line.key, { id: c.id, name: c.name, maxFreeQty: c.maxFreeQty });
-          }}
-          className={styles.makeFreeSelect}
-        >
-          <option value="" disabled>Make free…</option>
-          {covering.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-      ) : null}
+      {!isPhone && makeFree}
       {!ofSofa && (
         <IconButton
           icon={<Trash2 size={18} strokeWidth={1.75} />}

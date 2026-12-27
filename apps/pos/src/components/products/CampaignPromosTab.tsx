@@ -14,6 +14,7 @@
 import { useState } from 'react';
 import { Plus, Pencil, X, Receipt, Undo2 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
+import { DEFAULT_VOUCHER_TERMS } from '@2990s/shared/pos/promotions';
 import {
   useCampaignPromos,
   useCreateCampaignPromo,
@@ -31,12 +32,6 @@ const centiToRm = (c: number): string => (c / 100).toFixed(2);
 /** RM string → sen. Rounds, so "500.005" cannot smuggle a fractional sen in. */
 const rmToCenti = (rm: string): number => Math.round(Number(rm || 0) * 100);
 
-const DEFAULT_TERMS = `1. You may apply this voucher as a deduction to an existing order or new order.
-2. This voucher is eligible for all 2990's products.
-3. The voucher is not redeemable for cash and cannot be refunded.
-4. 2990's is not liable for any damages incurred during the purchase, redemption, or use of the voucher, loss of the voucher, or unauthorized use by individuals not approved by you.
-5. 2990's reserves the right to modify, change, amend, terminate, or cancel these terms and conditions at its sole discretion without prior notice.`;
-
 interface Draft extends CampaignPromoInput {
   id?: string;
   /** Kept as the raw input string so a half-typed "50." doesn't snap to 0. */
@@ -50,7 +45,7 @@ const emptyDraft = (): Draft => ({
   stockTotal: 0,
   minPurchaseQty: 0,
   maxPerOrder: 1,
-  terms: DEFAULT_TERMS,
+  terms: DEFAULT_VOUCHER_TERMS,
   active: false,
 });
 

@@ -292,6 +292,97 @@ describe('length-sold bare bases (8210: 7FT / 6FT / 5FT / 4FT)', () => {
   });
 });
 
+/* 8212 is sold as a straight 7FT with a 6FT turned to make the L, cushions and
+ * sand backs included, at one price (owner 2026-12-25). The same layouts and
+ * prices are pinned in Houzs, which re-prices the order with its own copy of
+ * this file: backend/tests/sofaLengthPieces.test.ts. */
+describe('two bare bases turned into an L', () => {
+  const seven: Cell = { id: 'a', moduleId: '7FT', x: 200, y: 200, rot: 0 }; // 213 × 95
+  // Every way a turned 6FT (95 × 183) sits against it.
+  const layouts = ([90, 270] as const).flatMap((rot) => ([
+    ['off its right end', { x: 413, y: 200 }],
+    ['off its left end', { x: 105, y: 200 }],
+    ['in front, at the right', { x: 318, y: 295 }],
+    ['in front, at the left', { x: 200, y: 295 }],
+  ] as const).map(([where, at]) => ({ where, rot, cells: [seven, { id: 'b', moduleId: '6FT', ...at, rot }] as Cell[] })));
+
+  it.each(layouts)('are one whole sofa: 6FT $where, turned $rot', ({ cells }) => {
+    expect(groupSofas(cells, 'DEFAULT')).toHaveLength(1);
+    expect(groupSofas(cells, '32')).toHaveLength(1); // the length does not grow with the seat
+    expect(analyzeSofa(cells, 'DEFAULT')).toMatchObject({ closed: true, reason: null });
+  });
+
+  it.each([{ where: 'end to end', rot: 0, cells: [seven, { id: 'b', moduleId: '6FT', x: 413, y: 200, rot: 0 }] as Cell[] }, ...layouts])(
+    'sell at the price of their set, pieces included: 6FT $where, turned $rot',
+    ({ cells }) => {
+      const pieces = ['a', 'a', 'b'].flatMap((cellId, i) => [
+        { id: `cushion${i}`, modelId: 'cushion', cellId, priceSen: 29_000 },
+        { id: `support${i}`, modelId: 'support', cellId, priceSen: 39_000 },
+      ]);
+      const priced = computeSofaPrice(cells, 'DEFAULT', {
+        compartments: [{ compartmentId: '7FT', active: true, priceSen: 189_000 }, { compartmentId: '6FT', active: true, priceSen: 169_000 }],
+        bundles: [], reclinerUpgradeSen: 0, baseModel: '8212', fabricTier: 'PRICE_1', accessories: pieces,
+        combos: [{
+          id: 'set', baseModel: '8212', modules: [['6FT'], ['7FT']], accessories: [{ modelId: 'cushion', qty: 3 }, { modelId: 'support', qty: 3 }],
+          tier: 'PRICE_1', customerId: null, pricesByHeight: { DEFAULT: 499_000 }, effectiveFrom: '2026-12-17',
+        }],
+      });
+      expect(priced.total).toBe(499_000);
+      expect(priced.groups.flatMap((g) => g.comboMatchedAccessoryIds)).toHaveLength(6);
+    },
+  );
+
+  it('read left to right whichever side the L is on', () => {
+    const order = (x: number) => orderSofaCellsLeftToRight([seven, { id: 'b', moduleId: '6FT', x, y: 200, rot: 90 }], 'DEFAULT').map((c) => c.moduleId);
+    expect(order(413)).toEqual(['7FT', '6FT']);
+    expect(order(105)).toEqual(['6FT', '7FT']);
+  });
+
+  it('stay two sofas when they are apart, or meet only at a corner', () => {
+    const at = (x: number, y: number): Cell[] => [seven, { id: 'b', moduleId: '6FT', x, y, rot: 90 }];
+    expect(groupSofas(at(423, 200), 'DEFAULT')).toHaveLength(2);
+    expect(groupSofas(at(413, 295), 'DEFAULT')).toHaveLength(2);
+  });
+
+  it('do not join the front of a seat that has a back', () => {
+    const cells: Cell[] = [seven, { id: 'b', moduleId: '1NA', x: 413, y: 200, rot: 90 }];
+    expect(groupSofas(cells, 'DEFAULT')).toHaveLength(2);
+  });
+});
+
+describe('the base with round corners (8212: CURVE)', () => {
+  const m = findModule('CURVE')!;
+  const curve: Cell = { id: 'a', moduleId: 'CURVE', x: 200, y: 200, rot: 0 };
+  // The 6FT it is sold with, turned, against each side of it the L can be on.
+  const layouts = ([90, 270] as const).flatMap((rot) => ([
+    ['off its right end', { x: 200 + m.w, y: 200 }],
+    ['off its left end', { x: 200 - 95, y: 200 }],
+    ['in front, at the right', { x: 200 + m.w - 95, y: 200 + m.d }],
+    ['in front, at the left', { x: 200, y: 200 + m.d }],
+  ] as const).map(([where, at]) => ({ where, rot, cells: [curve, { id: 'b', moduleId: '6FT', ...at, rot }] as Cell[] })));
+
+  it('is a whole sofa on its own, the same size at every seat', () => {
+    expect(classifySofaCompartment('CURVE')).toBe('By length');
+    expect(representativeArtCode('CURVE')).toBe('CURVE');
+    expect(moduleFootprint(m, 0, '43')).toEqual({ w: m.w, h: m.d });
+    expect(analyzeSofa([curve], 'DEFAULT')).toMatchObject({ closed: true, reason: null });
+  });
+
+  it.each(layouts)('sells as one sofa at the price of its set: 6FT $where, turned $rot', ({ cells }) => {
+    const priced = computeSofaPrice(cells, 'DEFAULT', {
+      compartments: [{ compartmentId: 'CURVE', active: true, priceSen: 209_000 }, { compartmentId: '6FT', active: true, priceSen: 169_000 }],
+      bundles: [], reclinerUpgradeSen: 0, baseModel: '8212', fabricTier: 'PRICE_2',
+      combos: [{
+        id: 'set', baseModel: '8212', modules: [['6FT'], ['CURVE']], tier: 'PRICE_1', customerId: null, effectiveFrom: '2026-12-17',
+        pricesByHeight: {}, tierPrices: { PRICE_2: { pricesByHeight: { DEFAULT: 499_000 }, pwpPricesByHeight: {} } },
+      }],
+    });
+    expect(priced.groups).toHaveLength(1);
+    expect(priced.total).toBe(499_000);
+    expect(analyzeSofa(cells, 'DEFAULT')).toMatchObject({ closed: true, reason: null });
+  });
+});
+
 /* F5: depth widened beyond 24/28. Plan-view width grows 2.5cm per inch per
  * cushion, anchored on the existing 24″=base / 28″=+10cm/cushion behaviour. */
 describe('moduleFootprint depth scaling', () => {
@@ -697,19 +788,16 @@ describe('computeSofaPrice combo override (HOOKKA subset 1:1)', () => {
   });
 });
 
-/* The mirror fallback is keyed on ABSENCE, and that is load-bearing.
+/* An unpriced module takes its other hand's price, however it reaches the engine.
 
-   `compRow(id) ?? compRow(mirrorCode(id))` falls through on undefined only. A
-   compartment row that EXISTS with priceSen 0 is a truthy object, so it
-   satisfies `??` and the mirror never fires.
-
-   This is not a hypothetical. The POS palette lists every ALLOWED module and
-   stamped `modulePrices[norm] ?? 0`, so unpriced modules reached the engine as
-   present-and-zero, while the server's map drops them (`if (sen <= 0) continue`).
-   Same shared function, different input shape, RM 990 vs RM 1,980 on the same
-   build — the `pricing_drift` refusal on UBORR. Fixed 2026-08-17 by filtering
-   the POS array to priced rows; these two cases pin WHY that filter must stay. */
-describe('computeSofaPrice — mirror fallback depends on the row being absent', () => {
+   The POS palette lists every ALLOWED module and stamped `modulePrices[norm] ?? 0`,
+   so unpriced modules arrived present-and-zero, while the server's map drops them
+   (`if (sen <= 0) continue`). The engine read a zero row as a price, so the same
+   build was RM 990 on the POS and RM 1,980 on the server — the `pricing_drift`
+   refusal on UBORR (2026-08-17). Zero is unpriced in the engine itself since
+   fabric tiers (2026-12-25), where a module priced at a dearer tier only has a
+   row with no Price 1. */
+describe('computeSofaPrice — an unpriced module takes its other hand\'s price', () => {
   // UBORR: L(LHF) priced at RM 990, L(RHF) and STOOL unpriced.
   // L is w:95, so x:95 puts the second chaise flush against the first — one
   // connected group. A gap here would split them and the test would pass for
@@ -721,7 +809,7 @@ describe('computeSofaPrice — mirror fallback depends on the row being absent',
   const base = (compartments: SofaProductPricing['compartments']) =>
     pricing({ compartments, bundles: [], combos: [], baseModel: '', comboHeight: '24' });
 
-  it('ABSENT unpriced module mirrors to its priced hand (what the server does)', () => {
+  it('when it has no row (what the server sends)', () => {
     const g = computeSofaPrice(cells, '24', base([
       { compartmentId: 'L(LHF)', active: true, priceSen: RM(990) },
       // L(RHF) deliberately not listed
@@ -729,12 +817,12 @@ describe('computeSofaPrice — mirror fallback depends on the row being absent',
     expect(g.aLaCarteTotal).toBe(RM(1980));
   });
 
-  it('PRESENT-but-zero unpriced module blocks the mirror (the POS bug)', () => {
+  it('when its row says 0', () => {
     const g = computeSofaPrice(cells, '24', base([
       { compartmentId: 'L(LHF)', active: true, priceSen: RM(990) },
       { compartmentId: 'L(RHF)', active: true, priceSen: 0 },
     ])).groups[0]!;
-    expect(g.aLaCarteTotal).toBe(RM(990));
+    expect(g.aLaCarteTotal).toBe(RM(1980));
   });
 });
 

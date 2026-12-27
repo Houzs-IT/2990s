@@ -455,5 +455,27 @@ describe('findDuplicateCombo (combo dup guard)', () => {
 
   it('empty list → null', () => {
     expect(findDuplicateCombo('Annsa', [['1S']], [])).toBeNull();
+    expect(findDuplicateCombo('Annsa', [], [mk({ modules: [] })])).toBeNull();
+  });
+
+  const ONE_WAY = [['2A(LHF)'], ['L(RHF)']];
+  const BOTH_WAYS = [['2A(LHF)', '2A(RHF)'], ['L(LHF)', 'L(RHF)']];
+
+  it('one side of a combo that sells both ways round is the same combo', () => {
+    const both = [mk({ id: 'both', modules: BOTH_WAYS })];
+    expect(findDuplicateCombo('Annsa', ONE_WAY, both)?.id).toBe('both');
+    expect(findDuplicateCombo('Annsa', [['L(LHF)'], ['2A(RHF)']], both)?.id).toBe('both');
+  });
+
+  it('a set that also sells the other way round is a new one, unless a combo has both', () => {
+    const sides = [mk({ id: 'l', modules: ONE_WAY }), mk({ id: 'r', modules: [['2A(RHF)'], ['L(LHF)']] })];
+    expect(findDuplicateCombo('Annsa', BOTH_WAYS, sides)).toBeNull();
+    expect(findDuplicateCombo('Annsa', BOTH_WAYS, [...sides, mk({ id: 'both', modules: BOTH_WAYS })])?.id).toBe('both');
+  });
+
+  it('a set that only contains a smaller combo, or has other accessories, is a new one', () => {
+    const existing = [mk({ id: 'both', modules: BOTH_WAYS })];
+    expect(findDuplicateCombo('Annsa', [...ONE_WAY, ['1NA']], existing)).toBeNull();
+    expect(findDuplicateCombo('Annsa', ONE_WAY, existing, [{ modelId: 'bc06', qty: 2 }])).toBeNull();
   });
 });

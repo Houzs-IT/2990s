@@ -101,7 +101,7 @@ export const AddressStep = ({
         />
         <div>
           <strong>Fill in address later</strong>
-          <p>Customer hasn't confirmed delivery address yet — we'll capture it before dispatch.</p>
+          <p className={styles.notOnPhones}>Customer hasn't confirmed delivery address yet — we'll capture it before dispatch.</p>
         </div>
       </label>
 

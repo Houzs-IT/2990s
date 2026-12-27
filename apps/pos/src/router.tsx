@@ -34,6 +34,8 @@ const Marketing = lazy(() => import('./pages/Marketing').then((m) => ({ default:
 const ProductStory = lazy(() => import('./pages/ProductStory').then((m) => ({ default: m.ProductStory })));
 const ProductStoryEditor = lazy(() => import('./pages/ProductStory').then((m) => ({ default: m.ProductStoryEditor })));
 const PublicStory = lazy(() => import('./pages/ProductStory').then((m) => ({ default: m.PublicStory })));
+const AiConnector = lazy(() => import('./pages/AiConnector').then((m) => ({ default: m.AiConnector })));
+const AiConnect = lazy(() => import('./pages/AiConnect').then((m) => ({ default: m.AiConnect })));
 const OpexCommission = lazy(() => import('./pages/OpexCommission').then((m) => ({ default: m.OpexCommission })));
 
 /* Root layout — hosts <ScrollRestoration> for the whole app. It restores window
@@ -103,7 +105,7 @@ export const router = createBrowserRouter([
      (admin / super_admin / master_account) may open it; everyone else is
      bounced to /catalog. The page still derives view/add/full from useStaff()
      for the admins who get in. */
-  { path: '/products', element: <AuthGate><MaintainGate><Products /></MaintainGate></AuthGate> },
+  { path: '/products/:tab?', element: <AuthGate><MaintainGate><Products /></MaintainGate></AuthGate> },
   /* PR — Commander 2026-05-28 ("Sales Order Maintenance 这个 module 也要 port
      到 POS"). Mode-based role gate inside the page:
        - admin                              → full
@@ -136,6 +138,11 @@ export const router = createBrowserRouter([
      show the page to someone the server refuses, or hide it from someone who
      legitimately holds the key. */
   { path: '/opex/commission', element: <AuthGate><HrGate><OpexCommission /></HrGate></AuthGate> },
+  /* AI CONNECTOR (owner 2026-12-25). Open to anyone signed in: its API answers each
+     person with what is theirs, and a page to run it only for the Owner and Super
+     Admins. /ai-connect is where Claude or ChatGPT sends someone to press Allow. */
+  { path: '/ai-connector/:tab?', element: <AuthGate><AiConnector /></AuthGate> },
+  { path: '/ai-connect', element: <AuthGate><AiConnect /></AuthGate> },
   { path: '/', element: <Navigate to="/catalog" replace /> },
   { path: '*', element: <Navigate to="/catalog" replace /> },
     ],

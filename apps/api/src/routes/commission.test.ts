@@ -339,7 +339,7 @@ describe('POST /payout/close — v5', () => {
     expect((await send('POST', '/payout/close', { ...body('2026-11-16', '2026-12-15'), rows: row({ deliveryFee: { centi: 25_000 } }) })).status).toBe(201);
   });
 
-  /* 0236: the same for a KPI credited to one order. */
+  /* 0239: the same for a KPI credited to one order. */
   it('refuses figures that leave out a KPI credit of the period, and takes them once they show it', async () => {
     state.list = [{ so_doc_no: 'OLD', kpi_item_id: 'k', staff_id: 's1', credited_on: '2026-11-25', reason: 'r' }];
     state.single = CLOSED_ROW;

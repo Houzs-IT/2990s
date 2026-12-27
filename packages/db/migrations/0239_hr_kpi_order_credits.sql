@@ -1,4 +1,4 @@
--- 0236 — an item KPI credited to one named order that its rule's start date
+-- 0239 — an item KPI credited to one named order that its rule's start date
 -- leaves out (owner 2026-12-25: 2990-SO-2608-046 only, every other order keeps
 -- the rule as it is).
 --
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS public.hr_kpi_order_credits (
 ALTER TABLE public.hr_kpi_order_credits ENABLE ROW LEVEL SECURITY;
 
 COMMENT ON TABLE public.hr_kpi_order_credits IS
-  'An item KPI credited to one named order its rule does not reach, paid in the period containing credited_on. (0236, 2026-12-25)';
+  'An item KPI credited to one named order its rule does not reach, paid in the period containing credited_on. (0239, 2026-12-25)';
 
 INSERT INTO public.hr_kpi_order_credits (so_doc_no, kpi_item_id, staff_id, credited_on, reason)
 SELECT '2990-SO-2608-046', k.id, '33dca163-eec0-c88e-8e23-db80ee72fec5', DATE '2026-11-25',

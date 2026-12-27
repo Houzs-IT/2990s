@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Link, useBeforeUnload, useBlocker, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowLeft, Hourglass, X, Plus, Minus, Package, Trash2, FlipHorizontal2, Gift } from 'lucide-react';
 import { Button, IconButton, PriceTag } from '@2990s/design-system';
-import { fmtRM, BUNDLES, analyzeSofa, findModule, moduleFootprint, cellsBbox, buildComboLabel, computeSofaPrice, sofaModuleSellingPricesFromSkus, mirrorModules, canMirror, fabricTierAddon, resolveFabricTierOverride, matchComboBuild, comboChargedPrices, orderSofaCellsLeftToRight, campaignsCoveringLine, type BundleDef, type Cell, type Depth, type SofaProductPricing, type FabricTier } from '@2990s/shared';
+import { fmtRM, BUNDLES, analyzeSofa, findModule, moduleFootprint, cellsBbox, buildComboLabel, computeSofaPrice, sofaCompartmentsFromPriceBook, sofaModulePriceBookFromSkus, sofaModulePricesAtTier, mirrorModules, canMirror, fabricTierAddon, resolveFabricTierOverride, matchComboBuild, comboAtPwpPrices, orderSofaCellsLeftToRight, campaignsCoveringLine, type BundleDef, type Cell, type Depth, type SofaProductPricing, type FabricTier } from '@2990s/shared';
 import { resolvePwp, type PwpLineInput } from '@2990s/shared/pwp';
 import { usePwpRules, useMyReservedPwpCodes, validatePwpCode } from '../lib/products/pwp-queries';
 import {
@@ -30,6 +30,7 @@ import {
   useSofaCombos,
   useSofaQuickPicks,
   useSofaQuickPicksRealtime,
+  useCreateSofaQuickPick,
   useDeleteSofaQuickPick,
   useActiveFreeItemCampaigns,
   type AddonRow,
@@ -37,11 +38,14 @@ import {
   type BedframeOptionRow,
   type FreeItemCampaignRow,
 } from '../lib/queries';
-import { useStaff, isGlobalCurator } from '../lib/staff';
+import { useStaff } from '../lib/staff';
+import { useMaintainAccess } from '../lib/houzs-perms';
 import { useMyQuickPicks, useDeletePersonalQuickPick } from '../lib/personal-quick-picks';
 import { cellsFromComboModules } from '../lib/sofa-combo-cells';
 import { planSwapSeed, clampDepth, reflowOnDepthChange, type SwapCellIn } from '../lib/sofa-swap-seed';
-import { priceSofaQuickPickLayout, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
+import { priceSofaQuickPickLayout, resolveSofaQuickPickLayout, sofaTierExtras, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
+import { sofaTierOfFabric } from '../lib/sofa-price-tiers';
+import { describeUncharged } from '../lib/sofa-offer';
 import {
   useCart,
   sofaAccessoryConfig,
@@ -89,6 +93,7 @@ import { IS_SIMULATION } from '../lib/simulation-mode';
 import { FabricColourPicker, type FabricSelection } from '../components/FabricColourPicker';
 import {
   BedframeOptions,
+  OptionChips,
   OptionSelect,
   emptyBedframeSelection,
   bedframeSurcharge,
@@ -104,6 +109,7 @@ import {
   type SpecialSel,
 } from '../components/SpecialAddonsPicker';
 import { SofaCellsPreview } from '../components/SofaCellsPreview';
+import { VoucherButton, type Voucher } from '../components/configure/Voucher';
 import { Topbar } from '../components/Topbar';
 import styles from './Configurator.module.css';
 
@@ -118,6 +124,7 @@ function pwpReasonText(reason?: string): string {
     default:                         return 'This PWP code cannot be applied.';
   }
 }
+const NO_PWP_PRICE = 'This size has no PWP price set — set it in SKU Master first.';
 
 interface SizeRow {
   id: string;
@@ -250,7 +257,7 @@ const layoutAnchorAspect = (cells: Cell[], depth: Depth): number | undefined => 
 
 /* A salesperson-facing Quick Pick — a saved sofa LAYOUT (Chairman 2026-05-31).
    Unifies the two layers the configurator shows: GLOBAL (sofa_quick_picks,
-   Master-Admin-curated) + PERSONAL ("Yours", per-device localStorage). It
+   kept by whoever may edit Products) + PERSONAL ("Yours", one person's own). It
    carries NO price — the card computes its price by running `modules` through
    the engine (à-la-carte sum, or the Combo price on match). */
 interface QuickPickItem {
@@ -438,12 +445,13 @@ export const Configurator = () => {
      fallback for legacy UUID products that don't have a base_model). */
   const sofaCombosQ = useSofaCombos(product.data?.base_model, { enabled: pricingKind === 'sofa_build' });
   // Quick Picks (Phase 5) — saved LAYOUTS the salesperson taps to start.
-  // GLOBAL layer (Master-Admin-curated, shared) + PERSONAL "Yours" (per-device).
+  // GLOBAL layer (shared, kept by whoever may edit Products) + PERSONAL "Yours".
   // Combos stay invisible: they auto-apply via the engine on module match.
   const globalQPsQ = useSofaQuickPicks(product.data?.base_model, {
     enabled: pricingKind === 'sofa_build' && !!product.data?.base_model,
   });
   useSofaQuickPicksRealtime();
+  const createGlobalQP = useCreateSofaQuickPick();
   const deleteGlobalQP = useDeleteSofaQuickPick();
   // Personal Quick Picks are now DB-backed (WS1) so they follow the salesperson
   // across devices. The server RLS-scopes them to the logged-in staff; we also
@@ -452,7 +460,9 @@ export const Configurator = () => {
   const { data: staff } = useStaff();
   const myQPsQ = useMyQuickPicks(staff?.id, product.data?.base_model);
   const deletePersonalQP = useDeletePersonalQuickPick();
-  const canCurateQP = isGlobalCurator(staff?.role);
+  // Houzs's own test for the shared layer. NOT the POS role: a Houzs Title it does
+  // not know reads 'sales', and the owner's picks went to "Yours" for that (2026-12-25).
+  const { canMaintain: canCurateQP } = useMaintainAccess();
   const addConfigured = useCart((s) => s.addConfigured);
   const setSofaAccessories = useCart((s) => s.setSofaAccessories);
   const cartLines = useCart((s) => s.lines);
@@ -864,7 +874,7 @@ export const Configurator = () => {
       const isPromo = res.type === 'promo';
       if (!isPromo && !(pickedSize?.pwpPrice != null && pickedSize.pwpPrice > 0)) {
         setInsertedCode(null);
-        setInsertErr('This size has no PWP price set — set it in SKU Master first.');
+        setInsertErr(NO_PWP_PRICE);
         return;
       }
       setInsertedCode(code);
@@ -1061,26 +1071,27 @@ export const Configurator = () => {
       productFabrics.data, sofaCustomizer.data, fabricLib.data, productId, derivedFabricRows,
       sofaCombosQ.data, product.data]);
 
-  // Depth-aware per-Model module SELLING map (sen) at the current seat depth,
-  // tier P1 (SOFA-SELLING Phase B; Chairman 2026-06-01: run at P1 — the default
-  // — with no fabric-tier variation yet; the global Δ2/Δ3 tier add is a later
-  // change). Prefers each SKU's per-(depth,P1) seat_height_prices[].sellingPriceSen
-  // (what the POS Edit-Price grid writes), falls back to flat sell_price_sen.
-  // Built from the SAME raw rows + same (depth, P1) the server recompute uses, so
-  // the drift gate can't diverge. Re-derives when the user toggles seat depth.
-  const depthSellingMap = useMemo(
-    () => sofaModuleSellingPricesFromSkus(
+  // The Model's module SELLING prices (sen) at the current seat depth, for every
+  // fabric tier. Prefers each SKU's per-(depth,tier) seat_height_prices[]
+  // .sellingPriceSen (what the POS Edit-Price grid writes), falls back to flat
+  // sell_price_sen for Price 1. Built from the SAME raw rows by the SAME function
+  // as the server recompute, so the drift gate can't diverge. Re-derives when the
+  // user toggles seat depth.
+  const sofaPriceBook = useMemo(
+    () => sofaModulePriceBookFromSkus(
       sofaCustomizer.data?.sellingRows ?? [],
       sofaCustomizer.data?.modelCode,
       activeDepth,
-      'PRICE_1',
     ),
     [sofaCustomizer.data?.sellingRows, sofaCustomizer.data?.modelCode, activeDepth],
   );
+  // The Price 1-4 the chosen fabric sells this sofa at (owner 2026-12-25).
+  const sofaFabricTier = sofaTierOfFabric(fabricSel, fabricLib.data, fabricColours.data);
+  const depthSellingMap = useMemo(() => sofaModulePricesAtTier(sofaPriceBook, sofaFabricTier), [sofaPriceBook, sofaFabricTier]);
   // The modelCustomizer the Customize palette renders, with each compartment's
-  // displayed price overridden to the depth-aware P1 selling (so the palette card
-  // shows exactly what the live total + server charge). Falls back to the flat
-  // query price when a module isn't in the depth map.
+  // displayed price overridden to its selling price at this depth and fabric (so
+  // the palette card shows exactly what the live total + server charge). Falls
+  // back to the flat query price when a module isn't in the depth map.
   const modelCustomizerForDepth = useMemo(() => {
     const base = sofaCustomizer.data;
     if (!base) return null;
@@ -1103,51 +1114,24 @@ export const Configurator = () => {
     /* mfg products have no product_compartments rows (UUID FK), so the legacy
        hook returns []. Without this fallback computeSofaPrice would price every
        module at 0 → a custom (non-combo) build totals RM 0. Derive the
-       per-compartment SELLING price from the Model's per-module SKU prices
+       per-compartment SELLING prices from the Model's per-module SKU prices
        (SOFA-SELLING-PLAN, Chairman 2026-05-31: each module = its own mfg SKU
-       sell_price_sen; a custom build SUMS them, a matched Combo overrides) —
-       depth-aware P1 selling from modelCustomizerForDepth.compartments[].priceSen.
-       compartmentId = normalizedCode so it matches a laid-out cell.moduleId. The
-       server selling recompute builds the SAME map from the same SKUs at the same
-       (depth, P1), so its drift-reject can't diverge. */
+       sell_price_sen; a custom build SUMS them, a matched Combo overrides). The
+       server selling recompute builds the SAME price book from the same SKUs at
+       the same depth, so its drift-reject can't diverge. */
     /* UNITS (2026-08-17): SofaProductPricing is SEN throughout, ported from
        Houzs's 2026-08-14 change so both copies of sofa-build.ts agree and the
        drift gate cannot diverge. The two SOURCES here are in different units:
          · legacy retail pools (product_compartments / product_bundles /
            recliner_upgrade_price) are whole-MYR int columns → ×100 here.
-         · the mfg module map is ALREADY sen → carried through untouched. It
-           used to be `Math.round(cc.priceSen / 100)`, which silently discarded
-           the sen on any part-ringgit module price. */
-    /* UNPRICED MODULES MUST BE ABSENT, NOT ZERO (2026-08-17).
-       groupPrice resolves a module it cannot find to its mirror:
-         compRow(id) ?? compRow(mirrorCode(id))
-       so a Model that prices only one hand still prices the other. `??` falls
-       through on undefined ONLY — a row that EXISTS with priceSen 0 satisfies
-       it and the mirror never fires.
-       The server's map drops unpriced modules (`if (sen <= 0) continue` in
-       sofaModuleSellingPricesFromSkus), but the POS palette lists every ALLOWED
-       module and stamps `modulePrices[norm] ?? 0` (queries.ts), so unpriced ones
-       arrived here as present-and-zero. Same shared function, different input
-       shape, different answer:
-         UBORR L(LHF)+STOOL+L(RHF), only L(LHF) priced at RM 990
-           POS     990 + 0 + 0   = RM   990   ← mirror blocked by the 0 row
-           server  990 + 0 + 990 = RM 1,980   ← mirror fires
-       That is the `pricing_drift` refusal on this build, and no amount of
-       refreshing fixed it because the tablet recomputed the same 990 every
-       time. Filtering to priced rows makes the POS feed the engine exactly what
-       the server feeds it. */
-    compartments: ((compartments.data && compartments.data.length > 0)
+         · the mfg price book is ALREADY sen → carried through untouched. */
+    compartments: (compartments.data && compartments.data.length > 0)
       ? compartments.data.map((c) => ({
           compartmentId: c.compartmentId,
           active: c.active,
           priceSen: Math.round(c.price * 100),
         }))
-      : (modelCustomizerForDepth?.compartments ?? []).map((cc) => ({
-          compartmentId: cc.normalizedCode,
-          active: true,
-          priceSen: cc.priceSen,
-        }))
-    ).filter((c) => c.priceSen > 0),
+      : sofaCompartmentsFromPriceBook(sofaPriceBook),
     bundles: (bundles.data ?? []).map((b) => ({
       bundleId: b.bundleId,
       active: b.active,
@@ -1157,15 +1141,10 @@ export const Configurator = () => {
     seatUpgradeLabel: product.data?.seat_upgrade_label ?? null,
     seatUpgradeFootrest: product.data?.seat_upgrade_footrest ?? true,
     combos: sofaCombosQ.data ?? [],
-    /* Combo + seat-base lookup tier. Chairman 2026-06-01: the whole sofa runs
-       at P1 — the module seat-height SELLING map is built at PRICE_1 (see
-       depthSellingMap above) and EVERY sofa_combo_pricing row is authored at
-       PRICE_1, so the combo match MUST query PRICE_1 too or no combo ever
-       applies (the bug: combos were queried at PRICE_2 and silently never
-       matched → 1A-only Quick Picks priced RM0). The fabric-tier difference is
-       a separate flat add-on (PR #407), NOT a base-tier switch, so this stays
-       fixed at PRICE_1. */
-    fabricTier: 'PRICE_1',
+    /* Modules and combos are charged at the chosen fabric's tier, else at the
+       nearest cheaper one with a price. The flat fabric add-on (PR #407) goes
+       on top, by levels of its own. */
+    fabricTier: sofaFabricTier,
     comboHeight: activeDepth,
     /* Empty = wildcard match. The combos fed in are ALREADY scoped to this
        Model by useSofaCombos(base_model), and the server drift gate
@@ -1173,7 +1152,7 @@ export const Configurator = () => {
        live price and the server recompute never diverge (Phase 5 review). */
     baseModel: '',
   }), [
-    compartments.data, bundles.data, modelCustomizerForDepth,
+    compartments.data, bundles.data, sofaPriceBook, sofaFabricTier,
     product.data?.recliner_upgrade_price,
     product.data?.seat_upgrade_label,
     product.data?.seat_upgrade_footrest,
@@ -1192,7 +1171,7 @@ export const Configurator = () => {
     return {
       ...sofaPricing,
       combos: (sofaPricing.combos ?? []).map((c) =>
-        set.has(c.id) ? { ...c, pricesByHeight: comboChargedPrices(c.pwpPricesByHeight, c.pricesByHeight) } : c,
+        set.has(c.id) ? comboAtPwpPrices(c) : c,
       ),
     };
   }, [sofaPricing, sofaPwpComboIds]);
@@ -1205,8 +1184,8 @@ export const Configurator = () => {
   const priceForLayout = useCallback((modules: string[][], layout?: SofaQuickPickLayout | null, savedDepth?: string): number | null => {
     const resolved = resolveSofaQuickPickLayout(modules, layout, activeDepth, false, sofaAccessoryOptions, savedDepth as Depth | undefined);
     if (resolved.cells.length === 0) return null;
-    const { totalSen } = priceSofaQuickPickLayout(resolved, activeDepth, effectiveSofaPricing, sofaAccessoryOptions);
-    return totalSen > 0 ? totalSen / 100 : null;
+    const { totalSen, uncharged } = priceSofaQuickPickLayout(resolved, activeDepth, effectiveSofaPricing, sofaAccessoryOptions);
+    return totalSen > 0 && uncharged.length === 0 ? totalSen / 100 : null;
   }, [activeDepth, effectiveSofaPricing, sofaAccessoryOptions]);
 
   // ── Sofa PWP voucher (2026-06-02) — redeem control lifted to the shared top
@@ -1249,6 +1228,13 @@ export const Configurator = () => {
     () => priceSofaQuickPickLayout(qpLayout, activeDepth, effectiveSofaPricing, sofaAccessoryOptions),
     [qpLayout, activeDepth, effectiveSofaPricing, sofaAccessoryOptions],
   );
+  const qpTierExtraRM = useMemo(
+    () => sofaTierExtras(qpLayout, activeDepth, effectiveSofaPricing, sofaAccessoryOptions),
+    [qpLayout, activeDepth, effectiveSofaPricing, sofaAccessoryOptions],
+  );
+  // A picked layout with a module nothing charges for has no price (owner
+  // 2026-12-25, lib/sofa-offer.ts). Said once the prices and combos are in.
+  const qpNoPrice = pickedQP && sofaCustomizer.data && sofaCombosQ.data ? describeUncharged(qpPrice.uncharged, activeDepth) : null;
   const qpAccessoriesInvalid = qpLayout.accessories.some((piece) => !sofaAccessoryOptions.has(piece.modelId))
     || unpricedAccessories(qpLayout.accessories, sofaAccessoryOptions).length > 0
     || pruneAccessories(qpLayout.accessories, qpCells, sofaAccessoryOptions, activeDepth).length !== qpLayout.accessories.length;
@@ -1409,28 +1395,32 @@ export const Configurator = () => {
   const applySofaPwp = async (codeArg?: string) => {
     const code = (codeArg ?? sofaPwpInput).trim().toUpperCase();
     if (!code) return;
+    // A code that is on stays on: only a good one takes its place (a phone keeps the field).
+    const refuse = (why: string) => {
+      if (!sofaPwpApplied) { setSofaPwpCode(null); setSofaPwpComboIds([]); }
+      setSofaPwpErr(why);
+    };
     setSofaPwpInput(code);
     // One code = one redemption (Loo 2026-06-06) — mirror applyInsertedCode's
     // already-on-another-line gate; the server validate can't see the cart.
     const appliedElsewhere = cartLines.some((l) =>
       !(editKey && l.key === editKey) && (l.config as { pwpCode?: string }).pwpCode === code);
     if (appliedElsewhere) {
-      setSofaPwpCode(null); setSofaPwpComboIds([]);
-      setSofaPwpErr('This PWP code is already applied to another item in this cart.');
+      refuse('This PWP code is already applied to another item in this cart.');
       return;
     }
     setSofaPwpChecking(true); setSofaPwpErr(null);
     try {
       const matched = (sofaPricing.combos ?? []).filter((c) => matchComboBuild(sofaComboBuild, c) != null);
-      if (matched.length === 0) { setSofaPwpCode(null); setSofaPwpComboIds([]); setSofaPwpErr('This build does not match any sofa combo.'); return; }
+      if (matched.length === 0) { refuse('This build does not match any sofa combo.'); return; }
       let okCombo: string | null = null;
       for (const c of matched) {
         const res = await validatePwpCode({ code, rewardCategory: 'SOFA', rewardComboId: c.id });
         if (res.valid) { okCombo = c.id; break; }
       }
       if (okCombo) { setSofaPwpCode(code); setSofaPwpComboIds([okCombo]); }
-      else { setSofaPwpCode(null); setSofaPwpComboIds([]); setSofaPwpErr('This PWP code cannot be applied to this build.'); }
-    } catch { setSofaPwpCode(null); setSofaPwpComboIds([]); setSofaPwpErr('Could not validate the code.'); }
+      else refuse('This PWP code cannot be applied to this build.');
+    } catch { refuse('Could not validate the code.'); }
     finally { setSofaPwpChecking(false); }
   };
 
@@ -1608,11 +1598,18 @@ export const Configurator = () => {
     return sum;
   }, [pillowExtras, addonsById]);
 
-  if (product.isLoading) return <p className={styles.empty}>Loading product…</p>;
+  if (product.isLoading) {
+    return (
+      <>
+      {isPhone && <Topbar phoneBack={backToCatalog} />}
+      <p className={styles.empty}>Loading product…</p>
+      </>
+    );
+  }
   if (product.error || !product.data) {
     return (
       <>
-      <Topbar step="cart" />
+      <Topbar step="cart" phoneBack={backToCatalog} />
       <main className={styles.shell}>
         <p className={styles.empty}>
           Product not found. <Link to="/catalog">← Back to catalog</Link>
@@ -1669,6 +1666,31 @@ export const Configurator = () => {
   const sizeTotal = (pwpActive ? redeemedUnitPrice : sizeBase) + extrasTotal
     + specialSelsSurcharge(mattressSpecialSel) + effectiveExtraRm;
 
+  // The code on this product, for the sections below and for the ticket in the bar
+  // of a phone, which takes their place there (owner 2026-12-27).
+  const voucher: Voucher = isSofa ? {
+    input: sofaPwpInput,
+    onInput: (text) => { setSofaPwpInput(text); setSofaPwpErr(null); },
+    apply: applySofaPwp,
+    checking: sofaPwpChecking,
+    error: sofaPwpErr,
+    code: sofaPwpApplied ? sofaPwpCode : null,
+    applied: sofaPwpApplied,
+    remove: () => { setSofaPwpCode(null); setSofaPwpComboIds([]); setSofaPwpInput(''); setSofaPwpErr(null); },
+    ready: sameCartSofa,
+  } : {
+    input: insertCodeInput,
+    onInput: (text) => { setInsertCodeInput(text); setInsertErr(null); },
+    apply: applyInsertedCode,
+    checking: insertChecking,
+    error: insertErr,
+    code: insertedCode,
+    applied: crossPwpActive,
+    note: crossPwpActive ? `Applied · RM ${redeemedUnitPrice.toLocaleString('en-MY')}` : NO_PWP_PRICE,
+    remove: () => { setInsertedCode(null); setInsertedCodeType('pwp'); setInsertCodeInput(''); setInsertErr(null); },
+    ready: sameCartCode && sameCartOk ? { code: sameCartCode, from: pwpEval.triggerLabel } : null,
+  };
+
   /* PWP Code Voucher (0130/0132) — shared section for the bed frame + mattress
      reward configurators (discoverability, Chairman 2026-06-02). Always shown so
      a salesperson can redeem a voucher; a note explains when no PWP price is set.
@@ -1684,7 +1706,7 @@ export const Configurator = () => {
               Applied · RM {redeemedUnitPrice.toLocaleString('en-MY')}
             </span>
           </span>
-          <Button variant="ghost" onClick={() => { setInsertedCode(null); setInsertedCodeType('pwp'); setInsertCodeInput(''); setInsertErr(null); }}>
+          <Button variant="ghost" onClick={voucher.remove}>
             Remove
           </Button>
         </div>
@@ -1704,7 +1726,7 @@ export const Configurator = () => {
               type="text"
               aria-label="Insert PWP Code"
               value={insertCodeInput}
-              onChange={(e) => { setInsertCodeInput(e.target.value); setInsertErr(null); }}
+              onChange={(e) => voucher.onInput(e.target.value)}
               placeholder="PWP-1234ABCD"
               style={{ flex: 1, textTransform: 'uppercase' }}
             />
@@ -2040,7 +2062,7 @@ export const Configurator = () => {
     }
     return pickedQP.label!;
   })();
-  const qpPickPrice = pickedQP ? qpPrice.totalSen / 100 : 0;
+  const qpPickPrice = pickedQP && !qpNoPrice ? qpPrice.totalSen / 100 : 0;
 
   // Fabric-tier add-on (migration 0124): per-item flat Δ from the chosen
   // fabric's SELLING tier — replaces the old per-fabric surcharge. The server
@@ -2063,8 +2085,9 @@ export const Configurator = () => {
   // 2026-06-03 compulsory rule) — the customer may confirm it later. The
   // so-variant-rule legHeight axis still blocks a Processing date / Proceed
   // until it's filled.
+  const LegPicker = isPhone && mode === 'custom' ? OptionChips : OptionSelect; // chips in Fabric & options
   const sofaLegBlock = sofaLegRows.length > 0 ? (
-    <OptionSelect
+    <LegPicker
       label="Leg height"
       opts={sofaLegRows}
       selectedId={sofaLegValue}
@@ -2072,7 +2095,7 @@ export const Configurator = () => {
       onClear={() => setSofaLegValue(null)}
     />
   ) : null;
-  const sofaTotal = (pickedQP
+  const sofaTotal = qpNoPrice ? 0 : (pickedQP
     ? qpPickPrice + sofaFabricDelta
     : (pickedSofaRow?.price ?? 0) + (pickedSofaRow ? sofaFabricDelta : 0)) + sofaSpecialDelta + sofaLegSurcharge + effectiveExtraRm;
 
@@ -2085,7 +2108,7 @@ export const Configurator = () => {
   // before its initial prices or required-accessory rules have arrived.
   const sofaSellingDataReady = sofaCustomizer.data !== undefined
     && sofaCombosQ.data !== undefined
-    && (!fabricSel || (addonCfgQ.data !== undefined
+    && (!fabricSel || (addonCfgQ.data !== undefined && fabricColours.data !== undefined
       && modelOverridesQ.data !== undefined && compartmentOverridesQ.data !== undefined));
   const canAddSofa = sofaSellingDataReady &&
     ((pickedSofaRow != null && pickedSofaRow.active && pickedSofaRow.price != null) ||
@@ -2362,7 +2385,7 @@ export const Configurator = () => {
           <button
             type="button"
             className={styles.pwpRemove}
-            onClick={() => { setSofaPwpCode(null); setSofaPwpComboIds([]); setSofaPwpInput(''); setSofaPwpErr(null); }}
+            onClick={voucher.remove}
           >
             Remove
           </button>
@@ -2373,7 +2396,7 @@ export const Configurator = () => {
             <input
               type="text"
               value={sofaPwpInput}
-              onChange={(e) => { setSofaPwpInput(e.target.value); setSofaPwpErr(null); }}
+              onChange={(e) => voucher.onInput(e.target.value)}
               placeholder="Insert PWP Code"
               className={styles.pwpInput}
             />
@@ -2449,8 +2472,12 @@ export const Configurator = () => {
     </>
   ) : undefined;
 
-  // Floating notices hang just below the single-row topbar.
-  const noticeClass = styles.notice;
+  // Three seat sizes fit beside Quick Pick / Customize on a phone; more get a row of
+  // their own under it (owner 2026-12-27).
+  const sizesOwnRow = depthOptions.length > 3;
+  // Floating notices hang just below the single-row topbar, and on a phone below a
+  // sofa's seat sizes and Quick Pick / Customize.
+  const noticeClass = `${styles.notice} ${!isSofa ? '' : sizesOwnRow ? styles.noticeTwoRows : styles.noticeSofa}`;
 
   return (
     <>
@@ -2470,19 +2497,14 @@ export const Configurator = () => {
         : sofaTopbarSlot ?? sizeTopbarSlot ?? bedframeTopbarSlot}
       mobileActionsInPage
       mobileCenterInPage
+      phoneTitle={isSofa ? p.name : undefined}
+      phoneBack={backToCatalog}
     />
-    <div className={styles.mobileProductHeader} onPointerDownCapture={captureDraftBaseline} onKeyDownCapture={captureDraftBaseline} onClickCapture={captureDraftBaseline}>
-      <button type="button" className={styles.mobileBack} onClick={backToCatalog}>
-        <ArrowLeft size={18} strokeWidth={1.75} /> Back
-      </button>
-      {isSofa && <h1>{p.name}</h1>}
-      {isSofa && mode === 'quick' && (
-        <span className={styles.mobilePreviewPrice}>
-          {sofaTotal > 0 ? fmtRM(sofaTotal) : 'Select a layout'}
-        </span>
-      )}
-      {isSofa && <div className={styles.mobileControls}>{sofaCenterSlot}</div>}
-    </div>
+    {isSofa && (
+      <div className={`${styles.mobileControls} ${sizesOwnRow ? styles.twoRows : ''}`} onPointerDownCapture={captureDraftBaseline} onKeyDownCapture={captureDraftBaseline} onClickCapture={captureDraftBaseline}>
+        {sofaCenterSlot}
+      </div>
+    )}
     {/* TBC sofa exchange — the only error surface in swap mode (the floor
         rule + server rejects land here, above the canvas). */}
     {isSwapMode && swapError && (
@@ -2500,7 +2522,7 @@ export const Configurator = () => {
       </div>
     )}
     {isSofa && mode === 'quick' && (pickedQP != null || pickedSofaRow != null)
-      && (qpStillNeeded || qpAccessoriesInvalid || qpAccessoriesNeedCart) && (
+      && (qpStillNeeded || qpAccessoriesInvalid || qpAccessoriesNeedCart || qpNoPrice) && (
       <div
         role="status"
         className={noticeClass}
@@ -2515,7 +2537,8 @@ export const Configurator = () => {
           ? 'This Quick Pick includes sofa accessories. Add the complete set through a new order.'
           : qpAccessoriesInvalid
             ? 'Some saved sofa accessories are unavailable, unpriced or no longer fit. Open Customize to review this layout.'
-            : <>{qpStillNeeded?.full}{isSwapMode
+            : !qpStillNeeded ? `${qpNoPrice?.full} Pick another layout or seat size.`
+            : <>{qpStillNeeded.full}{isSwapMode
               ? ' — this order doesn’t have them, and pieces can only be added on a new order.'
               : isAddToOrderMode
                 ? ' — pieces can only be added on a new order.'
@@ -2642,7 +2665,7 @@ export const Configurator = () => {
             pickedQuickPickId={pickedQP?.id ?? null}
             priceForLayout={priceForLayout}
             accessoryOptions={sofaAccessoryOptions}
-            canDeleteGlobal={canCurateQP}
+            canCurate={canCurateQP}
             onQuickPickSelect={(item) => {
               // Select the saved Quick Pick — stay in Quick Pick mode.
               // Topbar shows its computed price + "Add to Cart". Restore the
@@ -2663,9 +2686,18 @@ export const Configurator = () => {
               setCustomAccessories(layout.accessories);
               setMode('custom');
             }}
-            onQuickPickDelete={(item) => {
-              if (item.source === 'personal') deletePersonalQP.mutate(item.id);
-              else deleteGlobalQP.mutate(item.id);
+            onQuickPickShare={async (item) => {
+              const { id } = await createGlobalQP.mutateAsync({
+                baseModel: baseModelStr, modules: item.modules, layout: item.layout ?? undefined, depth: item.depth, label: item.label,
+              });
+              await globalQPsQ.refetch(); // so the drawing stays while its card moves
+              setPickedQP({ ...item, id, source: 'global' });
+              // Should this fail, the card stays under "Yours", with its Remove.
+              deletePersonalQP.mutate(item.id);
+            }}
+            onQuickPickDelete={async (item) => {
+              await (item.source === 'personal' ? deletePersonalQP : deleteGlobalQP).mutateAsync(item.id);
+              setPickedQP(null);
             }}
             fabricBlock={
               <FabricColourPicker
@@ -2677,12 +2709,13 @@ export const Configurator = () => {
                 category="SOFA"
                 addonConfig={addonCfgQ.data ?? null}
                 modelOverride={sofaModelFabricOverride}
+                sofaTierExtraRM={qpTierExtraRM}
                 enabledColourIds={productId?.startsWith('mfg-') ? sofaFabricCodes : null}
                 optional
                 onClear={() => setFabricSel(null)}
               />
             }
-            pwpBlock={sofaPwpRailSection}
+            pwpBlock={isPhone ? undefined : sofaPwpRailSection}
             specialAddonsBlock={
               <SpecialAddonsPicker addons={sofaSpecialAddons} value={sofaSpecialSel} onChange={setSofaSpecialSel} buildCompartments={qpCompartments} />
             }
@@ -2719,6 +2752,7 @@ export const Configurator = () => {
             baseModel={p.base_model ?? undefined}
             modelId={(p as { model_id?: string | null }).model_id ?? null}
             pwpBlock={sofaPwpRailSection}
+            voucher={voucher}
             specialAddons={sofaSpecialAddons}
             specialSel={sofaSpecialSel}
             onSpecialSelChange={setSofaSpecialSel}
@@ -2782,7 +2816,7 @@ export const Configurator = () => {
 
             {/* PWP redeem — shared bed frame + mattress section. Shown once a size
                 is picked (it prices off the size's PWP price). */}
-            {pickedSize && pwpRailSection}
+            {pickedSize && !isPhone && pwpRailSection}
 
             <RailSection title={`About this ${p.category_id}`}>
               {p.detail ? (
@@ -2867,7 +2901,7 @@ export const Configurator = () => {
             {makeFreeRailSection}
 
             {/* PWP redeem — shared bed frame + mattress section (see pwpRailSection). */}
-            {isBedframe && pwpRailSection}
+            {!isPhone && pwpRailSection}
 
             <RailSection title="Build">
               <BedframeOptions
@@ -2963,7 +2997,8 @@ export const Configurator = () => {
 
     </main>
     {(sofaTopbarSlot ?? sizeTopbarSlot ?? bedframeTopbarSlot) && (
-      <div className={styles.mobileActionBar} aria-label="Configuration total and action">
+      <div className={styles.mobileActionBar} aria-label="Configuration total and action" onPointerDownCapture={captureDraftBaseline} onKeyDownCapture={captureDraftBaseline} onClickCapture={captureDraftBaseline}>
+        {isPhone && <VoucherButton voucher={voucher} disabled={!isSofa && !pickedSize} />}
         {sofaTopbarSlot ?? sizeTopbarSlot ?? bedframeTopbarSlot}
       </div>
     )}
@@ -3452,9 +3487,9 @@ interface SofaQuickPickProps {
   /** Product-page remark + extra-charge card (spec 2026-06-06), rendered in the
    *  rail under the leg picker. Parent-owned; null when gated off. */
   remarkBlock?: React.ReactNode;
-  /** Global Quick Picks (Master-Admin-curated, shared). */
+  /** Global Quick Picks, which everyone sees. */
   globalQuickPicks?: QuickPickItem[];
-  /** This salesperson's personal Quick Picks ("Yours", per-device). */
+  /** This salesperson's personal Quick Picks ("Yours"). */
   personalQuickPicks?: QuickPickItem[];
   /** Currently selected Quick Pick id (highlights the card + drives hero). */
   pickedQuickPickId?: string | null;
@@ -3462,14 +3497,16 @@ interface SofaQuickPickProps {
    *  price). Whole MYR, or null when the layout doesn't price. */
   priceForLayout?: (modules: string[][], layout?: SofaQuickPickLayout | null, savedDepth?: string) => number | null;
   accessoryOptions?: ReadonlyMap<string, SofaAccessoryOption>;
-  /** true → this user may delete GLOBAL picks (Master Admin / backend admin). */
-  canDeleteGlobal?: boolean;
+  /** true → this user keeps the GLOBAL picks: removes them, and shares their own. */
+  canCurate?: boolean;
   /** Select a Quick Pick — stay in Quick Pick mode, topbar shows price + Add. */
   onQuickPickSelect?: (item: QuickPickItem) => void;
   /** Load a Quick Pick into Customize mode for further editing. */
   onQuickPickEdit?: (item: QuickPickItem) => void;
-  /** Remove a Quick Pick (personal → own device; global → Master Admin). */
-  onQuickPickDelete?: (item: QuickPickItem) => void;
+  /** Move one of "Yours" to the ones everyone sees. */
+  onQuickPickShare?: (item: QuickPickItem) => void | Promise<void>;
+  /** Remove a Quick Pick (personal → for its owner; global → for everyone). */
+  onQuickPickDelete?: (item: QuickPickItem) => void | Promise<void>;
 }
 
 // Maps a bundle id (+ flip orientation for L-shape variants) to the public
@@ -3585,10 +3622,62 @@ const heroAnchorStyle = (
   } as React.CSSProperties;
 };
 
+/** What can be done with the picked Quick Pick, in words under its card. The bin
+ *  that sat on every card read as a padlock (owner 2026-12-25), and one tap on it
+ *  removed the pick for good. */
+const QuickPickActions = ({ item, canCurate, onEdit, onShare, onRemove }: {
+  item: QuickPickItem;
+  canCurate: boolean;
+  onEdit?: SofaQuickPickProps['onQuickPickEdit'];
+  onShare?: SofaQuickPickProps['onQuickPickShare'];
+  onRemove?: SofaQuickPickProps['onQuickPickDelete'];
+}) => {
+  const own = item.source === 'personal';
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const run = async (action: typeof onShare, failed: string) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await action?.(item);
+    } catch (e) {
+      setProblem(`${failed} ${e instanceof Error ? e.message : String(e)}`);
+    }
+    setBusy(false);
+  };
+  return (
+    <div className={styles.qpActions}>
+      <button type="button" className={styles.qpAction} onClick={() => onEdit?.(item)} title="Load into Customize to adjust">
+        Edit in Customize →
+      </button>
+      {own && canCurate && (
+        <button type="button" className={styles.qpAction} disabled={busy} onClick={() => { void run(onShare, 'Could not share it.'); }}>
+          Share with everyone
+        </button>
+      )}
+      {(own || canCurate) && (asking ? (
+        <div role="group" aria-label="Remove Quick Pick" className={styles.qpAsk}>
+          {own ? 'Remove it?' : 'Remove it for everyone?'}
+          <span>
+            <button type="button" className={styles.qpAction} disabled={busy} onClick={() => { void run(onRemove, 'Could not remove it.'); }}>Remove</button>
+            <button type="button" className={styles.qpAction} disabled={busy} onClick={() => setAsking(false)}>Keep</button>
+          </span>
+        </div>
+      ) : (
+        <button type="button" className={styles.qpAction} onClick={() => setAsking(true)}>
+          <Trash2 size={14} strokeWidth={1.75} /> Remove
+        </button>
+      ))}
+      {problem && <p role="alert" className={styles.qpProblem}>{problem}</p>}
+    </div>
+  );
+};
+
 // Two-column layout port from prototype: left rail = compact bundle cards,
 // right hero = big plan-view of the currently picked bundle with W × D
 // dimension lines. Only bundles that are active + priced on this Model show.
-export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFlipChange, qpMirror, onToggleQpMirror, depth, maxDepth, fabricBlock, pwpBlock, specialAddonsBlock, legBlock, remarkBlock, globalQuickPicks, personalQuickPicks, pickedQuickPickId, priceForLayout, accessoryOptions, canDeleteGlobal, onQuickPickSelect, onQuickPickEdit, onQuickPickDelete }: SofaQuickPickProps) => {
+export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFlipChange, qpMirror, onToggleQpMirror, depth, maxDepth, fabricBlock, pwpBlock, specialAddonsBlock, legBlock, remarkBlock, globalQuickPicks, personalQuickPicks, pickedQuickPickId, priceForLayout, accessoryOptions, canCurate = false, onQuickPickSelect, onQuickPickEdit, onQuickPickShare, onQuickPickDelete }: SofaQuickPickProps) => {
   // Hide bundles not activated for this Model. The productSchema refine
   // guarantees ≥1 active+priced bundle exists for every sofa SKU.
   const activeRows = useMemo(
@@ -3718,15 +3807,15 @@ export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFl
           })}
         </div>
         {/* Quick Picks (Phase 5, Chairman 2026-05-31) — saved sofa LAYOUTS for
-            easy selection. Global layer (Master-Admin-curated, shared) +
-            personal "Yours" (per-device). A Quick Pick carries NO price; the
+            easy selection. Global layer (everyone sees them) + personal
+            "Yours" (only their owner does). A Quick Pick carries NO price; the
             card computes its price by running the layout through the engine
             (à-la-carte sum, or the matched Combo's price). Combos themselves
             stay invisible — they auto-apply on module match. Tap a card to
             SELECT (stay in Quick Pick); "Edit" loads it into Customize. */}
         {[
           { key: 'global' as const, items: globalQuickPicks ?? [], title: 'Quick Picks', sub: 'tap to select' },
-          { key: 'personal' as const, items: personalQuickPicks ?? [], title: 'Yours', sub: 'saved on this tablet' },
+          { key: 'personal' as const, items: personalQuickPicks ?? [], title: 'Yours', sub: 'only you see these' },
         ].map(({ key, items, title, sub }) => items.length > 0 && (
           <Fragment key={key}>
             <header className={styles.qpRailHead} style={{ marginTop: 12 }}>
@@ -3744,7 +3833,6 @@ export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFl
                   ? (qpWalkLabel(item.modules, depth) ?? buildComboLabel(item.modules))
                   : item.label!;
                 const isPicked = item.id === pickedQuickPickId;
-                const canDelete = item.source === 'personal' || canDeleteGlobal;
                 return (
                   <div
                     key={item.id}
@@ -3772,17 +3860,6 @@ export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFl
                       </span>
                     </div>
                     </button>
-                    {canDelete && (
-                      <button
-                        type="button"
-                        className={styles.qpDeleteQuickPick}
-                        onClick={(e) => { e.stopPropagation(); onQuickPickDelete?.(item); }}
-                        title={item.source === 'personal' ? 'Remove from this tablet' : 'Remove shared Quick Pick'}
-                        aria-label="Remove Quick Pick"
-                      >
-                        <Trash2 size={14} strokeWidth={1.75} />
-                      </button>
-                    )}
                     {isPicked && (canMirror(item.modules) || layout.accessories.length > 0) && (
                       <button
                         type="button"
@@ -3796,14 +3873,13 @@ export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFl
                       </button>
                     )}
                     {isPicked && (
-                      <button
-                        type="button"
-                        className={styles.qpEditCombo}
-                        onClick={(e) => { e.stopPropagation(); onQuickPickEdit?.(item); }}
-                        title="Load into Customize to adjust"
-                      >
-                        Edit in Customize →
-                      </button>
+                      <QuickPickActions
+                        item={item}
+                        canCurate={canCurate}
+                        onEdit={onQuickPickEdit}
+                        onShare={onQuickPickShare}
+                        onRemove={onQuickPickDelete}
+                      />
                     )}
                   </div>
                 );

@@ -44,7 +44,7 @@
 .clearBtn:hover:not(:disabled) { border-color: var(--c-burnt); color: var(--c-burnt); }
 .clearBtn:disabled { opacity: 0.4; cursor: not-allowed; }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .clearBtn { min-height: 44px; padding-inline: var(--space-3); }
   .guide { letter-spacing: 0.02em; }
 }

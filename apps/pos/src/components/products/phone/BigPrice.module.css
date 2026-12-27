@@ -1,0 +1,35 @@
+.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 20px 0; }
+.less, .more {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+}
+.less { border: 1px solid rgba(34, 31, 32, 0.24); background: #fff; color: var(--c-ink); }
+.less:disabled { opacity: 0.35; }
+.more { border: 0; background: var(--c-burnt); color: #fff; }
+.amount { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; justify-content: center; gap: 10px; color: var(--c-burnt); cursor: text; }
+.amount span { flex: 0 0 auto; font-size: 18px; font-weight: 700; white-space: nowrap; }
+.amount input {
+  flex: 0 1 auto;
+  width: max(40px, calc((var(--digits) * 0.68 + var(--marks) * 0.34) * var(--big) + 8px));
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid rgba(166, 71, 30, 0.28);
+  border-radius: 0;
+  outline: none;
+  background: none;
+  color: var(--c-burnt);
+  font-family: var(--font-mark);
+  font-size: var(--big);
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  text-align: center;
+}
+.amount input:focus { border-bottom-color: var(--c-burnt); }
+.amount input::placeholder { color: rgba(166, 71, 30, 0.45); opacity: 1; }

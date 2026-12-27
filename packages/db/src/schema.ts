@@ -13,7 +13,7 @@
 // ----------------------------------------------------------------------------
 
 import {
-  pgTable, pgEnum, uuid, text, integer, numeric, boolean, timestamp, date, jsonb, serial,
+  pgTable, pgEnum, uuid, text, integer, smallint, numeric, boolean, timestamp, date, jsonb, serial,
   primaryKey, index, check, uniqueIndex, type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
@@ -3230,7 +3230,7 @@ export const hrDeliveryFeeDeductions = pgTable('hr_delivery_fee_deductions', {
   createdAt:   timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
-// 0236 — an item KPI credited to one named order its rule does not reach, paid
+// 0239 — an item KPI credited to one named order its rule does not reach, paid
 // in the period containing creditedOn. Order and staff are Houzs ids (no FK).
 export const hrKpiOrderCredits = pgTable('hr_kpi_order_credits', {
   soDocNo:    text('so_doc_no').notNull(),
@@ -3452,3 +3452,143 @@ export const marketingSofaOptions = pgTable('marketing_sofa_options', {
     .on(sql`coalesce(${t.parentId}, '00000000-0000-0000-0000-000000000000'::uuid)`, sql`lower(btrim(${t.name}))`)
     .where(sql`${t.archivedAt} IS NULL`),
 }));
+
+/** The four series of Marketing › Product story (0236, owner 2026-12-25), as
+ *  Marketing words them. The number is fixed: 1 / 2 / 3 each have a design of
+ *  their own in the story screens, 0 is Non-series. */
+export const productSeries = pgTable('product_series', {
+  series:        smallint('series').primaryKey(),
+  name:          text('name').notNull(),
+  description:   text('description').notNull().default(''),
+  tone:          text('tone').notNull().default(''),
+  features:      text('features').notNull().default(''),
+  updatedBy:     text('updated_by'),
+  updatedByName: text('updated_by_name'),
+  updatedAt:     timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  seriesChk: check('product_series_series_chk', sql`${t.series} IN (0, 1, 2, 3)`),
+  nameChk:   check('product_series_name_chk', sql`btrim(${t.name}) <> ''`),
+}));
+
+/** Which series a product is in; no row = Non-series. model_id is a Houzs
+ *  product_models id in another database: opaque, with its name beside it. */
+export const productSeriesModels = pgTable('product_series_models', {
+  modelId:       text('model_id').primaryKey(),
+  modelName:     text('model_name').notNull(),
+  series:        smallint('series').notNull().references(() => productSeries.series),
+  updatedBy:     text('updated_by'),
+  updatedByName: text('updated_by_name'),
+  updatedAt:     timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** AI Connector (0237, owner 2026-12-25): Claude or ChatGPT reaching 2990's as one
+ *  signed-in person. One row: paused or not, the level of anyone not set by name,
+ *  and the tools switched off for everyone. Levels: off | read | change. */
+export const aiConnectorSettings = pgTable('ai_connector_settings', {
+  id:            smallint('id').primaryKey().default(1),
+  paused:        boolean('paused').notNull().default(false),
+  defaultLevel:  text('default_level').notNull().default('off'),
+  toolsOff:      text('tools_off').array().notNull().default(sql`'{}'::text[]`),
+  updatedByName: text('updated_by_name'),
+  updatedAt:     timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  oneChk:   check('ai_connector_settings_one_chk', sql`${t.id} = 1`),
+  levelChk: check('ai_connector_settings_level_chk', sql`${t.defaultLevel} IN ('off', 'read', 'change')`),
+}));
+
+/** A person's own level (null = the default), and what Houzs last said they may do.
+ *  user_id is a Houzs users.id, in another database. */
+export const aiConnectorPeople = pgTable('ai_connector_people', {
+  userId:    integer('user_id').primaryKey(),
+  name:      text('name').notNull(),
+  title:     text('title'),
+  level:     text('level'),
+  setByName: text('set_by_name'),
+  setAt:     timestamp('set_at', { withTimezone: true }),
+  facts:     jsonb('facts'),
+  factsAt:   timestamp('facts_at', { withTimezone: true }),
+  /** The connector's own session at Houzs for this person, sealed. */
+  houzsKey:   text('houzs_key'),
+  houzsKeyAt: timestamp('houzs_key_at', { withTimezone: true }),
+}, (t) => ({
+  levelChk: check('ai_connector_people_level_chk', sql`${t.level} IN ('off', 'read', 'change')`),
+}));
+
+/** One sign-in a person allowed: the app uses its code once. */
+export const aiConnectorSignIns = pgTable('ai_connector_sign_ins', {
+  id:            text('id').primaryKey(),
+  clientId:      text('client_id').notNull(),
+  app:           text('app').notNull(),
+  redirectUri:   text('redirect_uri').notNull(),
+  codeChallenge: text('code_challenge').notNull(),
+  userId:        integer('user_id').notNull().references(() => aiConnectorPeople.userId),
+  codeHash:      text('code_hash').notNull().unique(),
+  createdAt:     timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  expiresAt:     timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt:        timestamp('used_at', { withTimezone: true }),
+});
+
+/** An app connected as a person. */
+export const aiConnectorConnections = pgTable('ai_connector_connections', {
+  id:          uuid('id').primaryKey().defaultRandom(),
+  userId:      integer('user_id').notNull().references(() => aiConnectorPeople.userId),
+  clientId:    text('client_id').notNull(),
+  app:         text('app').notNull(),
+  createdAt:   timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  expiresAt:   timestamp('expires_at', { withTimezone: true }).notNull(),
+  lastUsedAt:  timestamp('last_used_at', { withTimezone: true }),
+  endedAt:     timestamp('ended_at', { withTimezone: true }),
+  endedByName: text('ended_by_name'),
+}, (t) => ({
+  idxLive: index('idx_ai_connector_connections_live').on(t.userId).where(sql`${t.endedAt} IS NULL`),
+}));
+
+/** What a connected app signs its calls with, as SHA-256 hashes only. Renewing adds a
+ *  pair and lets the old one run out. */
+export const aiConnectorKeys = pgTable('ai_connector_keys', {
+  hash:         text('hash').primaryKey(),
+  connectionId: uuid('connection_id').notNull().references(() => aiConnectorConnections.id, { onDelete: 'cascade' }),
+  kind:         text('kind').notNull(),                   // access | refresh
+  expiresAt:    timestamp('expires_at', { withTimezone: true }).notNull(),
+}, (t) => ({
+  kindChk:       check('ai_connector_keys_kind_chk', sql`${t.kind} IN ('access', 'refresh')`),
+  idxConnection: index('idx_ai_connector_keys_connection').on(t.connectionId),
+  idxExpires:    index('idx_ai_connector_keys_expires').on(t.expiresAt),
+}));
+
+/** Every call an app made, written before it runs. A change waits here, unmade, for
+ *  the person's yes, and keeps what it changed, before and after. */
+export const aiConnectorCalls = pgTable('ai_connector_calls', {
+  id:           uuid('id').primaryKey().defaultRandom(),
+  at:           timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  connectionId: uuid('connection_id').notNull().references(() => aiConnectorConnections.id),
+  userId:       integer('user_id').notNull(),
+  userName:     text('user_name').notNull(),
+  app:          text('app').notNull(),
+  tool:         text('tool').notNull(),
+  kind:         text('kind').notNull(),                   // read | change
+  what:         text('what').notNull().default(''),
+  status:       text('status').notNull(),                 // running | waiting | done | refused | failed | cancelled
+  note:         text('note'),
+  ms:           integer('ms'),
+  change:       jsonb('change'),
+  expiresAt:    timestamp('expires_at', { withTimezone: true }),
+  decidedAt:    timestamp('decided_at', { withTimezone: true }),
+}, (t) => ({
+  kindChk:   check('ai_connector_calls_kind_chk', sql`${t.kind} IN ('read', 'change')`),
+  statusChk: check('ai_connector_calls_status_chk', sql`${t.status} IN ('running', 'waiting', 'done', 'refused', 'failed', 'cancelled')`),
+  idxAt:     index('idx_ai_connector_calls_at').on(t.at.desc()),
+  idxUserAt: index('idx_ai_connector_calls_user_at').on(t.userId, t.at.desc()),
+}));
+
+/** The product list as Houzs last gave it (0237), so a product can be found by its
+ *  name. Rows of an older read_at than the newest are gone from Houzs. */
+export const productDirectory = pgTable('product_directory', {
+  modelId:  text('model_id').primaryKey(),
+  code:     text('code').notNull().default(''),
+  name:     text('name').notNull(),
+  category: text('category').notNull(),
+  active:   boolean('active').notNull(),
+  onPos:    boolean('on_pos').notNull(),
+  readAt:   timestamp('read_at', { withTimezone: true }).notNull(),
+});

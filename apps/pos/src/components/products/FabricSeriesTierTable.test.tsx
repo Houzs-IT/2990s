@@ -59,12 +59,12 @@ describe('FabricSeriesTierTable', () => {
     hooks.colours.mockReturnValue(loaded([colour('MONZA-HL'), colour('MONZA-FL')]));
     render(<FabricSeriesTierTable canEdit later={null} />);
 
-    const sofa = screen.getByRole('button', { name: 'MONZA sofa tier: Mixed' });
+    const sofa = screen.getByRole('button', { name: 'MONZA sofa add-on: Mixed' });
     expect(sofa).toHaveTextContent('Mixed');
     expect(hooks.mutate).not.toHaveBeenCalled();
     fireEvent.click(sofa);
     expect(hooks.mutate).toHaveBeenLastCalledWith({ ids: ['MONZA-HL', 'MONZA-FL'], field: 'sofaTier', tier: 'PRICE_1' });
-    fireEvent.click(screen.getByRole('button', { name: 'MONZA bedframe tier: Price 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'MONZA bedframe add-on: Add-on A' }));
     expect(hooks.mutate).toHaveBeenLastCalledWith({ ids: ['MONZA-HL', 'MONZA-FL'], field: 'bedframeTier', tier: 'PRICE_3' });
   });
 
@@ -74,7 +74,7 @@ describe('FabricSeriesTierTable', () => {
     const tiers = { sofaTier: 'PRICE_2', bedframeTier: null } as const;
     render(<FabricSeriesTierTable canEdit later={{ startsOn: '2099-01-01', fabrics: [{ id: 'MONZA-HL', ...tiers }, { id: 'MONZA-FL', ...tiers }] }} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'MONZA sofa tier: Price 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'MONZA sofa add-on: Add-on A' }));
     expect(hooks.schedule).toHaveBeenCalledWith(['MONZA-HL', 'MONZA-FL'].map((ref) => (
       { kind: 'series', ref, startsOn: '2099-01-01', changes: { sofaTier: 'PRICE_3' } })));
     expect(hooks.mutate).not.toHaveBeenCalled();
@@ -89,10 +89,10 @@ describe('FabricSeriesTierTable', () => {
     render(<FabricSeriesTierTable canEdit later={null} />);
 
     expect(screen.getAllByRole('row')).toHaveLength(2);
-    const row = screen.getByText('Shared tier').closest('tr')!;
+    const row = screen.getByText('Shared add-on').closest('tr')!;
     expect(row).toHaveTextContent('HOMELY / OTHER');
     expect(within(row).getAllByRole('button')).toHaveLength(2);
-    fireEvent.click(within(row).getByRole('button', { name: /sofa tier/ }));
+    fireEvent.click(within(row).getByRole('button', { name: /sofa add-on/ }));
     expect(hooks.mutate).toHaveBeenCalledWith({ ids: ['BROWNIE'], field: 'sofaTier', tier: 'PRICE_2' });
   });
 

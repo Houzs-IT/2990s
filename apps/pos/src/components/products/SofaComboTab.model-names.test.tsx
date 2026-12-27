@@ -9,10 +9,10 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn().mockResolvedValue({}),
   filters: [] as Array<{ baseModel?: string; customerId?: string | null }>,
   combos: [
-    { id: 'tamman', baseModel: '7218', modules: [['2A(LHF)'], ['L(RHF)']], tier: 'PRICE_1',
+    { id: 'tamman', baseModel: '7218', modules: [['2A(LHF)'], ['L(RHF)']], tier: 'PRICE_2',
       customerId: null, pricesByHeight: {}, sellingPricesByHeight: { 26: 399000 }, label: null,
       effectiveFrom: '2026-11-05', deletedAt: null, notes: '', createdAt: '', updatedAt: '', createdBy: null },
-    { id: 'annsa', baseModel: 'Annsa', modules: [['2NA']], tier: 'PRICE_1',
+    { id: 'annsa', baseModel: 'Annsa', modules: [['2NA']], tier: 'PRICE_2',
       customerId: null, pricesByHeight: {}, sellingPricesByHeight: {}, label: null,
       effectiveFrom: '2026-11-05', deletedAt: null, notes: '', createdAt: '', updatedAt: '', createdBy: null },
   ] as SofaComboRule[],
@@ -42,6 +42,7 @@ vi.mock('../../lib/products/mfg-products-queries', () => ({
   useMfgProducts: () => ({ data: mocks.products }),
   useMaintenanceConfig: () => ({ data: undefined }),
 }));
+vi.mock('../../lib/products/product-models-queries', () => ({ useProductModels: () => ({ data: [] }) }));
 
 import { SofaComboTab } from './SofaComboTab';
 
@@ -63,16 +64,16 @@ describe('SofaComboTab model names', () => {
     expect(mocks.filters.at(-1)).toEqual({ baseModel: '7218', customerId: null });
 
     fireEvent.click(screen.getByRole('button', { name: 'History' }));
-    expect(screen.getByText('TAMMAN · 2A(LHF) + L(RHF) · PRICE_1')).toBeInTheDocument();
+    expect(screen.getByText('TAMMAN · 2A(LHF) + L(RHF)')).toBeInTheDocument();
   });
 
   it('creates a combo for the Model picked by name under its code', () => {
     render(<SofaComboTab mode="full" />);
     fireEvent.click(screen.getByRole('button', { name: 'New Combo' }));
     fireEvent.change(screen.getByDisplayValue('Choose a model'), { target: { value: '7218' } });
-    // The Modules field is a <label>, which names its first button after itself.
-    fireEvent.click(screen.getByText('Add Module'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Module' }));
     fireEvent.click(screen.getByText('2A(LHF)', { selector: 'button' }));
+    fireEvent.change(screen.getByLabelText('Selling price at 24"'), { target: { value: '2990' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ baseModel: '7218', modules: [['2A(LHF)']] }));
   });

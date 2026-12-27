@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
-import { fmtRM, fabricTierAddon, type FabricTier, type FabricTierAddonConfig, type FabricTierModelOverride } from '@2990s/shared';
+import { fmtRM, fabricTierAddon, type FabricTier, type FabricTierAddonConfig, type FabricTierModelOverride, type SofaPriceTier } from '@2990s/shared';
 import { useFabricLibrary, useFabricColours, type ProductFabricRow } from '../lib/queries';
 import { colourCardText, groupFabricSeries } from '../lib/fabric-series-groups';
 import { useFabricSeriesNames } from '../lib/fabric-series-queries';
+import { sofaTierOfFabric } from '../lib/sofa-price-tiers';
 import styles from './FabricColourPicker.module.css';
 
 // Chips show code + colour name, e.g. "CG-015 Mint" (Chairman 2026-06-03).
@@ -18,7 +19,8 @@ export interface FabricSelection {
   colourLabel: string | null;
   colourHex: string | null;
   surcharge: number;
-  // SELLING tiers (migration 0124) — drive the per-item fabric-tier add-on.
+  // The fabric add-on's level (migration 0124). The Price 1-4 a sofa sells at in
+  // this fabric is read live: sofaTierOfFabric.
   sofaTier: string | null;
   bedframeTier: string | null;
 }
@@ -40,6 +42,11 @@ export interface FabricColourPickerProps {
    *  parent from useModelFabricTierOverrides() by the configured model_id. When
    *  set, each chip's "+RM" reflects the Model's special. null = global. */
   modelOverride?: FabricTierModelOverride | null;
+  /** What this sofa costs more, in RM, in a fabric of each Price 1-4 (owner
+   *  2026-12-25), so a chip's "+RM" is everything the fabric changes. null = the
+   *  Model has its own price there and there is no sofa laid out to work it on.
+   *  Left out = the sofa is one price in every fabric. */
+  sofaTierExtraRM?: (tier: SofaPriceTier) => number | null;
   /** Per-Model enabled colour codes (allowed_options.fabrics). When provided,
    *  only these colours render under each series. null/undefined = no filter. */
   enabledColourIds?: string[] | null;
@@ -50,13 +57,15 @@ export interface FabricColourPickerProps {
    *  so-variant-rule), so the order can't reach production unconfirmed. */
   optional?: boolean;
   onClear?: () => void;
+  /** Four series and five colours to a row, for a window of a phone (owner 2026-12-27). */
+  grid?: boolean;
 }
 
 // Fabric + Colour selection for a sofa. Fabric chips show a transparent
 // "+RM" surcharge (or "Included"); colour swatches belong to the chosen
 // fabric (spec 2026-05-24, G3). Controlled — the Configurator owns the state
 // so the topbar LIVE TOTAL + Add-to-Cart gate can read it.
-export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colourId, onChange, category = 'SOFA', addonConfig = null, modelOverride = null, enabledColourIds = null, optional = false, onClear }: FabricColourPickerProps) => {
+export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colourId, onChange, category = 'SOFA', addonConfig = null, modelOverride = null, sofaTierExtraRM, enabledColourIds = null, optional = false, onClear, grid = false }: FabricColourPickerProps) => {
   const lib = useFabricLibrary();
   const colours = useFabricColours();
   const savedNames = useFabricSeriesNames();
@@ -104,8 +113,16 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
     const tier = (category === 'BEDFRAME' ? f?.bedframeTier : f?.sofaTier) as FabricTier | null;
     return addonConfig ? fabricTierAddon(category, tier, addonConfig, modelOverride) : 0;
   };
-  const deltaLabel = (delta: number) => delta > 0 ? `+${fmtRM(delta)}` : 'Included';
-  const mixedColourPrices = new Set(coloursForSeries.map((c) => tierDelta(c.fabricId))).size > 1;
+  // Everything one colour (null = its series, colour open) adds to the price.
+  const priceChange = (fId: string, cId: string | null): number | null => {
+    const extra = sofaTierExtraRM
+      ? sofaTierExtraRM(sofaTierOfFabric({ fabricId: fId, colourId: cId }, lib.data, colours.data))
+      : 0;
+    return extra == null ? null : tierDelta(fId) + extra;
+  };
+  const changeLabel = (change: number | null) => change == null ? 'Changes the sofa price'
+    : change > 0 ? `+${fmtRM(change)}` : change < 0 ? `−${fmtRM(-change)}` : 'Included';
+  const mixedColourPrices = new Set(coloursForSeries.map((c) => priceChange(c.fabricId, c.colourId))).size > 1;
 
   const pick = (fId: string, cId: string, seriesLabel: string) => {
     const f = fabrics.find((x) => x.id === fId);
@@ -141,15 +158,17 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
           <span className={styles.eyebrow}>Fabric</span>
           {optional && <span className={styles.optionalHint}>Optional — can be confirmed later</span>}
         </header>
-        <div className={styles.fabricRow}>
+        <div className={grid ? styles.fabricGrid : styles.fabricRow}>
           {series.map((s) => {
             const on = s.id === selectedSeries?.id;
             const members = grouped.coloursBySeries.get(s.id)!;
-            const deltas = members.map((c) => tierDelta(c.fabricId));
-            const min = Math.min(...deltas);
-            const max = Math.max(...deltas);
-            const priceLabel = on && fabricId ? deltaLabel(tierDelta(fabricId))
-              : min === max ? deltaLabel(min) : `${deltaLabel(min)} – ${deltaLabel(max)}`;
+            const changes = members.map((c) => priceChange(c.fabricId, c.colourId));
+            const known = changes.filter((change) => change != null);
+            const min = Math.min(...known);
+            const max = Math.max(...known);
+            const priceLabel = on && fabricId ? changeLabel(priceChange(fabricId, colourId))
+              : known.length < changes.length ? changeLabel(null)
+                : min === max ? changeLabel(min) : `${changeLabel(min)} – ${changeLabel(max)}`;
             return (
               <button
                 key={s.id}
@@ -171,7 +190,7 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
             <button
               type="button"
               aria-pressed={fabricId == null}
-              className={`${styles.fabricChip} ${fabricId == null ? styles.fabricChipOn : ''}`}
+              className={`${styles.fabricChip} ${styles.later} ${fabricId == null ? styles.fabricChipOn : ''}`}
               onClick={() => onClear?.()}
             >
               <span className={styles.fabricName}>Confirm later</span>
@@ -181,6 +200,48 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
         </div>
       </section>
 
+      {grid ? selectedSeries && (
+        <section className={styles.block}>
+          <header className={styles.head}>
+            <span className={styles.eyebrow}>Colour</span>
+            {optional && <span className={styles.optionalHint}>Can be KIV — confirmed later</span>}
+          </header>
+          <div className={styles.colourGrid}>
+            {optional && (
+              <span className={styles.colour}>
+                <button
+                  type="button"
+                  aria-pressed={colourId == null}
+                  aria-label="Colour to confirm later"
+                  className={`${styles.swatch} ${styles.kiv} ${colourId == null ? styles.swatchOn : ''}`}
+                  onClick={pickColourKiv}
+                >
+                  KIV
+                </button>
+                <span aria-hidden>KIV<span>Later</span></span>
+              </span>
+            )}
+            {coloursForSeries.map((c) => {
+              const on = c.fabricId === fabricId && c.colourId === colourId;
+              const [code, ...name] = colourCardText(c).split(' ');
+              return (
+                <span key={`${c.fabricId}:${c.colourId}`} className={styles.colour}>
+                  <button
+                    type="button"
+                    aria-pressed={on}
+                    aria-label={colourCardText(c)}
+                    className={`${styles.swatch} ${on ? styles.swatchOn : ''}`}
+                    style={{ background: c.swatchHex ?? '#ccc' }}
+                    onClick={() => pick(c.fabricId, c.colourId, selectedSeries.label)}
+                  />
+                  <span aria-hidden>{code}{name.length > 0 && <span>{name.join(' ')}</span>}</span>
+                  {mixedColourPrices && <small>{changeLabel(priceChange(c.fabricId, c.colourId))}</small>}
+                </span>
+              );
+            })}
+          </div>
+        </section>
+      ) : (
       <section className={styles.block}>
         <header className={styles.head}>
           <span className={styles.eyebrow}>Colour</span>
@@ -225,12 +286,13 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
                 <span style={{ fontSize: 'var(--fs-12)', lineHeight: 1.15, textAlign: 'center', color: on ? 'var(--c-ink)' : 'var(--fg-muted)' }}>
                   {colourCardText(c)}
                 </span>
-                {mixedColourPrices && <span className={styles.fabricMeta}>{deltaLabel(tierDelta(c.fabricId))}</span>}
+                {mixedColourPrices && <span className={styles.fabricMeta}>{changeLabel(priceChange(c.fabricId, c.colourId))}</span>}
               </span>
             );
           })}
         </div>
       </section>
+      )}
     </>
   );
 };

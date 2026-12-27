@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
   ShieldCheck,
@@ -42,6 +42,10 @@ import { authedFetch as apiAuthedFetch, authedFetchRaw, posApiBase } from '../li
 import { readMoney, readMoneyMyr, readPaidTotal, senToMyr } from '../lib/houzs-money-keys';
 import { soMoneyPayload } from '../lib/pos-handover-so';
 import { Topbar } from '../components/Topbar';
+import { HeaderButton } from '../components/phone/HeaderButton';
+import { MessageProvider, useMessage } from '../components/phone/Message';
+import { LeaveGuard } from '../components/phone/LeaveGuard';
+import { OrderTabs, StillNeeds, type OrderCheck, type OrderTab } from '../components/orders/OrderTabs';
 import { CountryPhoneInput } from '../components/CountryPhoneInput';
 import { SlipUploadStep } from '../components/SlipUploadStep';
 import { TbcLineEditor, type TbcEditTarget } from '../components/TbcLineEditor';
@@ -64,7 +68,7 @@ import {
   useSoDropdownValues,
 } from '../lib/so-maintenance/so-dropdown-options-queries';
 import { useStaff, useSalesStaff } from '../lib/staff';
-import { useCanViewAllSales } from '../lib/houzs-perms';
+import { SO_REMOVE_PROCESSING_DATE, useCanViewAllSales, useHasPerm } from '../lib/houzs-perms';
 import { salespersonPicker } from '../lib/salesperson-picker';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { launchHouzsSso, canLaunchHouzs } from '../lib/houzs-sso';
@@ -222,8 +226,9 @@ const monthName = (year: number, month0: number): string =>
     timeZone: 'UTC',
   }).format(new Date(Date.UTC(year, month0, 1)));
 
-const useMyOrders = (period: Period, search: string, salesperson: string | null, place: string | null) =>
+const useMyOrders = (period: Period, search: string, salesperson: string | null, place: string | null, enabled = true) =>
   useQuery({
+    enabled,
     // Search ignores the period and the place (global lookup); otherwise key by
     // both so each month / range / place caches on its own. salesperson scopes
     // the whole board (owner-tier only; ignored server-side for everyone else).
@@ -412,7 +417,7 @@ const VARIANT_AXIS_LABELS: Record<string, string> = Object.fromEntries(
   Object.values(REQUIRED_VARIANT_AXES_BY_CATEGORY).flat().map((a) => [a.key, a.label]),
 );
 
-const describeSoActionError = (e: unknown): string => {
+const describeSoActionError = (e: unknown, isPhone = false): string => {
   if (!(e instanceof SoApiError)) return e instanceof Error ? e.message : 'Request failed';
   const p = e.payload ?? {};
   const err = String(p.error ?? '');
@@ -422,7 +427,7 @@ const describeSoActionError = (e: unknown): string => {
       .map((o) => `${o.itemCode ?? 'item'} still needs ${(o.missing ?? []).map((k) => VARIANT_AXIS_LABELS[k] ?? k).join(', ')}`)
       .join('; ');
     return `Some items have picks the customer hasn't confirmed yet — ${detail}. `
-      + 'Tap the pencil on that item above to complete them, then set the dates and Proceed.';
+      + `Tap the pencil on that item ${isPhone ? 'in Items' : 'above'} to complete them, then set the dates and Proceed.`;
   }
   if (err === 'so_version_conflict' || err === 'so_version_required') {
     return 'Someone else changed this order just now. Close this order, open it again and retry.';
@@ -752,10 +757,11 @@ const LANES: ReadonlyArray<LaneDef> = [
  *  never disagree in Houzs's favour. Drop the fallback once nothing serves it. */
 /** Houzs (2026-08-18): setting a Processing Date moves CONFIRMED → IN_PRODUCTION,
  *  clearing it moves IN_PRODUCTION back. So "Move back" is offered on IN_PRODUCTION
- *  until the date passes; the server still 409s if a DO/SI exists. Clearing the
- *  date is Super Admin only on the server, so anyone else would just be refused. */
-export const canMoveBackToEdit = (status: string, processingPassed: boolean, isSuperAdmin: boolean): boolean =>
-  isSuperAdmin && status === 'IN_PRODUCTION' && !processingPassed;
+ *  until the date passes; the server still 409s if a DO/SI exists. `mayClear` is who
+ *  holds the key for clearing the date. Houzs has let everyone clear it before that day
+ *  since 2026-12-04; the tablets still offer it to key holders only. */
+export const canMoveBackToEdit = (status: string, processingPassed: boolean, mayClear: boolean): boolean =>
+  mayClear && status === 'IN_PRODUCTION' && !processingPassed;
 
 export const soIsProceeded = (o: Pick<MyOrderRow, 'processingDate' | 'proceededAt'>): boolean =>
   Boolean(o.processingDate ?? o.proceededAt);
@@ -1023,7 +1029,25 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
   useMyOrdersRealtime();
   const list = orders.data ?? [];
   const [active, setActive] = useState<MyOrderRow | null>(null);
-  const closeOrder = useCallback(() => setActive(null), []);
+
+  /* On a phone an open order is a page with its own address, so the phone's Back returns
+     to the list (owner 2026-12-27). The tablet's window has none. */
+  const navigate = useNavigate();
+  const orderInAddress = useSearchParams()[0].get('order');
+  const openOrder = (o: MyOrderRow) => {
+    setActive(o);
+    if (isPhone) navigate({ search: `?order=${encodeURIComponent(o.id)}` }, { preventScrollReset: true });
+  };
+  const closeOrder = useCallback(() => {
+    if (!orderInAddress) setActive(null);
+    else if ((window.history.state?.idx ?? 0) > 0) navigate(-1);
+    else navigate('/my-orders', { replace: true });
+  }, [navigate, orderInAddress]);
+  /* Back from its PDF, or after a reload, the board is on this month again: an order of
+     another month is then looked up by its number. */
+  const lookedUp = useMyOrders(period, orderInAddress ?? '', effectiveSalesperson, null,
+    !!orderInAddress && orders.isSuccess && !list.some((o) => o.id === orderInAddress),
+  ).data?.find((o) => o.id === orderInAddress);
 
   // Who is VIEWING the board. Always the logged-in user.
   const viewerName = staff.data?.name ?? 'Sales';
@@ -1059,12 +1083,14 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
     loading: orders.isLoading || stats.isLoading || stats.isPlaceholderData,
   });
 
-  // Keep the active drawer order in sync with refetches.
+  // Keep the active drawer order in sync with refetches, and open the one in the address.
   useEffect(() => {
-    if (!active) return;
-    const fresh = list.find((o) => o.id === active.id);
+    const id = orderInAddress ?? active?.id;
+    const fresh = list.find((o) => o.id === id) ?? lookedUp;
     if (fresh && fresh !== active) setActive(fresh);
-  }, [list, active]);
+  }, [list, active, orderInAddress, lookedUp]);
+  // Back, or another order's address: the open one closes. After the one above, which may just have refreshed it.
+  useEffect(() => { setActive((now) => (now?.id === orderInAddress ? now : null)); }, [orderInAddress]);
 
   const grouped = useMemo(() => {
     const map: Record<LaneDef['id'], MyOrderRow[]> = {
@@ -1078,11 +1104,21 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
     return map;
   }, [list]);
 
+  const lockAgain = () => {
+    if (sessionKey) sessionStorage.removeItem(sessionKey);
+    window.location.reload();
+  };
+
   return (
-    <>
+    /* `above`: the buttons of an open order. */
+    <MessageProvider above={active ? 108 : 8}>
     <Topbar
       centerBelowOnMobile={isPhone}
       centerSlot={isPhone ? <OrderSearch query={query} setQuery={setQuery} /> : undefined}
+      phoneTitle="My orders"
+      phoneBack="/catalog"
+      phoneBackLabel="Back to catalog"
+      phoneActions={<HeaderButton label="Lock again" icon={<ShieldCheck size={20} strokeWidth={1.75} />} onClick={lockAgain} />}
     />
     <main className={styles.shell}>
       <header className={styles.header}>
@@ -1101,12 +1137,9 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
             type="button"
             className={styles.lockBtn}
             aria-label="Lock again"
-            onClick={() => {
-              if (sessionKey) sessionStorage.removeItem(sessionKey);
-              window.location.reload();
-            }}
+            onClick={lockAgain}
           >
-            <ShieldCheck size={14} strokeWidth={1.75} /><span className={styles.lockLabel}>Lock again</span>
+            <ShieldCheck size={14} strokeWidth={1.75} /><span>Lock again</span>
           </button>
         </div>
       </header>
@@ -1258,7 +1291,7 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
                     </div>
                   ) : (
                     items.map((o) => (
-                      <OrderTile key={o.id} order={o} onOpen={setActive} />
+                      <OrderTile key={o.id} order={o} onOpen={openOrder} />
                     ))
                   )}
                 </div>
@@ -1268,11 +1301,12 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
         </div>
       )}
       </div>
-      {active && (
-        <OrderDetail order={active} onClose={closeOrder} />
-      )}
     </main>
-    </>
+    {/* Not inside <main>, which slides in on a phone and would carry the order along. */}
+    {active && (
+      <OrderDetail key={active.id} order={active} isPhone={isPhone} onClose={closeOrder} />
+    )}
+    </MessageProvider>
   );
 };
 
@@ -1574,14 +1608,25 @@ const fmtAbsDate = (iso: string | null): string => {
   return new Date(iso).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
-const OrderDetail = ({ order, onClose }: {
+const OrderDetail = ({ order, isPhone, onClose }: {
   order: MyOrderRow;
+  /** A phone shows the four parts as tabs, on a page of its own (owner 2026-12-27). */
+  isPhone: boolean;
   onClose: () => void;
 }) => {
   const detailRef = useRef<HTMLElement>(null);
-  const jumpToSection = (section: string) => {
-    detailRef.current?.querySelector<HTMLElement>(`[data-order-section="${section}"]`)?.scrollIntoView({ block: 'start' });
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [tab, setTab] = useState<OrderTab>('items');
+  const goToTab = (next: OrderTab) => {
+    setTab(next);
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
   };
+  /* All four stay on the page and are only hidden: the item editor and the payment slip
+     keep what was typed or uploaded in their own state. */
+  const part = (id: OrderTab) => (isPhone ? { role: 'tabpanel', 'aria-label': id, hidden: tab !== id } : {});
+  const say = useMessage();
+  const done = (text: string) => { if (isPhone) say(text); };
+  const leavingSaved = useRef(false);
   const queryClient = useQueryClient();
   const { user } = useAuth();
   /* Edit scope by lane (Loo 2026-06-13). editablePlaced = Order placed
@@ -1595,17 +1640,25 @@ const OrderDetail = ({ order, onClose }: {
   /* TBC fill-in (Loo 2026-06-11) — which item row's editor is expanded. Reset
      when switching orders (the index would point at another order's line). */
   const [editLineIdx, setEditLineIdx] = useState<number | null>(null);
+  const [itemTouched, setItemTouched] = useState(false);
   useEffect(() => { setEditLineIdx(null); }, [order.id]);
 
   // Local edit state. Resync ONLY when switching orders, not on background
   // refetches of the same order — otherwise typing would get blown away.
   const [edited, setEdited] = useState<MyOrderRow>(() => ({ ...order, approvalCode: null }));
+  /* Moving back takes both dates off the order in Houzs. They stay in their fields for Move to
+     Proceed, and until one is changed by hand Save changes leaves them out: a Processing Date sends
+     the order straight back to production (owner 2026-12-27). */
+  const [offOrder, setOffOrder] = useState<Pick<MyOrderRow, 'processingDate' | 'deliveryDate'> | null>(null);
+  const datesWait = offOrder !== null && edited.processingDate === offOrder.processingDate && edited.deliveryDate === offOrder.deliveryDate;
   /* Resync on order switch. approvalCode is blanked every time: it is NOT a
      header field (absent from `dirty` + buildPatch) — it only feeds the NEXT
      payment's approval code. Seeding it from order.approval_code made a new
      payment silently inherit the PREVIOUS payment's terminal ref (Loo
      2026-06-09); the post-record onSuccess clears it for the same reason. */
-  useEffect(() => { setEdited({ ...order, approvalCode: null }); }, [order.id]);
+  useEffect(() => { setEdited({ ...order, approvalCode: null }); setOffOrder(null); }, [order.id]);
+  /** The fields as they were last saved: `order` is the old one until the list is read again. */
+  const [settled, setSettled] = useState<MyOrderRow | null>(null);
 
   // Payment recorded this session (added on top of order.paid).
   const [paymentAdd, setPaymentAdd] = useState<string>('');
@@ -1628,8 +1681,7 @@ const OrderDetail = ({ order, onClose }: {
   const paidSoFar = order.paid;
 
   // Earliest delivery date = order placed_at + 30 days (production + logistics
-  // window). Sales can't quote a date earlier than that — matches the
-  // "As fast as possible" default in the Handover Target Date step.
+  // window). Sales can't quote a date earlier than that.
   const minDeliveryDate = useMemo(() => {
     const placedAt = new Date(order.placedAt);
     placedAt.setDate(placedAt.getDate() + 30);
@@ -1658,8 +1710,8 @@ const OrderDetail = ({ order, onClose }: {
      SHIPPED) keep the lock. */
   const processingPassed =
     !!order.processingDate && order.processingDate.slice(0, 10) < todayMY;
-  const isSuperAdmin = useStaff().data?.role === 'super_admin'; // same check as the Backend SalesOrderDetail
-  const canUnproceed = canMoveBackToEdit(order.status, processingPassed, isSuperAdmin);
+  const mayClearDate = useHasPerm(SO_REMOVE_PROCESSING_DATE);
+  const canUnproceed = canMoveBackToEdit(order.status, processingPassed, mayClearDate);
 
   // Cascading dropdowns (state → city → postcode) sourced from my_localities.
   const localities = useLocalities();
@@ -1732,6 +1784,13 @@ const OrderDetail = ({ order, onClose }: {
     paid: paidSoFar,
     total: order.total,
   });
+  const checklist: OrderCheck[] = [
+    { label: 'Customer info', ok: customerInfoOk, tab: 'customer' },
+    { label: 'Delivery address', ok: addressOk, tab: 'delivery' },
+    { label: 'Delivery date', ok: dateOk, tab: 'delivery' },
+    { label: '≥ 50% paid', ok: paidOk, tab: 'payment' },
+    { label: 'Processing date', ok: processingDateOk, tab: 'delivery' },
+  ];
 
   // Dirty check: any of the editable header fields changed. (Payment is now
   // recorded via its own action against the SO ledger, not folded into Save.)
@@ -1744,11 +1803,10 @@ const OrderDetail = ({ order, onClose }: {
     edited.customerPostcode !== order.customerPostcode ||
     edited.customerCity !== order.customerCity ||
     edited.customerState !== order.customerState ||
-    edited.deliveryDate !== order.deliveryDate ||
-    edited.processingDate !== order.processingDate;
+    (!datesWait && (edited.deliveryDate !== order.deliveryDate || edited.processingDate !== order.processingDate));
 
   // SO header PATCH body — camelCase keys per the API contract.
-  const buildPatch = (): Record<string, unknown> => {
+  const buildPatch = (withDates = !datesWait): Record<string, unknown> => {
     const patch: Record<string, unknown> = {
       debtorName: edited.customerName.trim() || null,
       phone: edited.customerPhone?.trim() || null,
@@ -1764,10 +1822,10 @@ const OrderDetail = ({ order, onClose }: {
     // (it grandfathers an unchanged elapsed date only if we don't re-send it).
     // The Processing Date also triggers the backend's variant-completeness and
     // Processing ≤ Delivery checks, surfaced via the Save error line.
-    if (edited.deliveryDate !== order.deliveryDate) {
+    if (withDates && edited.deliveryDate !== order.deliveryDate) {
       patch.customerDeliveryDate = edited.deliveryDate || null;
     }
-    if (edited.processingDate !== order.processingDate) {
+    if (withDates && edited.processingDate !== order.processingDate) {
       // Both payload spellings — see soProcessingDatePayload. Houzs's header
       // PATCH map lost `internalExpectedDd` in the 0286 rename, so the legacy
       // key alone was accepted and then silently dropped: the date never
@@ -1842,7 +1900,7 @@ const OrderDetail = ({ order, onClose }: {
      (auto-match → cross rate, or plain fee) and returns the summary below. PWP
      PRODUCT prices are maintained — only an item swap re-prices those. */
   const saveMutation = useMutation({
-    mutationFn: async (): Promise<{
+    mutationFn: async (_fields: MyOrderRow): Promise<{
       deliveryRedetected?: boolean; crossCategory?: boolean; deliveryFeeCenti?: number;
     }> => {
       const res = await authedFetch(`/mfg-sales-orders/${order.id}`, {
@@ -1851,7 +1909,9 @@ const OrderDetail = ({ order, onClose }: {
       });
       return (await res.json()) as { deliveryRedetected?: boolean; crossCategory?: boolean };
     },
-    onSuccess: () => {
+    onSuccess: (_saved, fields) => {
+      setSettled(fields);
+      done('Saved');
       queryClient.invalidateQueries({ queryKey: ['my-orders'] });
       queryClient.invalidateQueries({ queryKey: ['so-payments', order.id] });
     },
@@ -1884,6 +1944,7 @@ const OrderDetail = ({ order, onClose }: {
       });
     },
     onSuccess: () => {
+      done('Payment recorded');
       setPaymentAdd('');
       setPaySlipSession(null);
       setSlipResetKey((k) => k + 1);
@@ -1910,7 +1971,7 @@ const OrderDetail = ({ order, onClose }: {
         // Houzs proceeds an order only when a Processing Date is in the patch
         // (proceededAt is ignored), so send it even when unchanged.
         body: JSON.stringify({
-          ...buildPatch(),
+          ...buildPatch(true),
           ...soProcessingDatePayload(edited.processingDate || null),
           version: await currentVersion(),
         }),
@@ -1918,6 +1979,8 @@ const OrderDetail = ({ order, onClose }: {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['my-orders'] });
+      done(`${order.id} moved to Proceed`);
+      leavingSaved.current = true;
       onClose();
     },
   });
@@ -1941,10 +2004,15 @@ const OrderDetail = ({ order, onClose }: {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['my-orders'] });
+      if (edited.processingDate) setOffOrder({ processingDate: edited.processingDate, deliveryDate: edited.deliveryDate });
+      done('Back in Order placed');
     },
   });
 
-  const onSave = () => saveMutation.mutate();
+  // What leaving would lose.
+  const unsaved = (dirty && edited !== settled) || paySlipSession !== null || !!edited.approvalCode?.trim() || itemTouched;
+
+  const onSave = () => saveMutation.mutate(edited);
   const onRecordPayment = () => { if (additionalPaid > 0 && (!payProofNeeded || paySlipSession !== null)) paymentMutation.mutate(); };
   const onProceed = () => {
     if (!allOk) return;
@@ -1957,6 +2025,7 @@ const OrderDetail = ({ order, onClose }: {
     const previousOverflow = document.body.style.overflow;
     detailRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
+      if (detailRef.current?.querySelector('dialog[open]')) return; // LeaveGuard has the keys
       if (e.key === 'Escape') onClose();
       if (e.key !== 'Tab') return;
       const controls = Array.from(detailRef.current?.querySelectorAll<HTMLElement>(
@@ -2009,6 +2078,48 @@ const OrderDetail = ({ order, onClose }: {
     }
   }, [order.id]);
 
+  /* These two are in the header and the footer on the tablet; a phone has them at the end
+     of Items. */
+  const openInHouzs = canOpenInHouzs && (
+    <button
+      type="button"
+      onClick={handleOpenInHouzs}
+      disabled={openingHouzs}
+      title={openHouzsError ?? 'Open this SO on Houzs (Submit Amendment, History, Print)'}
+      className={styles.detailPrintBtn}
+    >
+      <ExternalLink size={14} strokeWidth={1.75} />
+      {openingHouzs ? 'Opening…' : 'Open in Houzs'}
+    </button>
+  );
+  /* Un-proceed (Loo 2026-06-13) — a proceeded SO is locked for the
+     coordinator, but the salesperson can pull it back to "Order placed"
+     to fix DATES / ITEMS, as long as the processing date hasn't passed.
+     After this the drawer flips to Order-placed (dates + items editable). */
+  const moveBack = !editablePlaced && canUnproceed && (
+    <>
+      {unproceedMutation.error && (
+        <p className={styles.detailFootError}>
+          Couldn’t move back: {describeSoActionError(unproceedMutation.error)}
+        </p>
+      )}
+      <div className={styles.detailCta}>
+        <span className={styles.detailCtaHint}>
+          Move back to edit · only before the processing date
+        </span>
+        <button
+          type="button"
+          className={styles.detailSaveBtn}
+          onClick={onUnproceed}
+          disabled={unproceedMutation.isPending}
+        >
+          <ArrowLeft size={14} strokeWidth={1.75} />
+          {unproceedMutation.isPending ? 'Moving…' : 'Move to Order placed'}
+        </button>
+      </div>
+    </>
+  );
+
   return (
     <div className={styles.detailOverlay} onClick={onClose}>
       <aside ref={detailRef} className={styles.detail} role="dialog" aria-modal="true" aria-label={`Order ${order.id}`} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
@@ -2021,18 +2132,12 @@ const OrderDetail = ({ order, onClose }: {
             </div>
           </div>
           <div className={styles.detailHeadActions}>
-            {canOpenInHouzs && (
-              <button
-                type="button"
-                onClick={handleOpenInHouzs}
-                disabled={openingHouzs}
-                title={openHouzsError ?? 'Open this SO on Houzs (Submit Amendment, History, Print)'}
-                className={styles.detailPrintBtn}
-              >
-                <ExternalLink size={14} strokeWidth={1.75} />
-                {openingHouzs ? 'Opening…' : 'Open in Houzs'}
-              </button>
-            )}
+            {isPhone ? (
+              <Link to={`/print/sales-order/${order.id}`} className={styles.detailPrintBtn} aria-label="View SO / PDF">
+                <FileText size={14} strokeWidth={1.75} />
+                PDF
+              </Link>
+            ) : openInHouzs}
             <IconButton
               icon={<X size={18} strokeWidth={1.75} />}
               aria-label="Close"
@@ -2041,13 +2146,20 @@ const OrderDetail = ({ order, onClose }: {
           </div>
         </header>
 
-        <div className={styles.detailBody}>
-          <nav className={styles.detailSectionNav} aria-label="Order sections">
-            {['Items', 'Customer', 'Delivery', 'Payment'].map((section) => (
-              <button key={section} type="button" onClick={() => jumpToSection(section.toLowerCase())}>{section}</button>
-            ))}
-          </nav>
-          <section className={styles.detailSection} data-order-section="items">
+        {isPhone && (
+          <OrderTabs
+            value={tab}
+            onChange={goToTab}
+            pieces={order.pieces}
+            customerNeeds={!edited.customerName.trim() ? 'name' : customerInfoOk ? null : 'email'}
+            deliveryNeeds={!addressOk ? 'address' : editablePlaced && !(dateOk && processingDateOk) ? 'date' : null}
+            paidPct={paidPct}
+            paidOk={paidOk}
+          />
+        )}
+
+        <div ref={bodyRef} className={styles.detailBody}>
+          <section className={styles.detailSection} {...part('items')}>
             <h4 className={styles.detailSectionTitle}>
               Items <span className={styles.detailSectionMeta}>{order.pieces} {order.pieces === 1 ? 'piece' : 'pieces'}</span>
             </h4>
@@ -2084,7 +2196,8 @@ const OrderDetail = ({ order, onClose }: {
                     <TbcLineEditor
                       docNo={order.id}
                       target={it.edit}
-                      onSaved={() => setEditLineIdx(null)}
+                      onTouched={setItemTouched}
+                      onSaved={() => { done('Saved'); setEditLineIdx(null); }}
                       onClose={() => setEditLineIdx(null)}
                     />
                   )}
@@ -2124,7 +2237,15 @@ const OrderDetail = ({ order, onClose }: {
             </div>
           </section>
 
-          <section className={styles.detailSection} data-order-section="customer">
+          {isPhone && (openInHouzs || moveBack) && (
+            <section className={`${styles.detailSection} ${styles.detailMore}`} hidden={tab !== 'items'}>
+              {moveBack}
+              {openInHouzs}
+              {openHouzsError && <p className={styles.detailFootError}>{openHouzsError}</p>}
+            </section>
+          )}
+
+          <section className={styles.detailSection} {...part('customer')}>
             <h4 className={styles.detailSectionTitle}>
               Customer
               <span className={`${styles.detailTick} ${customerInfoOk ? styles.detailTickOk : ''}`}>
@@ -2160,7 +2281,7 @@ const OrderDetail = ({ order, onClose }: {
             </div>
           </section>
 
-          <section className={styles.detailSection} data-order-section="delivery">
+          <section className={styles.detailSection} {...part('delivery')}>
             <h4 className={styles.detailSectionTitle}>
               Delivery
               <span className={`${styles.detailTick} ${addressOk ? styles.detailTickOk : ''}`}>
@@ -2207,7 +2328,7 @@ const OrderDetail = ({ order, onClose }: {
                   {states.map((s) => <option key={s} value={s}>{s}</option>)}
                 </select>
               </DetailField>
-              <DetailField label="City *" disabled={!canEditControlledAddress || !edited.customerState}>
+              <DetailField label="City *" half disabled={!canEditControlledAddress || !edited.customerState}>
                 <select
                   value={edited.customerCity ?? ''}
                   onChange={(e) => {
@@ -2223,7 +2344,7 @@ const OrderDetail = ({ order, onClose }: {
                   {cities.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
               </DetailField>
-              <DetailField label="Postcode *" disabled={!canEditControlledAddress || !edited.customerCity}>
+              <DetailField label="Postcode *" half disabled={!canEditControlledAddress || !edited.customerCity}>
                 <select
                   value={edited.customerPostcode ?? ''}
                   onChange={(e) => set('customerPostcode', e.target.value || null)}
@@ -2243,7 +2364,7 @@ const OrderDetail = ({ order, onClose }: {
                   until ≥30% is collected (paidForProcDateOk) — mirrors the
                   server's processing_date_unpaid guard (Houzs owner 2026-07-14
                   relaxed from 50% to 30%; POS aligned 2026-07-22). Loo 2026-06-30. */}
-              <DetailField label="Processing date" disabled={!editablePlaced || !paidForProcDateOk}>
+              <DetailField label="Processing date" half disabled={!editablePlaced || !paidForProcDateOk}>
                 <input
                   type="date"
                   value={edited.processingDate ?? ''}
@@ -2258,7 +2379,7 @@ const OrderDetail = ({ order, onClose }: {
                   </p>
                 )}
               </DetailField>
-              <DetailField label="Delivery date" disabled={!editablePlaced}>
+              <DetailField label="Delivery date" half disabled={!editablePlaced}>
                 <input
                   type="date"
                   value={edited.deliveryDate ?? ''}
@@ -2267,10 +2388,15 @@ const OrderDetail = ({ order, onClose }: {
                   min={minDeliveryDate}
                 />
               </DetailField>
+              {editablePlaced && datesWait && (
+                <p className={`${styles.fieldHint} ${styles.datesOff}`}>
+                  Moving back took these dates off the order. Move to Proceed puts them back.
+                </p>
+              )}
             </div>
           </section>
 
-          <section className={styles.detailSection} data-order-section="payment">
+          <section className={styles.detailSection} {...part('payment')}>
             <h4 className={styles.detailSectionTitle}>
               Payment
               <span className={`${styles.detailTick} ${paidOk ? styles.detailTickOk : ''}`}>
@@ -2314,7 +2440,7 @@ const OrderDetail = ({ order, onClose }: {
             )}
             {canEditDetails && outstanding > 0 && (
               <>
-                <div className={styles.detailFieldGrid} style={{ marginTop: 12 }}>
+                <div className={`${styles.detailFieldGrid} ${styles.detailPayFields}`}>
                   <DetailField label="Method *" disabled={false}>
                     <select value={payMethod} onChange={(e) => {
                       const m = e.target.value as typeof payMethod;
@@ -2329,7 +2455,7 @@ const OrderDetail = ({ order, onClose }: {
                     </select>
                   </DetailField>
                   {payMethod === 'merchant' && (
-                    <DetailField label="Merchant *" disabled={false}>
+                    <DetailField label="Merchant *" half disabled={false}>
                       <select value={payMerchant} onChange={(e) => setPayMerchant(e.target.value)}>
                         <option value="">Select…</option>
                         {merchants.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
@@ -2345,7 +2471,7 @@ const OrderDetail = ({ order, onClose }: {
                     </DetailField>
                   )}
                   {(payMethod === 'merchant' || payMethod === 'installment') && (
-                    <DetailField label="Installment term" disabled={false}>
+                    <DetailField label="Installment term" half={payMethod === 'merchant'} disabled={false}>
                       <select
                         value={payInstallmentMonths ?? ''}
                         onChange={(e) => setPayInstallmentMonths(e.target.value ? Number(e.target.value) : null)}
@@ -2359,8 +2485,8 @@ const OrderDetail = ({ order, onClose }: {
                     </DetailField>
                   )}
                 </div>
-                <div className={styles.detailFieldGrid} style={{ marginTop: 12 }}>
-                  <DetailField label="Record payment (RM)" disabled={false}>
+                <div className={`${styles.detailFieldGrid} ${styles.detailPayFields}`}>
+                  <DetailField label={isPhone ? 'Amount (RM)' : 'Record payment (RM)'} half disabled={false}>
                     <input
                       type="number"
                       min={0}
@@ -2370,7 +2496,7 @@ const OrderDetail = ({ order, onClose }: {
                       placeholder="0"
                     />
                   </DetailField>
-                  <DetailField label="Approval code" disabled={false}>
+                  <DetailField label="Approval code" half disabled={false}>
                     <input
                       type="text"
                       value={edited.approvalCode ?? ''}
@@ -2416,7 +2542,7 @@ const OrderDetail = ({ order, onClose }: {
           </section>
 
           {order.notes && (
-            <section className={styles.detailSection}>
+            <section className={styles.detailSection} hidden={isPhone && tab !== 'customer'}>
               <h4 className={styles.detailSectionTitle}>Notes</h4>
               <p className={styles.detailNotes}>{order.notes}</p>
             </section>
@@ -2427,34 +2553,32 @@ const OrderDetail = ({ order, onClose }: {
           {/* Customer-facing Sales Order — always available (incl. locked /
               delivered orders) so the salesperson can pull it up to show or
               hand the customer a PDF. Reads the live mfg_sales_orders model. */}
-          <div className={styles.detailFootActions}>
-            <Link to={`/print/sales-order/${order.id}`} className={styles.detailPrintBtn}>
-              <FileText size={14} strokeWidth={1.75} />
-              View SO / PDF
-            </Link>
-          </div>
+          {!isPhone && (
+            <div className={styles.detailFootActions}>
+              <Link to={`/print/sales-order/${order.id}`} className={styles.detailPrintBtn}>
+                <FileText size={14} strokeWidth={1.75} />
+                View SO / PDF
+              </Link>
+            </div>
+          )}
           {/* Customer / address / payment edit (Loo 2026-06-13) — the Save
               button shows across the whole Proceed lane (canEditDetails). The
               proceed CHECKLIST + Move-to-Proceed stay on Order placed only. */}
           {canEditDetails && (
             <>
-              {editablePlaced && (
+              {editablePlaced && (isPhone ? <StillNeeds checklist={checklist} onGo={goToTab} /> : (
                 <div className={styles.detailChecklist}>
-                  <ChecklistItem ok={customerInfoOk} label="Customer info" />
-                  <ChecklistItem ok={addressOk} label="Delivery address" />
-                  <ChecklistItem ok={dateOk} label="Delivery date" />
-                  <ChecklistItem ok={paidOk} label="≥ 50% paid" />
-                  <ChecklistItem ok={processingDateOk} label="Processing date" />
+                  {checklist.map((c) => <ChecklistItem key={c.label} ok={c.ok} label={c.label} />)}
                 </div>
-              )}
+              ))}
               {saveMutation.error && (
                 <p className={styles.detailFootError}>
-                  Save failed: {describeSoActionError(saveMutation.error)}
+                  Save failed: {describeSoActionError(saveMutation.error, isPhone)}
                 </p>
               )}
               {proceedMutation.error && (
                 <p className={styles.detailFootError}>
-                  Proceed failed: {describeSoActionError(proceedMutation.error)}
+                  Proceed failed: {describeSoActionError(proceedMutation.error, isPhone)}
                 </p>
               )}
               {saveMutation.data?.deliveryRedetected ? (
@@ -2487,33 +2611,7 @@ const OrderDetail = ({ order, onClose }: {
               </div>
             </>
           )}
-          {/* Un-proceed (Loo 2026-06-13) — a proceeded SO is locked for the
-              coordinator, but the salesperson can pull it back to "Order placed"
-              to fix DATES / ITEMS, as long as the processing date hasn't passed.
-              After this the drawer flips to Order-placed (dates + items editable). */}
-          {!editablePlaced && canUnproceed && (
-            <>
-              {unproceedMutation.error && (
-                <p className={styles.detailFootError}>
-                  Couldn’t move back: {describeSoActionError(unproceedMutation.error)}
-                </p>
-              )}
-              <div className={styles.detailCta}>
-                <span className={styles.detailCtaHint}>
-                  Move back to edit · only before the processing date
-                </span>
-                <button
-                  type="button"
-                  className={styles.detailSaveBtn}
-                  onClick={onUnproceed}
-                  disabled={unproceedMutation.isPending}
-                >
-                  <ArrowLeft size={14} strokeWidth={1.75} />
-                  {unproceedMutation.isPending ? 'Moving…' : 'Move to Order placed'}
-                </button>
-              </div>
-            </>
-          )}
+          {!isPhone && moveBack}
           {!canEditDetails && !canUnproceed && (
             <span className={styles.detailFootInfo}>
               {LANES[2]?.matches.includes(order.status)
@@ -2522,6 +2620,7 @@ const OrderDetail = ({ order, onClose }: {
             </span>
           )}
         </footer>
+        {isPhone && <LeaveGuard when={unsaved} saved={leavingSaved}>What you changed on this order is not saved yet.</LeaveGuard>}
       </aside>
     </div>
   );
@@ -2540,14 +2639,16 @@ const ChecklistItem = ({ ok, label }: { ok: boolean; label: string }) => (
 
 /* ─── Editable field primitive ─── */
 
-const DetailField = ({ label, span, disabled, children }: {
+const DetailField = ({ label, span, half, disabled, children }: {
   label: string;
   span?: number;
+  /** On a phone a field has the whole row, unless it is half of one. */
+  half?: boolean;
   disabled: boolean;
   children: React.ReactNode;
 }) => (
   <label
-    className={`${styles.detailField} ${disabled ? styles.detailFieldDisabled : ''}`}
+    className={`${styles.detailField} ${half ? styles.detailFieldHalf : ''} ${disabled ? styles.detailFieldDisabled : ''}`}
     style={span === 2 ? { gridColumn: 'span 2' } : undefined}
   >
     <span className={styles.detailFieldLabel}>{label}</span>

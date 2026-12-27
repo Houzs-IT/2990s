@@ -9,6 +9,7 @@ import type { SofaAccessoryRole } from '../lib/sofa-accessories';
 const INK = '#2C2C2A';
 const CUSHION = '#E9DAC1';
 const SUPPORT = '#DCC7A6';
+const PILLOW = '#D9BC93';
 const ARM = '#CDB38D';
 const SEAM = { fill: 'none', stroke: INK, strokeWidth: 0.7, strokeDasharray: '2 1.6', opacity: 0.55 } as const;
 
@@ -26,6 +27,14 @@ export const SofaAccessoryArt = ({ role, size = 44 }: { role: SofaAccessoryRole;
       <svg viewBox="0 0 60 40" width={size} height={(size * 2) / 3} aria-hidden>
         <rect x="3" y="6" width="54" height="9" rx="3" fill={SUPPORT} stroke={INK} strokeWidth="1.3" />
         <rect x="3" y="18" width="54" height="17" rx="6" fill="none" stroke={INK} strokeWidth="0.9" strokeDasharray="2.5 2" opacity="0.5" />
+      </svg>
+    );
+  }
+  if (role === 'lumbar') {
+    return (
+      <svg viewBox="0 0 60 40" width={size} height={(size * 2) / 3} aria-hidden>
+        <rect x="3" y="4" width="54" height="16" rx="5" fill="none" stroke={INK} strokeWidth="0.9" strokeDasharray="2.5 2" opacity="0.5" />
+        <rect x="9" y="21" width="42" height="14" rx="6" fill={PILLOW} stroke={INK} strokeWidth="1.3" />
       </svg>
     );
   }

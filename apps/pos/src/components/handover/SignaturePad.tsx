@@ -17,7 +17,7 @@ export const SignaturePad = forwardRef<
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // Match the backing bitmap to the phone's taller signing surface. Keep its
   // aspect ratio for this mount so rotating the phone never clears the ink.
-  const [signHeight] = useState(() => window.matchMedia('(max-width: 640px)').matches ? 400 : 200);
+  const [signHeight] = useState(() => window.matchMedia('(max-width: 767px)').matches ? 400 : 200);
   const [hasInk, setHasInk] = useState(false);
   const inked = useRef(false);
   const drawing = useRef(false);
@@ -118,6 +118,13 @@ export const SignaturePad = forwardRef<
     const ctx = canvasRef.current?.getContext('2d');
     if (ctx) ctx.clearRect(0, 0, SIGN_W, signHeight);
   }, [signHeight]);
+
+  // The ink lives only in this canvas. Back on this step after leaving it, the pad is empty, and
+  // "signed" from before would send the order without a signature.
+  useEffect(() => {
+    onChange(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the pad opens
+  }, []);
 
   useImperativeHandle(ref, () => ({
     getDataUrl: () => {

@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useMemo, useRef, useState, useCallback, type CSSProperties, type Dispatch, type PointerEvent, type ReactNode, type SetStateAction } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, useCallback, type CSSProperties, type Dispatch, type KeyboardEvent, type PointerEvent, type ReactNode, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
-import { Trash2, RotateCw, Eraser, Maximize2, Minimize2, Plus, X, SlidersHorizontal, Palette } from 'lucide-react';
+import { Trash2, RotateCw, Eraser, Maximize2, Minimize2, Plus, SlidersHorizontal, Palette } from 'lucide-react';
 import { Button, IconButton, PriceTag } from '@2990s/design-system';
-import { fmtRM, fabricTierAddon, maintActiveValues, resolveFabricTierOverride, type FabricTier } from '@2990s/shared';
+import { fmtRM, fabricTierAddon, resolveFabricTierOverride, type FabricTier } from '@2990s/shared';
 import {
+  ORDINARY_SOFA_TIER,
   SOFA_MODULES,
   findModule,
   representativeArtCode,
@@ -14,6 +15,7 @@ import {
   groupSofas,
   analyzeSofa,
   computeSofaPrice,
+  sofaSoldTier,
   detectBundle,
   findSnap,
   hasArmConflict,
@@ -25,7 +27,6 @@ import {
   summarizeSofaCells,
   headrestBackTarget,
   headrestSeatRect,
-  findDuplicateCombo,
   type Bbox,
   type Cell,
   type Depth,
@@ -33,17 +34,15 @@ import {
   type SofaModuleSpec,
   type SofaProductPricing,
 } from '@2990s/shared';
-import { buildSeamlessRun, renderSeamlessSofa, renderSeamlessGroup, isFunctionalSeat, SOFA_BAND, SOFA_INK, type SeamlessRun } from '../lib/sofa-seamless';
+import { buildSeamlessRun, renderSeamlessSofa, renderSeamlessGroup, isDrawnAsGroup, isFunctionalSeat, SOFA_BAND, SOFA_INK, type SeamlessRun } from '../lib/sofa-seamless';
 import { canonicalConversion, canonicalMatchesCells } from '../lib/sofa-canonical';
 import { useCart, type SofaConfigSnapshot } from '../state/cart';
-import { useProductFabrics, useFabricLibrary, useFabricColours, useFabricTierAddonConfig, useModelFabricTierOverrides, useCompartmentFabricTierOverrides, useCreateSofaCombo, useCreateSofaQuickPick, type SofaCustomizerData, type ProductFabricRow, type SpecialAddonRow } from '../lib/queries';
-import { useMaintenanceConfig } from '../lib/products/mfg-products-queries';
-import { useSofaCombos } from '../lib/products/sofa-combos-queries';
-import { useStaff, isGlobalCurator } from '../lib/staff';
+import { useProductFabrics, useFabricLibrary, useFabricColours, useFabricTierAddonConfig, useModelFabricTierOverrides, useCompartmentFabricTierOverrides, useCreateSofaQuickPick, type SofaCustomizerData, type ProductFabricRow, type SpecialAddonRow } from '../lib/queries';
 import { useMaintainAccess } from '../lib/houzs-perms';
 import { useAddPersonalQuickPick } from '../lib/personal-quick-picks';
-import { makeSofaQuickPickLayout, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
+import { makeSofaQuickPickLayout, sofaTierExtras, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
 import { FabricColourPicker, type FabricSelection } from '../components/FabricColourPicker';
+import { ComposerModal } from '../components/products/SofaComboTab';
 import { SpecialAddonsPicker, sofaBuildCompartments, specialSelsSurchargeFor, type SpecialSel } from '../components/SpecialAddonsPicker';
 import { renderCornerSofa, cornerCompositeFromCells, type CornerGeo } from '../lib/sofa-corner';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -70,12 +69,20 @@ import {
   type AccessoryFabric,
   type PlacedAccessory,
   type SofaAccessoryOption,
+  type SofaAccessoryRole,
 } from '../lib/sofa-accessories';
 import { completeWithoutArms } from '../lib/sofa-arms-optional';
+import { splitHand, moduleNote } from '../lib/sofa-module-words';
+import { describeUncharged, seatInches, sofaOffer, unchargedModules } from '../lib/sofa-offer';
+import { ROOM_H_CM, ROOM_W_CM, TV_BOTTOM_MARGIN, TV_H, TV_W, addModule, moveSofa, roomOf, takeOff, turnSofa } from '../lib/sofa-room';
+import { AddModuleWindow, type Tile, type TileTab } from '../components/configure/AddModuleWindow';
+import { FabricOptionsWindow, Options, type OptionsTab } from '../components/configure/FabricOptionsWindow';
+import { ModuleCodes } from '../components/configure/ModuleCodes';
+import { RoomPill } from '../components/configure/RoomPill';
+import { VoucherTab, type Voucher } from '../components/configure/Voucher';
+import { Window } from '../components/phone/Window';
 import styles from './CustomBuilder.module.css';
 
-const ROOM_W_CM = 600;   // 6 m wide
-const ROOM_H_CM = 480;   // 4.8 m deep
 const SCALE = 1;         // 1 px = 1 cm. Stage is 600×480 px, fits a tablet column.
 
 /* Center a freshly-generated layout in the room — matches where tap-to-add
@@ -87,15 +94,14 @@ const SCALE = 1;         // 1 px = 1 cm. Stage is 600×480 px, fits a tablet col
 export const centerCellsInRoom = (cells: Cell[], depth: Depth): Cell[] =>
   centerCellsWithin(cells, depth, ROOM_W_CM, ROOM_H_CM);
 
-// TV anchors the room's "front" — sofas face the TV. Fixed 140×30 block,
-// 30cm from the bottom wall, horizontally centered. TV_GAP (40cm) is the
+// The TV and its place are in lib/sofa-room.ts. TV_GAP (40cm) is the
 // minimum clearance staff are expected to keep between the sofa's front
 // edge and the TV. We render the gap zone visually but don't enforce it
 // in clamping math yet (Batch 1 is visual-only).
-const TV_W = 140;
-const TV_H = 30;
-const TV_BOTTOM_MARGIN = 30;
 const TV_GAP = 40;
+
+/** "Expand room": how much bigger, so that several sofas fit. */
+const BIG_ROOM = 1.5;
 
 const ASSET_BASE = '/sofa-modules';
 
@@ -180,6 +186,23 @@ const measureArtBbox = (src: string): Promise<ArtBbox> => {
   });
   bboxPending.set(src, p);
   return p;
+};
+
+/** The art sized and shifted so that its silhouette fills a w × h box. */
+const fillBox = (src: string, w: number, h: number): CSSProperties => {
+  // Crop the art to its silhouette bbox so it fills the cell
+  // footprint. Until the async measure resolves (or if it
+  // fails) fall back to ART_BBOX_FALLBACK — a stretch-fill, NOT
+  // objectFit:contain. contain preserves the art's aspect, so a
+  // square-ish PNG/SVG sits letterboxed inside a non-square cell
+  // (wide-arm or deep-seat modules whose footprint is wider than
+  // deep), leaving a ~5cm margin on each side that reads as a gap
+  // between adjacent modules on the first paint. Filling removes
+  // that flash; the measured bbox refines the crop a tick later.
+  const bbox = bboxCache.get(src) ?? ART_BBOX_FALLBACK;
+  const imgW = w / (bbox.r - bbox.l);
+  const imgH = h / (bbox.b - bbox.t);
+  return { position: 'absolute', width: imgW, height: imgH, left: -bbox.l * imgW, top: -bbox.t * imgH };
 };
 
 /** Approx arm-panel width in cm. The artwork's arm overhang varies by SKU
@@ -269,6 +292,12 @@ function ToolbarPlacement({ target, children }: { target?: HTMLElement | null; c
   return target ? createPortal(children, target) : children;
 }
 
+/** The canvas: in the page, or on a phone in the open Add module window, its place kept behind. */
+function RoomPlacement({ phone, slot, children }: { phone: boolean; slot: HTMLElement | null; children: ReactNode }) {
+  if (!phone) return children;
+  return <div className={styles.roomPlace}>{slot ? createPortal(children, slot) : children}</div>;
+}
+
 interface CustomBuilderProps {
   /** Android landscape moves the existing live price/actions into the topbar. */
   toolbarTarget?: HTMLElement | null;
@@ -324,6 +353,8 @@ interface CustomBuilderProps {
    *  out of the topbar 2026-09-13 (it was the widest thing in a bar that
    *  overflows an 11" iPad); Quick Pick renders the same block in its rail. */
   pwpBlock?: ReactNode;
+  /** The same voucher on a phone, for the Promo tab of Fabric & options. */
+  voucher?: Voucher;
   legHeight?: string | null;
   legSurchargeRm?: number;
   /** Product-page item remark + special add-on (note + extra charge) — parent-
@@ -390,6 +421,39 @@ const nextCellId = (): string =>
     ? crypto.randomUUID()
     : `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
+const ACCESSORY_CLASS: Record<SofaAccessoryRole, string | undefined> = {
+  back: styles.accessoryBack,
+  'back-support': styles.accessorySupport,
+  lumbar: styles.accessoryLumbar,
+  arm: styles.accessoryArm,
+};
+
+/** Where to drop a Sofa Accessory, said when it is let go somewhere it can't stay. */
+const ACCESSORY_DROP_NOTE: Record<SofaAccessoryRole, string> = {
+  back: 'Drop it on a seat to attach it.',
+  'back-support': 'Drop it on a back cushion that has no back support yet.',
+  lumbar: 'Drop it on a seat to attach it.',
+  arm: 'Drop an extra arm at an armless end.',
+};
+
+/** Where a Sofa Accessory goes, on its row in Add module. */
+const ACCESSORY_PLACE: Record<SofaAccessoryRole, string> = {
+  back: 'Along the back',
+  'back-support': 'Behind a back cushion',
+  lumbar: 'On the seat',
+  arm: 'On an open end',
+};
+
+/** What a module is, in the few words of its tile: "Left hand", "Right, wide arm", "213 cm base". */
+const moduleWords = (m: SofaModuleSpec): string => {
+  if (m.bare) return `${m.w} cm ${m.corner ? 'curved ' : ''}base`;
+  const words = moduleNote(m.id, m.label);
+  const { hand } = splitHand(m.id);
+  if (!hand) return words;
+  const side = hand === 'LHF' ? 'Left' : 'Right';
+  return words === 'One arm' ? `${side} hand` : words === 'Chaise' ? `${side} chaise` : `${side}, ${words[0]!.toLowerCase()}${words.slice(1)}`;
+};
+
 const PALETTE_GROUPS: SofaModuleSpec['group'][] = [
   '1-seater',
   '2-seater',
@@ -400,24 +464,18 @@ const PALETTE_GROUPS: SofaModuleSpec['group'][] = [
   'Accessory',
 ];
 
-export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, depth, cells, setCells, onAdded, onFabricChange, editingKey, initialFabric, modelCustomizer, modelCustomizerState = 'ready', onRetryCustomizer, enabledFabricCodes, sellingDataReady = true, baseModel, modelId = null, pwpBlock, legBlock, legHeight = null, legSurchargeRm = 0, remarkBlock, remark = '', extraAddonNote = '', extraAmountRm = 0, specialAddons, specialSel = [], onSpecialSelChange, pwpCode = null, pwpComboIds = [], onSwapConfirm, swapPending = false, onAddToOrderConfirm, addToOrderPending = false, addEligible = true, layoutOnly, initialAccessories, onAccessoriesChange, orderPieces = null }: CustomBuilderProps) => {
+export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, depth, cells, setCells, onAdded, onFabricChange, editingKey, initialFabric, modelCustomizer, modelCustomizerState = 'ready', onRetryCustomizer, enabledFabricCodes, sellingDataReady = true, baseModel, modelId = null, pwpBlock, voucher, legBlock, legHeight = null, legSurchargeRm = 0, remarkBlock, remark = '', extraAddonNote = '', extraAmountRm = 0, specialAddons, specialSel = [], onSpecialSelChange, pwpCode = null, pwpComboIds = [], onSwapConfirm, swapPending = false, onAddToOrderConfirm, addToOrderPending = false, addEligible = true, layoutOnly, initialAccessories, onAccessoriesChange, orderPieces = null }: CustomBuilderProps) => {
   const PriceBarTag = toolbarTarget ? 'div' : 'footer';
+  // On a phone (owner 2026-12-27) the palette is two windows, "Add module" and "Fabric &
+  // options"; + joins a module to the sofa, a tap picks the whole sofa and Edit its modules.
   const isPhone = useMediaQuery('(max-width: 767px)');
-  const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
-  const paletteRef = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = paletteRef.current;
-    if (!dialog) return;
-    if (!isPhone) {
-      // A native modal cannot remain in the top layer after rotating to tablet.
-      if (dialog.open) dialog.close();
-      dialog.setAttribute('open', '');
-      return;
-    }
-    if (mobilePaletteOpen) {
-      if (!dialog.open) dialog.showModal();
-    } else if (dialog.open) dialog.close();
-  }, [isPhone, mobilePaletteOpen]);
+  const [phoneWindow, setPhoneWindow] = useState<'modules' | 'options' | null>(null);
+  const adding = isPhone && phoneWindow === 'modules';
+  // The canvas moves into the Add module window while that is open.
+  const [roomSlot, setRoomSlot] = useState<HTMLElement | null>(null);
+  // Which module of the sofa was tapped, for Edit; and the one just added, outlined until the next tap.
+  const [tappedId, setTappedId] = useState<string | null>(null);
+  const [freshId, setFreshId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Whole-sofa group selection — when set, dragging any cell inside moves all
   // cells in the group together by the same delta. Tools above the outline let
@@ -482,8 +540,8 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
   // Staff toggle this via the canvas-head "Room" pill when they need to lay
   // out more than one sofa set in the same view.
   const [roomScale, setRoomScale] = useState(1);
-  const roomW = ROOM_W_CM * roomScale;
-  const roomH = ROOM_H_CM * roomScale;
+  const room = useMemo(() => roomOf(roomScale), [roomScale]);
+  const { w: roomW, h: roomH } = room;
 
   // Visual scale — stage stays roomW×roomH px internally (1px=1cm, real-cm
   // scale), but transform: scale(visualScale) zooms it to fit the
@@ -507,17 +565,17 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [roomW, roomH]);
+  }, [roomW, roomH, isPhone, roomSlot]);
 
   const addConfigured = useCart((s) => s.addConfigured);
   const setSofaAccessories = useCart((s) => s.setSofaAccessories);
 
   /* ─── Sofa Accessories (owner 2026-10-16, lib/sofa-accessories.ts) ──
-     Pieces that attach to the modules — back cushion, back support, extra arm
-     — offered by this Model (Modular › Sofa accessories). Not in a TBC
-     exchange or an add to a placed order, which hand ONE sofa line to a
-     callback with nowhere for accessory lines. Marketing's layout places them
-     too (2026-11-05: "not aligned with pos portal"), without their prices. */
+     Pieces that attach to the modules — back cushion, back support, lumbar
+     pillow, extra arm — offered by this Model (Modular › Sofa accessories).
+     Not in a TBC exchange or an add to a placed order, which hand ONE sofa line
+     to a callback with nowhere for accessory lines. Marketing's layout places
+     them too (2026-11-05: "not aligned with pos portal"), without their prices. */
   const accessoriesOn = !onSwapConfirm && !onAddToOrderConfirm;
   const accessoryOptions = useMemo<SofaAccessoryOption[]>(
     () => (accessoriesOn ? modelCustomizer?.accessories ?? [] : []),
@@ -530,12 +588,12 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
   const [accessories, setAccessories] = useState<PlacedAccessory[]>(() => initialAccessories?.map((p) => ({ ...p })) ?? []);
   const [selectedAccessoryId, setSelectedAccessoryId] = useState<string | null>(null);
   const [accessoryColourFor, setAccessoryColourFor] = useState<string | null>(null);
-  const [accessoryNote, setAccessoryNote] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const noteTimerRef = useRef<number | undefined>(undefined);
-  const flashAccessoryNote = (msg: string) => {
-    setAccessoryNote(msg);
+  const flashNote = (msg: string) => {
+    setNote(msg);
     window.clearTimeout(noteTimerRef.current);
-    noteTimerRef.current = window.setTimeout(() => setAccessoryNote(null), 4000);
+    noteTimerRef.current = window.setTimeout(() => setNote(null), 4000);
   };
   useEffect(() => () => window.clearTimeout(noteTimerRef.current), []);
   // Editing a cart line: its pieces go back once its modules are on the canvas
@@ -600,53 +658,10 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     ));
   };
 
-  // Rotate every cell in a group 90° clockwise around the group's bbox center.
-  // Each cell's footprint may swap w/h after the rot change (1A's 95×95 stays;
-  // 2A(LHF)'s 190×95 → 95×190), so the new top-left re-derives from the
-  // post-rotation footprint and the new center to keep the group anchored at
-  // its original centroid. Auto-convert (canonical SKU swap) intentionally
-  // does NOT re-trigger on this — moduleIds don't change, only positions.
-  const rotateGroup = (ids: string[]) => {
-    const set = new Set(ids);
-    setCells((prev) => {
-      const groupCells = prev.filter((c) => c.id != null && set.has(c.id));
-      if (groupCells.length === 0) return prev;
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const c of groupCells) {
-        const m = findModule(c.moduleId);
-        if (!m) continue;
-        const fp = moduleFootprint(m, c.rot, depth);
-        if (c.x < minX) minX = c.x;
-        if (c.y < minY) minY = c.y;
-        if (c.x + fp.w > maxX) maxX = c.x + fp.w;
-        if (c.y + fp.h > maxY) maxY = c.y + fp.h;
-      }
-      const cx = (minX + maxX) / 2;
-      const cy = (minY + maxY) / 2;
-      return prev.map((c) => {
-        if (c.id == null || !set.has(c.id)) return c;
-        const m = findModule(c.moduleId);
-        if (!m) return c;
-        const oldFp = moduleFootprint(m, c.rot, depth);
-        const oldCenterX = c.x + oldFp.w / 2;
-        const oldCenterY = c.y + oldFp.h / 2;
-        // Screen-coord 90° CW around (cx, cy): (x,y) → (cx+cy-y, cy-cx+x)
-        const newCenterX = cx + cy - oldCenterY;
-        const newCenterY = cy - cx + oldCenterX;
-        const newRot = (((c.rot + 90) % 360) as Rot);
-        const newFp = moduleFootprint(m, newRot, depth);
-        return {
-          ...c,
-          x: newCenterX - newFp.w / 2,
-          y: newCenterY - newFp.h / 2,
-          rot: newRot,
-        };
-      });
-    });
-  };
+  // Rotate every cell in a group 90° clockwise (turnSofa). Auto-convert
+  // (canonical SKU swap) intentionally does NOT re-trigger on this —
+  // moduleIds don't change, only positions.
+  const rotateGroup = (ids: string[]) => setCells((prev) => turnSofa(prev, depth, new Set(ids)));
 
   // Toggle a per-seat recliner upgrade on/off (the +RM 990/seat option).
   // Removing an upgrade also forgets its open/closed state.
@@ -683,27 +698,29 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
 
   /* ─── Sofa Accessory actions ─────────────────────────────────────── */
 
-  // Tap "+": the first free slot, left to right. Back cushions have no limit —
-  // past the usual places the sofa's back is shared out again.
+  // Tap "+": the first free slot, left to right. Back cushions and lumbar
+  // pillows have no limit — past the usual places the sofa is shared out again.
   const addAccessory = (o: SofaAccessoryOption) => {
     const to = nextSlotFor(o, cells, accessories, accessoryById, depth);
     if (!to) {
-      flashAccessoryNote(
+      flashNote(
         o.role === 'arm' ? 'There is no armless end for an extra arm.'
           : o.role === 'back-support'
             ? (accessories.some((p) => accessoryById.get(p.modelId)?.role === 'back')
               ? 'Every back cushion already has a back support — add another back cushion first.'
               : 'Add a back cushion first — a back support goes behind one.')
             : cells.length === 0 ? 'Add a sofa first.'
-              : 'This sofa has no back for a cushion.',
+              : o.role === 'lumbar' ? 'There is no seat here for a lumbar pillow.'
+                : 'This sofa has no back for a cushion.',
       );
       return;
     }
     const id = nextCellId();
     setAccessories((prev) => pruneAccessories([...prev, { id, modelId: o.modelId, ...to }], cells, accessoryById, depth));
-    setSelectedAccessoryId(id);
+    setSelectedAccessoryId(isPhone ? null : id);
     setSelectedId(null);
     setSelectedGroupIds(null);
+    setFreshId(null);
   };
 
   const removeAccessory = (id: string) => {
@@ -736,7 +753,8 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     const vs = visualScaleRef.current || 1;
     const dx = (e.clientX - s.sx) / SCALE / vs;
     const dy = (e.clientY - s.sy) / SCALE / vs;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) s.moved = true;
+    const still = isPhone ? 4 / vs : 3; // a finger is never quite still
+    if (Math.abs(dx) > still || Math.abs(dy) > still) s.moved = true;
     if (s.moved) setAccDrag({ id: s.id, dx, dy });
   };
 
@@ -773,10 +791,11 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
 
     // If the tapped cell is part of an active whole-group selection, drag the
     // whole group. Otherwise drag the cell solo and clear any group selection.
-    const inActiveGroup = selectedGroupIds?.includes(id) ?? false;
+    // On a phone the tap itself decides which of the two it is.
+    const wholeIds = isPhone ? pickOnPhone(id) : selectedGroupIds?.includes(id) ? selectedGroupIds : null;
     let baseGroup: { id: string; x: number; y: number }[];
-    if (inActiveGroup) {
-      const groupSet = new Set(selectedGroupIds!);
+    if (wholeIds) {
+      const groupSet = new Set(wholeIds);
       baseGroup = cells
         .filter((c) => c.id != null && groupSet.has(c.id))
         .map((c) => ({ id: c.id as string, x: c.x, y: c.y }));
@@ -795,8 +814,18 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     const vs = visualScaleRef.current || 1;
     const dx = (e.clientX - s.sx) / SCALE / vs;
     const dy = (e.clientY - s.sy) / SCALE / vs;
+    const ids = s.group.map((g) => g.id);
+    if (isPhone) {
+      // A finger is never quite still, and what it moves stops at the walls.
+      if (!s.moved && Math.hypot(dx, dy) * vs < 4) return;
+      s.moved = true;
+      const from = cells.filter((c) => c.id != null && ids.includes(c.id));
+      const [to] = moveSofa(from, dx, dy, depth, room);
+      if (to) setDraftDelta({ ids, dx: to.x - from[0]!.x, dy: to.y - from[0]!.y });
+      return;
+    }
     if (Math.abs(dx) > 1 || Math.abs(dy) > 1) s.moved = true;
-    setDraftDelta({ ids: s.group.map((g) => g.id), dx, dy });
+    setDraftDelta({ ids, dx, dy });
   };
 
   const onCellPointerUp = (e: PointerEvent<HTMLDivElement>) => {
@@ -897,6 +926,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
       setSelectedAccessoryId((cur) => (cur === s.id ? null : s.id));
       setSelectedId(null);
       setSelectedGroupIds(null);
+      setFreshId(null);
       return;
     }
     const piece = accessories.find((p) => p.id === s.id);
@@ -906,11 +936,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     const point = { x: r.rect.x + r.rect.w / 2 + d.dx, y: r.rect.y + r.rect.h / 2 + d.dy };
     const to = nearestSlotFor(o, point, cells, accessories, accessoryById, depth, piece.id);
     if (to) setAccessories((prev) => pruneAccessories(moveAccessory(prev, piece.id, to, accessoryById), cells, accessoryById, depth));
-    else flashAccessoryNote(
-      o.role === 'arm' ? 'Drop an extra arm at an armless end.'
-        : o.role === 'back-support' ? 'Drop it on a back cushion that has no back support yet.'
-          : 'Drop it along the back of a sofa to attach it.',
-    );
+    else flashNote(ACCESSORY_DROP_NOTE[o.role]);
   };
 
   /* ─── Group + price + violations ───────────────────────────────── */
@@ -957,6 +983,102 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     ...pricing, accessories: pricedAccessories(accessories, accessoryById),
   }), [cells, depth, pricing, accessories, accessoryById]);
   const includedAccessoryIds = useMemo(() => new Set(priceResultSen.groups.flatMap((g) => g.comboMatchedAccessoryIds ?? [])), [priceResultSen]);
+  // What can be picked at this seat size, and what on the canvas nothing charges
+  // for (owner 2026-12-25, lib/sofa-offer.ts). Marketing lays out a sofa to buy,
+  // so everything on in Modular shows there. Until the combos have loaded, a
+  // module priced only in a combo looks the same as one with no price at all.
+  const offer = useMemo(
+    () => (layoutOnly || !modelCustomizer ? null : sofaOffer(
+      modelCustomizer.compartments.map((c) => c.normalizedCode), depth, pricing,
+      (modelId) => { const o = accessoryById.get(modelId); return !!o && isPriced(o); },
+    )),
+    [layoutOnly, modelCustomizer, depth, pricing, accessoryById],
+  );
+  const noPrice = useMemo(
+    () => (!offer || !sellingDataReady ? null : describeUncharged(
+      unchargedModules(priceResultSen.groups, cells, depth, pricing), depth, offer,
+      (modelId) => accessoryById.get(modelId)?.code ?? modelId,
+    )),
+    [offer, sellingDataReady, priceResultSen, cells, depth, pricing, accessoryById],
+  );
+  /* PR — Commander 2026-05-28: when the parent passed a
+   * modelCustomizer, use its compartment list (Backend allowed
+   * options ∩ master sofaCompartments pool) as the source of
+   * truth for palette membership AND per-row price. Falls back
+   * to the legacy pricing.compartments tick map when the
+   * customizer isn't available (orphan SKUs / unmigrated Models).
+   *
+   * Membership rule: a SOFA_MODULES row is shown when its id (or
+   * its normalized code) matches a ticked compartment. Price
+   * resolves from the customizer's per-row defaultPriceCenti
+   * (cents → ringgit). Legacy pricing.compartments still
+   * supplies the price when no customizer hit exists, so partial
+   * migrations (commander mid-edit) don't blank every cell.
+   *
+   * When selling, ticked is not enough (owner 2026-12-25): `offer`
+   * keeps the ones with a price at this seat size, and as TBC the
+   * ones a combo prices together. */
+  const palette = useMemo(() => {
+    const customizerByNormId = new Map(
+      (modelCustomizer?.compartments ?? []).map((cc) => [cc.normalizedCode, cc] as const),
+    );
+    // One-shot / custom compartments (activated in Modular) are NOT in the
+    // static SOFA_MODULES list. Synthesize their spec from the base family
+    // (findModule → base geometry) so they render in their natural group,
+    // reusing base art. Additive only — no snap-math / PNG change (Loo
+    // sign-off 2026-06-08, UI_REFERENCE deviation).
+    const stdIds = new Set(SOFA_MODULES.map((m) => m.id));
+    const customModuleSpecs = (modelCustomizer?.compartments ?? [])
+      .map((cc) => cc.normalizedCode)
+      .filter((nc) => !stdIds.has(nc))
+      .map((nc) => findModule(nc))
+      .filter((m): m is SofaModuleSpec => !!m);
+    return [...SOFA_MODULES, ...customModuleSpecs].filter((m) => {
+      if (offer) return offer.prices.has(m.id);
+      if (modelCustomizer) return customizerByNormId.has(m.id);
+      return pricing.compartments.find((cc) => cc.compartmentId === m.id)?.active;
+    }).map((m) => {
+      const legacyRow = pricing.compartments.find((cc) => cc.compartmentId === m.id);
+      const customRow = customizerByNormId.get(m.id);
+      // Prefer the customizer's defaultPriceCenti (cents → RM).
+      // Both sources are SEN now (2026-08-17), so both divide.
+      // `offer` has read them already, a price on the other hand too.
+      const offeredSen = offer?.prices.get(m.id);
+      const priceRm = offer
+        ? (offeredSen != null ? Math.round(offeredSen / 100) : null)
+        : customRow?.priceSen != null && customRow.priceSen > 0
+          ? Math.round(customRow.priceSen / 100)
+          : legacyRow != null && legacyRow.priceSen > 0 ? legacyRow.priceSen / 100 : null;
+      return {
+        m, priceRm, custom: !stdIds.has(m.id),
+        // Its words in Maintenance, when it was given any.
+        label: customRow?.label && customRow.label !== m.id ? customRow.label : null,
+        // Decision 6 (Chairman 2026-06-01): palette art is the
+        // PNG uploaded in Maintenance (compartment.imageUrl),
+        // falling back to the bundled module art only when no
+        // upload exists.
+        src: customRow?.imageUrl ?? resolveModuleArtSrc(m.id),
+      };
+    });
+  }, [modelCustomizer, offer, pricing.compartments, resolveModuleArtSrc]);
+  /** What stands in place of the modules while there are none to add. */
+  const paletteWaiting = modelCustomizerState === 'pending' || (modelCustomizerState === 'ready' && offer && palette.length === 0 && !sellingDataReady) ? (
+    <p className={styles.hint} role="status">Loading modules…</p>
+  ) : modelCustomizerState === 'error' ? (
+    <div role="alert">
+      <p className={styles.hint}>Could not load modules.</p>
+      {onRetryCustomizer && <Button variant="secondary" onClick={onRetryCustomizer}>Retry</Button>}
+    </div>
+  ) : offer && palette.length === 0 ? (
+    <p className={styles.hint} role="status">
+      No module has a price{seatInches(depth) ? ` at ${seatInches(depth)}` : ''} yet.{(modelCustomizer?.sizes.length ?? 0) > 1 ? ' Try another seat size.' : ''}
+    </p>
+  ) : null;
+  // The tiles of Add module crop their art like the canvas does, once it is measured.
+  useEffect(() => {
+    if (!adding) return;
+    for (const { src } of palette) if (!bboxCache.has(src)) void measureArtBbox(src).then(() => setBboxVer((v) => v + 1));
+  }, [adding, palette]);
   const priceResult = useMemo(() => {
     const rm = (v: number | null | undefined): number | null | undefined =>
       v == null ? v : v / 100;
@@ -1062,6 +1184,8 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     // Laying out a sofa to BUY (Marketing): the compartments chosen are the
     // order, so never swap them for a combo's breakdown (owner 2026-10-09).
     if (layoutOnly) return;
+    // On a phone it waits until Add module closes, or the numbers in it would jump.
+    if (adding) return;
     type ConvertOp = { removeIds: Set<string>; addCells: Cell[] };
     const ops: ConvertOp[] = [];
     priceResult.groups.forEach((g, i) => {
@@ -1091,6 +1215,9 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
       // canonicalConversion so it is unit-testable without mounting this page.
       const addCells = canonicalConversion(groupCells, bundle, depth, nextCellId);
       if (!addCells) return;
+      // Never into modules nothing charges for at this seat size: the sofa as
+      // laid out may have a price where the rewritten one has none.
+      if (offer && unchargedModules(computeSofaPrice(addCells, depth, pricing).groups, addCells, depth, pricing).length > 0) return;
       ops.push({ removeIds: groupIds, addCells });
     });
 
@@ -1111,7 +1238,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     setSelectedId(null);
     setSelectedGroupIds(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- cells/accessoryById are read for the remap only; this effect is driven by priceResult/analyses, as before
-  }, [priceResult, analyses, draftDelta, editingGroupIds, depth, layoutOnly]);
+  }, [priceResult, analyses, draftDelta, editingGroupIds, depth, layoutOnly, offer, pricing, adding]);
   const violationCellIds = useMemo(() => {
     const set = new Set<string>();
     for (const a of analyses) {
@@ -1202,10 +1329,9 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
      persist the current cell composition as a new Sofa Combo Pricing row
      so it appears in the Quick Pick row next time. */
   const [saveComboOpen, setSaveComboOpen] = useState(false);
-  // Combo selling prices use the same resolved permission as Products.
+  // Combo selling prices and the Quick Picks everyone sees use the same resolved
+  // permission as Products, as Houzs does for both.
   const [createComboOpen, setCreateComboOpen] = useState(false);
-  const { data: staff } = useStaff();
-  const canCurate = isGlobalCurator(staff?.role);
   const { canMaintain } = useMaintainAccess();
   // Combos match within one sofa; disconnected sofas cannot share one rule.
   const canCreateCombo = canMaintain && !layoutOnly && sellingDataReady
@@ -1227,6 +1353,10 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
   const sofaFabricDelta = fabricSel && addonCfgQ.data
     ? fabricTierAddon('SOFA', fabricSel.sofaTier as FabricTier | null, addonCfgQ.data, modelFabricOverride)
     : 0;
+  const tierExtraRM = useMemo(
+    () => sofaTierExtras({ cells, accessories }, depth, pricing, accessoryById),
+    [cells, accessories, depth, pricing, accessoryById],
+  );
   // Fabric is OPTIONAL at Add-to-Cart (Loo 2026-06-11) — some customers can't
   // confirm it yet. The SO-side rule still demands fabricCode before a
   // Processing date / Proceed (shared so-variant-rule, API 409), so the order
@@ -1239,9 +1369,16 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
   const unpricedPieces = useMemo(() => unpricedAccessories(accessories, accessoryById), [accessories, accessoryById]);
   // Pieces on the canvas, in ringgit — added to the Total, sold as their own lines.
   const accessoriesRm = accessoriesTotalSen(accessories.filter((p) => !includedAccessoryIds.has(p.id)), accessoryById) / 100;
-  const canAdd = sellingDataReady && modelCustomizerState === 'ready' && cells.length > 0 && allClosed && !stillNeeded && unpricedPieces.length === 0
+  /** "BC06 × 2 · SB01 × 1", for the two save dialogs. */
+  const accessoryCodes = (pieces: { modelId: string; qty: number }[] | undefined) =>
+    (pieces ?? []).map((p) => `${accessoryById.get(p.modelId)?.code ?? p.modelId} × ${p.qty}`).join(' · ');
+  const canAdd = sellingDataReady && modelCustomizerState === 'ready' && cells.length > 0 && allClosed && !stillNeeded && !noPrice && unpricedPieces.length === 0
     && (!onSwapConfirm || effectiveBuildCount === 1)
     && (!onAddToOrderConfirm || effectiveBuildCount === 1);
+
+  /** What still stops the order, in a few words. */
+  const problem = !allClosed ? analyses.find((a) => !a.closed)?.reason ?? 'sofa not closed'
+    : stillNeeded?.short ?? noPrice?.short ?? null;
 
   // Per-seat upgrade (F3) — this Model offers one named upgrade or none.
   // offersUpgrade gates the per-seat add button; footrest distinguishes
@@ -1377,7 +1514,9 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     const sofaIds = new Set(sofaCells.map((c) => c.id).filter((x): x is string => x != null));
     const runIds = new Set(runCells.map((c) => c.id).filter((x): x is string => x != null));
     // ── Gates shared by the PNG and the code-drawn paths ──
-    if (editingGroupIds && Array.from(runIds).every((id) => editingGroupIds.has(id))) return [];
+    // While its modules are edited a sofa is drawn as separate pieces; on a phone it stays
+    // whole, with the picked module outlined.
+    if (!isPhone && editingGroupIds && Array.from(runIds).every((id) => editingGroupIds.has(id))) return [];
     // During a drag, KEEP the seamless overlay (it tracks the group via
     // displayCells) when the WHOLE group is being moved; only fall back to
     // individual silhouettes for a PARTIAL drag (pulling one module out).
@@ -1450,7 +1589,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     //    per-module tiling that left gaps at the seams. rot:0 — each cell's
     //    rotation is baked in.
     const bbGroup = cellsBbox(runFilter, depth);
-    if (runCells.length >= 2 && bbGroup) {
+    if (isDrawnAsGroup(runCells) && bbGroup) {
       return [{ kind: 'group' as const, key: i, bb: bbGroup, rot: 0 as Rot, cells: runFilter, ids: runIds }];
     }
     return [];
@@ -1459,132 +1598,353 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     activeComposites.flatMap((c) => Array.from(c.ids)),
   );
 
+  /* ─── On a phone (owner 2026-12-27) ──────────────────────────────
+     + and − of Add module, the pill by what is picked, and a room that keeps the
+     sofa inside. Where a module goes is lib/sofa-room.ts. */
+
+  const pickNothing = () => {
+    setSelectedId(null);
+    setSelectedGroupIds(null);
+    setEditingGroupIds(null);
+    setSelectedAccessoryId(null);
+    setFreshId(null);
+  };
+
+  /** A tap on a module: a finished sofa is picked whole, unless its modules are being edited.
+   *  Gives the modules a drag moves. */
+  const pickOnPhone = (id: string): string[] => {
+    const sofa = analyses.find((a) => a.closed && a.group.some((c) => c.id === id))?.group ?? [];
+    const ids = sofa.flatMap((c) => c.id ?? []);
+    const whole = ids.length > 0 && !ids.every((x) => editingGroupIds?.has(x)) && sofa[0]!.moduleId !== 'HEADREST';
+    setSelectedAccessoryId(null);
+    setFreshId(null);
+    setTappedId(id);
+    setSelectedId(whole ? null : id);
+    setSelectedGroupIds(whole ? ids : null);
+    if (!editingGroupIds?.has(id)) setEditingGroupIds(null);
+    return whole ? ids : [id];
+  };
+
+  /** Without a finger: Enter or space picks, the arrows move by 10cm. */
+  const onModuleKey = (id: string, e: KeyboardEvent) => {
+    const step = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[e.key];
+    if (!step && e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    const ids = new Set(pickOnPhone(id));
+    if (step) setCells((prev) => moveSofa(prev, step[0]!, step[1]!, depth, room, ids));
+  };
+
+  const editModules = (ids: string[]) => {
+    setEditingGroupIds(new Set(ids));
+    setSelectedGroupIds(null);
+    setSelectedId(tappedId && ids.includes(tappedId) ? tappedId : ids[0] ?? null);
+  };
+
+  const addFromWindow = (moduleId: string) => {
+    const id = nextCellId();
+    let next = addModule(cells, moduleId, id, depth, room, extraArms);
+    if (!next && roomScale === 1) {
+      // The sofa outgrows the room: so does the room.
+      const big = roomOf(BIG_ROOM);
+      next = addModule(moveSofa(cells, (big.w - roomW) / 2, (big.h - roomH) / 2, depth, big), moduleId, id, depth, big, extraArms);
+      if (next) setRoomScale(BIG_ROOM);
+    }
+    if (!next) {
+      flashNote('There is no space left in the room.');
+      return;
+    }
+    pickNothing();
+    setCells(next.cells);
+    if (next.loose) setSelectedId(id); else setFreshId(id);
+  };
+
+  const takeModuleOff = (id: string) => {
+    pickNothing();
+    setCells(takeOff(cells, id, depth, room, extraArms));
+  };
+
+  /** The arrows of the pill. To the left is three turns to the right. */
+  const turnPicked = (left: boolean) => {
+    for (let i = left ? 3 : 1; i > 0; i -= 1) {
+      if (selectedGroupIds) rotateGroup(selectedGroupIds);
+      else if (selectedId) rotateCell(selectedId);
+    }
+  };
+
+  const toggleRoom = () => {
+    const scale = roomScale === 1 ? BIG_ROOM : 1;
+    if (isPhone) {
+      const next = roomOf(scale);
+      const box = cellsBbox(cells, depth);
+      if (box && (box.w > next.w || box.h > next.h)) {
+        flashNote('The sofa does not fit the small room.');
+        return;
+      }
+      // What was in the middle stays there.
+      setCells((prev) => moveSofa(prev, (next.w - roomW) / 2, (next.h - roomH) / 2, depth, next));
+    }
+    setRoomScale(scale);
+  };
+
+  // A sofa can come to lie outside the room: turned at the wall, laid out in the bigger
+  // room before, or wider at another seat size.
+  useEffect(() => {
+    const box = isPhone && !draftDelta ? cellsBbox(cells, depth) : null;
+    if (!box || (box.x > -1 && box.y > -1 && box.x + box.w < roomW + 1 && box.y + box.h < roomH + 1)) return;
+    const grow = roomScale === 1 && (box.w > roomW || box.h > roomH);
+    const next = grow ? roomOf(BIG_ROOM) : room;
+    setCells((prev) => moveSofa(prev, (next.w - roomW) / 2, (next.h - roomH) / 2, depth, next));
+    if (grow) setRoomScale(BIG_ROOM);
+  }, [isPhone, draftDelta, cells, depth, room, roomW, roomH, roomScale, setCells]);
+
+  const countOf = (moduleId: string) => cells.filter((c) => c.moduleId === moduleId).length;
+  const tileOf = ({ m, label, src, priceRm, custom }: (typeof palette)[number]): Tile => {
+    const k = Math.min(42 / m.w, 38 / m.d);
+    return {
+      id: m.id,
+      name: m.id,
+      note: custom && label ? label : moduleWords(m),
+      price: layoutOnly ? undefined : priceRm != null ? fmtRM(priceRm) : 'TBC',
+      picture: (
+        <span className={styles.tileArt} style={{ width: m.w * k, height: m.d * k }}>
+          <img src={src} style={fillBox(src, m.w * k, m.d * k)} alt="" draggable={false} />
+        </span>
+      ),
+      count: countOf(m.id),
+      onAdd: () => addFromWindow(m.id),
+      onTake: () => {
+        const last = cells.filter((c) => c.moduleId === m.id).pop();
+        if (last?.id) takeModuleOff(last.id);
+      },
+    };
+  };
+  const accessoryTileOf = (o: SofaAccessoryOption): Tile => {
+    const mine = accessories.filter((p) => p.modelId === o.modelId);
+    const placed = (role: SofaAccessoryRole) => accessories.filter((p) => accessoryById.get(p.modelId)?.role === role);
+    const hasPlace = nextSlotFor(o, cells, accessories, accessoryById, depth) !== null;
+    // Marketing lays a sofa out to buy it: a missing selling price stops nothing there.
+    const priced = !!layoutOnly || isPriced(o);
+    return {
+      id: o.modelId,
+      name: o.name,
+      note: hasPlace ? ACCESSORY_PLACE[o.role]
+        : cells.length === 0 ? 'Add a module first'
+          : o.role === 'arm' ? 'Both ends have one'
+            : o.role !== 'back-support' ? 'No back to put it on'
+              : placed('back').length > 0 ? 'One behind each cushion' : 'Add a back cushion first',
+      price: layoutOnly ? o.code : `${priced ? fmtAccessoryPrice(o.priceSen as number) : 'Price not set'} · ${o.code}`,
+      picture: <SofaAccessoryArt role={o.role} />,
+      count: mine.length,
+      full: !hasPlace || !priced,
+      onAdd: () => addAccessory(o),
+      onTake: () => {
+        // The cushions with a back support behind them last: that one goes with them.
+        const alone = mine.filter((p) => o.role !== 'back' || !placed('back-support').some((q) => q.cellId === p.cellId && q.slot === p.slot));
+        const last = alone.pop() ?? mine.pop();
+        if (last) removeAccessory(last.id);
+      },
+    };
+  };
+  // Never more than three tabs. The accessories get their own only on a sofa sold by its length.
+  const moduleTabs = (): TileTab[] => {
+    if (paletteWaiting) return [];
+    const tiles = PALETTE_GROUPS.flatMap((g) => palette.filter(({ m }) => m.group === g));
+    const [ones, twos] = (['1-seater', '2-seater'] as const).map((g) => tiles.filter(({ m }) => m.group === g).map(tileOf)) as [Tile[], Tile[]];
+    const others = tiles.filter(({ m }) => m.group !== '1-seater' && m.group !== '2-seater').map(tileOf);
+    const pieces = accessoryOptions.map(accessoryTileOf);
+    const bySeats = ones.length + twos.length > 0;
+    return [
+      { value: 'one', label: '1-seater', modules: ones, accessories: [] },
+      { value: 'two', label: '2-seater', modules: twos, accessories: [] },
+      { value: 'others', label: 'Others', modules: others, accessories: bySeats ? pieces : [] },
+      { value: 'accessory', label: 'Sofa accessory', modules: [], accessories: bySeats ? [] : pieces },
+    ].filter((t) => t.modules.length + t.accessories.length > 0);
+  };
+
+  const pill = (() => {
+    if (!isPhone || draftDelta || accDrag) return null;
+    // The window's white panel lies over the last 10px of the room.
+    const view = { w: roomW, h: adding ? roomH - 10 / visualScale : roomH, scale: visualScale, zoom: roomScale };
+    const piece = accessories.find((p) => p.id === selectedAccessoryId);
+    const lead = piece?.cellId ?? selectedGroupIds?.[0] ?? selectedId;
+    const sofa = analyses.find((a) => a.group.some((c) => c.id === lead));
+    if (!lead || !sofa) return null;
+    const ids = sofa.group.flatMap((c) => c.id ?? []);
+    const box = boundsWithArms(cellsBbox(sofa.group, depth)!, new Set(ids), accRects);
+    const around = ids.length > 1 ? box : null;
+    const picked = piece ? [] : selectedGroupIds ?? [selectedId];
+    const others = cells.flatMap((c) => (picked.includes(c.id!) ? [] : cellBbox(c, depth) ?? []));
+    if (piece) {
+      const option = accessoryById.get(piece.modelId);
+      const rect = accRects.find((r) => r.id === piece.id)?.rect;
+      return option && rect && (
+        <RoomPill
+          label={`${option.name} on the sofa`} name={option.code} picked={rect} sofa={box} others={others} view={view}
+          // Marketing's colour is the form's, for the whole sofa.
+          onColour={layoutOnly ? undefined : () => setAccessoryColourFor(piece.id)}
+          onRemove={() => removeAccessory(piece.id)} removeLabel={`Remove ${option.name}`}
+        />
+      );
+    }
+    if (selectedGroupIds) {
+      return (
+        <RoomPill
+          label="Whole sofa" picked={box} sofa={around} others={others} view={view} onTurn={turnPicked}
+          // One sofa is cleared with "Clear all".
+          onRemove={effectiveBuildCount > 1 ? () => removeGroup(selectedGroupIds) : undefined} removeLabel="Remove whole sofa"
+          word={{ text: 'Edit', onClick: () => editModules(ids) }}
+        />
+      );
+    }
+    const cell = sofa.group.find((c) => c.id === selectedId)!;
+    return (
+      <RoomPill
+        label={`${cell.moduleId} module`} picked={cellBbox(cell, depth)!} sofa={around} others={others} view={view} onTurn={turnPicked}
+        onRemove={() => takeModuleOff(cell.id!)} removeLabel={`Remove ${cell.moduleId}`}
+        word={sofa.closed && cell.moduleId !== 'HEADREST' ? {
+          text: 'Done',
+          onClick: () => { setEditingGroupIds(null); setSelectedId(null); setSelectedGroupIds(ids); },
+        } : undefined}
+      />
+    );
+  })();
+
   /* ─── Render ───────────────────────────────────────────────────── */
+
+  const fabricPicker = productId?.startsWith('mfg-') && enabledFabricCodes === undefined && modelCustomizerState !== 'ready' ? (
+    <p className={styles.hint}>{modelCustomizerState === 'pending' ? 'Loading fabrics…' : 'Could not load fabrics.'}</p>
+  ) : (
+    <FabricColourPicker
+      productFabrics={fabricSeriesRows}
+      fabricId={fabricSel?.fabricId ?? null}
+      fabricLabel={fabricSel?.fabricLabel ?? null}
+      colourId={fabricSel?.colourId ?? null}
+      onChange={(next) => {
+        setFabricSel(next);
+        onFabricChange?.(next);
+      }}
+      category="SOFA"
+      addonConfig={addonCfgQ.data ?? null}
+      modelOverride={modelFabricOverride}
+      sofaTierExtraRM={tierExtraRM}
+      enabledColourIds={productId?.startsWith('mfg-') ? fabricCodes : null}
+      optional
+      onClear={() => { setFabricSel(null); onFabricChange?.(null); }}
+      grid={isPhone}
+    />
+  );
+  const addonsPicker = !layoutOnly && specialAddons && onSpecialSelChange && (
+    <SpecialAddonsPicker addons={specialAddons} value={specialSel} onChange={onSpecialSelChange} buildCompartments={leadCompartments} />
+  );
+  const total = (
+    <div>
+      <span className="t-eyebrow">{allClosed && cells.length > 0 && !noPrice ? 'Total' : 'Provisional'}</span>
+      {/* extraAmountRm and the add-ons are per-unit on the LEAD group only
+          (see handleAdd), so they're added ONCE here — not × groups.length
+          like fabric/leg. */}
+      <PriceTag className={styles.footerPrice} amount={Math.round(priceResult.total + (sofaFabricDelta + legSurchargeRm) * priceResult.groups.length + extraAmountRm + specialsRm + accessoriesRm)} size="lg" />
+      {/* Combo cue (HOOKKA parity) — when any group priced via a combo,
+          show the savings the combo gave over the matched subset's own
+          à-la-carte sum. Extra modules outside the combo subset stay at
+          full price and are already folded into the Total above. */}
+      {(() => {
+        const comboSavings = priceResult.groups.reduce(
+          (s, g) =>
+            g.basis === 'combo' && g.comboSubsetALaCarte != null && g.comboPrice != null
+              ? s + Math.max(0, g.comboSubsetALaCarte - g.comboPrice)
+              : s,
+          0,
+        );
+        const hasExtras = priceResult.groups.some(
+          (g) => g.basis === 'combo' && (g.comboExtrasALaCarte ?? 0) > 0,
+        );
+        if (comboSavings <= 0) return null;
+        return (
+          <span className={styles.comboCue}>
+            Combo applied · saves RM {comboSavings.toLocaleString('en-MY', { maximumFractionDigits: 0 })}
+            {hasExtras ? ' · extras at full price' : ''}
+          </span>
+        );
+      })()}
+      {/* PWP (换购) redeem moved to the shared top bar (Configurator's
+          sofaCenterSlot, 2026-06-02) so BOTH Quick Pick + Customize can
+          apply a code. The line still carries pwp/pwpCode via handleAdd's
+          per-group stamp (props from the parent). */}
+    </div>
+  );
+  const closeWindow = () => {
+    setFreshId(null);
+    setPhoneWindow(null);
+  };
+  /** The bar of the two windows on a phone: the total goes on, Done goes back to the page. */
+  const windowBar = (
+    <div role="group" className={`${styles.priceBar} ${styles.windowBar}`} aria-label="Configuration total and actions">
+      {!layoutOnly && total}
+      <div className={styles.priceActions}>
+        <Button variant="primary" onClick={closeWindow}>Done</Button>
+      </div>
+    </div>
+  );
+  const optionsChosen = [
+    legHeight && (/^\d/.test(legHeight) ? `${legHeight} legs` : legHeight),
+    ...specialSel.map((x) => x.label),
+    (extraAddonNote.trim() || extraAmountRm > 0) && 'Special order',
+  ].filter(Boolean);
+  const optionTabs: OptionsTab[] = [
+    { value: 'fabric', label: 'Fabric', sub: fabricSel ? fabricSel.colourLabel ?? `${fabricSel.fabricLabel} · KIV` : 'Confirm later', content: fabricPicker },
+    {
+      value: 'legs', label: 'Legs & add-ons', sub: optionsChosen.length > 1 ? `${optionsChosen.length} chosen` : optionsChosen[0] || 'None',
+      content: <>{legBlock}{addonsPicker}{remarkBlock}</>,
+    },
+    ...(voucher ? [{
+      value: 'promo', label: 'Promo', sub: voucher.code ?? (voucher.ready ? 'Code ready' : 'None'), subBurnt: !voucher.code && !!voucher.ready,
+      content: <VoucherTab voucher={voucher} />,
+    }] : []),
+  ];
 
   return (
     <div className={styles.shell} data-fit-sofa={toolbarTarget ? '' : undefined}>
-      <dialog
-        ref={paletteRef}
-        open={isPhone ? undefined : true}
-        className={styles.palette}
-        aria-label="Modules and sofa options"
-        onCancel={() => setMobilePaletteOpen(false)}
-        onClose={() => setMobilePaletteOpen(false)}
-        onClick={(event) => {
-          if (!isPhone || event.target !== event.currentTarget) return;
-          const bounds = event.currentTarget.getBoundingClientRect();
-          if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) {
-            setMobilePaletteOpen(false);
-          }
-        }}
-      >
-        <div className={styles.mobilePaletteHead}>
-          <h2>Modules &amp; options</h2>
-          <button type="button" onClick={() => setMobilePaletteOpen(false)} aria-label="Close modules and options">
-            <X size={20} strokeWidth={1.75} />
-          </button>
-        </div>
+      {!isPhone && (
+      <dialog open className={styles.palette} aria-label="Modules and sofa options">
         {pwpBlock && <div className={styles.palettePwp}>{pwpBlock}</div>}
         <div className={styles.paletteHead}>
           <span className="t-eyebrow">Modules</span>
           <span className={styles.hint}>Tap to add</span>
         </div>
         <div className={styles.paletteList} aria-busy={modelCustomizerState === 'pending'}>
-          {modelCustomizerState === 'pending' ? (
-            <p className={styles.hint} role="status">Loading modules…</p>
-          ) : modelCustomizerState === 'error' ? (
-            <div role="alert">
-              <p className={styles.hint}>Could not load modules.</p>
-              {onRetryCustomizer && <Button variant="secondary" onClick={onRetryCustomizer}>Retry</Button>}
-            </div>
-          ) : (() => {
-            /* PR — Commander 2026-05-28: when the parent passed a
-             * modelCustomizer, use its compartment list (Backend allowed
-             * options ∩ master sofaCompartments pool) as the source of
-             * truth for palette membership AND per-row price. Falls back
-             * to the legacy pricing.compartments tick map when the
-             * customizer isn't available (orphan SKUs / unmigrated Models).
-             *
-             * Membership rule: a SOFA_MODULES row is shown when its id (or
-             * its normalized code) matches a ticked compartment. Price
-             * resolves from the customizer's per-row defaultPriceCenti
-             * (cents → ringgit). Legacy pricing.compartments still
-             * supplies the price when no customizer hit exists, so partial
-             * migrations (commander mid-edit) don't blank every cell. */
-            const customizerByNormId = new Map(
-              (modelCustomizer?.compartments ?? []).map((cc) => [cc.normalizedCode, cc] as const),
+          {paletteWaiting ?? PALETTE_GROUPS.map((g) => {
+            const items = palette.filter(({ m }) => m.group === g);
+            if (items.length === 0) return null;
+            return (
+              <div key={g} className={styles.paletteGroup}>
+                <div className={styles.paletteGroupHead}>{g}</div>
+                {items.map(({ m, label, src, priceRm }) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={styles.paletteItem}
+                    onClick={() => addCell(m.id)}
+                    title={m.label}
+                  >
+                    <div className={styles.paletteArt}>
+                      <img src={src} alt={m.label} draggable={false} />
+                    </div>
+                    <div className={styles.paletteInfo}>
+                      <div className={styles.paletteCode}>{m.id}</div>
+                      <div className={styles.paletteSub}>{label ?? m.label.replace(`${m.id} · `, '')}</div>
+                      {!layoutOnly && <div className={styles.palettePrice}>{priceRm != null ? fmtRM(priceRm) : 'TBC'}</div>}
+                    </div>
+                    <span className={styles.paletteAdd} aria-hidden>+</span>
+                  </button>
+                ))}
+              </div>
             );
-            // One-shot / custom compartments (activated in Modular) are NOT in the
-            // static SOFA_MODULES list. Synthesize their spec from the base family
-            // (findModule → base geometry) so they render in their natural group,
-            // reusing base art. Additive only — no snap-math / PNG change (Loo
-            // sign-off 2026-06-08, UI_REFERENCE deviation).
-            const stdIds = new Set(SOFA_MODULES.map((m) => m.id));
-            const customModuleSpecs = (modelCustomizer?.compartments ?? [])
-              .map((cc) => cc.normalizedCode)
-              .filter((nc) => !stdIds.has(nc))
-              .map((nc) => findModule(nc))
-              .filter((m): m is SofaModuleSpec => !!m);
-            const allModules = [...SOFA_MODULES, ...customModuleSpecs];
-            return PALETTE_GROUPS.map((g) => {
-              const items = allModules.filter((m) => m.group === g).filter((m) => {
-                if (modelCustomizer) {
-                  return customizerByNormId.has(m.id);
-                }
-                return pricing.compartments.find((cc) => cc.compartmentId === m.id)?.active;
-              });
-              if (items.length === 0) return null;
-              return (
-                <div key={g} className={styles.paletteGroup}>
-                  <div className={styles.paletteGroupHead}>{g}</div>
-                  {items.map((m) => {
-                    const legacyRow = pricing.compartments.find((cc) => cc.compartmentId === m.id);
-                    const customRow = customizerByNormId.get(m.id);
-                    // Prefer the customizer's defaultPriceCenti (cents → RM).
-                    // Both sources are SEN now (2026-08-17), so both divide.
-                    const priceRm = customRow?.priceSen != null && customRow.priceSen > 0
-                      ? Math.round(customRow.priceSen / 100)
-                      : legacyRow != null ? legacyRow.priceSen / 100 : null;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        className={styles.paletteItem}
-                        onClick={() => {
-                          addCell(m.id);
-                          if (isPhone) setMobilePaletteOpen(false);
-                        }}
-                        title={m.label}
-                      >
-                        <div className={styles.paletteArt}>
-                          {/* Decision 6 (Chairman 2026-06-01): palette art is the
-                              PNG uploaded in Maintenance (compartment.imageUrl),
-                              falling back to the bundled module art only when no
-                              upload exists. */}
-                          <img src={customRow?.imageUrl ?? resolveModuleArtSrc(m.id)} alt={m.label} draggable={false} />
-                        </div>
-                        <div className={styles.paletteInfo}>
-                          <div className={styles.paletteCode}>{m.id}</div>
-                          <div className={styles.paletteSub}>
-                            {customRow?.label && customRow.label !== m.id
-                              ? customRow.label
-                              : m.label.replace(`${m.id} · `, '')}
-                          </div>
-                          {!layoutOnly && <div className={styles.palettePrice}>{priceRm != null ? fmtRM(priceRm) : 'TBC'}</div>}
-                        </div>
-                        <span className={styles.paletteAdd} aria-hidden>+</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            });
-          })()}
+          })}
           {/* Sofa Accessories this Model offers (Modular › Sofa accessories).
-              Tap to attach to the next free place on a back / armless end (back
-              cushions: no limit); drag a piece on the canvas to move it. One
-              without a selling price can't be added — Houzs would book whatever
-              the tablet sent for it. */}
+              Tap to attach to the next free seat / armless end (back cushions
+              and lumbar pillows: no limit); drag a piece on the canvas to move
+              it. One without a selling price can't be added — Houzs would book
+              whatever the tablet sent for it. */}
           {modelCustomizerState === 'ready' && accessoryOptions.length > 0 && (
             <div className={styles.paletteGroup}>
               <div className={styles.paletteGroupHead}>Sofa accessories</div>
@@ -1597,10 +1957,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                     type="button"
                     className={styles.paletteItem}
                     disabled={!priced}
-                    onClick={() => {
-                      addAccessory(o);
-                      if (isPhone) setMobilePaletteOpen(false);
-                    }}
+                    onClick={() => addAccessory(o)}
                     title={priced ? `${o.name} · ${SOFA_ACCESSORY_ROLE_LABEL[o.role]}` : 'No selling price yet — set it in Products › SKU Master'}
                   >
                     <div className={styles.paletteArt}><SofaAccessoryArt role={o.role} /></div>
@@ -1616,45 +1973,27 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             </div>
           )}
         </div>
-        {layoutOnly ? layoutOnly.railBlock : productId?.startsWith('mfg-') && enabledFabricCodes === undefined && modelCustomizerState !== 'ready' ? (
-          <p className={styles.hint}>{modelCustomizerState === 'pending' ? 'Loading fabrics…' : 'Could not load fabrics.'}</p>
-        ) : (
-          <FabricColourPicker
-            productFabrics={fabricSeriesRows}
-            fabricId={fabricSel?.fabricId ?? null}
-            fabricLabel={fabricSel?.fabricLabel ?? null}
-            colourId={fabricSel?.colourId ?? null}
-            onChange={(next) => {
-              setFabricSel(next);
-              onFabricChange?.(next);
-            }}
-            category="SOFA"
-            addonConfig={addonCfgQ.data ?? null}
-            modelOverride={modelFabricOverride}
-            enabledColourIds={productId?.startsWith('mfg-') ? fabricCodes : null}
-            optional
-            onClear={() => { setFabricSel(null); onFabricChange?.(null); }}
-          />
-        )}
-        {!layoutOnly && specialAddons && onSpecialSelChange && (
-          <SpecialAddonsPicker addons={specialAddons} value={specialSel} onChange={onSpecialSelChange} buildCompartments={leadCompartments} />
-        )}
+        {layoutOnly ? layoutOnly.railBlock : fabricPicker}
+        {addonsPicker}
         {legBlock}
         {remarkBlock}
       </dialog>
+      )}
 
       <section className={styles.canvasCol}>
         <div className={styles.mobileCanvasActions}>
-          <Button variant="secondary" onClick={() => setMobilePaletteOpen(true)}>
+          <Button variant="secondary" onClick={() => setPhoneWindow('modules')}>
             <Plus size={18} strokeWidth={1.75} /> Add module
           </Button>
-          <Button variant="ghost" onClick={() => setMobilePaletteOpen(true)}>
-            <SlidersHorizontal size={18} strokeWidth={1.75} /> Options &amp; promo
-          </Button>
+          {!layoutOnly && (
+            <Button variant="ghost" onClick={() => { pickNothing(); setPhoneWindow('options'); }}>
+              <SlidersHorizontal size={18} strokeWidth={1.75} /> Fabric &amp; options
+            </Button>
+          )}
         </div>
         {!layoutOnly && (
           <div className={styles.mobilePreviewPrice}>
-            {allClosed && cells.length > 0 ? 'Total ' : 'Provisional '}
+            {allClosed && cells.length > 0 && !noPrice ? 'Total ' : 'Provisional '}
             {fmtRM(priceResult.total + (sofaFabricDelta + legSurchargeRm) * priceResult.groups.length + extraAmountRm + specialsRm + accessoriesRm)}
           </div>
         )}
@@ -1670,13 +2009,13 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             <button
               type="button"
               className={styles.clearBtn}
-              onClick={() => setRoomScale((s) => (s === 1 ? 1.5 : 1))}
+              onClick={toggleRoom}
               title={roomScale === 1 ? 'Expand room (lay out multiple sofas)' : 'Reset to single-sofa room'}
             >
               {roomScale === 1 ? (
                 <><Maximize2 size={14} strokeWidth={1.75} /> Expand room</>
               ) : (
-                <><Minimize2 size={14} strokeWidth={1.75} /> Reset room</>
+                <><Minimize2 size={14} strokeWidth={1.75} /> {isPhone ? 'Shrink room' : 'Reset room'}</>
               )}
             </button>
             {analyses.map((a, i) => {
@@ -1696,13 +2035,14 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             {allClosed && stillNeeded && (
               <span className={styles.notMatchPill}>{stillNeeded.full}{stillNeededWhere ? ` — ${stillNeededWhere}` : ''}</span>
             )}
+            {noPrice && <span className={styles.notMatchPill}>{noPrice.full}</span>}
             {unpricedPieces.length > 0 && (
               <span className={styles.notMatchPill}>
                 No selling price: {unpricedPieces.map((o) => o.code).join(', ')}
               </span>
             )}
-            {accessoryNote && (
-              <span className={styles.accessoryNotePill} role="status">{accessoryNote}</span>
+            {note && !adding && (
+              <span className={styles.accessoryNotePill} role="status">{note}</span>
             )}
             {cells.length > 0 && (
               <button type="button" className={styles.clearBtn} onClick={clearAll}>
@@ -1712,10 +2052,17 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
           </div>
         </header>
 
-        <div ref={viewportRef} className={styles.stageViewport}>
+        <RoomPlacement phone={isPhone} slot={roomSlot}>
+        <div
+          ref={viewportRef}
+          className={`${styles.stageViewport} ${roomSlot ? styles.inWindow : ''}`}
+          style={isPhone ? { '--square': `${50 * visualScale}px` } as CSSProperties : undefined}
+        >
         <div
           className={styles.stage}
           style={{
+            // How much bigger the room is, for what keeps its size on a phone's screen.
+            ...(isPhone ? { '--z': roomScale } as CSSProperties : null),
             width: roomW * SCALE,
             height: roomH * SCALE,
             transform: `scale(${visualScale})`,
@@ -1725,12 +2072,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
           }}
           onPointerDown={(e) => {
             // Click on empty stage (not on a cell or group outline) — deselect.
-            if (e.target === e.currentTarget) {
-              setSelectedId(null);
-              setSelectedGroupIds(null);
-              setEditingGroupIds(null);
-              setSelectedAccessoryId(null);
-            }
+            if (e.target === e.currentTarget) pickNothing();
           }}
         >
           {/* Closed sofa group outlines. Tap to select the whole sofa; when
@@ -1753,8 +2095,9 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             const groupSet = new Set(groupIds);
             // Skip rendering the outline + toolbar while this group is in
             // per-module edit mode — outline would otherwise block per-cell
-            // clicks (the whole point of the mode is to access cells).
-            if (editingGroupIds && groupIds.every((id) => editingGroupIds.has(id))) return null;
+            // clicks (the whole point of the mode is to access cells). On a
+            // phone it only shows, and takes no taps.
+            if (!isPhone && editingGroupIds && groupIds.every((id) => editingGroupIds.has(id))) return null;
             // Use displayCells (with draft drag delta applied) so the outline
             // tracks the moving sofa instead of orphaning at the start position.
             const displayedGroupCells = displayCells.filter((c) => c.id != null && groupSet.has(c.id));
@@ -1785,12 +2128,12 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                 }}
                 title={isActive ? 'Whole sofa selected — drag any module to move together' : 'Tap to select the whole sofa'}
               >
-                {!isActive && (
+                {!isActive && !isPhone && (
                   <div className={styles.groupBadge} aria-hidden>
                     Whole sofa
                   </div>
                 )}
-                {isActive && !isDraggingThisGroup && (
+                {isActive && !isDraggingThisGroup && !isPhone && (
                   <div className={styles.groupTools} onPointerDown={(e) => e.stopPropagation()}>
                     <span className={styles.groupToolsLabel}>Whole sofa · drag to move</span>
                     <button
@@ -1842,7 +2185,9 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             // Suppress dim callouts while this group is in per-module edit
             // mode — they belong to the "fixed complete sofa" view that the
             // user has just stepped out of.
-            if (editingGroupIds && Array.from(ids).every((id) => editingGroupIds.has(id))) return null;
+            if (!isPhone && editingGroupIds && Array.from(ids).every((id) => editingGroupIds.has(id))) return null;
+            // A loose module beside a sofa has no measure on a phone: there is no room for it.
+            if (isPhone && g.length === 1 && groups.length > 1 && !analyses[gi]?.closed) return null;
             const displayedGroup = displayCells.filter((c) => c.id != null && ids.has(c.id));
             const cellsBb = cellsBbox(displayedGroup, depth);
             if (!cellsBb) return null;
@@ -1857,7 +2202,11 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
               const back = headrestBackTarget(c, displayCells, depth);
               return !!back && Math.abs(back.x - cellsBb.x) < 1 && Math.abs(back.y - cellsBb.y) < 1 && Math.abs(back.w - cellsBb.w) < 1;
             });
-            const topCalloutY = bb.y * SCALE - 30 - (bandAbove ? 30 * SCALE : 0);
+            // In a phone's bigger room they are drawn larger, and they stay inside it.
+            const wide = isPhone && roomScale > 1;
+            const calloutY = bb.y * SCALE - (wide ? 40 : 30) - (bandAbove ? 30 * SCALE : 0);
+            const topCalloutY = isPhone ? Math.max(calloutY, 4 * roomScale) : calloutY;
+            const calloutX = (bb.x + bb.w) * SCALE + (wide ? 26 : 12);
             return (
               <Fragment key={`dim-${gi}`}>
                 <div
@@ -1879,7 +2228,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                 <div
                   className={`${styles.groupDim} ${styles.groupDimRight}`}
                   style={{
-                    left: (bb.x + bb.w) * SCALE + 12,
+                    left: isPhone ? Math.min(calloutX, roomW * SCALE - 28 * roomScale) : calloutX,
                     top: bb.y * SCALE,
                     height: bb.h * SCALE,
                   }}
@@ -1925,8 +2274,15 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             return (
               <div
                 key={c.id}
-                className={`${styles.cell} ${isSelected ? styles.cellSelected : ''} ${inViolation ? styles.cellViolation : ''} ${(c.recliners ?? []).length > 0 ? styles.cellRecliner : ''}`}
+                className={`${styles.cell} ${isSelected || c.id === freshId ? styles.cellSelected : ''} ${inViolation ? styles.cellViolation : ''} ${(c.recliners ?? []).length > 0 ? styles.cellRecliner : ''}`}
                 style={{ left: px, top: py, width: w, height: h }}
+                {...(isPhone ? {
+                  role: 'button',
+                  tabIndex: 0,
+                  'aria-label': selectedGroupIds?.includes(c.id!) ? `Whole sofa, ${c.moduleId}` : `${c.moduleId} module`,
+                  'aria-pressed': isSelected || !!selectedGroupIds?.includes(c.id!),
+                  onKeyDown: (e: KeyboardEvent) => onModuleKey(c.id!, e),
+                } : null)}
                 onPointerDown={(e) => onCellPointerDown(c.id!, e)}
                 onPointerMove={onCellPointerMove}
                 onPointerUp={onCellPointerUp}
@@ -1968,28 +2324,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                       );
                     }
                     const artSrc = resolveModuleArtSrc(c.moduleId);
-                    // Crop the art to its silhouette bbox so it fills the cell
-                    // footprint. Until the async measure resolves (or if it
-                    // fails) fall back to ART_BBOX_FALLBACK — a stretch-fill, NOT
-                    // objectFit:contain. contain preserves the art's aspect, so a
-                    // square-ish PNG/SVG sits letterboxed inside a non-square cell
-                    // (wide-arm or deep-seat modules whose footprint is wider than
-                    // deep), leaving a ~5cm margin on each side that reads as a gap
-                    // between adjacent modules on the first paint. Filling removes
-                    // that flash; the measured bbox refines the crop a tick later.
-                    const bbox = bboxCache.get(artSrc) ?? ART_BBOX_FALLBACK;
-                    const bw = bbox.r - bbox.l;
-                    const bh = bbox.b - bbox.t;
-                    const imgW = nativeW / bw;
-                    const imgH = nativeH / bh;
-                    const imgStyle: CSSProperties = {
-                      position: 'absolute',
-                      width: imgW,
-                      height: imgH,
-                      left: -bbox.l * imgW,
-                      top: -bbox.t * imgH,
-                    };
-                    return <img src={artSrc} style={imgStyle} alt={m.label} draggable={false} />;
+                    return <img src={artSrc} style={fillBox(artSrc, nativeW, nativeH)} alt={m.label} draggable={false} />;
                   })()}
 
                   {/* Per-seat upgrade overlays — render inside the rotated
@@ -2108,7 +2443,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                     });
                   })()}
                 </div>
-                {isSelected && (
+                {isSelected && !isPhone && (
                   <div className={styles.tools}>
                     <IconButton
                       icon={<RotateCw size={14} strokeWidth={1.75} />}
@@ -2213,11 +2548,10 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             if (!piece || !o) return null;
             const drag = accDrag?.id === r.id ? accDrag : null;
             const isSel = selectedAccessoryId === r.id;
-            const roleClass = r.role === 'arm' ? styles.accessoryArm : r.role === 'back-support' ? styles.accessorySupport : styles.accessoryBack;
             return (
               <div
                 key={r.id}
-                className={`${styles.accessory} ${roleClass} ${isSel ? styles.accessorySelected : ''}`}
+                className={`${styles.accessory} ${ACCESSORY_CLASS[r.role]} ${isSel ? styles.accessorySelected : ''}`}
                 style={{
                   left: (r.rect.x + (drag?.dx ?? 0)) * SCALE,
                   top: (r.rect.y + (drag?.dy ?? 0)) * SCALE,
@@ -2235,7 +2569,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                 {piece.fabric?.colourHex && (
                   <span className={styles.accessoryDot} style={{ background: piece.fabric.colourHex }} aria-hidden />
                 )}
-                {isSel && !drag && (
+                {isSel && !drag && !isPhone && (
                   <div className={styles.accessoryTools} onPointerDown={(e) => e.stopPropagation()}>
                     <span className={styles.groupToolsLabel}>{o.code}</span>
                     {/* Marketing's colour is the form's, for the whole sofa. */}
@@ -2265,10 +2599,14 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             );
           })}
 
+          {isPhone && <ModuleCodes cells={displayCells} pieces={accRects} depth={depth} />}
+
           {cells.length === 0 && (
             <div className={styles.emptyOverlay}>
               <div className={styles.emptyTitle}>Empty room</div>
-              <div className={styles.emptyBody}>{isPhone ? 'Tap Add module to start building.' : 'Pick modules from the left to start building.'}</div>
+              <div className={styles.emptyBody}>
+                {adding ? 'Tap + below to add a module.' : isPhone ? 'Tap Add module to start building.' : 'Pick modules from the left to start building.'}
+              </div>
             </div>
           )}
 
@@ -2298,48 +2636,17 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             aria-hidden
           />
         </div>
+        {pill}
         </div>
+        </RoomPlacement>
 
-        <div className={styles.mobileModuleTools}>
+        {isPhone && <div className={styles.mobileModuleTools}>
           {cells.length > 0 && (
-            <>
-              <label>
-                Select a module
-                <select
-                  aria-label="Select a sofa module"
-                  value={selectedId ?? ''}
-                  onChange={(event) => {
-                    setSelectedId(event.target.value || null);
-                    setSelectedGroupIds(null);
-                    setEditingGroupIds(new Set(cells.flatMap((cell) => cell.id ? [cell.id] : [])));
-                  }}
-                >
-                  <option value="">Tap a module or select here</option>
-                  {cells.map((cell, index) => <option key={cell.id} value={cell.id}>{index + 1}. {cell.moduleId}</option>)}
-                </select>
-              </label>
-              <p>Drag the selected module in the room to position it.</p>
-            </>
-          )}
-          {selectedId && (
-            <div className={styles.mobileToolRow}>
-              <Button variant="secondary" onClick={() => rotateCell(selectedId)}>
-                <RotateCw size={16} strokeWidth={1.75} /> Rotate module
-              </Button>
-              <Button variant="secondary" onClick={() => removeCell(selectedId)}>
-                <Trash2 size={16} strokeWidth={1.75} /> Remove module
-              </Button>
-            </div>
-          )}
-          {selectedGroupIds && (
-            <div className={styles.mobileToolRow}>
-              <Button variant="secondary" onClick={() => rotateGroup(selectedGroupIds)}>Rotate whole sofa</Button>
-              <Button variant="secondary" onClick={() => removeGroup(selectedGroupIds)}>Remove whole sofa</Button>
-              <Button variant="ghost" onClick={() => {
-                setEditingGroupIds(new Set(selectedGroupIds));
-                setSelectedGroupIds(null);
-              }}>Edit modules</Button>
-            </div>
+            <p>
+              {analyses.some((a) => a.closed) && !editingGroupIds
+                ? 'Tap the sofa to move or rotate it as one piece. Tap Edit to change a single module.'
+                : 'Tap a module to rotate it, or drag it to move. It snaps to the next module when close.'}
+            </p>
           )}
           {selectedId && offersUpgrade && (() => {
             const cell = cells.find((item) => item.id === selectedId);
@@ -2370,43 +2677,11 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
               )}
             </div>
           )}
-        </div>
+          {layoutOnly?.railBlock}
+        </div>}
 
         {!layoutOnly && <ToolbarPlacement target={toolbarTarget}><PriceBarTag className={`${styles.priceBar} ${toolbarTarget ? styles.toolbarPriceBar : ''}`} aria-label="Configuration total and actions">
-          <div>
-            <span className="t-eyebrow">{allClosed && cells.length > 0 ? 'Total' : 'Provisional'}</span>
-            {/* extraAmountRm and the add-ons are per-unit on the LEAD group only
-                (see handleAdd), so they're added ONCE here — not × groups.length
-                like fabric/leg. */}
-            <PriceTag className={styles.footerPrice} amount={Math.round(priceResult.total + (sofaFabricDelta + legSurchargeRm) * priceResult.groups.length + extraAmountRm + specialsRm + accessoriesRm)} size="lg" />
-            {/* Combo cue (HOOKKA parity) — when any group priced via a combo,
-                show the savings the combo gave over the matched subset's own
-                à-la-carte sum. Extra modules outside the combo subset stay at
-                full price and are already folded into the Total above. */}
-            {(() => {
-              const comboSavings = priceResult.groups.reduce(
-                (s, g) =>
-                  g.basis === 'combo' && g.comboSubsetALaCarte != null && g.comboPrice != null
-                    ? s + Math.max(0, g.comboSubsetALaCarte - g.comboPrice)
-                    : s,
-                0,
-              );
-              const hasExtras = priceResult.groups.some(
-                (g) => g.basis === 'combo' && (g.comboExtrasALaCarte ?? 0) > 0,
-              );
-              if (comboSavings <= 0) return null;
-              return (
-                <span className={styles.comboCue}>
-                  Combo applied · saves RM {comboSavings.toLocaleString('en-MY', { maximumFractionDigits: 0 })}
-                  {hasExtras ? ' · extras at full price' : ''}
-                </span>
-              );
-            })()}
-            {/* PWP (换购) redeem moved to the shared top bar (Configurator's
-                sofaCenterSlot, 2026-06-02) so BOTH Quick Pick + Customize can
-                apply a code. The line still carries pwp/pwpCode via handleAdd's
-                per-group stamp (props from the parent). */}
-          </div>
+          {total}
           <div className={styles.priceActions}>
             {/* Commander 2026-05-28: save the current layout as a Quick Pick
                 Combo so it auto-renders for future sales. Only visible when
@@ -2435,10 +2710,8 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             <Button variant="primary" disabled={!canAdd || swapPending || addToOrderPending || (onAddToOrderConfirm && !addEligible)} onClick={handleAdd}>
               {!cells.length
                 ? 'Add modules to start'
-                : !allClosed
-                  ? `Resolve · ${analyses.find((a) => !a.closed)?.reason ?? 'sofa not closed'}`
-                  : stillNeeded
-                    ? `Resolve · ${stillNeeded.short}`
+                : problem
+                  ? `Resolve · ${problem}`
                   : (onSwapConfirm || onAddToOrderConfirm) && priceResult.groups.length !== 1
                     ? (onSwapConfirm ? 'One sofa per exchange' : 'One sofa at a time')
                     : onSwapConfirm
@@ -2454,28 +2727,34 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
         {saveComboOpen && (
           <SaveQuickPickModal
             layout={makeSofaQuickPickLayout(cells, accessories)}
-            accessorySummary={comboAccessories(accessories).map((a) => `${accessoryById.get(a.modelId)?.code ?? a.modelId} × ${a.qty}`).join(' · ')}
+            accessorySummary={accessoryCodes(comboAccessories(accessories))}
             modules={orderSofaCellsLeftToRight(cells, depth).map((c) => c.moduleId)}
             depth={depth}
             baseModel={baseModel ?? ''}
-            curator={canCurate}
+            curator={canMaintain}
             onClose={() => setSaveComboOpen(false)}
             onSaved={() => setSaveComboOpen(false)}
           />
         )}
         {createComboOpen && canCreateCombo && (
-          <CreateComboModal
-            accessories={comboAccessories(accessories)}
-            accessorySummary={comboAccessories(accessories).map((a) => `${accessoryById.get(a.modelId)?.code ?? a.modelId} × ${a.qty}`).join(' · ')}
-            modules={orderSofaCellsLeftToRight(cells, depth).map((c) => c.moduleId)}
-            depth={depth}
-            /* SEN, not the ringgit view — the dialog divides by 100 to seed its
-               price field. It was fed the whole-ringgit total before this port,
-               so a build showing RM 3,800 seeded the new combo at RM 38. */
-            currentPriceCenti={priceResultSen.total + Math.round(accessoriesRm * 100) - priceResultSen.groups.reduce((sum, group) => sum + group.reclinerExtra, 0)}
-            baseModel={baseModel ?? ''}
+          <ComposerModal
+            draft={{
+              baseModel: baseModel ?? '',
+              modules: orderSofaCellsLeftToRight(cells, depth).map((c) => [c.moduleId]),
+              accessories: comboAccessories(accessories),
+              height: String(depth),
+              // SEN, without the upgrades charged separately.
+              priceSen: priceResultSen.total + Math.round(accessoriesRm * 100) - priceResultSen.groups.reduce((sum, group) => sum + group.reclinerExtra, 0),
+            }}
+            /* The Price 1-4 that price is: the combo is saved at the same one, so
+               a leather sofa's price never becomes the ordinary fabric's. */
+            startTier={sofaSoldTier(pricing.fabricTier ?? ORDINARY_SOFA_TIER, (fabricTier) => (
+              computeSofaPrice(cells, depth, { ...pricing, fabricTier, accessories: pricedAccessories(accessories, accessoryById) })
+            ))}
+            modelName={(code) => modelCustomizer?.modelName || code}
+            heightsOf={() => modelCustomizer?.sizes}
+            accessoryText={accessoryCodes}
             onClose={() => setCreateComboOpen(false)}
-            onSaved={() => setCreateComboOpen(false)}
           />
         )}
         {/* A Sofa Accessory piece's colour (owner 2026-10-16: it may differ
@@ -2486,6 +2765,46 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
           const o = piece ? accessoryById.get(piece.modelId) : undefined;
           if (!piece || !o) return null;
           const sofaColour = fabricSel ? `${fabricSel.fabricLabel} / ${fabricSel.colourLabel ?? 'Colour KIV'}` : 'not chosen yet';
+          const done = <Button variant="primary" onClick={() => setAccessoryColourFor(null)}>Done</Button>;
+          const choice = (
+            <>
+              <p style={{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
+                This piece is made in the sofa&apos;s fabric ({sofaColour}) unless you choose another here.
+              </p>
+              <div>
+                <Button
+                  variant={piece.fabric ? 'ghost' : 'secondary'}
+                  size="sm"
+                  onClick={() => setAccessoryFabric(piece.id, undefined)}
+                >
+                  Same as the sofa
+                </Button>
+              </div>
+              <FabricColourPicker
+                productFabrics={fabricSeriesRows}
+                fabricId={piece.fabric?.fabricId ?? null}
+                fabricLabel={piece.fabric?.fabricLabel ?? null}
+                colourId={piece.fabric?.colourId ?? null}
+                onChange={(sel) => setAccessoryFabric(piece.id, {
+                  fabricId: sel.fabricId,
+                  colourId: sel.colourId,
+                  fabricLabel: sel.fabricLabel,
+                  colourLabel: sel.colourLabel,
+                  colourHex: sel.colourHex,
+                })}
+                category="SOFA"
+                enabledColourIds={productId?.startsWith('mfg-') ? fabricCodes : null}
+                grid={isPhone}
+              />
+            </>
+          );
+          if (isPhone) {
+            return (
+              <Window title={`Colour · ${o.name}`} onClose={() => setAccessoryColourFor(null)} footer={done}>
+                <Options>{choice}</Options>
+              </Window>
+            );
+          }
           return (
             <div
               className={styles.dialogBackdrop}
@@ -2511,40 +2830,31 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                 <h3 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 'var(--fs-18)' }}>
                   Colour · {o.name}
                 </h3>
-                <p style={{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
-                  This piece is made in the sofa&apos;s fabric ({sofaColour}) unless you choose another here.
-                </p>
-                <div>
-                  <Button
-                    variant={piece.fabric ? 'ghost' : 'secondary'}
-                    size="sm"
-                    onClick={() => setAccessoryFabric(piece.id, undefined)}
-                  >
-                    Same as the sofa
-                  </Button>
-                </div>
-                <FabricColourPicker
-                  productFabrics={fabricSeriesRows}
-                  fabricId={piece.fabric?.fabricId ?? null}
-                  fabricLabel={piece.fabric?.fabricLabel ?? null}
-                  colourId={piece.fabric?.colourId ?? null}
-                  onChange={(sel) => setAccessoryFabric(piece.id, {
-                    fabricId: sel.fabricId,
-                    colourId: sel.colourId,
-                    fabricLabel: sel.fabricLabel,
-                    colourLabel: sel.colourLabel,
-                    colourHex: sel.colourHex,
-                  })}
-                  category="SOFA"
-                  enabledColourIds={productId?.startsWith('mfg-') ? fabricCodes : null}
-                />
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <Button variant="primary" onClick={() => setAccessoryColourFor(null)}>Done</Button>
-                </div>
+                {choice}
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{done}</div>
               </div>
             </div>
           );
         })()}
+        {adding && (
+          <AddModuleWindow
+            status={[
+              cells.length === 0 ? 'Empty room' : `${cells.length} module${cells.length === 1 ? '' : 's'}`,
+              note ?? (cells.length > 0 ? problem ?? (unpricedPieces.length > 0 ? `No selling price: ${unpricedPieces.map((o) => o.code).join(', ')}` : null) : null),
+            ].filter(Boolean).join(' · ')}
+            wide={roomScale > 1}
+            onRoom={toggleRoom}
+            onClear={cells.length > 0 ? clearAll : undefined}
+            onClose={closeWindow}
+            roomRef={setRoomSlot}
+            tabs={moduleTabs()}
+            waiting={paletteWaiting}
+            footer={windowBar}
+          />
+        )}
+        {isPhone && phoneWindow === 'options' && (
+          <FabricOptionsWindow tabs={optionTabs} footer={windowBar} onClose={closeWindow} />
+        )}
       </section>
     </div>
   );
@@ -2553,11 +2863,11 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
 /* ─── SaveQuickPickModal ─────────────────────────────────────────────────
    "Save as Quick Pick" — saves the current build as a LAYOUT (Chairman
    2026-05-31: a Quick Pick is a visible saved layout, NOT a Combo, and may be
-   unpriced). Role-branch: a curator (Master Admin / backend admin) saves to the
-   GLOBAL layer (sofa_quick_picks, every tablet sees it); anyone else saves to
-   their PERSONAL layer (DB-backed, RLS-scoped per salesperson so it follows
-   them across devices — lib/personal-quick-picks.ts). The card's price is
-   computed by the engine when shown — nothing is priced here. */
+   unpriced). A curator (whoever may edit Products) saves to the GLOBAL layer
+   (sofa_quick_picks, every tablet sees it); anyone else saves to their PERSONAL
+   layer (DB-backed, RLS-scoped per salesperson so it follows them across
+   devices — lib/personal-quick-picks.ts). The card's price is computed by the
+   engine when shown — nothing is priced here. */
 function SaveQuickPickModal({
   modules, layout, accessorySummary, depth, baseModel, curator, onClose, onSaved,
 }: {
@@ -2567,7 +2877,7 @@ function SaveQuickPickModal({
   depth: string;
   /** mfg_products.base_model — pins the saved pick to this sofa Model. */
   baseModel: string;
-  /** true → save to the global layer (Master Admin); false → personal. */
+  /** true → save to the global layer; false → personal. */
   curator: boolean;
   onClose: () => void;
   onSaved: () => void;
@@ -2627,7 +2937,7 @@ function SaveQuickPickModal({
         <p style={{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
           Saves this {modules.length}-compartment layout{accessorySummary ? ' with its sofa accessories' : ''} so it&apos;s one tap away next time.
           {curator
-            ? ' It joins the shared Quick Picks every tablet sees.'
+            ? ' Everyone sees it, on every tablet.'
             : ' It is saved under “Yours” across your devices.'}
           {' '}The price shown follows the live module + combo pricing — nothing is fixed here.
         </p>
@@ -2651,173 +2961,13 @@ function SaveQuickPickModal({
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="primary" onClick={() => { void submit(); }} disabled={pending}>
-            {pending ? 'Saving…' : curator ? 'Save to shared' : 'Save to “Yours”'}
+            {pending ? 'Saving…' : curator ? 'Save for everyone' : 'Save to “Yours”'}
           </Button>
         </div>
       </div>
     </div>
   );
 }
-
-/* Save the current sofa as a POS selling-price rule. Its module set is fixed
-   by the canvas; blank sizes continue to use their normal module prices. */
-function CreateComboModal({
-  modules, accessories, accessorySummary, depth, currentPriceCenti, baseModel, onClose, onSaved,
-}: {
-  modules: string[];
-  accessories: { modelId: string; qty: number }[];
-  accessorySummary: string;
-  depth: string;
-  /** Base sofa price in sen, excluding upgrades charged separately. */
-  currentPriceCenti: number;
-  baseModel: string;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const create = useCreateSofaCombo();
-  // Active combos for this Model — used to block adding a duplicate (same
-  // module-set) on this create path (Chairman 2026-06-02).
-  const existingCombosQ = useSofaCombos({ baseModel, customerId: null });
-  // Seat-height columns mirror the live Maintenance pool (Products → Maintenance
-  // → Sofa → Sizes; key `sofaSizes`) — the SAME source the Backend Combo Pricing
-  // "New Combo" panel uses, so this dialog offers every size that panel does.
-  const heightsCfg = useMaintenanceConfig('master');
-  // ACTIVE sizes only (owner spec 2026-06-12) — this dialog creates NEW
-  // combos, so deactivated seat sizes must not be offered.
-  const configuredHeights = heightsCfg.data?.data?.sofaSizes
-    ? maintActiveValues(heightsCfg.data.data.sofaSizes)
-    : COMBO_HEIGHTS_FALLBACK;
-  // The selected canvas size must have an input even while the pool is loading
-  // (for example 37", which is newer than the legacy fallback).
-  const heights = [...new Set([...configuredHeights, String(depth)])];
-  // Seed the current seat depth with the live à-la-carte total (the price the
-  // Master Admin is looking at); every other size starts blank — a blank size
-  // means "no combo here" → that size uses the base price.
-  const [prices, setPrices] = useState<Record<string, string>>(() => ({
-    [String(depth)]: String(currentPriceCenti / 100),
-  }));
-  const [error, setError] = useState<string | null>(null);
-  const canSubmit = existingCombosQ.data !== undefined && !existingCombosQ.isFetching
-    && !existingCombosQ.isError && !create.isPending;
-
-  const submit = async () => {
-    if (!canSubmit) return;
-    setError(null);
-    // Block duplicates: re-adding the same module-set silently makes a new
-    // version (append-only table). Warn + stop, and steer to editing instead.
-    const dup = findDuplicateCombo(baseModel, modules.map((m) => [m]), existingCombosQ.data ?? [], accessories);
-    if (dup) {
-      setError(`This combo already exists for ${baseModel}. Edit it in Products → Combo Price.`);
-      return;
-    }
-    const sellingPricesByHeight: Record<string, number | null> = {};
-    let any = false;
-    for (const h of heights) {
-      const raw = (prices[h] ?? '').trim();
-      if (!raw) { sellingPricesByHeight[h] = null; continue; }
-      const n = Number(raw);
-      const sen = Math.round(n * 100);
-      if (!Number.isFinite(n) || n < 0 || !Number.isSafeInteger(sen) || Math.abs(n * 100 - sen) > 0.000001) {
-        setError(`Enter a valid price with up to two decimal places at ${h}".`);
-        return;
-      }
-      sellingPricesByHeight[h] = sen;
-      any = true;
-    }
-    if (!any) { setError('Enter a price for at least one seat height.'); return; }
-    const today = new Date().toISOString().slice(0, 10);
-    try {
-      await create.mutateAsync({
-        baseModel,
-        // Concrete build → each module is its own singleton OR-set slot.
-        modules: modules.map((m) => [m]),
-        accessories,
-        tier: 'PRICE_1',   // base tier — fabric tier is a separate flat add-on
-        // SELLING price per seat height (centi). COST is auto-detected
-        // server-side (Σ module SKU costs). Blank heights = null → base price.
-        sellingPricesByHeight,
-        label: accessories.length ? `${modules.join(' + ')} + ${accessorySummary}` : null,
-        effectiveFrom: today,
-        notes: 'Combo created from POS Customize',
-      });
-      onSaved();
-    } catch (e) {
-      setError(`Create failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  };
-
-  return (
-    <div className={styles.dialogBackdrop} style={{
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)',
-      display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
-      padding: '8vh 16px', zIndex: 1000,
-    }} onClick={() => { if (!create.isPending) onClose(); }}>
-      <div className={styles.dialogPanel} role="dialog" aria-modal="true" aria-label="Add to Combo Price" onClick={(e) => e.stopPropagation()} style={{
-        background: 'var(--c-paper)', borderRadius: 'var(--radius-md)',
-        padding: 24, width: '100%', maxWidth: 600,
-        display: 'flex', flexDirection: 'column', gap: 16,
-      }}>
-        <h3 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 'var(--fs-18)' }}>
-          Add to Combo Price
-        </h3>
-        <p style={{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
-          Sets a fixed selling price for this {modules.length}-compartment set at each
-          seat height. It applies when a build includes these modules{accessorySummary ? ' and sofa accessories' : ''}.
-          Leave a size blank to use its normal module prices. Fabric, legs and
-          other add-ons are charged separately.
-        </p>
-        {accessorySummary && <p style={{ margin: 0 }}>These sofa accessories are covered by the combo price. Extra pieces are charged separately.</p>}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 'var(--fs-12)', textTransform: 'uppercase', letterSpacing: 1, color: 'var(--fg-soft)' }}>
-            Prices by seat height (RM)
-          </span>
-          <div className={styles.comboPrices} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(76px, 1fr))', gap: 8 }}>
-            {heights.map((h) => (
-              <div key={h}>
-                <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', textAlign: 'center' }}>
-                  {h}{/^\d/.test(h) ? '"' : ''}
-                </div>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  inputMode="decimal"
-                  aria-label={`Selling price at ${h} inches`}
-                  disabled={create.isPending}
-                  value={prices[h] ?? ''}
-                  onChange={(e) => setPrices((cur) => ({ ...cur, [h]: e.target.value }))}
-                  placeholder="—"
-                  style={{ ...inputStyle, textAlign: 'right', fontFamily: 'var(--font-mono)' }}
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-        <div style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
-          {baseModel} · Modules: {modules.join(' · ')}
-          {accessorySummary && <div>Included sofa accessories: {accessorySummary}</div>}
-        </div>
-        {existingCombosQ.isError ? (
-          <div role="alert">
-            Could not check existing combos. Retry before creating a combo.
-            <Button variant="ghost" disabled={existingCombosQ.isFetching} onClick={() => { void existingCombosQ.refetch(); }}>Retry</Button>
-          </div>
-        ) : existingCombosQ.isFetching ? <div role="status">Checking existing combos…</div> : null}
-        {error && <div role="alert">{error}</div>}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <Button variant="ghost" onClick={onClose} disabled={create.isPending}>Cancel</Button>
-          <Button variant="primary" onClick={() => { void submit(); }} disabled={!canSubmit}>
-            {create.isPending ? 'Creating…' : 'Create combo'}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// Seat-height fallback if the Maintenance config fails to load (same default
-// the Backend Combo Pricing panel uses).
-const COMBO_HEIGHTS_FALLBACK = ['24', '26', '28', '30', '32', '35'];
 
 const inputStyle: CSSProperties = {
   fontFamily: 'var(--font-sans)',

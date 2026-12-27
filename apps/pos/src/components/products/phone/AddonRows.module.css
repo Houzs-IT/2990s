@@ -1,0 +1,4 @@
+.rows { padding-top: 12px; }
+.rows [data-soft] { color: var(--fg-soft); }
+/* The switch is at the end of the row, in place of the arrow. */
+.rows svg { display: none; }

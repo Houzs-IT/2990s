@@ -41,6 +41,8 @@ const row = (id: string, name: string, category: string, allowed: AllowedOptions
 type Sku = { id: string; code: string; pos_active: boolean };
 /** The API's own copy of each Model — what GET /product-models/:id answers. */
 let server: Record<string, { model: ProductModelRow; skus: Sku[] }> = {};
+/** The Sofa Accessories a sofa can tick. */
+let accessories: Array<{ model: ProductModelRow; skus: Sku[] }> = [];
 const patches: Array<{ path: string; body: Record<string, unknown> }> = [];
 /** The API's copy is its own: a save must never reach the rows the list shows. */
 const serve = (models: typeof server): typeof server => structuredClone(models);
@@ -53,7 +55,8 @@ function route(path: string, init?: RequestInit): unknown {
   if (path === '/special-addons') {
     return { addons: [{ id: 'a1', code: 'LATEX', label: 'Latex', soDescription: '', categories: ['SOFA'], sellingPriceSen: 0, costPriceSen: 0, optionGroups: [], active: true, sortOrder: 0 }] };
   }
-  if (path === '/product-models?category=FABRIC_ACCESSORY') return { models: [] };
+  if (path === '/product-models?category=FABRIC_ACCESSORY') return { models: accessories.map((a) => a.model) };
+  if (path === '/mfg-products?category=FABRIC_ACCESSORY') return { products: accessories.flatMap((a) => a.skus.map((x) => ({ ...x, model_id: a.model.id }))) };
   if (path === '/fabric-library') return { fabrics: [] };
   if (path === '/fabric-colours') return { colours: [] };
   if (path === '/fabric-tracking/lite') return { fabrics: [] };
@@ -77,13 +80,15 @@ const renderDrawer = (
 ) => {
   const wrap = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const byModel = new Map(Object.entries(skus).map(([id, list]) => [id, list as unknown as MfgProductRow[]]));
-  return render(<ModularBulkDrawer category={category} models={models} skusByModelId={byModel} onClose={onClose} />, { wrapper: wrap });
+  const hidden = (m: ProductModelRow) => (skus[m.id] ?? []).some((x) => !x.pos_active);
+  return render(<ModularBulkDrawer category={category} models={models} skusByModelId={byModel} hiddenFromPos={hidden} onClose={onClose} />, { wrapper: wrap });
 };
 const chip = (name: string) => screen.findByRole('button', { name: new RegExp(`^${name}`) });
 
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   server = {};
+  accessories = [];
   patches.length = 0;
   api.authedFetch.mockReset();
   api.authedFetch.mockImplementation(async (path: string, init?: RequestInit) => route(path, init));
@@ -183,6 +188,32 @@ describe('Edit several models', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Saved 1 model.')).toBeInTheDocument();
     expect(patches).toEqual([{ path: '/mfg-products/s2', body: { posActive: true } }]);
+  });
+
+  it('turning an accessory on for a sofa also puts its SKU on the POS shelf', async () => {
+    accessories = [{ model: row('acc1', 'BACK CUSHION 07-MF', 'FABRIC_ACCESSORY', {}), skus: [{ id: 's9', code: 'BC07-MF', pos_active: false }] }];
+    server = serve({ m2: { model: beta, skus: [] } });
+    renderDrawer('SOFA', [beta]);
+
+    fireEvent.click(await chip('BACK CUSHION 07-MF'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Saved 1 model.')).toBeInTheDocument();
+    expect(patches).toEqual([
+      { path: '/product-models/m2', body: { allowedOptions: { leg_heights: ['6'], sofa_accessories: ['acc1'] } } },
+      { path: '/mfg-products/s9', body: { posActive: true } },
+    ]);
+  });
+
+  it('has no Show in POS for Sofa Accessories on the sofa', async () => {
+    const onSofa = row('a1', 'BACK CUSHION 07', 'FABRIC_ACCESSORY', {});
+    const alone = row('a2', 'SQUARE PILLOW', 'FABRIC_ACCESSORY', { on_sofa: false });
+    renderDrawer('FABRIC_ACCESSORY', [onSofa, alone], { a1: [{ id: 's1', code: 'BC07', pos_active: false }], a2: [{ id: 's2', code: 'SP', pos_active: true }] });
+
+    // the pillow sold on its own has it; the cushion on the sofa is not counted
+    expect(await screen.findByRole('button', { name: 'Show in POS' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('checkbox', { name: /SQUARE PILLOW/ }));
+    expect(screen.queryByRole('button', { name: 'Show in POS' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'On the sofa' })).toBeInTheDocument();
   });
 
   it('names a Model that could not be saved and keeps the edit to try again', async () => {

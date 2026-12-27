@@ -44,7 +44,7 @@
 //   [Combo Pricing]   — sofa combo deals (per-customer override prices)
 // ----------------------------------------------------------------------------
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
 import {
   Download,
   Upload,
@@ -67,7 +67,7 @@ import {
   Sofa,
   Check,
 } from 'lucide-react';
-import { Link } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { Button, IconButton } from '@2990s/design-system';
 import {
   maintValues,
@@ -76,7 +76,9 @@ import {
   maintEntryActive,
   maintEntryWithValue,
   type MaintPoolEntry,
+  ORDINARY_SOFA_TIER,
   SOFA_MODULES,
+  normalizeCompartmentCode,
   resolveSofaQuickPresets,
   type SofaQuickPreset,
   buildComboLabel,
@@ -90,8 +92,6 @@ import {
   useCreateMfgProduct,
   useDeleteMfgProduct,
   useMaintenanceConfig,
-  useMaintenanceConfigHistory,
-  useSaveMaintenanceConfig,
   useRenameSofaCompartment,
   useMfgProductSuppliers,
   useUploadSofaCompartmentPhoto,
@@ -109,7 +109,6 @@ import {
 // module because a DB trigger enforces its clear-writes-explicit-null contract
 // — see the header there before changing either function.
 import {
-  SOFA_SELL_TIER,
   sellingForHeightTier,
   upsertHeightTierSelling,
 } from '../lib/products/seat-height-selling';
@@ -124,10 +123,15 @@ import {
   type AllowedOptions,
   type ProductModelRow,
 } from '../lib/products/product-models-queries';
+import { resolveCompartmentMeta, type CompartmentMeta } from '../lib/products/compartment-meta';
+import { hiddenFromPos, inModular } from '../lib/products/modular-list';
 import { modularChipPools, seedModularOptions } from '../lib/products/modular-options';
+import { renameOption, renamesIn, savesOfDraft } from '../lib/products/option-list-changes';
+import { useListVersions } from '../lib/products/useListVersions';
+import { serverWords } from '../lib/server-words';
 import { DrawerShell } from '../components/products/DrawerShell';
 import { ModularBulkDrawer, ModularCategoryMenu } from '../components/products/ModularBulkDrawer';
-import { FabricsTable } from '../components/products/FabricsTable';
+import { FabricsTable, SeriesSofaPrice } from '../components/products/FabricsTable';
 import { groupFabricPricingSeries, groupFabricSeries } from '../lib/fabric-series-groups';
 import { useFabricSeriesNames } from '../lib/fabric-series-queries';
 import { FabricSeriesTierTable } from '../components/products/FabricSeriesTierTable';
@@ -135,6 +139,10 @@ import { StartsFromField, UpgradePriceChanges } from '../components/products/Upg
 import { upgradePricesOn, useUpgradePrices, type UpgradePriceChange } from '../lib/upgrade-prices';
 import { FabricAllowedSection } from '../components/products/FabricAllowedSection';
 import { SofaComboTab } from '../components/products/SofaComboTab';
+import { SofaTierHint, SofaTierToggle } from '../components/products/SofaTierToggle';
+import { sofaModuleCharges } from '../lib/products/sofa-tier-charges';
+import { exportSkusCsv } from '../lib/products/export-skus';
+import { emptySpecialAddon, oaSlugify, usedOnOrders } from '../lib/products/addons';
 import { PwpRulesTab } from '../components/products/PwpRulesTab';
 import { CampaignPromosTab } from '../components/products/CampaignPromosTab';
 import { RuleTargetPicker, finalizeRuleTargets } from '../components/products/RuleTargetPicker';
@@ -142,13 +150,15 @@ import { ACCESSORY_COMBO_TARGET_NOTICE, hasUnsupportedComboTargets } from '../li
 import { useSofaCombos } from '../lib/products/sofa-combos-queries';
 import { formatSizeRich, formatSizeRichWithCfg, resolveSizeInfo } from '../lib/products/size-info';
 import { compareProductCategories, isSingleSkuCategory, productCategoryChips, productCategoryLabel } from '../lib/products/product-categories';
-import { modelActiveAfter, modelShownInPos, skusToShelve } from '../lib/products/show-in-pos';
+import { modelActiveAfter, modelShownInPos, offeredOffShelf, skusToShelve, sofasDecide, sofasOffering } from '../lib/products/show-in-pos';
 import {
   DEFAULT_ARM_WIDTH_CM,
   NEEDED_KIND_LABEL,
   SOFA_ACCESSORY_ROLE_LABEL,
+  SOFA_ACCESSORY_ROLES,
   describeNeeded,
   guessAccessoryRole,
+  listAnd,
   neededKindsOf,
   readAccessoryOnSofa,
   readAccessoryPlacement,
@@ -161,6 +171,7 @@ import { readArmsOptional, writeArmsOptional } from '../lib/sofa-arms-optional';
 import { readMoney } from '../lib/houzs-money-keys';
 import { useStaff } from '../lib/staff';
 import { useMaintainAccess } from '../lib/houzs-perms';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useQueryClient } from '@tanstack/react-query';
 import styles from './Products.module.css';
 
@@ -275,16 +286,27 @@ const ScopeDeferredNotice = ({
 
 const ICON_PROPS = { size: 16, strokeWidth: 1.75 } as const;
 
-type TopTab = 'sku' | 'modular' | 'specialAddons' | 'fabrics' | 'maintenance' | 'combos' | 'delivery' | 'pwp' | 'campaignPromos';
+const PhoneProducts = lazy(() => import('../components/products/phone/PhoneProducts').then((m) => ({ default: m.PhoneProducts })));
 
+export const TOP_TABS = ['sku', 'modular', 'specialAddons', 'fabrics', 'maintenance', 'combos', 'delivery', 'pwp', 'campaignPromos'] as const;
+export type TopTab = (typeof TOP_TABS)[number];
 
 export const Products = () => {
-  const [topTab, setTopTab] = useState<TopTab>('sku');
+  /* Each tab has its own address (/products/combos), so it counts as going to
+     another screen: that is when a new version takes over (lib/app-update.ts).
+     Someone who stayed on Products all day kept the version they opened it with
+     (owner 2026-12-25). Nothing typed is lost by it: a tab already starts afresh
+     each time it is opened. */
+  const { tab } = useParams();
+  const topTab: TopTab = TOP_TABS.find((t) => t === tab) ?? 'sku';
+  const navigate = useNavigate();
+  const setTopTab = (to: TopTab) => void navigate(to === 'sku' ? '/products' : `/products/${to}`, { replace: true, preventScrollReset: true });
   const mode = useProductsMode();
   // Legacy alias: every non-'full' role had the old readonly affordances
   // (no inline cell edit, no delete). add-only roles still see add buttons
   // — those branches read `mode` directly.
   const readonly = mode !== 'full';
+  const isPhone = useMediaQuery('(max-width: 767px)');
 
   /* Chip next to the page title — same style as SO Maintenance so the gate
      is visible at a glance. */
@@ -292,6 +314,9 @@ export const Products = () => {
     mode === 'view'     ? { label: 'View only', tone: 'muted' as const } :
     mode === 'add-only' ? { label: 'Add-only · Cannot edit existing', tone: 'warn' as const } :
                           null;
+
+  // Phones have screens of their own (owner 2026-12-27), a list of the nine tabs first.
+  if (isPhone) return <Suspense><PhoneProducts tab={TOP_TABS.find((t) => t === tab)} readonly={readonly} /></Suspense>;
 
   return (
     <div className={styles.page}>
@@ -376,7 +401,7 @@ export const Products = () => {
               Special Add-ons
             </button>
             {/* Fabrics (Chairman 2026-06-02) — the former Maintenance "Common"
-                section (Fabrics + Fabric Pricing) lifted to its own top tab. */}
+                section (Fabrics + Fabric Add-on) lifted to its own top tab. */}
             <button
               type="button"
               role="tab"
@@ -875,9 +900,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
     }
     return map;
   }, [products]);
-  const hiddenFromPos = (m: ProductModelRow): boolean => (isSingleSkuCategory(m.category)
-    ? !modelShownInPos(m.active, skusByModelId.get(m.id) ?? [])
-    : !m.active);
+  const isHidden = (m: ProductModelRow): boolean => hiddenFromPos(m, skusByModelId.get(m.id) ?? [], everyModel);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -886,9 +909,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
     // drawer, and toggling it off must not make the card vanish (you'd never get
     // it back). Sofa / bedframe / mattress stay active-only here; their inactive
     // models are managed from the Backend portal.
-    const arr = (models ?? []).filter(
-      (m) => m.active || isSingleSkuCategory(m.category),
-    );
+    const arr = (models ?? []).filter(inModular);
     if (!q) return arr;
     return arr.filter(
       (m) =>
@@ -999,7 +1020,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
                     borderRadius: 'var(--radius-md)',
                     padding: 'var(--space-3)',
                     background: 'var(--c-cream)',
-                    opacity: hiddenFromPos(m) ? 0.6 : 1,
+                    opacity: isHidden(m) ? 0.6 : 1,
                     display: 'flex',
                     gap: 'var(--space-3)',
                     alignItems: 'flex-start',
@@ -1052,7 +1073,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
                     >
                       {m.name}
                     </div>
-                    {hiddenFromPos(m) && (
+                    {isHidden(m) && (
                       <span style={{
                         display: 'inline-flex', alignItems: 'center', gap: 4,
                         marginTop: 3, padding: '1px 8px',
@@ -1124,6 +1145,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
       {editingModelId && (
         <ModelAllowedOptionsDrawer
           modelId={editingModelId}
+          offeredOn={sofasOffering(editingModelId, everyModel ?? []).map((sofa) => sofa.name)}
           onClose={() => setEditingModelId(null)}
         />
       )}
@@ -1133,6 +1155,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
           category={bulkCategory}
           models={grouped.find(([c]) => c === bulkCategory)?.[1] ?? []}
           skusByModelId={skusByModelId}
+          hiddenFromPos={isHidden}
           onClose={() => setBulkCategory(null)}
         />
       )}
@@ -1157,9 +1180,12 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
    ════════════════════════════════════════════════════════════════════════ */
 const ModelAllowedOptionsDrawer = ({
   modelId,
+  offeredOn,
   onClose,
 }: {
   modelId: string;
+  /** For a Sofa Accessory: the sofas that tick it. */
+  offeredOn: readonly string[];
   onClose: () => void;
 }) => {
   const model = useProductModel(modelId);
@@ -1180,6 +1206,7 @@ const ModelAllowedOptionsDrawer = ({
   // Sofa Accessory models a SOFA Model can offer on its canvas (owner
   // 2026-10-16, lib/sofa-accessories.ts). Same hooks-order rule as above.
   const accessoryModels = useProductModels({ category: 'FABRIC_ACCESSORY' });
+  const accessorySkus = useMfgProducts({ category: 'FABRIC_ACCESSORY' });
   // Saved converter series names take precedence over code-derived families.
   const fabricGroups = useMemo(
     () => groupFabricSeries(fabricLib.data ?? [], fabricColours.data ?? [], fabricSeriesNames.data ?? []),
@@ -1193,7 +1220,8 @@ const ModelAllowedOptionsDrawer = ({
   // IS the whole drawer — there are no option pools to tick. It is the Model's
   // SKUs on the POS shelf (pos_active), so a new SKU, which Houzs creates off
   // the shelf, reads Off until it is switched on (lib/products/show-in-pos.ts).
-  // Initialised with the draft below.
+  // A Sofa Accessory on the sofa has no such switch: the sofas that tick it
+  // decide (`onSofas`). Initialised with the draft below.
   const [showDraft, setShowDraft] = useState<boolean | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   useEffect(() => {
@@ -1250,11 +1278,12 @@ const ModelAllowedOptionsDrawer = ({
   const legHeightPool = pools.leg_heights;
   const specialAddonPool = pools.specials;
   // Sofa Accessories (owner 2026-10-16): ticked ones show in this Model's
-  // Custom build palette. Stored by accessory MODEL id — a code rename in Houzs
-  // re-points item codes, never ids. One switched off "On the sofa" (owner
-  // 2026-10-24) is sold on its own and never goes on a canvas, so it is not
-  // offered here. Either kind of switched-off accessory stays listed while
-  // still ticked here, so it can be unticked.
+  // Custom build palette, with nothing else to switch on (owner 2026-12-25).
+  // Stored by accessory MODEL id — a code rename in Houzs re-points item codes,
+  // never ids. One switched off "On the sofa" (owner 2026-10-24) is sold on its
+  // own and never goes on a canvas, so it is not offered here. Either kind of
+  // switched-off accessory stays listed while still ticked here, so it can be
+  // unticked.
   const tickedAccessories = new Set(isSofa ? readSofaAccessoryIds(draft) : []);
   const sofaAccessoryPool = isSofa
     ? (accessoryModels.data ?? [])
@@ -1285,6 +1314,7 @@ const ModelAllowedOptionsDrawer = ({
   const neededKindPool = neededKindsOf(offeredAccessories);
 
   const d = draft ?? {};
+  const onSofas = sofasDecide(m, d);
   const neededKinds = readSofaAccessoriesNeeded(d, offeredAccessories);
   const neededHint = neededKinds.length === 0
     ? 'Nothing ticked — sofas can be ordered with or without accessories.'
@@ -1367,7 +1397,7 @@ const ModelAllowedOptionsDrawer = ({
     // empty list as "none", a key-absent list as "all"). Owner asked to allow
     // this and drop the earlier "all off" guard (2026-06-16).
     const skus = model.data?.skus ?? [];
-    const show = isFlatCategory ? showDraft : null;
+    const show = isFlatCategory && !onSofas ? showDraft : null;
     const active = show == null ? m.active : modelActiveAfter(m.active, skus, show);
     try {
       await updateModel.mutateAsync({
@@ -1375,8 +1405,10 @@ const ModelAllowedOptionsDrawer = ({
         allowedOptions: draft,
         ...(active !== m.active ? { active } : {}),
       });
-      const skuIds = show == null ? [] : skusToShelve(skus, show);
-      if (show != null && skuIds.length > 0) await setSkusOnPos.mutateAsync({ skuIds, on: show });
+      const skuIds = show == null
+        ? offeredOffShelf(offeredAccessories.map((a) => a.modelId), accessorySkus.data ?? [])
+        : skusToShelve(skus, show);
+      if (skuIds.length > 0) await setSkusOnPos.mutateAsync({ skuIds, on: show ?? true });
       onClose();
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : String(e));
@@ -1395,21 +1427,25 @@ const ModelAllowedOptionsDrawer = ({
         <>
           <p className={styles.eyebrow}>
             No configurable options for {productCategoryLabel(m.category).toLowerCase()} models — the price
-            is set in SKU Master and there are no variants to tick. Use the switch
-            below to decide whether POS staff can sell it.
+            is set in SKU Master and there are no variants to tick. {onSofas
+              ? 'POS staff can add it to every sofa that ticks it, under Sofa accessories on the sofa’s own card.'
+              : 'Use the switch below to decide whether POS staff can sell it.'}
           </p>
-          <DrawerSwitch
-            title="Show in POS"
-            detail={showDraft
-              ? 'On — sales staff can add this to an order.'
-              : 'Off — hidden from the POS catalog.'}
-            on={!!showDraft}
-            onToggle={() => setShowDraft((v) => !v)}
-            onIcon={<Eye size={14} strokeWidth={1.75} />}
-            offIcon={<EyeOff size={14} strokeWidth={1.75} />}
-          />
+          {!onSofas && (
+            <DrawerSwitch
+              title="Show in POS"
+              detail={showDraft
+                ? 'On — sales staff can add this to an order.'
+                : 'Off — hidden from the POS catalog.'}
+              on={!!showDraft}
+              onToggle={() => setShowDraft((v) => !v)}
+              onIcon={<Eye size={14} strokeWidth={1.75} />}
+              offIcon={<EyeOff size={14} strokeWidth={1.75} />}
+            />
+          )}
           {m.category === 'FABRIC_ACCESSORY' && (
             <AccessoryPlacementSection
+              offeredOn={offeredOn}
               onSofa={readAccessoryOnSofa(d)}
               onOnSofaChange={setAccessoryOnSofa}
               placement={readAccessoryPlacement(d) ?? { role: guessAccessoryRole(m.name, m.model_code) }}
@@ -1671,15 +1707,19 @@ const DrawerSwitch = ({
 const PLACEMENT_HINT: Record<SofaAccessoryRole, string> = {
   back: 'Goes along the back of the sofa, against the backrest — as many as the customer wants.',
   'back-support': 'Goes behind a back cushion, so it needs one first. One behind each cushion.',
+  lumbar: 'Goes on the front of the seat, in front of the back cushion — as many as the customer wants.',
   arm: 'Clips onto an armless end of the sofa. The sofa gets wider by its width.',
 };
 
 const AccessoryPlacementSection = ({
+  offeredOn,
   onSofa,
   onOnSofaChange,
   placement,
   onChange,
 }: {
+  /** The sofas that tick it. */
+  offeredOn: readonly string[];
   onSofa: boolean;
   onOnSofaChange: (on: boolean) => void;
   placement: SofaAccessoryPlacement;
@@ -1690,9 +1730,11 @@ const AccessoryPlacementSection = ({
     <>
       <DrawerSwitch
         title="On the sofa"
-        detail={onSofa
-          ? 'On — added on a sofa’s Custom build.'
-          : 'Off — sold on its own, like any accessory.'}
+        detail={!onSofa
+          ? 'Off — sold on its own, like any accessory.'
+          : offeredOn.length > 0
+            ? `On — added on the Custom build of ${listAnd(offeredOn)}.`
+            : 'On — but no sofa ticks it yet, so it is not on the POS.'}
         on={onSofa}
         onToggle={() => onOnSofaChange(!onSofa)}
         onIcon={<Sofa size={14} strokeWidth={1.75} />}
@@ -1715,7 +1757,7 @@ const AccessoryPlacementSection = ({
             marginBottom: 'var(--space-2)',
           }}>Where it goes</div>
           <div role="radiogroup" aria-label="Where it goes" style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-            {(['back', 'back-support', 'arm'] as const).map((role) => {
+            {SOFA_ACCESSORY_ROLES.map((role) => {
               const on = placement.role === role;
               return (
                 <button
@@ -1781,7 +1823,7 @@ const fmtUnit = (milli: number): string =>
   (milli / 1000).toFixed(3);
 
 
-const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
+export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const [category, setCategory] = useState<MfgCategory | 'all'>('all');
   const [search, setSearch] = useState('');
   const [editModeRaw, setEditMode] = useState(false);
@@ -1798,6 +1840,9 @@ const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const editMode = canEdit ? editModeRaw : false;
   // Keep the SKU's base_model as the filter key; display the saved Model name.
   const [modelFilter, setModelFilter] = useState<string>('all');
+  // Which of the sofa's four selling prices the grid shows and edits (owner
+  // 2026-12-25: the fabric chosen decides which one a sofa is sold at).
+  const [sofaTier, setSofaTier] = useState<SofaPriceTier>(ORDINARY_SOFA_TIER);
 
   const { data: products, isLoading, error } = useMfgProducts({
     category: category === 'all' ? undefined : category,
@@ -1816,6 +1861,8 @@ const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const allRows = useMemo(() => products ?? [], [products]);
   const isSofaView = category === 'SOFA';
   const isMattressView = category === 'MATTRESS';
+  // A blank cell shows what the module sells at instead.
+  const sofaCharges = useMemo(() => sofaModuleCharges(everyProduct ?? []), [everyProduct]);
   const sofaSizes = config.data?.data?.sofaSizes
     ? maintValues(config.data.data.sofaSizes)
     : ['24', '26', '28', '30', '32', '35'];
@@ -1842,6 +1889,7 @@ const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
       a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.code.localeCompare(b.code),
     );
   }, [allRows, productModels, category, supportsModelFilter]);
+  const showModelRail = categoryModels.length > 1;
 
   // Apply Model filter (only when current category supports it + a specific
   // model is picked).
@@ -2048,20 +2096,32 @@ const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
           extras behind a "More (N) ▼" pill that opens a searchable popover.
           The currently-selected Model is always promoted into the visible
           row so commander can see the active filter without opening the
-          popover. */}
-      {supportsModelFilter && categoryModels.length > 1 && (
-        <ModelFilterRail
-          models={categoryModels}
-          activeModel={modelFilter}
-          onChange={setModelFilter}
-        />
-      )}
-
-      <p className={styles.eyebrow}>
-        {isLoading
-          ? 'Loading products…'
-          : `${rows.length} products · Production configs from SKU sheet`}
-      </p>
+          popover.
+          The sofa price tier is at the end of the same row, and what the tier
+          is for beside the count: neither takes a row of its own (owner
+          2026-12-25). */}
+      <div className={styles.listHead}>
+        {(showModelRail || isSofaView) && (
+          <div className={styles.filterRow}>
+            {showModelRail && (
+              <ModelFilterRail
+                models={categoryModels}
+                activeModel={modelFilter}
+                onChange={setModelFilter}
+              />
+            )}
+            {isSofaView && <SofaTierToggle value={sofaTier} onChange={setSofaTier} />}
+          </div>
+        )}
+        <div className={styles.countRow}>
+          <p className={styles.eyebrow}>
+            {isLoading
+              ? 'Loading products…'
+              : `${rows.length} products · Production configs from SKU sheet`}
+          </p>
+          {isSofaView && <SofaTierHint value={sofaTier} />}
+        </div>
+      </div>
 
       {error && !isLoading && (
         <div className={styles.bannerWarn}>
@@ -2142,6 +2202,8 @@ const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
                   isSofaView={isSofaView}
                   isMattressView={isMattressView}
                   sofaSizes={sofaSizes}
+                  sofaTier={sofaTier}
+                  sofaCharges={sofaCharges}
                   /* Suppliers drawer + bulk-delete checkbox + truck icon are
                      admin-only (canEdit). sales_director / view roles see
                      selling prices but never the supplier purchase-cost data. */
@@ -2200,7 +2262,7 @@ const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
 };
 
 const ProductRow = ({
-  row, editMode, isSofaView, isMattressView, sofaSizes, onOpenSuppliers,
+  row, editMode, isSofaView, isMattressView, sofaSizes, sofaTier, sofaCharges, onOpenSuppliers,
   showSelectCol = true, selected, onToggleSelected,
 }: {
   row: MfgProductRow;
@@ -2208,6 +2270,8 @@ const ProductRow = ({
   isSofaView: boolean;
   isMattressView: boolean;
   sofaSizes: string[];
+  sofaTier: SofaPriceTier;
+  sofaCharges: ReturnType<typeof sofaModuleCharges>;
   onOpenSuppliers?: (row: MfgProductRow) => void;
   /** Render the leading select checkbox column (admin/full mode only).
       add-only + view tiers don't have a bulk-delete affordance so the
@@ -2233,10 +2297,10 @@ const ProductRow = ({
   // The effective array we read from — draft if mid-edit, else the server row.
   const seatArr = draftSeat ?? row.seat_height_prices ?? [];
 
-  // POS writes the buyer SELLING price at the default (P1) tier, preserving any
-  // Backend-owned cost on the entry (Chairman 2026-06-01: run at P1).
+  // POS writes the buyer SELLING price at the tier shown, preserving any
+  // Backend-owned cost on the entry.
   const updateSofaCell = (size: string, newSellingSen: number | null) => {
-    const next = upsertHeightTierSelling(seatArr, size, SOFA_SELL_TIER, newSellingSen);
+    const next = upsertHeightTierSelling(seatArr, size, sofaTier, newSellingSen);
     setDraftSeat(next);
     update.mutate({ id: row.id, seatHeightPrices: next });
   };
@@ -2340,16 +2404,21 @@ const ProductRow = ({
             {row.model_name || row.base_model || '—'}
           </td>
           {sofaSizes.map((s) => {
-            // Buyer SELLING price at the default (P1) tier — what the POS grid
-            // authors and the configurator/server charge (Chairman 2026-06-01).
-            const sen = sellingForHeightTier(seatArr, s, SOFA_SELL_TIER);
+            const sen = sellingForHeightTier(seatArr, s, sofaTier);
+            const sellsAtSen = sen == null ? sofaCharges(row, s, sofaTier) : null;
             return (
               <td key={s} className={sen ? styles.price : styles.priceEmpty}>
                 {editMode ? (
                   <PriceInput
+                    // One input per tier: it keeps what was typed, which must
+                    // never be saved into the next tier shown.
+                    key={sofaTier}
                     valueSen={sen}
+                    placeholderSen={sellsAtSen}
                     onCommit={(v) => updateSofaCell(s, v)}
                   />
+                ) : sellsAtSen != null ? (
+                  <span style={{ color: 'var(--fg-soft)' }}>{fmtRm(sellsAtSen)}</span>
                 ) : (
                   fmtRm(sen)
                 )}
@@ -2491,13 +2560,12 @@ const BrandingInput = ({
 const PriceInput = ({
   valueSen,
   onCommit,
-  baselineSen,
+  placeholderSen,
 }: {
   valueSen: number | null;
   onCommit: (v: number | null) => void;
-  /** P2-tier baseline to surface as placeholder when P1/P3 cell is empty —
-      shows what the default price would be so user knows the reference. */
-  baselineSen?: number | null;
+  /** What it sells at while left blank. */
+  placeholderSen?: number | null;
 }) => {
   const [local, setLocal] = useState<string>(
     valueSen == null ? '' : (valueSen / 100).toFixed(2),
@@ -2506,7 +2574,8 @@ const PriceInput = ({
   const commit = () => {
     const trimmed = local.trim();
     if (trimmed === '') {
-      onCommit(null);
+      // Leaving a blank cell blank saves nothing.
+      if (valueSen != null) onCommit(null);
       return;
     }
     const parsed = Number(trimmed);
@@ -2514,9 +2583,7 @@ const PriceInput = ({
     onCommit(Math.round(parsed * 100));
   };
 
-  const placeholder = baselineSen && baselineSen > 0
-    ? `P2: ${(baselineSen / 100).toFixed(2)}`
-    : undefined;
+  const placeholder = placeholderSen ? (placeholderSen / 100).toFixed(2) : undefined;
 
   return (
     <input
@@ -2656,10 +2723,9 @@ const ModelFilterRail = ({
       ref={wrapperRef}
       className={styles.categoryChips}
       style={{
-        marginTop: 'var(--space-2)',
+        marginRight: 'auto',
         flexWrap: 'wrap',
         position: 'relative',
-        rowGap: 'var(--space-2)',
       }}
     >
       <CategoryChip
@@ -2704,42 +2770,15 @@ const ModelFilterRail = ({
             <ChevronDown size={12} strokeWidth={1.75} />
           </button>
           {open && (
-            <div
-              role="listbox"
-              style={{
-                position: 'absolute',
-                top: 'calc(100% + 4px)',
-                right: 0,
-                zIndex: 50,
-                width: 280,
-                maxHeight: 360,
-                display: 'flex',
-                flexDirection: 'column',
-                background: 'var(--c-paper)',
-                border: '1px solid var(--line-strong)',
-                borderRadius: 'var(--radius-md)',
-                boxShadow: 'var(--shadow-2)',
-                padding: 'var(--space-2)',
-              }}
-            >
+            <div role="listbox" className={styles.moreModels}>
               <input
                 autoFocus
                 type="search"
                 value={search}
                 placeholder="Search models…"
                 onChange={(e) => setSearch(e.target.value)}
-                style={{
-                  fontFamily: 'var(--font-sans)',
-                  fontSize: 'var(--fs-13)',
-                  background: 'var(--c-cream)',
-                  border: '1px solid var(--line)',
-                  borderRadius: 'var(--radius-sm)',
-                  padding: '4px 8px',
-                  outline: 'none',
-                  marginBottom: 'var(--space-2)',
-                }}
               />
-              <div style={{ overflowY: 'auto', flex: 1 }}>
+              <div className={`${styles.moreList} listScroll`}>
                 {filteredOverflow.length === 0 && (
                   <p style={{
                     fontSize: 'var(--fs-12)',
@@ -2760,18 +2799,6 @@ const ModelFilterRail = ({
                       onChange(m.code);
                       setOpen(false);
                       setSearch('');
-                    }}
-                    style={{
-                      width: '100%',
-                      textAlign: 'left',
-                      fontFamily: 'var(--font-sans)',
-                      fontSize: 'var(--fs-13)',
-                      padding: '4px var(--space-2)',
-                      background: activeModel === m.code ? 'var(--c-cream)' : 'transparent',
-                      border: 'none',
-                      borderRadius: 'var(--radius-sm)',
-                      color: 'var(--c-ink)',
-                      cursor: 'pointer',
                     }}
                   >
                     {m.name}
@@ -2850,8 +2877,8 @@ const MAINTENANCE_TABS: {
   { key: 'orderAddons', label: 'Order Add-ons', description: 'Whole-order one-time fees (Dispose old mattress/bedframe, Lift access). Picked at checkout, not bound to a Model.', priced: false, section: 'Order Add-ons' },
 
   // ── Common (cross-category single pool) ─────────────────────────────────
-  { key: 'fabrics', label: 'Fabrics', description: 'Procurement fabric tiers (cost side, read-only reference).', priced: false, section: 'Common' },
-  { key: 'fabricPricing', label: 'Fabric Pricing', description: 'POS selling fabric-tier add-on — set the +RM for Price 2 / Price 3 (sofa & bedframe) and assign each fabric its tier.', priced: false, section: 'Common' },
+  { key: 'fabrics', label: 'Fabrics', description: 'Every fabric colour, and which price a sofa in it sells at: Price 1 to 4, set per sofa in SKU Master and Combo Pricing.', priced: false, section: 'Common' },
+  { key: 'fabricPricing', label: 'Fabric Add-on', description: 'An extra amount on top of the sofa or bedframe price — set Add-on A and B, and which fabrics carry one.', priced: false, section: 'Common' },
 
   // ── Products Maintenance (cross-category, drives Model "+ Add Codes") ──
   // PR #74 (Commander 2026-05-26): bedframeSizes / mattressSizes / sofaCompartments
@@ -2906,9 +2933,9 @@ export const MaintenanceTab = ({
     mode ?? (readonly ? 'view' : 'full');
   const canAdd  = effectiveMode !== 'view';
   const canEdit = effectiveMode === 'full';
-  const resolved = useMaintenanceConfig(scope);
-  const history = useMaintenanceConfigHistory(scope);
-  const save = useSaveMaintenanceConfig();
+  const lists = useListVersions(scope);
+  const { resolved, history } = lists;
+  const [saving, setSaving] = useState(false);
   const renameCompartment = useRenameSofaCompartment();
 
   // Brandings empty-state suggestions — mirror of the Backend useBrandingPool
@@ -2970,6 +2997,8 @@ export const MaintenanceTab = ({
      edit mode on. add-only + view tiers hard-clamp it off. */
   const editMode = canEdit ? editModeRaw : false;
   const [draft, setDraft] = useState<MaintenanceConfig | null>(null);
+  /** The lists as they were when Edit was pressed: what the draft differs in is the change. */
+  const openedWith = useRef<MaintenanceConfig | null>(null);
   const [showMaintHistory, setShowMaintHistory] = useState(false);
 
   // Count fabric_trackings rows for the left-rail "Fabrics (N)" badge.
@@ -3001,6 +3030,7 @@ export const MaintenanceTab = ({
     ) {
       copy.brandings = [...brandingDistinct];
     }
+    openedWith.current = seed;
     setDraft(copy);
     setEditMode(true);
   };
@@ -3010,39 +3040,51 @@ export const MaintenanceTab = ({
     setEditMode(false);
   };
 
+  /** Saves a change for one day. A version that waits for a later day gets it too: it would
+   *  put back the lists of the day it was made (owner 2026-12-27). */
+  const commit = async (day: string, was: MaintenanceConfig, is: MaintenanceConfig): Promise<boolean> => {
+    setSaving(true);
+    try {
+      // A scope with nothing saved in it yet starts from the draft.
+      await lists.save(resolved.data?.data ? savesOfDraft(await lists.fresh(), day, was, is) : [{ effectiveFrom: day, config: is }]);
+      await lists.readAgain();
+      return true;
+    } catch (e) {
+      // eslint-disable-next-line no-alert
+      alert(`Not everything was saved: ${serverWords(e)}\nSave again.`);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSave = async () => {
-    if (!draft) return;
-    const effectiveFrom = window.prompt('Effective from (YYYY-MM-DD)?', new Date().toISOString().slice(0, 10));
-    if (!effectiveFrom) return;
-    // Maintenance-is-master cascade (Loo 2026-06-04: "what maintenance change
-    // all will follow"). Detect in-place compartment code RENAMES (same row,
-    // new text, old code gone from the list, new code not previously there)
-    // and run the atomic cascade BEFORE appending the new config row, so the
-    // SKU master, every doc snapshot, Modular ticks, combos and quick picks
-    // all carry the new name the moment the save lands. Master scope only —
-    // supplier scopes are surcharge overlays, never the code authority.
+    let was = openedWith.current;
+    if (!draft || !was) return;
+    const asked = window.prompt('Effective from (YYYY-MM-DD)?', todayMY())?.trim();
+    if (!asked) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(asked)) {
+      // eslint-disable-next-line no-alert
+      alert(`Write the day as YYYY-MM-DD, for example ${todayMY()}.`);
+      return;
+    }
+    // A day that has passed counts from today.
+    const effectiveFrom = asked < todayMY() ? todayMY() : asked;
+    // Maintenance-is-master (Loo 2026-06-04: "what maintenance change all will
+    // follow"). Detect in-place compartment code RENAMES (same row, new text,
+    // old code gone from the list, new code not previously there) and have Houzs
+    // rename them BEFORE appending the new config row: it refuses a code that is
+    // in use, and then nothing here is saved. Master scope only — supplier
+    // scopes are surcharge overlays, never the code authority.
     if (scope === 'master') {
-      // ACTIVE toggles — entries may be { value, active } objects; the rename
-      // cascade compares VALUES only (an active flip is not a rename).
-      const baseline = maintValues(
-        resolved.data?.data?.sofaCompartments ?? masterFallback.data?.data?.sofaCompartments,
-      );
-      const next = maintValues(draft.sofaCompartments);
-      const renames: Array<{ from: string; to: string }> = [];
-      const len = Math.min(baseline.length, next.length);
-      for (let i = 0; i < len; i++) {
-        const from = (baseline[i] ?? '').trim();
-        const to = (next[i] ?? '').trim();
-        if (!from || !to || from === to) continue;
-        if (!next.includes(from) && !baseline.includes(to)) renames.push({ from, to });
-      }
+      const renames = renamesIn('sofaCompartments', was, draft);
       if (renames.length > 0) {
         const summary = renames.map((r) => `${r.from} → ${r.to}`).join('\n');
         // eslint-disable-next-line no-alert
         const ok = confirm(
           `Rename compartment code${renames.length > 1 ? 's' : ''}?\n\n${summary}\n\n` +
-          `This cascades EVERYWHERE: SKU codes + names, sales orders (incl. history), ` +
-          `delivery orders, invoices, GRN/PO lines, Modular ticks, Combos and Quick Picks.`,
+          `Only a code nothing uses yet can be renamed: one that a SKU, an order, stock or a ` +
+          `combo already has is refused. For that, add a new compartment instead.`,
         );
         if (!ok) return;
         for (const r of renames) {
@@ -3053,21 +3095,15 @@ export const MaintenanceTab = ({
             alert(`Rename ${r.from} → ${r.to} failed: ${e instanceof Error ? e.message : String(e)}\nNothing was partially renamed for this pair; fix and retry.`);
             return;
           }
+          // It has its new name now, also when what follows fails and Save is pressed again.
+          was = openedWith.current = renameOption(was, 'sofaCompartments', r);
         }
       }
     }
     // PR #208 — write back to the same scope this tab was mounted with.
     // Supplier scope (e.g. 'supplier:abc-123') gets its own append-only row;
     // master scope is unchanged for the SO / selling-price flow.
-    save.mutate(
-      { scope, config: draft, effectiveFrom },
-      {
-        onSuccess: () => {
-          setDraft(null);
-          setEditMode(false);
-        },
-      },
-    );
+    if (await commit(effectiveFrom, was, draft)) cancelEdit();
   };
 
   /* Add-only quick-add path (commander 2026-05-28 tightening):
@@ -3076,22 +3112,14 @@ export const MaintenanceTab = ({
      append that lands as today's effective row. The MaintenanceList
      calls this with the post-mutation config (existing + the new item).
      Falls back to noop if there's no config to start from. */
-  const handleQuickAdd = (next: MaintenanceConfig) => {
-    const today = new Date().toISOString().slice(0, 10);
-    save.mutate(
-      { scope, config: next, effectiveFrom: today },
-      {
-        // Refetch will pull the new row; nothing else to reset since we
-        // never entered edit mode.
-      },
-    );
-  };
+  const handleQuickAdd = (next: MaintenanceConfig) => { if (config) void commit(todayMY(), config, next); };
 
   if (resolved.isLoading) {
     return <p className={styles.eyebrow}>Loading maintenance config…</p>;
   }
 
-  if (resolved.isError) {
+  // Saving reads the lists again first: when that fails, what was typed stays on the screen.
+  if (resolved.isLoadingError) {
     return (
       <div className={styles.bannerWarn}>
         <strong>Failed to load maintenance config.</strong>{' '}
@@ -3202,8 +3230,8 @@ export const MaintenanceTab = ({
                 <Button variant="ghost" size="sm" onClick={cancelEdit}>
                   <span>Cancel</span>
                 </Button>
-                <Button variant="primary" size="sm" onClick={handleSave} disabled={save.isPending}>
-                  <span>{save.isPending ? 'Saving…' : 'Save'}</span>
+                <Button variant="primary" size="sm" onClick={handleSave} disabled={saving}>
+                  <span>{saving ? 'Saving…' : 'Save'}</span>
                 </Button>
               </>
             ))}
@@ -3225,6 +3253,7 @@ export const MaintenanceTab = ({
           addOnly={!canEdit && canAdd}
           onChange={(next) => setDraft(next)}
           onQuickAdd={handleQuickAdd}
+          changePhoto={lists.changePhoto}
           priced={active.priced}
           /* Brandings empty-state DISTINCT suggestions (parity with Backend);
              only consumed by the 'brandings' string-pool branch. */
@@ -3274,146 +3303,6 @@ const countItems = (cfg: MaintenanceConfig, key: MaintenanceListKey): number => 
    normalizeCompartmentCode canonicalizes a stray legacy dash entry so the
    lookup still hits. */
 
-type CompartmentMeta = {
-  imageKey?: string;
-  description?: string;
-  defaultPriceCenti?: number;
-};
-
-// Canonicalize any compartment input to the parens form (mirror of the
-// shared normalizeCompartmentCode — kept local so this page stays light).
-const normalizeCompartmentCode = (raw: string): string => {
-  const dash = raw.trim().replace(/\(([^)]*)\)/g, '-$1').replace(/-+$/, '');
-  const parts = dash.split('-').filter(Boolean);
-  if (parts.length <= 1) return dash;
-  return (parts[0] ?? '') + parts.slice(1).map((p) => `(${p})`).join('');
-};
-
-const SOFA_MODULE_BY_NORM_ID = new Map(
-  SOFA_MODULES.map((m) => [normalizeCompartmentCode(m.id), m]),
-);
-
-// Commander 2026-05-27 definitive taxonomy (CORRECTED):
-//
-//   nS  = N seats with arms on BOTH sides (1S = 1 seat + 2 arms)
-//   nA  = N seats with arm on ONE side (LHF/RHF says which side has arm)
-//   nB  = N seats — the LHF/RHF side's "arm position" is a Seat Cushion
-//         (bench) instead of a real arm. Commander rule: "Left 就是左边是
-//         坐垫的意思" — 1B(LHF) means LEFT is bench, RIGHT has the arm.
-//   nNA = N seats, NO arms
-//   (P) suffix = Power Recliner (electric)
-//   (R) suffix = Manual Recliner
-//   CNR = Corner piece (90° L-shape connector — NOT a console)
-//   WC-45 = Wood Console (45cm) — divider/storage between two seats
-// Keys are the canonical parens codes (lookups go through
-// normalizeCompartmentCode first, so a stray legacy dash entry still hits).
-const COMPARTMENT_DESCRIPTION_OVERRIDE: Record<string, string> = {
-  // ── 1-Seaters ──────────────────────────────────────────────────────
-  '1S':     '1 seat, arms on BOTH sides',
-  '1A(LHF)': '1 seat, ONE arm (left)',
-  '1A(RHF)': '1 seat, ONE arm (right)',
-  '1B(LHF)': '1 seat — LEFT is Seat Cushion (bench), no arm on the right',
-  '1B(RHF)': '1 seat — RIGHT is Seat Cushion (bench), no arm on the left',
-  '1NA':    '1 seat, NO arms',
-
-  // ── 1-Seater Recliners ────────────────────────────────────────────
-  // (P) = Power Recliner (electric) · (R) = Manual Recliner
-  '1A(P)(LHF)': '1 seat + ONE arm (left) — Power Recliner (electric)',
-  '1A(P)(RHF)': '1 seat + ONE arm (right) — Power Recliner (electric)',
-  '1A(R)(LHF)': '1 seat + ONE arm (left) — Manual Recliner',
-  '1A(R)(RHF)': '1 seat + ONE arm (right) — Manual Recliner',
-  '1NA(P)':     '1 seat, NO arms — Power Recliner (electric)',
-  '1NA(R)':     '1 seat, NO arms — Manual Recliner',
-  // ── Console variants ────────────────────────────────────────────────
-  // Commander 2026-05-28: "console 包布的就叫 Console；上面是木的盖那个叫
-  // Console/WC". Two distinct codes with different art.
-  Console:         'Console — fabric-wrapped console with cup holders',
-  'Console/WC':    'Console/WC — wood lid + fabric body, with cup holders',
-
-  // ── 2-Seaters ──────────────────────────────────────────────────────
-  '2S':     '2 seats, arms on BOTH sides',
-  '2A(LHF)': '2 seats, ONE arm (left)',
-  '2A(RHF)': '2 seats, ONE arm (right)',
-  '2B(LHF)': '2 seats — LEFT is Seat Cushion (bench), no arm on the right',
-  '2B(RHF)': '2 seats — RIGHT is Seat Cushion (bench), no arm on the left',
-  '2NA':    '2 seats, NO arms',
-
-  // ── Corner + Accessories ──────────────────────────────────────────
-  CNR:     'Corner piece — 90° L-shape connector',
-  'WC-45': 'Console (Wood, 45cm) — divider/storage between two seats',
-  STOOL:   'Ottoman / stool',
-};
-
-// Extra modules NOT in SOFA_MODULES (the Console/WC alias the POS shared
-// lib doesn't model directly). Hand-mapped here so the Maintenance UI gets
-// full coverage. Keys are the CANONICAL code (parens form); the value is
-// the SVG filename stem under public/sofa-modules/.
-const EXTRA_MODULE_IMAGE_BY_NORM: Record<string, string> = {
-  // Console = fabric-wrapped (no wood lid). Console/WC = wood lid + fabric body.
-  // Commander 2026-05-28 split the original "Console" into 2 codes — the
-  // existing SVG (wood lid + fabric) reads as wood at a glance, so it moves
-  // to Console-WC; a new fabric-only design lives at Console.
-  Console:       'Console',
-  // Legacy dash input 'Console-WC' canonicalizes to 'Console(WC)'.
-  'Console(WC)': 'Console-WC',
-  // normalizeCompartmentCode doesn't touch '/' so commander's raw "Console/WC"
-  // input falls through to this key directly (not via canonicalization).
-  'Console/WC':  'Console-WC',
-};
-
-// Resolve the seeded default for one compartment code. UI surfaces this
-// when the stored meta has no value of its own — commander overrides
-// land in sofaCompartmentMeta on Save.
-const seedCompartmentMeta = (code: string): CompartmentMeta => {
-  const norm = normalizeCompartmentCode(code);
-  const mod  = SOFA_MODULE_BY_NORM_ID.get(norm);
-  // Every sofa module now has a unified hand-drawn SVG plan view
-  // (commander 2026-05-27 "你没有统一怎么行呢"). The previous mix of POS PNGs
-  // + bespoke SVGs for 1B/2B/CNR was visually inconsistent at the size the
-  // Maintenance list renders them — all module + preset designs were
-  // redrawn to the same 3-tone flat style (cream body / medium-tan
-  // backrest / darkest-tan armrest, dashed seat seams, no labels).
-  if (mod) {
-    return {
-      imageKey:    `sofa-modules/${mod.id}.svg`,
-      description: COMPARTMENT_DESCRIPTION_OVERRIDE[mod.id] ?? mod.label,
-      // SOFA_MODULES carries no base price — POS reads pricing from
-      // product_compartments per Model. Default to 0 here; commander can
-      // type the back-office default into the input.
-      defaultPriceCenti: 0,
-    };
-  }
-  // Fallback for codes NOT in SOFA_MODULES (the Console/WC alias). These
-  // have bespoke SVGs hand-drawn to the same style.
-  const extraStem = EXTRA_MODULE_IMAGE_BY_NORM[code.trim()] ?? EXTRA_MODULE_IMAGE_BY_NORM[norm];
-  if (extraStem) {
-    const desc =
-      COMPARTMENT_DESCRIPTION_OVERRIDE[code] ??
-      COMPARTMENT_DESCRIPTION_OVERRIDE[norm] ??
-      undefined;
-    return {
-      imageKey:    `sofa-modules/${extraStem}.svg`,
-      description: desc,
-      defaultPriceCenti: 0,
-    };
-  }
-  return {};
-};
-
-// Merge stored override on top of the seed. Empty/undefined fields on
-// the override fall back to the seed value.
-const resolveCompartmentMeta = (
-  code: string,
-  stored: CompartmentMeta | undefined,
-): CompartmentMeta => {
-  const seed = seedCompartmentMeta(code);
-  return {
-    imageKey:          stored?.imageKey          ?? seed.imageKey,
-    description:       stored?.description       ?? seed.description,
-    defaultPriceCenti: stored?.defaultPriceCenti ?? seed.defaultPriceCenti,
-  };
-};
-
 const formatRmFromCenti = (centi: number | undefined): string => {
   const n = centi ?? 0;
   return (n / 100).toFixed(2);
@@ -3431,6 +3320,7 @@ const SofaCompartmentsList = ({
   addOnly = false,
   onChange,
   onQuickAdd,
+  changePhoto,
   dragRowProps,
   draftValue,
   setDraftValue,
@@ -3440,6 +3330,7 @@ const SofaCompartmentsList = ({
   addOnly?: boolean;
   onChange: (next: MaintenanceConfig) => void;
   onQuickAdd?: (next: MaintenanceConfig) => void;
+  changePhoto: (send: () => Promise<unknown>) => Promise<void>;
   dragRowProps: (i: number) => HTMLAttributes<HTMLDivElement>;
   draftValue: string;
   setDraftValue: (v: string) => void;
@@ -3455,6 +3346,10 @@ const SofaCompartmentsList = ({
   const uploadPhoto = useUploadSofaCompartmentPhoto();
   const deletePhoto = useDeleteSofaCompartmentPhoto();
   const [uploadingCode, setUploadingCode] = useState<string | null>(null);
+  const removePhoto = (code: string) => {
+    // eslint-disable-next-line no-alert
+    changePhoto(() => deletePhoto.mutateAsync(code)).catch((err) => alert(`Not removed: ${serverWords(err)}`));
+  };
 
   const writeMeta = (code: string, patch: Partial<CompartmentMeta>) => {
     const next = JSON.parse(JSON.stringify(config)) as MaintenanceConfig;
@@ -3571,7 +3466,7 @@ const SofaCompartmentsList = ({
                     e.preventDefault();
                     // eslint-disable-next-line no-alert
                     if (!confirm(`Remove uploaded photo for ${code}?`)) return;
-                    deletePhoto.mutate(code);
+                    removePhoto(code);
                   }}
                 >
                   <label
@@ -3605,13 +3500,10 @@ const SofaCompartmentsList = ({
                         e.target.value = '';
                         if (!file) return;
                         setUploadingCode(code);
-                        uploadPhoto.mutate({ code, file }, {
-                          onSettled: () => setUploadingCode(null),
-                          onError: (err) => {
-                            // eslint-disable-next-line no-alert
-                            alert(`Upload failed: ${err instanceof Error ? err.message : String(err)}`);
-                          },
-                        });
+                        changePhoto(() => uploadPhoto.mutateAsync({ code, file }))
+                          // eslint-disable-next-line no-alert
+                          .catch((err) => alert(`Upload failed: ${serverWords(err)}`))
+                          .finally(() => setUploadingCode(null));
                       }}
                     />
                   </label>
@@ -3622,7 +3514,7 @@ const SofaCompartmentsList = ({
                         e.stopPropagation();
                         // eslint-disable-next-line no-alert
                         if (!confirm(`Remove uploaded photo for ${code}?`)) return;
-                        deletePhoto.mutate(code);
+                        removePhoto(code);
                       }}
                       title="Remove uploaded photo"
                       aria-label={`Remove photo for ${code}`}
@@ -4227,6 +4119,7 @@ const MaintenanceList = ({
   addOnly = false,
   onChange,
   onQuickAdd,
+  changePhoto,
   priced,
   brandingSuggestions,
 }: {
@@ -4241,6 +4134,7 @@ const MaintenanceList = ({
       handler POSTs immediately with today as effective_from. */
   onQuickAdd?: (next: MaintenanceConfig) => void;
   onChange: (next: MaintenanceConfig) => void;
+  changePhoto: (send: () => Promise<unknown>) => Promise<void>;
   priced: boolean;
   /** DISTINCT branding values (products + models) shown read-only when the
       Brandings pool is empty. Parity with the Backend Maintenance editor. */
@@ -4337,6 +4231,7 @@ const MaintenanceList = ({
         addOnly={addOnly}
         onChange={onChange}
         onQuickAdd={onQuickAdd}
+        changePhoto={changePhoto}
         dragRowProps={dragRowProps}
         draftValue={draftValue}
         setDraftValue={setDraftValue}
@@ -4980,10 +4875,11 @@ const CodeFormatPanel = ({
 };
 
 /* ════════════════════════════════════════════════════════════════════════
-   Fabric Pricing (migration 0124) — POS selling fabric-tier add-on.
-   Master Admin sets the 4 tier Δ amounts (sofa P2/P3, bedframe P2/P3) + assigns
-   each fabric's SELLING tier. The Δ is added per item to the order total (like
-   the delivery fee); the cost/procurement side (fabric_trackings) is untouched.
+   Fabric Add-on (migration 0124; called Fabric Pricing until 2026-12-25).
+   Master Admin sets the 4 amounts (sofa + bedframe, Add-on A + B) and which
+   fabrics carry one. It is added per item on top of the product's own selling
+   price (like the delivery fee); a sofa's own price by fabric is Price 1-4, in
+   SKU Master. The cost/procurement side (fabric_trackings) is untouched.
    ════════════════════════════════════════════════════════════════════════ */
 export const FabricPricingPanel = () => {
   const canEdit   = useProductsMode() === 'full';
@@ -5104,17 +5000,17 @@ export const FabricPricingPanel = () => {
   return (
     <div style={{ padding: 'var(--space-5)', maxWidth: 820 }}>
       <p style={{ fontSize: 'var(--fs-13)', color: 'var(--fg-muted)', marginBottom: 'var(--space-4)' }}>
-        每件 sofa / bedframe 选到高一级的布，整单 on-top 加这里设定的金额（每件各加一次，像 delivery fee）。
-        Price 1 = base（加 0）。改这里只动 POS 卖价，不动成本 / 采购。
+        选到有 add-on 的布，每件 sofa / bedframe 在它自己的卖价上再加这里的金额（每件各加一次，像 delivery fee）。
+        沙发本身按布料卖哪个价（Price 1–4），在 Fabrics 里选。改这里只动 POS 卖价，不动成本 / 采购。
       </p>
 
       {canEdit && <StartsFromField startsOn={startsOn} onChange={(day) => { setStartsOn(day); setSuccess(null); }} whenLater="下面是那天的价，在这一页改的都等到那天才变。" />}
 
       <div style={{ display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
-        {numField('ft-s2', 'Sofa · Price 2 (+RM)', 'Added once when a sofa uses a Price-2 fabric.', 'sofaTier2Delta')}
-        {numField('ft-s3', 'Sofa · Price 3 (+RM)', 'Added once when a sofa uses a Price-3 fabric.', 'sofaTier3Delta')}
-        {numField('ft-b2', 'Bedframe · Price 2 (+RM)', 'Added once when a bedframe uses a Price-2 fabric.', 'bedframeTier2Delta')}
-        {numField('ft-b3', 'Bedframe · Price 3 (+RM)', 'Added once when a bedframe uses a Price-3 fabric.', 'bedframeTier3Delta')}
+        {numField('ft-s2', 'Sofa · Add-on A (+RM)', 'Added once when a sofa uses an Add-on A fabric.', 'sofaTier2Delta')}
+        {numField('ft-s3', 'Sofa · Add-on B (+RM)', 'Added once when a sofa uses an Add-on B fabric.', 'sofaTier3Delta')}
+        {numField('ft-b2', 'Bedframe · Add-on A (+RM)', 'Added once when a bedframe uses an Add-on A fabric.', 'bedframeTier2Delta')}
+        {numField('ft-b3', 'Bedframe · Add-on B (+RM)', 'Added once when a bedframe uses an Add-on B fabric.', 'bedframeTier3Delta')}
       </div>
 
       {error && <div style={{ color: 'var(--c-burnt, #A6471E)', fontSize: 'var(--fs-13)', marginBottom: 'var(--space-3)' }} role="alert">{error}</div>}
@@ -5127,9 +5023,9 @@ export const FabricPricingPanel = () => {
 
       <FabricSeriesTierTable canEdit={canEdit} later={later ? { startsOn, fabrics: onDay?.fabrics ?? [] } : null} />
 
-      <h3 style={{ fontSize: 'var(--fs-15)', fontWeight: 600, margin: 'var(--space-6) 0 var(--space-1)' }}>Per-model special prices</h3>
+      <h3 style={{ fontSize: 'var(--fs-15)', fontWeight: 600, margin: 'var(--space-6) 0 var(--space-1)' }}>Per-model special add-ons</h3>
       <p style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)', marginBottom: 'var(--space-3)' }}>
-        给个别 Model 设特别的 fabric-tier 加价（大套）。留空 = 沿用上面的标准；填 0 = 该 Model 该档免费。其他 Model 不建行就走标准。
+        给个别 Model 设特别的 fabric add-on（大套）。留空 = 沿用上面的标准；填 0 = 该 Model 该档免费。其他 Model 不建行就走标准。
       </p>
 
       {canEdit && (
@@ -5148,7 +5044,7 @@ export const FabricPricingPanel = () => {
               </select>
             </div>
             <div style={{ minWidth: 150, flex: '1 1 150px' }}>
-              <label htmlFor="ov-p2" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Price 2 (+RM)</label>
+              <label htmlFor="ov-p2" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Add-on A (+RM)</label>
               <input
                 id="ov-p2" type="number" min={0} step={1} value={ovP2}
                 onChange={(e) => setOvP2(e.target.value === '' ? '' : Math.max(0, Math.floor(Number(e.target.value))))}
@@ -5156,7 +5052,7 @@ export const FabricPricingPanel = () => {
               />
             </div>
             <div style={{ minWidth: 150, flex: '1 1 150px' }}>
-              <label htmlFor="ov-p3" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Price 3 (+RM)</label>
+              <label htmlFor="ov-p3" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Add-on B (+RM)</label>
               <input
                 id="ov-p3" type="number" min={0} step={1} value={ovP3}
                 onChange={(e) => setOvP3(e.target.value === '' ? '' : Math.max(0, Math.floor(Number(e.target.value))))}
@@ -5182,8 +5078,8 @@ export const FabricPricingPanel = () => {
             <tr style={{ textAlign: 'left', fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
               <th style={{ padding: '6px 8px' }}>Model</th>
               <th style={{ padding: '6px 8px' }}>Category</th>
-              <th style={{ padding: '6px 8px' }}>Price 2</th>
-              <th style={{ padding: '6px 8px' }}>Price 3</th>
+              <th style={{ padding: '6px 8px' }}>Add-on A</th>
+              <th style={{ padding: '6px 8px' }}>Add-on B</th>
               {canEdit && <th style={{ padding: '6px 8px' }} />}
             </tr>
           </thead>
@@ -5211,9 +5107,9 @@ export const FabricPricingPanel = () => {
         </table>
       )}
 
-      <h3 style={{ fontSize: 'var(--fs-15)', fontWeight: 600, margin: 'var(--space-6) 0 var(--space-1)' }}>Per-compartment special prices</h3>
+      <h3 style={{ fontSize: 'var(--fs-15)', fontWeight: 600, margin: 'var(--space-6) 0 var(--space-1)' }}>Per-compartment special add-ons</h3>
       <p style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)', marginBottom: 'var(--space-3)' }}>
-        给个别部件（compartment）设特别的 fabric-tier 加价，只在 custom build 命中该部件时生效。留空 = 沿用上面的标准；填 0 = 该部件该档免费。
+        给个别部件（compartment）设特别的 fabric add-on，只在 custom build 命中该部件时生效。留空 = 沿用上面的标准；填 0 = 该部件该档免费。
       </p>
       <p style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)', marginBottom: 'var(--space-3)' }}>
         取最高 — 一张沙发同时命中型号和部件（或多个部件）时,用最贵的那个;设 0(免费)只在没有更贵的特别价时生效。
@@ -5235,7 +5131,7 @@ export const FabricPricingPanel = () => {
               </select>
             </div>
             <div style={{ minWidth: 150, flex: '1 1 150px' }}>
-              <label htmlFor="cmp-ov-p2" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Price 2 (+RM)</label>
+              <label htmlFor="cmp-ov-p2" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Add-on A (+RM)</label>
               <input
                 id="cmp-ov-p2" type="number" min={0} step={1} value={cmpP2}
                 onChange={(e) => setCmpP2(e.target.value === '' ? '' : Math.max(0, Math.floor(Number(e.target.value))))}
@@ -5243,7 +5139,7 @@ export const FabricPricingPanel = () => {
               />
             </div>
             <div style={{ minWidth: 150, flex: '1 1 150px' }}>
-              <label htmlFor="cmp-ov-p3" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Price 3 (+RM)</label>
+              <label htmlFor="cmp-ov-p3" style={{ display: 'block', fontSize: 'var(--fs-13)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>Add-on B (+RM)</label>
               <input
                 id="cmp-ov-p3" type="number" min={0} step={1} value={cmpP3}
                 onChange={(e) => setCmpP3(e.target.value === '' ? '' : Math.max(0, Math.floor(Number(e.target.value))))}
@@ -5268,8 +5164,8 @@ export const FabricPricingPanel = () => {
           <thead>
             <tr style={{ textAlign: 'left', fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
               <th style={{ padding: '6px 8px' }}>Compartment</th>
-              <th style={{ padding: '6px 8px' }}>Price 2</th>
-              <th style={{ padding: '6px 8px' }}>Price 3</th>
+              <th style={{ padding: '6px 8px' }}>Add-on A</th>
+              <th style={{ padding: '6px 8px' }}>Add-on B</th>
               {canEdit && <th style={{ padding: '6px 8px' }} />}
             </tr>
           </thead>
@@ -5310,11 +5206,6 @@ export const FabricPricingPanel = () => {
 const SA_CATEGORIES = ['BEDFRAME', 'MATTRESS', 'SOFA'] as const;
 const senToRm = (sen: number): number => Math.round(sen) / 100;
 const rmToSen = (rm: number): number => Math.round(rm * 100);
-
-const emptySpecialAddon = (): SpecialAddonInput => ({
-  code: '', label: '', soDescription: '', categories: [],
-  sellingPriceSen: 0, costPriceSen: 0, optionGroups: [], compartmentPrices: [], active: true, sortOrder: 0,
-});
 
 export const SpecialAddonsManager = () => {
   const canEdit = useProductsMode() === 'full';
@@ -5640,8 +5531,6 @@ const OA_KINDS: { value: 'qty' | 'flat' | 'floors_items'; label: string }[] = [
   { value: 'flat', label: 'Flat fee (one-shot)' },
   { value: 'floors_items', label: 'Per floor · item (lift)' },
 ];
-const oaSlugify = (s: string): string =>
-  s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50);
 
 const OrderAddonsManager = () => {
   const canEdit = useProductsMode() === 'full';
@@ -5660,9 +5549,7 @@ const OrderAddonsManager = () => {
       await del.mutateAsync(row.id);
     } catch (e) {
       const msg = String((e as { message?: string }).message ?? e);
-      setError(/foreign key|23503|still referenced/i.test(msg)
-        ? `"${row.label}" is used on existing orders — can't delete. Use the Off switch to retire it.`
-        : msg);
+      setError(usedOnOrders(row.label, msg) ?? msg);
     }
   };
   const [draft, setDraft] = useState({
@@ -5897,6 +5784,7 @@ const FabricsMaintenancePanel = () => {
     search: search.trim() || undefined,
   });
   const rows = data ?? [];
+  const { data: everyFabric } = useFabricTrackings();
   /* POS port: read the role here so the table renders inert when the user
      can't write. FabricsTable supports a readonly prop that wraps the
      whole card with pointer-events:none. Fabrics editing is admin-only
@@ -5933,6 +5821,7 @@ const FabricsMaintenancePanel = () => {
         {/* /fabric-tracking lives on Backend — POS doesn't have it. Hide the
             link entirely to avoid 404s from sales-side staff who click. */}
       </div>
+      {!readonly && <SeriesSofaPrice rows={everyFabric ?? []} />}
       <FabricsTable rows={rows} isLoading={isLoading} error={error} readonly={readonly} />
     </div>
   );
@@ -6296,37 +6185,7 @@ const MaintenanceHistoryDialog = ({
 // dropping them from the CSV export so commander's spreadsheet stays focused.
 // Schema columns + API field writers also stripped (apps/api/src/routes/
 // mfg-products.ts) so future imports don't resurrect the data.
-/* POS port: cost columns are kept OUT of the CSV. cost_price_sen was always
-   dropped; post-0109 base_price_sen / price1_sen now mean COST too, so they
-   are dropped as well — sales-side exports carry only the customer-facing
-   SELLING price (sell_price_sen), never purchase cost. */
-const CSV_COLUMNS = [
-  'code', 'name', 'category', 'description', 'base_model', 'size_label',
-  'sell_price_sen',
-  'unit_m3_milli',
-  'status', 'branding',
-] as const;
-
-function exportSkusCsv(rows: MfgProductRow[]): void {
-  const lines: string[] = [CSV_COLUMNS.join(',')];
-  for (const r of rows) {
-    const cells = CSV_COLUMNS.map((col) => {
-      const v = (r as unknown as Record<string, unknown>)[col];
-      if (v == null) return '';
-      const s = String(v);
-      // RFC4180: quote if contains comma, quote, or newline
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    });
-    lines.push(cells.join(','));
-  }
-  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `2990s-skus-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
+// The export itself: lib/products/export-skus.ts.
 
 const ImportSkusDialog = ({ onClose }: { onClose: () => void }) => (
   <div className={styles.drawerBackdrop} onClick={onClose}>

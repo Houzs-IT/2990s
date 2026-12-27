@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import type { ScheduledEvent, ExecutionContext } from '@cloudflare/workers-types';
 import type { Env, Variables } from './env';
 import { health } from './routes/health';
+import { aiConnector } from './routes/ai-connector';
 import { products } from './routes/products';
 import { slipRoutes } from './routes/slips';
 import { quotes } from './routes/quotes';
@@ -18,6 +19,7 @@ import { freeItemCampaigns } from './routes/free-item-campaigns';
 import { campaignPromos } from './routes/campaign-promos';
 import { commission } from './routes/commission';
 import { marketing } from './routes/marketing';
+import { mcp, mcpWellKnown } from './routes/mcp';
 import { productStories } from './routes/product-stories';
 import { pwpRules } from './routes/pwp-rules';
 import { pwpCodes } from './routes/pwp-codes';
@@ -78,6 +80,7 @@ import { hr } from './routes/hr';
 import { salesAnalysis } from './routes/sales-analysis';
 import { supabaseAuth } from './middleware/auth';
 import { readOnlyGuard } from './middleware/read-only';
+import { sweepUploads } from './lib/ai/files';
 import { reapOnce } from './lib/reaper';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -197,6 +200,13 @@ app.route('/marketing', marketing);
 /* /product-stories — POS Marketing › Product story and the public links to it
    (owner 2026-12-21); see routes/product-stories.ts for who may do what. */
 app.route('/product-stories', productStories);
+
+/* The AI Connector (owner 2026-12-25): /mcp is what Claude and ChatGPT connect to,
+   with keys of its own; /ai-connector is the POS page that decides who may, and
+   takes a Houzs session. */
+app.route('/mcp', mcp);
+app.route('/.well-known', mcpWellKnown);
+app.route('/ai-connector', aiConnector);
 app.route('/sales-analysis', salesAnalysis);
 
 // Slip routes need auth; applied at mount because slipRoutes itself has no
@@ -245,6 +255,12 @@ export default {
         }
       })());
       return;
+    }
+
+    // Once a day, at 4am: what was sent for an AI app and is over two days old (lib/ai/files.ts).
+    const at = new Date(event.scheduledTime);
+    if (at.getUTCHours() === 20 && at.getUTCMinutes() < 10) {
+      ctx.waitUntil(sweepUploads(env, Date.now()).then((gone) => console.log(JSON.stringify({ event: 'ai_uploads_swept', gone })), (e: unknown) => console.error('[ai-connector] sweep', e)));
     }
 
     const workerId = `cron-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;

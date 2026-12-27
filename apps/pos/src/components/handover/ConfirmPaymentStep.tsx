@@ -1,11 +1,11 @@
-import { useEffect } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { Check, Plus, Trash2 } from 'lucide-react';
 import { fmtRM } from '@2990s/shared';
 import { PAYMENT_METHOD_CODES, type PaymentMethodCode } from '@2990s/shared/payment-methods';
 import { Field } from './Field';
 import { SlipUploadStep } from '../SlipUploadStep';
 import { MERCHANT_FALLBACK, INSTALLMENT_FALLBACK, parseTermMonths } from './AddonsPaymentStep';
-import { collectedTotal, paymentProofRequired, type HandoverForm, type ExtraPayment } from '../../lib/handover-helpers';
+import { collectedTotal, paymentForTotal, paymentProofRequired, presetAmounts, presetOf, type HandoverForm, type ExtraPayment } from '../../lib/handover-helpers';
 import { usePaymentMethodLabels, useSoDropdownValues } from '../../lib/so-maintenance/so-dropdown-options-queries';
 import styles from '../../pages/Handover.module.css';
 
@@ -28,36 +28,29 @@ export const ConfirmPaymentStep = ({
   // voucher, so the deposit floor + full-payment ceiling match the Order
   // summary on the right.
   const total = Math.max(0, subtotal + addonTotal + deliveryFeeTotal - voucherTotal);
-  const halfTotal = Math.round(total / 2);
-  const seventyTotal = Math.round(total * 0.7);
+  const { half: halfTotal, seventy: seventyTotal } = presetAmounts(total);
   // Fully-free order (Free Item Campaign giveaway): nothing to collect, so the
   // approval code + payment slip are not required (Loo 2026-06-19).
   const isFree = total <= 0;
 
-  // Sync the initial preset='full' default with the actual cart total on
-  // first mount. The form is initialized in Handover.tsx with amountPaid=0
-  // because total isn't known yet, but presetPill renders 'full' as active
-  // — visually misleading. Hydrate the amount once on entry.
-  useEffect(() => {
-    if (form.amountPaid === 0 && form.paymentPreset === 'full' && total > 0) {
-      update('amountPaid', total);
-    }
-    // Intentional: run once on mount to seed the default; subsequent edits
-    // are user-driven via input/presets.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  /* The amount follows the total: on opening (the form starts at 0), and when a voucher, an
+     updated price or a removed delivery fee moves it (owner 2026-12-27: it stayed on the old
+     figure with "Full payment" lit). `was`: the total a payment had been confirmed for. */
+  const [was, setWas] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const next = paymentForTotal(form, total);
+    if (!next) return;
+    if (form.paymentRecorded) setWas(form.paymentTotal ?? null);
+    (Object.entries(next) as [keyof HandoverForm, never][]).forEach(([k, v]) => update(k, v));
+  });
 
   const setPreset = (preset: HandoverForm['paymentPreset'], amount: number) => {
     update('paymentPreset', preset);
     update('amountPaid', amount);
   };
 
-  const inferPreset = (amount: number): HandoverForm['paymentPreset'] => {
-    if (amount === halfTotal) return 'half';
-    if (amount === total) return 'full';
-    if (amount === seventyTotal) return 'seventy';
-    return 'custom';
-  };
+  // The button that is lit says what the amount IS, not which one was tapped last.
+  const lit = presetOf(form.amountPaid, total);
 
   /* 2026-06-06 payment-method unify — label follows the live maintenance
      row, so a rename in SO Maintenance shows here too. */
@@ -95,7 +88,7 @@ export const ConfirmPaymentStep = ({
   return (
     <section className={styles.stepBody}>
       <h2 className={styles.stepTitle}>Confirm payment</h2>
-      <p className={styles.stepLead}>
+      <p className={`${styles.stepLead} ${isFree ? '' : styles.notOnPhones}`}>
         {isFree ? (
           <>This is a <strong>free order</strong> — nothing to collect. No payment amount, slip, or approval code is needed; just record and continue.</>
         ) : (
@@ -118,29 +111,44 @@ export const ConfirmPaymentStep = ({
             onChange={(e) => {
               const v = Number(e.target.value);
               update('amountPaid', v);
-              update('paymentPreset', inferPreset(v));
+              update('paymentPreset', presetOf(v, total));
             }}
             placeholder={String(total)}
             className={styles.amountInput}
           />
         </div>
+        {/* Phones leave out the sentence above that gives the range, so it is said here once
+            the amount is outside it. */}
+        {!isFree && (collected < halfTotal || collected > total) && (
+          <p className={styles.amountNote}>
+            Total collected must be between {fmtRM(halfTotal)} (50% deposit) and {fmtRM(total)} (full total).
+          </p>
+        )}
+        {was !== null && was !== total && !form.paymentRecorded && (
+          <p className={styles.amountMoved} role="status">
+            The total was {fmtRM(was)} and is now <strong>{fmtRM(total)}</strong>.
+            {collected < total && <> <strong>{fmtRM(total - collected)}</strong> is still to collect.</>}
+            {collected > total && <> <strong>{fmtRM(collected - total)}</strong> too much was collected.</>}
+            {' '}Check the amount, then confirm the payment again.
+          </p>
+        )}
       </div>
 
       <div className={styles.presetRow}>
         <PresetPill
-          active={form.paymentPreset === 'half'}
+          active={lit === 'half'}
           onClick={() => setPreset('half', halfTotal)}
         >
           50% deposit · {fmtRM(halfTotal)}
         </PresetPill>
         <PresetPill
-          active={form.paymentPreset === 'full'}
+          active={lit === 'full'}
           onClick={() => setPreset('full', total)}
         >
           Full payment · {fmtRM(total)}
         </PresetPill>
         <PresetPill
-          active={form.paymentPreset === 'seventy'}
+          active={lit === 'seventy'}
           onClick={() => setPreset('seventy', seventyTotal)}
         >
           70% · {fmtRM(seventyTotal)}
@@ -166,7 +174,7 @@ export const ConfirmPaymentStep = ({
 
       {/* ── Split payment (Loo 2026-06-06) — extra transactions ───────── */}
       <h3 className="subTitle">Split payment (optional)</h3>
-      <p className={styles.stepLead}>
+      <p className={`${styles.stepLead} ${styles.notOnPhones}`}>
         Customer paying with more than one method? Add each extra transaction —
         the order books every one to the payment ledger.
       </p>

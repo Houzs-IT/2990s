@@ -224,7 +224,7 @@
 }
 .iconBtn:hover { background: rgba(34, 31, 32, 0.06); }
 
-.mobileNav { display: none; }
+.mobileNav, .phoneOnly, .phoneTitle { display: none; }
 .simulationBanner {
   padding: 6px 12px;
   text-align: center;
@@ -321,25 +321,39 @@
 }
 
 @media (max-width: 767px) {
-  .topbar { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 6px 12px; padding-top: calc(6px + env(safe-area-inset-top, 0px)); }
-  .left { gap: 4px; }
+  /* One 44px row under the phone's top edge: back, logo or title, cart, menu. Nothing in
+     the middle, where the camera is. */
+  .topbar { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: var(--edge-top) 12px 4px; }
+  .withBack { padding-left: 4px; }
+  .left { gap: 4px; min-width: 0; }
+  .phoneOnly { display: flex; }
+  .phoneTitle {
+    display: block;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    font: 700 18px/1.25 var(--font-sans);
+    letter-spacing: -0.005em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The menu lies over the bars at the bottom of the page (35) and the order button (40). */
+  .topbar:has(.mobileMenu[open]) { z-index: 45; }
   .wordmark { font-size: 22px; }
   .right { display: none; }
-  .center { justify-content: center; gap: 0; min-width: 0; }
-  .step { display: none; }
-  .stepActive { display: inline-flex; padding: 6px 8px; font-size: 10px; letter-spacing: .05em; }
-  .mobileHidden { display: none; }
-  .mobileNav { grid-column: 3; display: flex; align-items: center; gap: 4px; }
+  .center, .mobileHidden { display: none; }
+  .mobileNav { grid-column: 2; display: flex; align-items: center; gap: 4px; }
   .centerBelowOnMobile { row-gap: 4px; padding-bottom: 12px; }
   .centerBelowOnMobile .left, .centerBelowOnMobile .mobileNav { grid-row: 1; }
-  .centerBelowOnMobile .center { grid-column: 1 / -1; grid-row: 2; }
-  .centerBelowOnMobile .mobileMenu nav { max-height: calc(100dvh - 170px - env(safe-area-inset-top, 0px)); }
+  .centerBelowOnMobile .center { display: flex; grid-column: 1 / -1; grid-row: 2; }
+  .centerBelowOnMobile.withBack .center { padding-left: 8px; }
+  .centerBelowOnMobile .mobileMenu nav { max-height: calc(100dvh - 116px - var(--edge-top) - var(--edge-bottom)); }
   .mobileCart, .mobileMenu summary { min-width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; color: var(--fg); border-radius: var(--radius-pill); cursor: pointer; }
   .mobileCart { gap: 4px; text-decoration: none; font-size: var(--fs-12); }
   .mobileMenu summary { list-style: none; }
   .mobileMenu summary::-webkit-details-marker { display: none; }
   .mobileMenu[open] summary { background: var(--c-cream); color: var(--c-burnt); }
-  .mobileMenu nav { position: absolute; top: 100%; right: 12px; width: min(300px, calc(100vw - 24px)); max-height: calc(100dvh - 100px); overflow-y: auto; padding: 12px; background: var(--c-paper); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-3); animation: menuEnter 160ms cubic-bezier(.22, 1, .36, 1); }
+  .mobileMenu nav { position: absolute; top: 100%; right: 12px; width: min(300px, calc(100vw - 24px)); max-height: calc(100dvh - 57px - var(--edge-top) - var(--edge-bottom)); overflow-y: auto; overscroll-behavior: contain; padding: 12px; background: var(--c-paper); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-3); animation: menuEnter 160ms cubic-bezier(.22, 1, .36, 1); }
   .mobileMenu nav > a, .mobileMenu nav > button,
   .mobileMenuExtras a, .mobileMenuExtras button { display: flex; align-items: center; gap: 12px; min-height: 48px; width: 100%; padding: 10px 12px; color: var(--fg); text-decoration: none; border: 0; background: transparent; font: inherit; text-align: left; border-radius: var(--radius-sm); }
   .mobileMenu nav > a:hover, .mobileMenu nav > button:hover,

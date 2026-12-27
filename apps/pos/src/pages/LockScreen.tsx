@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth';
 import { IS_HOUZS } from '../lib/apiClient';
 import { isPosDeviceRequiredError, readStoredDevice, type PairingReason } from '../lib/pos-device';
 import { tooManyMessage, type LockScope } from '../lib/houzs-login';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { DevicePairing } from '../components/DevicePairing';
 import { TotpPrompt } from '../components/TotpPrompt';
 import styles from './LockScreen.module.css';
@@ -168,7 +169,7 @@ const StaffPicker = ({ staff, selected, onSelect, disabled }: StaffPickerProps) 
               spellCheck={false}
             />
           </div>
-          <ul className={styles.pickerList} id={listId} role="listbox" onKeyDown={onListKeyDown}>
+          <ul className={`${styles.pickerList} listScroll`} id={listId} role="listbox" onKeyDown={onListKeyDown}>
             {matches.length === 0 && (
               <li className={styles.pickerNoMatch}>No one matches “{query.trim()}”.</li>
             )}
@@ -209,11 +210,19 @@ function pairCodeFromUrl(): string | null {
   }
 }
 
+/** Someone sent here to let an AI app in goes back to its "Allow?" page after signing in by email. */
+const allowPage = () => {
+  const { pathname, search } = window.location;
+  return pathname === '/ai-connect' ? { from: pathname + search } : undefined;
+};
+
 /* Pairing view: 'required' when the ERP refused this tablet (Houzs ERP #6549),
    'manual' when an admin opened it to pair ahead of the backend rollout. */
 type PairingView = { mode: 'required'; reason: PairingReason } | { mode: 'manual'; initialCode?: string };
 
 export const LockScreen = () => {
+  // A phone is nobody's showroom, so its name is left out there (owner 2026-12-27).
+  const showroom = useMediaQuery('(max-width: 767px)') ? '' : 'Showroom KL · ';
   const staff = useShowroomSalesStaff();
   const { pinLogin, completeTotp } = useAuth();
   const [pairing, setPairing] = useState<PairingView | null>(() => {
@@ -376,7 +385,7 @@ export const LockScreen = () => {
       </aside>
 
       <section className={styles.panel}>
-        <div className={`t-eyebrow ${styles.eyebrow}`}>Showroom KL · Sales Floor</div>
+        <div className={`t-eyebrow ${styles.eyebrow}`}>{`${showroom}Sales Floor`}</div>
         <h1 className={styles.title}>Welcome back.</h1>
         <p className={styles.sub}>
           Pick your name and enter your PIN to start a session.
@@ -486,7 +495,7 @@ export const LockScreen = () => {
 
         <div className={styles.footer}>
           <span className={styles.footerDot} aria-hidden="true" />
-          <span>Showroom KL · synced</span>
+          <span>{`${showroom}synced`}</span>
           {IS_HOUZS && !view && (
             <button
               type="button"
@@ -496,7 +505,7 @@ export const LockScreen = () => {
               {paired ? `Paired${paired.terminalCode ? ` as ${paired.terminalCode}` : ''} · re-pair` : 'Pair this tablet'}
             </button>
           )}
-          <Link to="/login" className={styles.footerLink}>
+          <Link to="/login" state={allowPage()} className={styles.footerLink}>
             Email sign-in
           </Link>
         </div>

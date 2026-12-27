@@ -65,10 +65,10 @@ describe('soIsProceeded — the Processing Date is the one storage', () => {
 });
 
 describe('canMoveBackToEdit — Houzs moves IN_PRODUCTION back when the date is cleared', () => {
-  it('Super Admin, IN_PRODUCTION before the Processing Date passes → allowed', () => {
+  it('a holder of the key, IN_PRODUCTION before the Processing Date passes → allowed', () => {
     expect(canMoveBackToEdit('IN_PRODUCTION', false, true)).toBe(true);
   });
-  it('anyone else → not allowed (Houzs refuses clearing the date)', () => {
+  it('anyone else → not offered', () => {
     expect(canMoveBackToEdit('IN_PRODUCTION', false, false)).toBe(false);
   });
   it('IN_PRODUCTION after the date passed → not allowed', () => {

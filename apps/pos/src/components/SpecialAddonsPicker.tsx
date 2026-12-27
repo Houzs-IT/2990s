@@ -1,58 +1,17 @@
 import { ChevronDown } from 'lucide-react';
-import { fmtRM, normalizeCompartmentCode, specialAddonBaseSellingSen } from '@2990s/shared';
+import { fmtRM, specialAddonBaseSellingSen } from '@2990s/shared';
+import { senToRm, specialSelSurchargeRM, type SpecialSel } from '@2990s/shared/pos/special-addons';
 import type { SpecialAddonRow } from '../lib/queries';
 import styles from './BedframeOptions.module.css';
 
 // Reusable Special Add-ons picker (migration 0134) — chips + per-group choice
 // pickers — shared by the sofa + mattress configurators. (BedframeOptions keeps
 // its own inline copy of this logic since it's already live; same shapes.)
-// Selection item: id = special_addons.code; choices[i] = chosen option-group
-// label for optionGroups[i] (''=none); surcharge (RM) = base + Σ chosen extras.
-export type SpecialSel = { id: string; label: string; surcharge: number; choices?: string[] };
-
-const senToRm = (sen: number): number => Math.round(sen) / 100;
-
-/** A sofa build's compartment codes (canonical) — what Houzs reads off the
- *  line's cells to price an add-on by compartment. */
-export const sofaBuildCompartments = (cells: ReadonlyArray<{ moduleId?: string | null }> | null | undefined): string[] =>
-  (cells ?? []).map((c) => normalizeCompartmentCode(String(c.moduleId ?? ''))).filter(Boolean);
-
-/** RM surcharge for one add-on given its chosen per-group choice labels. On a
- *  sofa, `buildCompartments` (canonical codes) picks a compartment price the
- *  way the server does (specialAddonBaseSellingSen); null = no build. */
-export const specialSelSurchargeRM = (
-  addon: SpecialAddonRow,
-  choices: string[],
-  buildCompartments: readonly string[] | null,
-): number => {
-  let sen = specialAddonBaseSellingSen(addon, buildCompartments);
-  addon.optionGroups.forEach((g, i) => {
-    const label = choices[i];
-    const hit = label ? g.choices.find((c) => c.label === label) : undefined;
-    if (hit) sen += hit.extraSen;
-  });
-  return senToRm(sen);
-};
+// What an add-on costs is @2990s/shared/pos/special-addons.
+export { sofaBuildCompartments, specialSelSurchargeRM, specialSelsSurcharge, specialSelsSurchargeFor, type SpecialSel } from '@2990s/shared/pos/special-addons';
 
 const defaultChoices = (addon: SpecialAddonRow): string[] =>
   addon.optionGroups.map((g) => (g.required && g.choices[0] ? g.choices[0].label : ''));
-
-/** Sum of every selected add-on's RM surcharge — add onto the line total. */
-export const specialSelsSurcharge = (sels: SpecialSel[]): number =>
-  sels.reduce((acc, s) => acc + s.surcharge, 0);
-
-/** The same sum re-priced for the sofa's CURRENT compartments. A selection's
- *  stored surcharge is a snapshot from when it was ticked, so a sofa whose
- *  layout changed since must re-read it; an add-on no longer on offer keeps it. */
-export const specialSelsSurchargeFor = (
-  sels: SpecialSel[],
-  addons: SpecialAddonRow[],
-  buildCompartments: readonly string[] | null,
-): number =>
-  sels.reduce((acc, s) => {
-    const addon = addons.find((a) => a.code === s.id);
-    return acc + (addon ? specialSelSurchargeRM(addon, s.choices ?? [], buildCompartments) : s.surcharge);
-  }, 0);
 
 export interface SpecialAddonsPickerProps {
   /** Already filtered to the Model's allowed_options.specials ∩ category ∩ active. */
