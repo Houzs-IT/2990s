@@ -391,6 +391,17 @@ to fit the sofa room and position notices on all three product pages. Apple and
 phone presentation remain unchanged. This supersedes the sofa-only header scope
 and the compact bordered landscape price summary in the preceding entry.
 
+### Product header: the name gives way to the tabs · 28 December 2026
+
+Owner asked for Quick Pick / Customize to be tappable again: the product name lay over
+them on iPads and computers, sofas worst. On the sofa, bedframe and mattress pages the
+tabs and steps keep their width and the name is cut short, still in ONE row: the owner
+turned down a taller header on the 11" iPad (13 September 2026). From 768 to 1100px, an
+iPad held upright or a 10" one lying down, one row cannot hold it, so the name, the total
+and the buttons go in a second row, as on Android. Below 1600px these pages drop
+"POS · Showroom KL" and take the tablet's spacing. The Android header, phones and every
+other page are as before.
+
 ### SKU Master model filter names · 30 October 2026
 
 Owner requested the POS SKU Master model filter rail to follow the Model name.

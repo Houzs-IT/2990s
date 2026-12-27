@@ -77,6 +77,10 @@
   align-items: center;
   gap: 12px;
 }
+/* A product page's middle (seat sizes, Quick Pick / Customize, or the steps) keeps its
+   width, so the product name gives way instead, as .right below says. Any other page has
+   no name to give way, and its steps do. Android's product pages have rules of their own. */
+.product .center { min-width: max-content; }
 
 .step {
   padding: 4px 10px;
@@ -272,6 +276,26 @@
   .staffMeta {
     max-width: 84px;
   }
+}
+
+/* A product page on a small computer screen takes the tablet's spacing above, to leave the
+   name room. */
+@media (max-width: 1599px) {
+  .product { gap: 10px; }
+  .product .crumb { display: none; }
+  .product .step { padding: 4px 8px; font-size: 11px; letter-spacing: 0.12em; }
+  .product .staffMeta { max-width: 84px; }
+}
+
+/* A product page too narrow for one row, such as an iPad held upright: the name, the total
+   and the buttons go under the tabs, as they do on Android. */
+@media (min-width: 768px) and (max-width: 1100px) {
+  .product { grid-template-areas: 'brand tabs account' 'selling selling selling'; }
+  .product .left { grid-area: brand; }
+  .product .center { grid-area: tabs; min-width: 0; flex-wrap: wrap; }
+  .product .right { display: contents; }
+  .product .actionSlot { grid-area: selling; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+  .product .accountActions { grid-area: account; display: flex; align-items: center; gap: 8px; }
 }
 
 /* Android product pages use a consistent navigation row and selling row.

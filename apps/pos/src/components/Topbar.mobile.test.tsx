@@ -1,3 +1,5 @@
+// @ts-expect-error tests run in Node, while this project's types are the browser's
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
@@ -20,6 +22,7 @@ vi.mock('../lib/apiClient', () => ({
 vi.mock('../lib/simulation-mode', () => ({ IS_SIMULATION: false }));
 
 import { Topbar } from './Topbar';
+import styles from './Topbar.module.css';
 
 afterEach(() => {
   cleanup();
@@ -56,6 +59,32 @@ describe('phone sales menu', () => {
     fireEvent.keyDown(orders, { key: 'Escape' });
     expect(details.open).toBe(false);
     expect(summary).toHaveFocus();
+  });
+});
+
+/* The middle of the bar holds a sofa's seat sizes and Quick Pick / Customize. When it could
+   shrink to nothing (2026-09-25 to 12-28) the product name lay over them, and on an iPad held
+   upright no tap reached them. Read from disk: vitest hands a test empty stylesheets. */
+describe('a product page on a narrow screen', () => {
+  const middleOf = (props: { sofaConfigurator?: boolean; productConfigurator?: boolean }) => {
+    render(<MemoryRouter><Topbar {...props} centerSlot={<button>Quick Pick</button>} /></MemoryRouter>);
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent = (readFileSync('src/components/Topbar.module.css', 'utf8') as string)
+      .replace(/\.([a-zA-Z]\w*)/g, (_all, name: string) => `.${styles[name] ?? name}`);
+    const minWidth = getComputedStyle(screen.getByRole('button', { name: 'Quick Pick' }).parentElement!).minWidth;
+    style.remove();
+    return minWidth;
+  };
+
+  it.each([
+    ['a sofa', { sofaConfigurator: true }],
+    ['a bedframe or a mattress', { productConfigurator: true }],
+  ] as const)('keeps the tabs and steps of %s whole, so the name gives way', (_name, props) => {
+    expect(middleOf(props)).toBe('max-content');
+  });
+
+  it('lets the steps give way elsewhere: no name can, and Switch user has to stay on the screen', () => {
+    expect(middleOf({})).toBe('0px');
   });
 });
 

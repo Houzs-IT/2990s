@@ -22,7 +22,8 @@ const STEPS: { id: StepId; label: string }[] = [
 ];
 
 interface TopbarProps {
-  /** Product details/actions get their own row on Android tablets. */
+  /** The product name gives way to the tabs; the details and actions get their own row on
+      Android tablets and where one row is too narrow. */
   productConfigurator?: boolean;
   /** Android sofa controls need their own density rules; keep Apple unchanged. */
   sofaConfigurator?: boolean;
@@ -75,7 +76,8 @@ export function Topbar({ step, rightSlot, centerSlot, backTo, backLabel, mobileA
   const name = staff?.name ?? user?.email?.split('@')[0] ?? 'Staff';
   const role = isMarketing ? 'marketing' : staff?.role ?? 'Staff';
   const avatarColor = staff?.color ?? '#A6471E';
-  const androidProduct = (sofaConfigurator || productConfigurator) && usesAndroidSofaLayout(navigator.userAgent, IS_SIMULATION, window.location.search, navigator.maxTouchPoints);
+  const product = sofaConfigurator || productConfigurator;
+  const androidProduct = product && usesAndroidSofaLayout(navigator.userAgent, IS_SIMULATION, window.location.search, navigator.maxTouchPoints);
   const androidSofa = sofaConfigurator && androidProduct;
   const headerRef = useRef<HTMLElement>(null);
 
@@ -107,7 +109,7 @@ export function Topbar({ step, rightSlot, centerSlot, backTo, backLabel, mobileA
   return (
     <>
     {IS_SIMULATION && <div className={styles.simulationBanner}>Local simulation · No live orders or payments</div>}
-    <header ref={headerRef} data-android-configurator={androidProduct ? '' : undefined} data-android-sofa={androidSofa ? '' : undefined} className={`${styles.topbar} ${centerBelowOnMobile ? styles.centerBelowOnMobile : ''} ${backTo || phoneBack ? styles.withBack : ''}`}>
+    <header ref={headerRef} data-android-configurator={androidProduct ? '' : undefined} data-android-sofa={androidSofa ? '' : undefined} className={`${styles.topbar} ${product && !androidProduct ? styles.product : ''} ${centerBelowOnMobile ? styles.centerBelowOnMobile : ''} ${backTo || phoneBack ? styles.withBack : ''}`}>
       <div className={styles.left}>
         {phoneBack && (
           <span className={styles.phoneOnly}>
