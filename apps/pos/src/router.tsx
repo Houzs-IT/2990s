@@ -1,5 +1,6 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import { createBrowserRouter, Navigate, Outlet, ScrollRestoration } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { Login } from './pages/Login';
 import { SetPassword } from './pages/SetPassword';
 import { Catalog } from './pages/Catalog';
@@ -8,6 +9,8 @@ import { MaintainGate } from './components/MaintainGate';
 import { HrGate } from './components/HrGate';
 import { MarketingGate } from './components/MarketingGate';
 import { loadConfiguratorRoute } from './lib/configurator-route';
+import { LastAnswerGuard } from './lib/last-answer';
+import { lazyPage } from './lib/lazy-page';
 import { useAutoUpdate } from './lib/app-update';
 
 /* Code-splitting (perf, 2026-06-13) — the POS shipped as ONE ~1.2 MB JS chunk
@@ -15,35 +18,39 @@ import { useAutoUpdate } from './lib/app-update';
    math), the ~2.8k-LOC Products editor, SO Maintenance, etc. all had to
    download + parse before the catalogue (the landing route) could paint. Only
    the auth entry (Login / SetPassword) and the catalogue stay eager; every
-   other route is lazy() and loads on demand behind the <Suspense> in
+   other route is a lazyPage() and loads on demand behind the <Suspense> in
    RootLayout. The PWA still precaches the split chunks in the background after
    first paint, so navigation stays instant once installed. */
-const ChangePin = lazy(() => import('./pages/ChangePin').then((m) => ({ default: m.ChangePin })));
-const Configurator = lazy(loadConfiguratorRoute);
-const Cart = lazy(() => import('./pages/Cart').then((m) => ({ default: m.Cart })));
-const Handover = lazy(() => import('./pages/Handover').then((m) => ({ default: m.Handover })));
-const HandoverConfirmed = lazy(() => import('./pages/HandoverConfirmed').then((m) => ({ default: m.HandoverConfirmed })));
-const OrderStatus = lazy(() => import('./pages/OrderStatus').then((m) => ({ default: m.OrderStatus })));
-const Quotes = lazy(() => import('./pages/Quotes').then((m) => ({ default: m.Quotes })));
-const SalesOrderPrint = lazy(() => import('./pages/SalesOrderPrint').then((m) => ({ default: m.SalesOrderPrint })));
-const Products = lazy(() => import('./pages/Products').then((m) => ({ default: m.Products })));
-const SalesOrderMaintenance = lazy(() => import('./pages/SalesOrderMaintenance').then((m) => ({ default: m.SalesOrderMaintenance })));
-const NewOrder = lazy(() => import('./pages/NewOrder').then((m) => ({ default: m.NewOrder })));
-const ItSupport = lazy(() => import('./pages/ItSupport').then((m) => ({ default: m.ItSupport })));
-const Marketing = lazy(() => import('./pages/Marketing').then((m) => ({ default: m.Marketing })));
-const ProductStory = lazy(() => import('./pages/ProductStory').then((m) => ({ default: m.ProductStory })));
-const ProductStoryEditor = lazy(() => import('./pages/ProductStory').then((m) => ({ default: m.ProductStoryEditor })));
-const PublicStory = lazy(() => import('./pages/ProductStory').then((m) => ({ default: m.PublicStory })));
-const AiConnector = lazy(() => import('./pages/AiConnector').then((m) => ({ default: m.AiConnector })));
-const AiConnect = lazy(() => import('./pages/AiConnect').then((m) => ({ default: m.AiConnect })));
-const OpexCommission = lazy(() => import('./pages/OpexCommission').then((m) => ({ default: m.OpexCommission })));
+const ChangePin = lazyPage('/change-pin', () => import('./pages/ChangePin').then((m) => ({ default: m.ChangePin })));
+const Configurator = lazyPage('/configure', loadConfiguratorRoute);
+const Cart = lazyPage('/cart', () => import('./pages/Cart').then((m) => ({ default: m.Cart })));
+const Handover = lazyPage('/handover', () => import('./pages/Handover').then((m) => ({ default: m.Handover })));
+const HandoverConfirmed = lazyPage('/handover-confirmed', () => import('./pages/HandoverConfirmed').then((m) => ({ default: m.HandoverConfirmed })));
+const OrderStatus = lazyPage('/my-orders', () => import('./pages/OrderStatus').then((m) => ({ default: m.OrderStatus })));
+const Quotes = lazyPage('/quotes', () => import('./pages/Quotes').then((m) => ({ default: m.Quotes })));
+const SalesOrderPrint = lazyPage('/print', () => import('./pages/SalesOrderPrint').then((m) => ({ default: m.SalesOrderPrint })));
+const Products = lazyPage('/products', async () => {
+  const page = await import('./pages/Products');
+  await page.loadOnPhone();
+  return { default: page.Products };
+});
+const SalesOrderMaintenance = lazyPage('/sales-order-maintenance', () => import('./pages/SalesOrderMaintenance').then((m) => ({ default: m.SalesOrderMaintenance })));
+const NewOrder = lazyPage('/new-order', () => import('./pages/NewOrder').then((m) => ({ default: m.NewOrder })));
+const ItSupport = lazyPage('/it-support', () => import('./pages/ItSupport').then((m) => ({ default: m.ItSupport })));
+const Marketing = lazyPage('/marketing', () => import('./pages/Marketing').then((m) => ({ default: m.Marketing })));
+const ProductStory = lazyPage('/product-story', () => import('./pages/ProductStory').then((m) => ({ default: m.ProductStory })));
+const ProductStoryEditor = lazyPage('/marketing/story', () => import('./pages/ProductStory').then((m) => ({ default: m.ProductStoryEditor })));
+const PublicStory = lazyPage('/story', () => import('./pages/ProductStory').then((m) => ({ default: m.PublicStory })));
+const AiConnector = lazyPage('/ai-connector', () => import('./pages/AiConnector').then((m) => ({ default: m.AiConnector })));
+const AiConnect = lazyPage('/ai-connect', () => import('./pages/AiConnect').then((m) => ({ default: m.AiConnect })));
+const OpexCommission = lazyPage('/opex/commission', () => import('./pages/OpexCommission').then((m) => ({ default: m.OpexCommission })));
 
 /* Root layout — hosts <ScrollRestoration> for the whole app. It restores window
    scroll on history POP (the browser/swipe Back AND the configurator's in-app
    navigate(-1)), so returning to a scrolled catalogue lands on the same frame;
    PUSH navigations (drilling into a product) start at the top as usual. Scroll
    is keyed per history entry (default getKey = location.key). */
-/* Shown while a lazy() route chunk downloads. Deliberately minimal — chunks are
+/* Shown while a route chunk downloads. Deliberately minimal — chunks are
    small + edge-cached (and SW-precached once installed), so this rarely shows
    for more than a frame. */
 function RouteFallback({ children = 'Loading…' }: { children?: string }) {
@@ -60,13 +67,14 @@ function RouteFallback({ children = 'Loading…' }: { children?: string }) {
 function RootLayout() {
   /* A new version takes over between two screens, by reloading onto the next one. */
   const switching = useAutoUpdate();
+  const client = useQueryClient();
   return (
     <>
       <ScrollRestoration />
-      {/* One Suspense boundary covers every lazy() route element below. */}
+      {/* One Suspense boundary covers every lazyPage() route element below. */}
       {switching ? <RouteFallback>Updating to the latest version…</RouteFallback> : (
         <Suspense fallback={<RouteFallback />}>
-          <Outlet />
+          <LastAnswerGuard client={client}><Outlet /></LastAnswerGuard>
         </Suspense>
       )}
     </>

@@ -110,11 +110,13 @@ export default defineConfig(({ command, mode }) => {
               id.includes('/scheduler/') || id.includes('/react-router/')
             ) return 'react-vendor';
             if (id.includes('/@supabase/')) return 'supabase';
-            if (id.includes('/@tanstack/')) return 'query';
+            if (/\/@tanstack\/(react-query|query-core)\//.test(id)) return 'query';
             if (id.includes('/lucide-react/')) return 'icons';
             if (id.includes('/react-hook-form/')) return 'forms';
             if (id.includes('/zod/')) return 'zod';
-            return 'vendor';
+            // The rest goes with what uses it. Gathered in one file it put the PDF makers, for
+            // printing an order, into what the POS loads to start: almost half of it (2026-12-27).
+            return undefined;
           },
         },
       },

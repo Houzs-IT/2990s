@@ -26,6 +26,7 @@ import { MaintenanceTab } from '../components/marketing/MaintenanceTab';
 import { DateRangePicker } from '../components/marketing/DateRangePicker';
 import { Toast, useToast } from '../components/marketing/Toast';
 import { StoryListTab } from '../components/story/StoryListTab';
+import { isLastAnswer } from '../lib/last-answer';
 import { useStories } from '../lib/product-story-api';
 import { useProductModels } from '../lib/products/product-models-queries';
 import { storyModels } from '../components/story/story-model';
@@ -180,7 +181,8 @@ export const Marketing = () => {
         )}
         {tab === 'story' && (storyError
           ? <p className={s.errorNote}>Could not load Product story: {storyError.message}</p>
-          : stories.data && models.data
+          // It is changed right on the list, so not on what this device was told the last time.
+          : stories.data && models.data && !isLastAnswer(stories.dataUpdatedAt)
             ? <StoryListTab models={storyModels(models.data, stories.data.stories.map((x) => x.modelId))} state={stories.data} toast={show} />
             : <p className={s.loading}>Loading…</p>)}
         {tab === 'maintenance' && state.data && <MaintenanceTab state={state.data} toast={show} />}

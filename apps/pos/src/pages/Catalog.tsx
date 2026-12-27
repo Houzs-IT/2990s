@@ -1,5 +1,5 @@
-import { memo, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { memo, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
   Package,
   Sofa,
@@ -37,6 +37,7 @@ import { authedFetchRaw, IS_HOUZS } from '../lib/apiClient';
 import { useCart, cartHasSofa, cartHasMainNonSofa, type FlatConfigSnapshot } from '../state/cart';
 import { fmtAccessoryPrice } from '../lib/sofa-accessories';
 import { preloadConfiguratorRoute } from '../lib/configurator-route';
+import { isLastAnswer } from '../lib/last-answer';
 import { CategoryArtwork } from '../components/CategoryArtwork';
 import { Topbar } from '../components/Topbar';
 import { CustomerOrderFab } from '../components/CustomerOrderFab';
@@ -231,6 +232,11 @@ export const Catalog = () => {
   const seriesList = stories.data?.series;
   useMfgCatalogRealtime();
   const allCategories = useCategoriesAll();
+  // The next screen is mostly a product's: have it ready while the cards are being looked at.
+  useEffect(() => {
+    const later = setTimeout(() => { if (navigator.onLine) preloadConfiguratorRoute(); }, 3_000);
+    return () => clearTimeout(later);
+  }, []);
 
   // Category + brand live in the URL so BOTH back paths (browser/swipe back and
   // the in-app navigate(-1)) restore them; { replace: true } keeps a category
@@ -529,7 +535,8 @@ export const Catalog = () => {
         mobileMenuSlot={catalogActions}
       />
       <main className={styles.app}>
-      {catalog.isLoading ? (
+      {/* Without its categories a card is in none of them, and all were left out for a moment. */}
+      {catalog.isLoading || allCategories.isLoading ? (
         <p className={styles.empty}>Loading catalog…</p>
       ) : catalog.error ? (
         <p className={styles.empty}>Failed to load: {String(catalog.error)}</p>
@@ -711,6 +718,7 @@ export const Catalog = () => {
                           ((p.categoryId === 'mattress' || p.categoryId === 'bedframe') && hasSofa)
                         }
                         addToOrder={addToOrderParam}
+                        old={(p.category === 'ACCESSORY' || p.category === 'SERVICE') && isLastAnswer(catalog.dataUpdatedAt)}
                         story={storied.has(p.modelKey)}
                         canEditStory={canUseMarketing}
                       />;
@@ -730,7 +738,18 @@ export const Catalog = () => {
   );
 };
 
-interface SellingCardProps { p: CatalogCard; /** 0 = none: the badge is the brand. */ series: Series; badge: string | null; blocked?: boolean; addToOrder?: string; eagerPhoto: boolean }
+interface SellingCardProps {
+  p: CatalogCard;
+  /** 0 = none: the badge is the brand. */
+  series: Series;
+  badge: string | null;
+  blocked?: boolean;
+  addToOrder?: string;
+  eagerPhoto: boolean;
+  /** The price is still the last visit's, for a second after opening: not one to add to the cart
+   *  with a tap. The product's own page asks for today's. */
+  old: boolean;
+}
 
 /** A product with a story keeps its card exactly as it was, with a row under it
  *  that opens the story. */
@@ -747,7 +766,7 @@ const ProductCard = memo(function ProductCard({ story, canEditStory, ...card }: 
   );
 });
 
-function SellingCard({ p, series, badge, blocked = false, addToOrder, eagerPhoto }: SellingCardProps) {
+function SellingCard({ p, series, badge, blocked = false, addToOrder, eagerPhoto, old }: SellingCardProps) {
   // PR — Commander wanted a "Configure" affordance even when SKUs are not
   // wired into the production configurator yet. For now the card links to
   // the Configurator route using the lead SKU's id; the Configurator will
@@ -758,6 +777,7 @@ function SellingCard({ p, series, badge, blocked = false, addToOrder, eagerPhoto
   // versa). The cart store (cartCategoryConflict) enforces the same rule as a
   // backstop in case this card is reached by deep link.
   const addConfigured = useCart((s) => s.addConfigured);
+  const navigate = useNavigate();
 
   // Direct-add (Loo 2026-06-15): flat products (ACCESSORY / SERVICE) have no
   // size/options to choose — their configurator screen is just a price + qty +
@@ -777,7 +797,13 @@ function SellingCard({ p, series, badge, blocked = false, addToOrder, eagerPhoto
   // there — and shows its price to the sen, as it books.
   const isSofaAccessory = p.category === 'FABRIC_ACCESSORY';
 
+  // Compute the configurator URL — always carry the ?addToOrder param if set.
+  const configuratorUrl = addToOrder
+    ? `/configure/${p.leadSkuId}?addToOrder=${encodeURIComponent(addToOrder)}`
+    : `/configure/${p.leadSkuId}`;
+
   const addFlatToCart = () => {
+    if (old) return void navigate(configuratorUrl);
     const snapshot: FlatConfigSnapshot = {
       kind: 'flat',
       productId: p.leadSkuId,
@@ -855,11 +881,6 @@ function SellingCard({ p, series, badge, blocked = false, addToOrder, eagerPhoto
       </div>
     );
   }
-
-  // Compute the configurator URL — always carry the ?addToOrder param if set.
-  const configuratorUrl = addToOrder
-    ? `/configure/${p.leadSkuId}?addToOrder=${encodeURIComponent(addToOrder)}`
-    : `/configure/${p.leadSkuId}`;
 
   // Flat single-SKU product → tap adds straight to cart (no configurator step).
   // In addToOrder mode always route through the configurator (it owns the POST).

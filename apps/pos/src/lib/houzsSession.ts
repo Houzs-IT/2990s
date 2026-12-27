@@ -102,9 +102,15 @@ export function setHouzsStaffId(staffId: string): void {
   }
 }
 
-/** Clear the token, staffId and signed pass on sign-out / staff switch. */
+/** Where this person's own last answers are kept (last-answer.ts). */
+export const lastAnswersOf = (staffId: string): string => `pos-last-answers-${staffId}`;
+
+/** Clear the token, staffId and signed pass on sign-out / staff switch, and with
+ *  them what this device kept for that person. */
 export function clearHouzsToken(): void {
   try {
+    const staffId = getHouzsStaffId();
+    if (staffId && 'caches' in globalThis) void caches.delete(lastAnswersOf(staffId)).catch(() => {});
     localStorage.removeItem(PASS_KEY);
     localStorage.removeItem(KEY);
     localStorage.removeItem(STAFF_KEY);

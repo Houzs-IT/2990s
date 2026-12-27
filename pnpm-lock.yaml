@@ -181,6 +181,9 @@ importers:
       '@tanstack/react-query':
         specifier: ^5.62.11
         version: 5.100.9(react@19.2.6)
+      '@tanstack/react-virtual':
+        specifier: ^3.14.2
+        version: 3.14.2(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       jspdf:
         specifier: ^2.5.2
         version: 2.5.2

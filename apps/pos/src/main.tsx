@@ -10,6 +10,8 @@ import { CartSync } from './lib/cart-sync';
 import { PwpCodeSync } from './lib/pwp-code-sync';
 import { FreeGiftSync } from './lib/free-gift-sync';
 import { watchForUpdates } from './lib/app-update';
+import { getHouzsToken } from './lib/houzsSession';
+import { loadOpenedPage } from './lib/lazy-page';
 import { keepListKeys } from './lib/select-keys';
 import { isSessionExpiredError, handleSessionExpired } from './lib/session-recovery';
 import { router } from './router';
@@ -60,7 +62,7 @@ keepListKeys();
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('#root not found in index.html');
 
-createRoot(rootEl).render(
+const draw = () => createRoot(rootEl).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
@@ -78,3 +80,10 @@ createRoot(rootEl).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+// The lock screen is in this file: only someone signed in, or a customer with the link to a story,
+// waits a moment for the screen they open. No `await` here: that screen's file needs this one, and
+// would wait until it is through.
+const { pathname } = window.location;
+if (getHouzsToken() || pathname.startsWith('/story/')) void loadOpenedPage(pathname).then(draw);
+else draw();
