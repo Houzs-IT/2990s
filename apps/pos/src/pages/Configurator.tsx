@@ -1585,7 +1585,6 @@ export const Configurator = () => {
 
   const pickedSize = sizesHere.find((r) => r.id === pickedSizeId) ?? null;
   const sizeBase = pickedSize?.price ?? 0;
-  const canAddSize = pickedSize != null && pickedSize.active && pickedSize.price != null;
 
   // Lookup map for addon details (used by both PILLOWS and ADD-ON sections).
   const addonsById = useMemo(() => {
@@ -1675,9 +1674,13 @@ export const Configurator = () => {
   // Redeemed unit price: a promo with no set price is free (0); else the size's PWP price.
   const redeemedUnitPrice = pwpUnitPrice ?? 0;
   const bedframeBase = pwpActive ? redeemedUnitPrice : sizeBase;
-  /** Why this size can't be sold in this fabric. */
-  const bedframeNoPrice = isBedframe && pickedSize != null && pickedSize.active && sizeBase <= 0
-    ? `${p.name} · ${pickedSize.label} has no price${whereSold('', bedframeTier)}. Choose another fabric or size.` : null;
+  /** Why this size can't be sold: a bedframe has no price in this fabric, a mattress has none at
+   *  all, and is not given with a voucher or under a campaign either (owner 2026-12-27). */
+  const noPrice = pickedSize == null || !pickedSize.active || sizeBase > 0 ? null
+    : isBedframe ? `${p.name} · ${pickedSize.label} has no price${whereSold('', bedframeTier)}. Choose another fabric or size.`
+    : isSize && !pwpActive && !freeItemCampaignId ? `${p.name} · ${pickedSize.label} has no selling price yet, so it can’t be sold. Please ask the office to set it in SKU Master.`
+    : null;
+  const canAddSize = pickedSize != null && pickedSize.active && !noPrice;
   /** What the size costs more in a fabric of each level than in an ordinary one. */
   const bedframeLevelExtra = (tier: SofaPriceTier): FabricPriceChange => {
     const paid = (r: { price: number | null; pwpPrice: number | null }) => (pwpActive && r.pwpPrice ? r.pwpPrice : r.price) ?? 0;
@@ -1909,7 +1912,7 @@ export const Configurator = () => {
      rule). The LIVE TOTAL and the hint below show qty × the per-unit total;
      the cart snapshot total stays per-unit. */
   const qtyEffective = pwpActive ? 1 : lineQty;
-  const qtyUnitRm = isBedframe ? (bedframeNoPrice ? 0 : bedframeTotal) : sizeTotal;
+  const qtyUnitRm = noPrice ? 0 : isBedframe ? bedframeTotal : sizeTotal;
   const quantityRailSection = (
     <RailSection title="Quantity" sub={pwpActive ? 'PWP — one unit per code' : undefined}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', paddingTop: 'var(--space-2)' }}>
@@ -2263,7 +2266,7 @@ export const Configurator = () => {
         <span className={styles.topbarTotalLbl}>LIVE TOTAL{qtyEffective > 1 ? ` × ${qtyEffective}` : ''}</span>
         <span className={styles.topbarTotalAmt}>
           <sup>RM</sup>
-          {sizeTotal > 0 ? (sizeTotal * qtyEffective).toLocaleString('en-MY') : '—'}
+          {sizeTotal > 0 && !noPrice ? (sizeTotal * qtyEffective).toLocaleString('en-MY') : '—'}
         </span>
         <span className={styles.topbarTotalNote}>Delivery &amp; assembly included</span>
       </span>
@@ -2311,7 +2314,7 @@ export const Configurator = () => {
         <span className={styles.topbarTotalLbl}>LIVE TOTAL{qtyEffective > 1 ? ` × ${qtyEffective}` : ''}</span>
         <span className={styles.topbarTotalAmt}>
           <sup>RM</sup>
-          {bedframeTotal > 0 && !bedframeNoPrice ? (bedframeTotal * qtyEffective).toLocaleString('en-MY') : '—'}
+          {bedframeTotal > 0 && !noPrice ? (bedframeTotal * qtyEffective).toLocaleString('en-MY') : '—'}
         </span>
         <span className={styles.topbarTotalNote}>Delivery &amp; assembly included</span>
       </span>
@@ -2571,7 +2574,7 @@ export const Configurator = () => {
                 : ' — switch to Customize to add them.'}</>}
       </div>
     )}
-    {bedframeNoPrice && (
+    {noPrice && (
       <div
         role="status"
         className={noticeClass}
@@ -2582,7 +2585,7 @@ export const Configurator = () => {
           fontFamily: 'var(--font-sans)', fontSize: 13, boxShadow: '0 4px 14px rgba(34,31,32,0.12)',
         }}
       >
-        {bedframeNoPrice}
+        {noPrice}
       </div>
     )}
     {/* Add-to-placed-SO — eligibility notice (not eligible) + error surface. */}
@@ -2682,7 +2685,7 @@ export const Configurator = () => {
               : 'Pick a size to set footprint'}
           </span>
           <span className={styles.mobilePreviewPrice}>
-            {bedframeNoPrice ? 'No price in this fabric' : pickedSize ? fmtRM((isBedframe ? bedframeTotal : sizeTotal) * qtyEffective) : 'Select a size for price'}
+            {noPrice ? (isBedframe ? 'No price in this fabric' : 'No price yet') : pickedSize ? fmtRM((isBedframe ? bedframeTotal : sizeTotal) * qtyEffective) : 'Select a size for price'}
           </span>
         </header>
       )}
@@ -3273,7 +3276,7 @@ const SizeGrid = ({ rows, pickedId, onPick }: SizeGridProps) => (
             {r.widthCm}×{r.lengthCm} cm
           </span>
           <span className={styles.sizeCardPrice}>
-            {!r.active ? 'Not on this Model' : r.price == null ? 'No price in this fabric' : fmtRM(r.price)}
+            {!r.active ? 'Not on this Model' : r.price == null ? 'No price in this fabric' : r.price > 0 ? fmtRM(r.price) : 'No price yet'}
           </span>
         </button>
       );

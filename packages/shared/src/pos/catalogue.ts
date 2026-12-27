@@ -121,7 +121,7 @@ export const sizeIdToMfgCode = (sizeId: string | null | undefined): string | nul
 export const POS_PICKABLE_SIZE_CODES: ReadonlySet<string> = new Set(Object.keys(MFG_SIZE_CODE_TO_LIB));
 
 /** One size of a product, at its SELLING price in whole MYR. A size with no selling price
- *  shows RM 0, never its cost. pwpPrice null / 0 = not eligible as a PWP reward. */
+ *  has 0 here, never its cost, and is not sold. pwpPrice null / 0 = not eligible as a PWP reward. */
 export interface ProductSizeRow {
   sizeId: string; active: boolean; price: number; pwpPrice: number | null;
   /** A bedframe's prices in fabrics of other levels than Price 2, whose prices are the two
