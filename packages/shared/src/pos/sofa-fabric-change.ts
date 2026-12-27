@@ -122,4 +122,4 @@ export const orderedBedframePrices = (
     const total = bedframe.isPwp ? pwpSen : sellSen;
     return { total, unpricedCellIds: total > 0 ? [] : ['bedframe'] };
   },
-  (tier) => `${sku.name} has no ${bedframe.isPwp ? 'PWP price' : 'price'}${tier === ORDINARY_SOFA_TIER ? '' : ` in this fabric (${SOFA_TIER_NAME[tier]})`}.`);
+  (tier) => `${sku.name} has no ${bedframe.isPwp ? 'PWP price' : 'price'}${whereSold('', tier)}.`);

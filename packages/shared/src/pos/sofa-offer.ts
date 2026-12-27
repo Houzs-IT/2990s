@@ -93,8 +93,9 @@ export function sofaOffer(
 }
 
 /** A module on the canvas that nothing charges for. `sets`: the sets it is sold in,
- *  the one nearest to complete first, each with what it still needs. None = it has
- *  no price here at all. */
+ *  the one nearest to complete first, each with what is still missing: nothing, when
+ *  its pieces are all on the canvas but not joined up. No sets = it has no price here
+ *  at all. */
 export interface UnsoldModule { code: string; sets: { label: string; add: string[] }[] }
 
 /** One slot in short: both hands of a compartment read as the compartment. */
@@ -128,12 +129,11 @@ export function unsoldModules(
   accessoryCode: (modelId: string) => string = (id) => id,
 ): UnsoldModule[] {
   const codeOf = new Map(cells.map((c) => [c.id, c.moduleId]));
+  const inSet = new Set(price.groups.flatMap((g) => [...(g.comboMatchedCellIds ?? []), ...(g.comboMatchedAccessoryIds ?? [])]));
+  const free = price.groups.flatMap((g) => g.cellIds).filter((id) => !inSet.has(id)).map((id) => codeOf.get(id) ?? '');
+  const attached = pieces.filter((p) => !inSet.has(p.id)).map((p) => p.modelId);
   const out = new Map<string, UnsoldModule>();
   for (const g of price.groups) {
-    const inSet = new Set(g.comboMatchedCellIds ?? []);
-    const free = g.cellIds.filter((id) => !inSet.has(id)).map((id) => codeOf.get(id) ?? '');
-    const used = new Set(g.comboMatchedAccessoryIds ?? []);
-    const attached = pieces.filter((p) => g.cellIds.includes(p.cellId) && !used.has(p.id)).map((p) => p.modelId);
     for (const id of g.unpricedCellIds) {
       const code = codeOf.get(id);
       if (!code || out.has(code)) continue;
@@ -163,10 +163,10 @@ export function unsoldModules(
 /** "36″", or nothing for a sofa sold in one size ("DEFAULT", "Flat"). */
 export const seatInches = (depth: string): string | null => (/^\d/.test(depth) ? `${depth}″` : null);
 
-/** " at 36″ in this fabric (Price 4 (HTL))", as much of it as says something. */
+/** " at 36″ in this fabric (Price 4 HTL)", as much of it as says something. */
 export const whereSold = (depth: string, tier: SofaPriceTier | null | undefined): string => {
   const seat = seatInches(depth);
-  return `${seat ? ` at ${seat}` : ''}${tier && tier !== ORDINARY_SOFA_TIER ? ` in this fabric (${SOFA_TIER_NAME[tier]})` : ''}`;
+  return `${seat ? ` at ${seat}` : ''}${tier && tier !== ORDINARY_SOFA_TIER ? ` in this fabric (${SOFA_TIER_NAME[tier].replace(/[()]/g, '')})` : ''}`;
 };
 
 const list = (items: readonly string[], last: 'and' | 'or'): string => (items.length < 3
@@ -186,18 +186,21 @@ export function describeUnsold(
   const never = unsold.filter((m) => m.sets.length === 0).map((m) => m.code);
   const said: string[] = [];
   if (never.length > 0) said.push(`${list(never, 'and')} ${never.length === 1 ? 'has' : 'have'} no price${whereSold(depth, tier)}.`);
-  // Modules of the same sets are said together.
+  // Modules that need the same are said together.
   const alike = new Map<string, { codes: string[]; sets: UnsoldModule['sets'] }>();
   for (const { code, sets } of unsold) {
     if (sets.length === 0) continue;
-    const key = [...sets].map((s) => s.label).sort().join('|');
+    const key = sets.map((s) => [s.label, ...s.add].join('|')).sort().join('||');
     const with_ = alike.get(key);
     if (with_) with_.codes.push(code); else alike.set(key, { codes: [code], sets });
   }
   for (const { codes, sets } of alike.values()) {
-    const ways = [...new Map(sets.map((s) => [s.label, s.add.length > 0 ? `${list(s.add, 'and')} for ${s.label}` : s.label])).values()];
+    const here = sets.find((s) => s.add.length === 0);
+    const ways = [...new Map(sets.map((s) => [s.label, `${list(s.add, 'and')} for ${s.label}`])).values()];
     const more = ways.length - SETS_SHOWN;
-    said.push(`${list(codes, 'and')} ${codes.length === 1 ? 'is' : 'are'} only sold in a set. Add ${list(more > 0 ? [...ways.slice(0, SETS_SHOWN), `${more} more`] : ways, 'or')}.`);
+    said.push(`${list(codes, 'and')} ${codes.length === 1 ? 'is' : 'are'} only sold in a set. ${here
+      ? `Put the pieces of ${here.label} together.`
+      : `Add ${list(more > 0 ? [...ways.slice(0, SETS_SHOWN), `${more} more`] : ways, 'or')}.`}`);
   }
   const [first] = alike.values();
   const only = never.length === 0 && alike.size === 1 && first!.sets.length === 1 ? first!.sets[0]!.add : null;

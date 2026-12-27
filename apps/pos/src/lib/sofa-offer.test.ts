@@ -176,7 +176,7 @@ describe('describeUnsold · why the sofa cannot be added yet', () => {
   it('names the piece with no price, its seat size, and the fabric when it is not an ordinary one', () => {
     expect(says(row('1A(LHF)'), pricing({}))).toEqual({ short: '1A(LHF) has no price', full: '1A(LHF) has no price at 36″.' });
     expect(says(row('1A(LHF)', '2A(RHF)'), pricing({}))).toEqual({ short: '2 modules have no price', full: '1A(LHF) and 2A(RHF) have no price at 36″.' });
-    expect(says(row('1A(LHF)'), pricing({}), undefined, [], 'PRICE_HTL')?.full).toBe('1A(LHF) has no price at 36″ in this fabric (Price 4 (HTL)).');
+    expect(says(row('1A(LHF)'), pricing({}), undefined, [], 'PRICE_HTL')?.full).toBe('1A(LHF) has no price at 36″ in this fabric (Price 4 HTL).');
     const flat = row('1A(LHF)');
     expect(describeUnsold(unsoldModules(computeSofaPrice(flat, 'DEFAULT', pricing({})), flat), 'DEFAULT')?.full).toBe('1A(LHF) has no price.');
   });
@@ -185,6 +185,19 @@ describe('describeUnsold · why the sofa cannot be added yet', () => {
     const p = pricing({}, [set, combo([['2A(LHF)', '2A(RHF)'], ['L(LHF)']], { 36: 4490 })]);
     expect(says(row('1A(LHF)'), p)).toEqual({ short: 'Add 2A to finish the set', full: '1A(LHF) is only sold in a set. Add 2A for 1A + 2A.' });
     expect(says(row('2A(RHF)'), p)).toEqual({ short: '2A(RHF) is only sold in a set', full: '2A(RHF) is only sold in a set. Add 1A for 1A + 2A or L(LHF) for 2A + L(LHF).' });
+  });
+
+  it('says to put them together when the pieces of the set stand apart', () => {
+    const apart = (...codes: string[]) => codes.map((moduleId, i) => ({ id: `apart-${i}`, moduleId, x: i * 500, y: 0, rot: 0 as const }));
+    const p = pricing({}, [set]);
+    expect(says(apart('1A(LHF)', '2A(RHF)'), p)).toEqual({
+      short: '1A(LHF) is only sold in a set', full: '1A(LHF) and 2A(RHF) are only sold in a set. Put the pieces of 1A + 2A together.',
+    });
+    // One set is whole, so the 1A beside it still needs a 2A of its own.
+    expect(says([...cellsFromComboModules([['1A(LHF)'], ['2A(RHF)']], '36'), ...apart('1A(LHF)').map((c) => ({ ...c, y: 900 }))], p)?.full).toBe('1A(LHF) is only sold in a set. Add 2A for 1A + 2A.');
+    // Apart, and a piece short: only the piece is missing from the canvas.
+    const three = pricing({}, [combo([['1A(LHF)', '1A(RHF)'], ['1NA'], ['2A(LHF)', '2A(RHF)']], { 36: 3990 })]);
+    expect(says(apart('1A(LHF)', '2A(RHF)'), three)?.full).toBe('1A(LHF) and 2A(RHF) are only sold in a set. Add 1NA for 1A + 1NA + 2A.');
   });
 
   it('counts the accessories of a set as well', () => {

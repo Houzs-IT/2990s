@@ -276,7 +276,7 @@ describe('isolated mobile POS simulation', () => {
     const setFabric = (fabricId: string, code: string) => send(`/mfg-sales-orders/${docNo}/items/${itemId}/tbc-update`, 'POST', { variants: { fabricId, colourId: code, fabricCode: code } });
     // Half leather is Price 3, which BOOQIT has no price for: refused, and the order stays.
     const refused = await setFabric('LHL', 'LHL-01');
-    expect([refused.status, await refused.json()]).toEqual([409, expect.objectContaining({ error: 'not_priced', reason: expect.stringMatching(/^1A\(LHF\), 1NA, and 1A\(RHF\) have no price at 28″ in this fabric \(Price 3 \(HL\)\)\./) })]);
+    expect([refused.status, await refused.json()]).toEqual([409, expect.objectContaining({ error: 'not_priced', reason: expect.stringMatching(/^1A\(LHF\), 1NA, and 1A\(RHF\) have no price at 28″ in this fabric \(Price 3 HL\)\./) })]);
     expect((await order()).salesOrder.total_revenue_sen).toBe(299000);
     // Full leather: 1A 2,990 + 1NA 2,490 + 1A 2,990, since the set has no leather price.
     expect((await setFabric('LFL', 'LFL-01')).status).toBe(200);

@@ -602,6 +602,8 @@ export const Configurator = () => {
             `The server priced this item differently — tablet: RM ${clientRm}, server: RM ${serverRm}. `
             + `The server price is authoritative. Hard-refresh the app (or go back and re-enter) to pick up the current pricing.`,
           );
+        } else if (payload.error === 'not_priced' && payload.reason) {
+          setAddToOrderError(payload.reason);
         } else if (payload.error === 'so_has_downstream') {
           setAddToOrderError('This order already has a Delivery Order or Invoice — no more items can be added.');
         } else if (payload.error === 'SO_PROCESSING_LOCKED') {

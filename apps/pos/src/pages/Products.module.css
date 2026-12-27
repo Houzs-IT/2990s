@@ -427,6 +427,7 @@
   font-size: 11px;
   line-height: 1.25;
   white-space: normal;
+  text-wrap: balance;
   color: var(--fg-muted);
 }
 

@@ -60,7 +60,7 @@ describe('reading one', () => {
     expect(moves).toEqual([
       { what: '2376-1A(LHF) · 24″ · P2', was: 149_000, now: 159_000 }, { what: '2376-1A(LHF) · 24″ · P4 (HTL)', was: null, now: 249_000 },
       { what: '2376-1A(LHF) · 24″ · P5 (FL)', was: 299_050, now: null }, { what: '2376-1A(LHF) · 30″ · P2', was: null, now: 169_050 },
-      { what: 'HILTON-(K) · P5 (FL)', was: 299_000, now: 319_000 }, { what: 'HILTON-(K) · PWP P5 (FL)', was: null, now: 249_000 },
+      { what: 'HILTON-(K) · P5 (FL)', was: 299_000, now: 319_000 }, { what: 'HILTON-(K) · PWP P5 (FL)', was: null, now: 249_000, pwp: true },
       { what: 'AKKA-K', was: 299_000, now: 289_000 },
     ]);
     expect(changes).toHaveLength(3);

@@ -103,7 +103,7 @@ describe('a new fabric on a sofa already ordered', () => {
   it('is refused where the new fabric has no price for the sofa, and says which module', () => {
     const prices = orderedSofaPrices(sofa(), model, [toEngine(combo())]);
     expect(prices.extraRM('PRICE_3')).toBe('unsold');
-    expect(prices.change('PRICE_2', 'PRICE_3')).toEqual({ no: '2A(LHF) and L(RHF) have no price at 24″ in this fabric (Price 3 (HL)). Choose another fabric, or set the price in SKU Master.' });
+    expect(prices.change('PRICE_2', 'PRICE_3')).toEqual({ no: '2A(LHF) and L(RHF) have no price at 24″ in this fabric (Price 3 HL). Choose another fabric, or set the price in SKU Master.' });
   });
 
   it('works back from the level it was sold at, not from what its old fabric is today', () => {
@@ -136,7 +136,7 @@ describe('a new fabric on a bedframe already ordered', () => {
     expect(orderedBedframePrices({ variants: {}, isPwp: true }, king).change('PRICE_2', 'PRICE_FTL')).toEqual({ rm: 2_000 });
   });
   it('is refused where it has no price in the new fabric', () => {
-    expect(orderedBedframePrices({ variants: {}, isPwp: false }, king).change('PRICE_2', 'PRICE_3')).toEqual({ no: 'Hilton King has no price in this fabric (Price 3 (HL)). Choose another fabric, or set the price in SKU Master.' });
-    expect(orderedBedframePrices({ variants: {}, isPwp: true }, king).change('PRICE_2', 'PRICE_4')).toEqual({ no: 'Hilton King has no PWP price in this fabric (Price 5 (FL)). Choose another fabric, or set the price in SKU Master.' });
+    expect(orderedBedframePrices({ variants: {}, isPwp: false }, king).change('PRICE_2', 'PRICE_3')).toEqual({ no: 'Hilton King has no price in this fabric (Price 3 HL). Choose another fabric, or set the price in SKU Master.' });
+    expect(orderedBedframePrices({ variants: {}, isPwp: true }, king).change('PRICE_2', 'PRICE_4')).toEqual({ no: 'Hilton King has no PWP price in this fabric (Price 5 FL). Choose another fabric, or set the price in SKU Master.' });
   });
 });

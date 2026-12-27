@@ -161,7 +161,7 @@ describe('the items', () => {
     const boss = await app('boss');
     const doc = await placed(boss, [{ product: 'ARIA', size: 'King', fabric: 'BF', colour: 'BF-01' }], 3000);
     const to = (fabric: string, colour: string) => ({ order: doc, item: 'ARIA', fabric, colour });
-    expect(await boss.refused('edit_order_item', to('NAPPA-HL', 'LHL-01'))).toBe('ARIA BEDFRAME KING has no price in this fabric (Price 3 (HL)). Choose another fabric, or set the price in SKU Master.');
+    expect(await boss.refused('edit_order_item', to('NAPPA-HL', 'LHL-01'))).toBe('ARIA BEDFRAME KING has no price in this fabric (Price 3 HL). Choose another fabric, or set the price in SKU Master.');
     const ask = await boss.propose('edit_order_item', to('NAPPA-FL', 'LFL-01'));
     expect(ask.shown).toContain('ARIA BEDFRAME KING: price: RM 2,990 → RM 4,590');
     await ask.yes();

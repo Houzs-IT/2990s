@@ -88,12 +88,12 @@ function senOf(typed: string): number | null | undefined {
 }
 
 /** One price that changes, to be looked at before anything is saved. */
-export interface PriceMove { what: string; was: number | null; now: number | null }
+export interface PriceMove { what: string; was: number | null; now: number | null; pwp?: true }
 export interface PriceImport {
   /** One for each SKU, as they are saved. */
   changes: SkuChange[];
   moves: PriceMove[];
-  /** The lines that are left out, and why. */
+  /** The lines and prices that are left out, and why. */
   problems: string[];
 }
 
@@ -148,7 +148,7 @@ export function readPriceList(text: string, products: readonly Product[], everyS
       const saved = bedframePriceAt(sku, tier);
       const was = sofa ? ownPrice(sku, seat, tier) : (pwp ? saved.pwpSen : saved.sellSen) || null;
       if (now === was) continue;
-      moves.push({ what: [where, level ? column : pwp ? 'PWP' : ''].filter(Boolean).join(' · '), was, now });
+      moves.push({ what: [where, level ? column : pwp ? 'PWP' : ''].filter(Boolean).join(' · '), was, now, ...(pwp ? { pwp } : {}) });
       const change = changes.get(sku.id) ?? { id: sku.id, name: sku.code };
       const amount = pwp ? { pwp: now } : { price: now };
       changes.set(sku.id, sofa ? { ...change, seats: [...(change.seats ?? []), { size: seat, tier, sen: now }] }

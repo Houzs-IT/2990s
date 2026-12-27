@@ -125,6 +125,10 @@ export const describePosHandoffError = (payload: PosHandoffError): string => {
     return `Order placement failed: ${payload.message ?? 'validation_failed'} — ${lines.join('; ')}`;
   }
 
+  /* A price was taken off after the item went into the cart: Houzs says which
+     item has none in this fabric, and those words are enough. */
+  if (payload.error === 'not_priced' && payload.reason) return payload.reason;
+
   /* Owner-rule 409s that reach the handover surface — matched to Houzs's server
      error codes so the salesperson sees the same copy the drawer shows. */
   if (payload.error === 'so_locked_processing') {

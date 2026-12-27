@@ -88,7 +88,7 @@ export function ImportPrices({ products, phone = false, onBusy }: {
           </p>
           {read.problems.length > 0 && (
             <details className={styles.problems} open={read.problems.length <= 5}>
-              <summary>{count(read.problems.length, 'line')} left out</summary>
+              <summary>{count(read.problems.length, 'entry', 'entries')} left out</summary>
               <ul>{read.problems.slice(0, MOST_SHOWN).map((p) => <li key={p}>{p}</li>)}</ul>
             </details>
           )}
@@ -98,11 +98,11 @@ export function ImportPrices({ products, phone = false, onBusy }: {
                 <thead><tr><th scope="col">Price of</th><th scope="col">Now</th><th scope="col">New</th></tr></thead>
                 <tbody>
                   {read.moves.slice(0, MOST_SHOWN).map((m) => (
-                    <tr key={m.what}><td>{m.what}</td><td>{m.was === null ? '–' : writeRm(m.was)}</td><td>{m.now === null ? 'No price, not sold' : writeRm(m.now)}</td></tr>
+                    <tr key={m.what}><td>{m.what}</td><td>{m.was === null ? '–' : writeRm(m.was)}</td><td>{m.now !== null ? writeRm(m.now) : m.pwp ? 'No PWP price' : 'No price, not sold'}</td></tr>
                   ))}
                 </tbody>
               </table>
-              {read.moves.length > MOST_SHOWN && <p>and {count(read.moves.length - MOST_SHOWN, 'more')}</p>}
+              {read.moves.length > MOST_SHOWN && <p>and {(read.moves.length - MOST_SHOWN).toLocaleString('en-MY')} more</p>}
             </div>
           )}
         </>
