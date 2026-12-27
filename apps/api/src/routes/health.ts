@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { createClient } from '@supabase/supabase-js';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
 import { reconcileLedger } from '../lib/reconcile-ledger';
@@ -15,6 +16,43 @@ health.get('/', (c) =>
     readOnly: c.env.READ_ONLY_MODE === 'true',
   }),
 );
+
+const DB_PING_TIMEOUT_MS = 8_000;
+
+// GET /db (2026-12-27): is the database reachable? Asked by the IT Hub so a stuck
+// connection raises an alarm. One real read through Supabase's REST address, with
+// the server's own key. Public, so it says ok and how long it took and nothing
+// else: the row is dropped, and what went wrong goes to the Worker's log only.
+health.get('/db', async (c) => {
+  const started = Date.now();
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let ok = true;
+  try {
+    await Promise.race([
+      (async () => {
+        const sb = createClient(c.env.SUPABASE_URL, c.env.SUPABASE_SERVICE_ROLE_KEY, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+        const { error } = await sb.from('showrooms').select('id').limit(1).abortSignal(abort.signal);
+        if (error) throw new Error(error.message);
+      })(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          abort.abort();
+          reject(new Error(`no answer in ${DB_PING_TIMEOUT_MS} ms`));
+        }, DB_PING_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (e) {
+    console.warn('[health/db]', e instanceof Error ? e.message : String(e));
+    ok = false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok, db_ms: Date.now() - started }, ok ? 200 : 503);
+});
 
 // GET /ledger — "Inventory ledger integrity" health check. Runs the same
 // read-only reconcile sweep as GET /inventory/reconcile and reports it as a
