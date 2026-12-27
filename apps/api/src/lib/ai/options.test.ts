@@ -180,19 +180,6 @@ describe('the option lists', () => {
     expect({ ...config, divanHeights: 0 }).toEqual({ ...cfg, divanHeights: 0 });
   });
 
-  it('starts from the change that waits for that day, and warns of a later one', async () => {
-    const boss = await app('boss');
-    const cfg = await lists();
-    instead['GET /maintenance-config/resolved'] = (_b, url) => (url.searchParams.get('asOf')
-      ? { data: { ...cfg, gaps: ['4', '99'] }, effectiveFrom: inDays(5), hasPendingPriceChange: true, pendingEffectiveFrom: inDays(30) } : { data: cfg, effectiveFrom: '2026-01-01', hasPendingPriceChange: true, pendingEffectiveFrom: inDays(5) });
-    instead['POST /maintenance-config/changes'] = () => ({ ok: true });
-    const ask = await boss.propose('edit_option_list', { list: 'Mattress gaps', add: [{ name: '21' }], starts_on: inDays(10) });
-    expect(ask.shown).toContain(`waiting for ${inDays(30)}`);
-    await ask.yes();
-    expect(saved()).toMatchObject({ effectiveFrom: inDays(10), config: { gaps: ['4', '99', '21'] } });
-    expect(await boss.refused('edit_option_list', { list: 'Mattress gaps', add: [{ name: '22' }], starts_on: inDays(-1) })).toMatch(/That day has passed/);
-  });
-
   it('names what each list keeps', async () => {
     const boss = await app('boss');
     const why = (args: object) => boss.refused('edit_option_list', args);
@@ -240,6 +227,151 @@ describe('the option lists', () => {
     expect(ask.shown).toContain('The list was empty, so the brands that products have go into it first: 2990.');
     await ask.yes();
     expect(saved().config.brandings).toEqual(['2990', 'HILTON']);
+  });
+});
+
+/* Houzs keeps all the lists as one block, with a version of it for each day something changes. One that
+   waits has every list as it was when it was made, and takes the place of the others on its day
+   (owner 2026-12-27). These work on the practice lists, which are kept by the same rules. */
+describe('a version of the lists that waits for a later day', () => {
+  const [TODAY, FIRST, NEXT] = [inDays(0), inDays(30), inDays(60)];
+  const on = async (day: string): Promise<any> => (await screen('GET', `/maintenance-config/resolved?scope=master&asOf=${day}`)).data;
+  const plan = async (day: string, change: (cfg: any) => object): Promise<void> => {
+    const cfg = await on(day);
+    await screen('POST', '/maintenance-config/changes', { scope: 'master', config: { ...cfg, ...change(cfg) }, effectiveFrom: day });
+  };
+  const divan = (cfg: any, name: string): any => cfg.divanHeights.find((o: any) => o.value === name);
+  const priced = (cfg: any, name: string, sellingPriceSen: number) => ({ divanHeights: cfg.divanHeights.map((o: any) => (o.value === name ? { ...o, sellingPriceSen } : o)) });
+  const days = (): string[] => writes().filter((w) => w.path === '/maintenance-config/changes').map((w) => (w.body as any).effectiveFrom);
+
+  it('gets a change of today as well, and keeps what was planned in it', async () => {
+    const boss = await app('boss');
+    await plan(FIRST, (cfg) => ({ ...priced(cfg, '10', 55500), gaps: [...cfg.gaps, '40'] }));
+    const before = { today: await on(TODAY), first: await on(FIRST) };
+    const ask = await boss.propose('edit_option_list', { list: 'Divan heights', add: [{ name: '18', price_rm: 490 }], change: [{ name: '12', price_rm: 300 }, { name: '16', on: false }, { name: '4', position: 2 }] });
+    expect(ask.shown).toContain(`It also goes into the change that waits for ${FIRST}, so it still counts from that day on.`);
+    expect(ask.shown).not.toContain('as already planned');
+    expect(await ask.yes()).toMatch(/^Done/);
+    // The later day first: when the save of today is refused, asking again finds it is still missing.
+    expect(days()).toEqual([FIRST, TODAY]);
+    const after = { today: await on(TODAY), first: await on(FIRST) };
+    for (const cfg of [after.today, after.first]) {
+      expect(cfg.divanHeights.map((o: any) => o.value)).toEqual(['5', '4', '6', '8', '10', '12', '14', '16', '18']);
+      expect([divan(cfg, '18').sellingPriceSen, divan(cfg, '12').sellingPriceSen, divan(cfg, '16').active]).toEqual([49000, 30000, false]);
+    }
+    expect([divan(after.today, '10').sellingPriceSen, divan(after.first, '10').sellingPriceSen]).toEqual([12500, 55500]);
+    expect({ ...after.today, divanHeights: 0 }).toEqual({ ...before.today, divanHeights: 0 });
+    expect({ ...after.first, divanHeights: 0 }).toEqual({ ...before.first, divanHeights: 0 });
+  });
+
+  it('keeps what it says of the same option, and the person is told', async () => {
+    const boss = await app('boss');
+    await plan(FIRST, (cfg) => { const own = priced(cfg, '8', 8000); return { divanHeights: own.divanHeights.filter((o: any) => o.value !== '10') }; });
+    const ask = await boss.propose('edit_option_list', { list: 'Divan heights', change: [{ name: '8', price_rm: 50 }, { name: '10', price_rm: 100 }] });
+    expect(ask.shown).toContain(`But from ${FIRST} it is 8, +RM 80, as already planned. But from ${FIRST} there is no 10, as already planned.`);
+    expect(ask.shown).not.toContain('It also goes into');
+    await ask.yes();
+    expect(days()).toEqual([TODAY]);
+    expect([divan(await on(TODAY), '8').sellingPriceSen, divan(await on(FIRST), '8').sellingPriceSen, divan(await on(FIRST), '10')]).toEqual([5000, 8000, undefined]);
+    // Part of a change goes in, and part of it was planned otherwise: that is a line of its own.
+    const both = await boss.propose('edit_option_list', { list: 'Divan heights', change: [{ name: '8', price_rm: 60, on: false }] });
+    expect(both.shown).toContain('Divan heights: 8, +RM 50 → 8, +RM 60, off.');
+    expect(both.shown).toContain(`Divan heights from ${FIRST}: 8, +RM 80 → 8, +RM 80, off.`);
+    await both.yes();
+    expect(divan(await on(FIRST), '8')).toMatchObject({ sellingPriceSen: 8000, active: false });
+    // One option in two parts of a change is still told of once.
+    const twice = await boss.propose('edit_option_list', { list: 'Divan heights', change: [{ name: '8', new_name: '8.5' }, { name: '8.5', on: true }] });
+    expect(twice.shown.match(new RegExp(`from ${FIRST}`, 'g'))).toHaveLength(1);
+    expect(twice.shown).toContain(`Divan heights from ${FIRST}: 8, +RM 80, off → 8.5, +RM 80.`);
+  });
+
+  it('is where a change for its day starts from, and the ones after it get that too', async () => {
+    const boss = await app('boss');
+    await plan(FIRST, () => ({ gaps: ['4', '99'] }));
+    await plan(NEXT, (cfg) => priced(cfg, '10', 55500));
+    const between = inDays(45);
+    const ask = await boss.propose('edit_option_list', { list: 'Mattress gaps', add: [{ name: '21' }], starts_on: between });
+    expect(ask.shown).toContain(`Change Mattress gaps from ${between}.`);
+    expect(ask.shown).toContain(`the change that waits for ${NEXT}`);
+    expect(ask.shown).not.toContain(FIRST);
+    await ask.yes();
+    expect([(await on(FIRST)).gaps, (await on(between)).gaps, (await on(NEXT)).gaps]).toEqual([['4', '99'], ['4', '99', '21'], ['4', '99', '21']]);
+    expect((await on(TODAY)).gaps).not.toContain('21');
+    expect([divan(await on(between), '10').sellingPriceSen, divan(await on(NEXT), '10').sellingPriceSen]).toEqual([12500, 55500]);
+    expect(await boss.refused('edit_option_list', { list: 'Mattress gaps', add: [{ name: '22' }], starts_on: inDays(-1) })).toMatch(/That day has passed/);
+  });
+
+  it('gets what is switched off, on again, renamed or taken off, in every one that waits', async () => {
+    const boss = await app('boss');
+    const own = (await on(TODAY)).gaps as string[];
+    await plan(FIRST, (cfg) => ({ gaps: [...cfg.gaps, '40'] }));
+    await plan(NEXT, (cfg) => ({ gaps: [...cfg.gaps, '41'] }));
+    const gaps = async () => [(await on(TODAY)).gaps, (await on(FIRST)).gaps, (await on(NEXT)).gaps];
+    const each = (now: unknown[]) => [now, [...now, '40'], [...now, '40', '41']];
+    const say = async (tool: string, args: object) => { const ask = await boss.propose(tool, { list: 'Mattress gaps', ...args }); expect(ask.shown).toContain(`the changes that wait for ${FIRST} and ${NEXT}, so it still counts from those days on.`); expect(await ask.yes()).toMatch(/^Done/); };
+    await say('edit_option_list', { change: [{ name: own[0], on: false }] });
+    expect(await gaps()).toEqual(each([{ value: own[0], active: false }, ...own.slice(1)]));
+    await say('edit_option_list', { change: [{ name: own[0], on: true }] });
+    expect(await gaps()).toEqual(each(own));
+    await say('edit_option_list', { change: [{ name: own[1], new_name: '5.5' }] });
+    expect(await gaps()).toEqual(each([own[0], '5.5', ...own.slice(2)]));
+    await say('remove_from_option_list', { names: ['5.5'] });
+    expect(await gaps()).toEqual(each([own[0], ...own.slice(2)]));
+  });
+
+  it('keeps its own size and words under a new name', async () => {
+    const boss = await app('boss');
+    await plan(TODAY, () => ({ sizeLabels: { K: { label: '6FT', dimensions: '183X190CM' } } }));
+    await plan(FIRST, () => ({ sizeLabels: { K: { label: '6FT', dimensions: '183X200CM' } } }));
+    await (await boss.propose('edit_option_list', { list: 'Bedframe sizes', change: [{ name: 'K', new_name: 'KING', size_name: '6FT WIDE' }] })).yes();
+    expect((await on(TODAY)).sizeLabels.KING).toEqual({ label: '6FT WIDE', dimensions: '183X190CM' });
+    expect([(await on(FIRST)).bedframeSizes, (await on(FIRST)).sizeLabels]).toEqual([['Q', 'KING'], { K: { label: '6FT', dimensions: '183X200CM' }, KING: { label: '6FT WIDE', dimensions: '183X200CM' } }]);
+
+    // Houzs renames a compartment itself, in every version, and its words go with it.
+    await plan(TODAY, (cfg) => ({ sofaCompartments: [...cfg.sofaCompartments, '3A(LHF)'], sofaCompartmentMeta: { ...cfg.sofaCompartmentMeta, '3A(LHF)': { description: 'Three', defaultPriceCenti: 100 } } }));
+    await plan(FIRST, (cfg) => ({ sofaCompartments: [...cfg.sofaCompartments, '3A(LHF)'], sofaCompartmentMeta: { ...cfg.sofaCompartmentMeta, '3A(LHF)': { description: 'Three, planned', defaultPriceCenti: 100 } } }));
+    seen.length = 0;
+    await (await boss.propose('edit_option_list', { list: 'Sofa compartments', change: [{ name: '3A(LHF)', new_name: '3B(LHF)' }] })).yes();
+    expect(writes().map((w) => w.path)).toEqual(['/maintenance-config/sofa-compartments/rename']);
+    const ask = await boss.propose('edit_option_list', { list: 'Sofa compartments', change: [{ name: '3B(LHF)', new_name: '3C(LHF)', description: 'Three seats', on: false }] });
+    expect(ask.shown).toContain(`Sofa compartments from ${FIRST}: 3B(LHF), Three, planned → 3C(LHF), Three, planned, off.`);
+    await ask.yes();
+    const last = async (day: string) => { const cfg = await on(day); return [cfg.sofaCompartments.at(-1), cfg.sofaCompartmentMeta['3A(LHF)'], cfg.sofaCompartmentMeta['3B(LHF)'], cfg.sofaCompartmentMeta['3C(LHF)']]; };
+    expect(await last(TODAY)).toEqual([{ value: '3C(LHF)', active: false }, undefined, undefined, { description: 'Three seats', defaultPriceCenti: 100 }]);
+    expect(await last(FIRST)).toEqual([{ value: '3C(LHF)', active: false }, undefined, undefined, { description: 'Three, planned', defaultPriceCenti: 100 }]);
+  });
+
+  it('gets a compartment\'s new photo, and loses the one that is taken off', async () => {
+    const boss = await app('boss');
+    const photo = (cfg: any, imageKey?: string) => ({ sofaCompartmentMeta: { ...cfg.sofaCompartmentMeta, CNR: { description: 'Corner', ...(imageKey ? { imageKey } : {}) } } });
+    await plan(TODAY, (cfg) => photo(cfg, 'sofa-compartments/CNR/old.jpg'));
+    await plan(FIRST, (cfg) => ({ gaps: [...cfg.gaps, '40'] }));
+    // Houzs puts it into the lists of today only, and deletes the file of the old one.
+    instead['POST /maintenance-config/sofa-compartments/CNR/photo'] = async () => { await plan(TODAY, (cfg) => photo(cfg, 'sofa-compartments/CNR/new.jpg')); return { photoUrl: 'x', photoKey: 'sofa-compartments/CNR/new.jpg' }; };
+    instead['DELETE /maintenance-config/sofa-compartments/CNR/photo'] = async () => { await plan(TODAY, (cfg) => photo(cfg)); return { ok: true }; };
+    const put = await boss.propose('set_product_photo', { compartment: 'CNR', photo_file: await boss.file() });
+    expect(put.shown).toContain(`It also goes into the change that waits for ${FIRST}`);
+    await put.yes();
+    expect([(await on(TODAY)).sofaCompartmentMeta.CNR, (await on(FIRST)).sofaCompartmentMeta.CNR]).toEqual(Array(2).fill({ description: 'Corner', imageKey: 'sofa-compartments/CNR/new.jpg' }));
+    await (await boss.propose('delete_product_photo', { compartment: 'CNR' })).yes();
+    expect([(await on(TODAY)).sofaCompartmentMeta.CNR, (await on(FIRST)).sofaCompartmentMeta.CNR]).toEqual(Array(2).fill({ description: 'Corner' }));
+    expect((await on(FIRST)).gaps).toContain('40');
+    // Without the name Houzs gave it, the later version is left alone, and the person hears of it.
+    instead['POST /maintenance-config/sofa-compartments/CNR/photo'] = () => ({ photoUrl: 'x' });
+    expect(await (await boss.propose('set_product_photo', { compartment: 'CNR', photo_file: await boss.file() })).yes()).toMatch(/^This much was done: the photo is there today\. Then it stopped\./);
+  });
+
+  it('is said to have the change when the save after it is refused, and is not saved twice', async () => {
+    const boss = await app('boss');
+    await plan(FIRST, (cfg) => ({ gaps: [...cfg.gaps, '40'] }));
+    const args = { list: 'Divan heights', change: [{ name: '12', price_rm: 300 }] };
+    instead['POST /maintenance-config/changes'] = (body) => (body.effectiveFrom === FIRST ? screen('POST', '/maintenance-config/changes', body) : Response.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, { status: 403 }));
+    expect(await (await boss.propose('edit_option_list', args)).yes()).toMatch(new RegExp(`^This much was done: the change that waits for ${FIRST} has it\\. Then it stopped\\.`));
+    delete instead['POST /maintenance-config/changes'];
+    seen.length = 0;
+    await (await boss.propose('edit_option_list', args)).yes();
+    expect(days()).toEqual([TODAY]);
+    expect([divan(await on(TODAY), '12').sellingPriceSen, divan(await on(FIRST), '12').sellingPriceSen]).toEqual([30000, 30000]);
   });
 });
 

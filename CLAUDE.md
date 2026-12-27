@@ -446,9 +446,11 @@ Owner 2026-12-27: 49 phone screens approved from drawings and built, **below 768
 - 🔑 **A sofa's price there** goes through `useSaveSkuPrices`: it reads the SKUs again, changes one slot
   of `seat_height_prices` with `upsertHeightTierSelling` and sends the whole list, one SKU after the other.
 - 🔑 **Option lists (heights, sizes, compartments …) are one block in Houzs**, and a version that waits
-  for a later day has every list as it was when it was made. So a save, on the phone or in the tablet's
-  Maintenance, writes the change into the waiting versions as well (`lib/products/option-list-changes.ts`,
-  `useListVersions`). Never post a whole draft for one day: it is undone when an older version starts.
+  for a later day has every list as it was when it was made. So a save, on the phone, in the tablet's
+  Maintenance or through the AI Connector, writes the change into the waiting versions as well
+  (`packages/shared/src/pos/option-list-changes.ts`, used by `useListVersions` and `ai/options.ts`). Never
+  post a whole draft for one day: it is undone when an older version starts. A compartment's photo is in
+  that block too, and Houzs changes it in today's version only.
 - **The sofa builder is the same `CustomBuilder`**, only where a module lands differs: + puts it at the
   sofa's open end, − closes the gap, and the sofa stays inside the room (`lib/sofa-room.ts`). Prices,
   snapping and `analyzeSofa` know nothing of it. The canonical auto-convert waits until Add module closes.
