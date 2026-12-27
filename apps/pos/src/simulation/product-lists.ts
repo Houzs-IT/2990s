@@ -66,7 +66,7 @@ export function resetProductLists(): void {
 
 /* ── the option lists ─────────────────────────────────────────────────────── */
 
-/** Reversed first: of two saved within one millisecond the later one counts. */
+/** Of two saved in the same millisecond, the second is the newer: a test saves that fast. */
 const newestFirst = (s: ListsStore) => [...s.versions].reverse().sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.createdAt.localeCompare(a.createdAt));
 const listsOn = (s: ListsStore, day: string) => newestFirst(s).find((v) => v.effectiveFrom <= day)!;
 

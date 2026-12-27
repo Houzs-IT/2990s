@@ -3,10 +3,12 @@
 // Sister file to mfg-products-queries.ts — same authedFetch + cache conventions.
 // ----------------------------------------------------------------------------
 
+import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { AllowedOptions, ProductModelRow } from '@2990s/shared/pos/product-models';
 import type { MfgCategory } from './mfg-products-queries';
 import { authedFetch } from '../apiClient';
+import { withLastAnswer } from '../last-answer';
 
 // Model metadata also appears on the selling catalogue and its cached raw
 // response. Both need refreshing after a model or its cover photo changes.
@@ -35,24 +37,27 @@ export type ModelSkuRow = {
   one_shot?: boolean;
 };
 
+const modelsQuery = {
+  queryKey: ['product-models', 'all'],
+  ...withLastAnswer(async (ask): Promise<ProductModelRow[]> => (await ask<{ models: ProductModelRow[] }>('/product-models')).models),
+  staleTime: 30_000,
+  retry: 1,
+  retryDelay: 800,
+};
+
+/** Every Model is one download, and a category is cut from it here: asking Houzs for each
+ *  one made a chip in Modular wait for an answer the tablet already had (owner 2026-12-27). */
 export function useProductModels(opts?: {
   category?: MfgCategory;
   enabled?: boolean;
   refetchInterval?: number | false;
 }) {
-  return useQuery({
-    queryKey: ['product-models', opts?.category ?? 'all'],
-    enabled: opts?.enabled,
-    queryFn: async () => {
-      const qs = opts?.category ? `?category=${opts.category}` : '';
-      const res = await authedFetch<{ models: ProductModelRow[] }>(`/product-models${qs}`);
-      return res.models;
-    },
-    staleTime: 30_000,
-    refetchInterval: opts?.refetchInterval,
-    retry: 1,
-    retryDelay: 800,
+  const { data: all, isLoading, isSuccess, isError, error, refetch } = useQuery({
+    ...modelsQuery, enabled: opts?.enabled, refetchInterval: opts?.refetchInterval,
   });
+  const category = opts?.category;
+  const data = useMemo(() => (category ? all?.filter((m) => m.category === category) : all), [all, category]);
+  return { data, isLoading, isSuccess, isError, error, refetch };
 }
 
 /** One Model with every SKU it has (any status, one-shot included). */

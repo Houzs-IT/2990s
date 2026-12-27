@@ -41,7 +41,7 @@ function SkuList({ readonly }: PhonePageProps) {
   const navigate = useNavigate();
   const back = useBack('/products');
   const filter = useListFilter();
-  const { products, prices, error } = useProducts();
+  const { products, prices, old, error } = useProducts();
   const addons = useAllAddons().data;
   const sizes = useSizeWords();
   const saver = useSaver();
@@ -108,7 +108,7 @@ function SkuList({ readonly }: PhonePageProps) {
     <>
       <PhoneHeader title="SKU Master" back={back} backLabel="Back to Products">
         {readonly && <ViewOnly />}
-        <HeaderButton label="More" icon={<MoreHorizontal size={22} strokeWidth={1.75} />} onClick={() => setMore('menu')} />
+        <HeaderButton label="More" icon={<MoreHorizontal size={22} strokeWidth={1.75} />} disabled={old} onClick={() => setMore('menu')} />
       </PhoneHeader>
       <Page>
         <ListHead filter={filter} chips={list && chips} />

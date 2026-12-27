@@ -55,8 +55,8 @@ function route(path: string, init?: RequestInit): unknown {
   if (path === '/special-addons') {
     return { addons: [{ id: 'a1', code: 'LATEX', label: 'Latex', soDescription: '', categories: ['SOFA'], sellingPriceSen: 0, costPriceSen: 0, optionGroups: [], active: true, sortOrder: 0 }] };
   }
-  if (path === '/product-models?category=FABRIC_ACCESSORY') return { models: accessories.map((a) => a.model) };
-  if (path === '/mfg-products?category=FABRIC_ACCESSORY') return { products: accessories.flatMap((a) => a.skus.map((x) => ({ ...x, model_id: a.model.id }))) };
+  if (path === '/product-models') return { models: accessories.map((a) => a.model) };
+  if (path === '/mfg-products') return { products: accessories.flatMap((a) => a.skus.map((x) => ({ ...x, category: 'FABRIC_ACCESSORY', model_id: a.model.id }))) };
   if (path === '/fabric-library') return { fabrics: [] };
   if (path === '/fabric-colours') return { colours: [] };
   if (path === '/fabric-tracking/lite') return { fabrics: [] };

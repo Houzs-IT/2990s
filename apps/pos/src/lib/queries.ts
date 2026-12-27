@@ -7,6 +7,7 @@ import {
 } from '@2990s/shared/pos/catalogue';
 import { ORDINARY_SOFA_TIER, comboChargedPrices, maintActiveValues, type DefaultFreeGift, type FreeItemEligibility, type FreeItemCampaign, type RuleTarget, type SofaComboTierPrices, type SofaPriceTier } from '@2990s/shared';
 import { authedFetch, authedFetchRaw, API_URL, IS_HOUZS, HOUZS_COMPANY_ID, houzsApiRoot, posApiBase } from './apiClient';
+import { isLastAnswer, withLastAnswer } from './last-answer';
 import { useMaintenanceConfig, type MaintenanceResolved } from './products/mfg-products-queries';
 import { placeParams, type SalesPlaceEntry } from './sales-place';
 import { comboTierPricesOf, type ComboTierPricesWire } from './sofa-price-tiers';
@@ -220,7 +221,8 @@ export const useProduct = (productId: string | undefined) => {
     staleTime: 30_000,
     initialData: () => {
       const catalog = qc.getQueryState<MfgCatalogRow[]>(['mfg-catalog']);
-      if (catalog?.isInvalidated) return undefined;
+      // Not the price of the last visit either: here it can go straight into the cart.
+      if (catalog?.isInvalidated || isLastAnswer(catalog?.dataUpdatedAt)) return undefined;
       const row = catalog?.data?.find((r) => r.id === productId)?.sourceRow;
       return row ? productFromMfgRow(row) : undefined;
     },
@@ -745,7 +747,13 @@ export const useProductSizes = (productId: string | undefined) => {
       // (INACTIVE) but pos_active sibling is KEPT and greyed here, never dropped.
       // SELLING-only (no base_price_sen leaves the endpoint, #625 cost strip).
       if (productId.startsWith('mfg-')) {
-        const mfgRow = (await fetchMfgCatalog({ id: productId }, qc))[0] ?? null;
+        // The catalogue says which Model it was of, so its sizes are asked for together with the
+        // SKU instead of after it. Of another Model by now: they are asked for again below.
+        const modelId = qc.getQueryData<MfgCatalogRow[]>(['mfg-catalog'])?.find((r) => r.id === productId)?.modelId;
+        const [[mfgRow = null], ahead] = await Promise.all([
+          fetchMfgCatalog({ id: productId }, qc),
+          modelId ? fetchMfgCatalog({ modelId }, qc).catch(() => null) : null,
+        ]);
         if (!mfgRow) return [];
 
         // Master-Admin's Modular ON/OFF is the single source of truth: a size is
@@ -770,7 +778,7 @@ export const useProductSizes = (productId: string | undefined) => {
         // generate-skus). sizesOf drops sizes turned OFF in Modular /
         // pos_active so they vanish from the picker (Chairman 2026-06-01).
         if (mfgRow.model_id) {
-          const siblings = await fetchMfgCatalog({ modelId: mfgRow.model_id }, qc);
+          const siblings = (mfgRow.model_id === modelId ? ahead : null) ?? await fetchMfgCatalog({ modelId: mfgRow.model_id }, qc);
           const rows = sizesOf(siblings, allowed);
           if (rows.length > 0) return rows;
         }
@@ -857,7 +865,7 @@ export const useCategoriesAll = () =>
   useQuery({
     queryKey: ['categories_all'],
     staleTime: 5 * 60_000,
-    queryFn: async (): Promise<CategoryRow[]> => {
+    ...withLastAnswer(async (ask): Promise<CategoryRow[]> => {
       // Houzs GET /categories → { categories: CategoryRow[] } (camelCase,
       // already {id,label,icon,tbc,sortOrder}).
       // Post-cutover normalize: Houzs's scm.categories.id is company-prefixed
@@ -868,11 +876,11 @@ export const useCategoriesAll = () =>
       // compare against unprefixed lowercase ids. Strip the '2990-' prefix
       // here so sidebar ids match product buckets. POS is 2990-only
       // (VITE_HOUZS_COMPANY_ID=2 baked at build); safe to hardcode the prefix.
-      const { categories } = await authedFetch<{ categories: CategoryRow[] }>('/categories');
+      const { categories } = await ask<{ categories: CategoryRow[] }>('/categories');
       return (categories ?? [])
         .map((c) => ({ ...c, id: c.id.replace(/^2990-/, '') }))
         .sort((a, b) => a.sortOrder - b.sortOrder);
-    },
+    }),
   });
 
 /* ─── Backend SKU Master catalog (mfg_products × product_models) ───────────
@@ -956,16 +964,16 @@ const MFG_CATEGORY_ID: Record<MfgCatalogCategory, string> = {
 const mfgCatalogQuery = {
     queryKey: ['mfg-catalog'],
     staleTime: 30_000,
-    queryFn: async (): Promise<MfgCatalogRow[]> => {
+    ...withLastAnswer(async (ask): Promise<MfgCatalogRow[]> => {
       // (P4.3) Ported to GET /pos-pools/mfg-catalog (no params) — the endpoint's
       // default view is pos_active=true regardless of status, matching this read's
       // original `.eq('pos_active', true)` with NO status filter, so a pos_active +
       // status=INACTIVE SKU still shows (greyed downstream). The product_models
       // join (id, name, photo_url, active) rides the same payload; SELLING-only
       // (basePriceSen = sell_price_sen, no base_price_sen fallback, #625 cost strip).
-      const rows = await fetchMfgCatalog();
+      const { products } = await ask<{ products: MfgCatalogApiRow[] }>('/pos-pools/mfg-catalog');
 
-      return rows
+      return (products ?? [])
         .map((r): MfgCatalogRow | null => {
           const m = Array.isArray(r.product_models) ? r.product_models[0] : r.product_models;
           // Hide SKUs whose Model is currently deactivated — commander's
@@ -995,7 +1003,7 @@ const mfgCatalogQuery = {
           } satisfies MfgCatalogRow;
         })
         .filter((r): r is MfgCatalogRow => r !== null);
-    },
+    }),
 } as const;
 
 export const useMfgCatalog = () =>

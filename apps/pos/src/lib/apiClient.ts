@@ -187,8 +187,9 @@ export async function authedFetchRaw(path: string, init?: RequestInit, baseOverr
  *   overriding it breaks the multipart parse on the Worker (PR #98).
  * - 204 and empty bodies resolve to `undefined` so `authedFetch<void>` callers
  *   (DELETE etc.) succeed instead of throwing on `JSON.parse('')` (PR #98).
+ * - `asSent` gets the answer's own text, for whoever keeps it (last-answer.ts).
  */
-export async function authedFetch<T>(path: string, init?: RequestInit, baseOverride?: string): Promise<T> {
+export async function authedFetch<T>(path: string, init?: RequestInit, baseOverride?: string, asSent?: (text: string) => void): Promise<T> {
   const res = await authedFetchRaw(path, init, baseOverride);
   if (!res.ok) {
     let detail = '';
@@ -198,5 +199,7 @@ export async function authedFetch<T>(path: string, init?: RequestInit, baseOverr
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   if (!text) return undefined as T;
-  return JSON.parse(text) as T;
+  const answer = JSON.parse(text) as T;
+  asSent?.(text);
+  return answer;
 }

@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import type { MfgCatalogRow } from '../lib/queries';
 
 const mocks = vi.hoisted(() => ({
-  catalog: { data: undefined as MfgCatalogRow[] | undefined, isLoading: true, error: null },
+  catalog: { data: undefined as MfgCatalogRow[] | undefined, isLoading: true, error: null, dataUpdatedAt: 1 },
+  categoriesLoading: false,
   marketing: vi.fn(() => ({ data: { requests: [{ status: 'pending' }] } })),
   addConfigured: vi.fn(),
   stories: undefined as unknown, storiesLoading: false,
@@ -15,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../lib/queries', () => ({
   useMfgCatalog: () => mocks.catalog,
   useMfgCatalogRealtime: () => undefined,
-  useCategoriesAll: () => ({ data: [
+  useCategoriesAll: () => (mocks.categoriesLoading ? { isLoading: true } : { data: [
     { id: 'sofa', label: 'Sofas', tbc: false },
     { id: 'accessory', label: 'Accessories', tbc: false },
   ] }),
@@ -31,6 +32,7 @@ vi.mock('../lib/marketing-api', () => ({ useMarketingState: mocks.marketing }));
 vi.mock('../lib/product-story-api', () => ({ useStories: () => ({ data: mocks.stories, isLoading: mocks.storiesLoading }) }));
 vi.mock('../lib/ai-connector-api', () => ({ useAiMe: () => ({ data: mocks.ai }) }));
 vi.mock('../lib/apiClient', () => ({ IS_HOUZS: true, authedFetchRaw: vi.fn() }));
+vi.mock('../lib/last-answer', () => ({ isLastAnswer: (at: number) => at === 0 }));
 vi.mock('../lib/configurator-route', () => ({ preloadConfiguratorRoute: vi.fn() }));
 vi.mock('../components/Topbar', () => ({ Topbar: () => null }));
 vi.mock('../components/CustomerOrderFab', () => ({ CustomerOrderFab: () => null }));
@@ -54,6 +56,8 @@ const renderCatalog = () => render(<MemoryRouter><Catalog /></MemoryRouter>);
 beforeEach(() => {
   mocks.catalog.data = undefined;
   mocks.catalog.isLoading = true;
+  mocks.catalog.dataUpdatedAt = 1;
+  mocks.categoriesLoading = false;
   mocks.stories = undefined;
   mocks.storiesLoading = false;
   mocks.ai = undefined;
@@ -138,6 +142,26 @@ describe('Catalog loading', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'atelier' } });
     expect(screen.queryByText('BELLA')).toBeNull();
     expect(screen.getByText('ADDA')).toBeInTheDocument();
+  });
+
+  it('waits for the categories too: without them no card is in one', () => {
+    mocks.catalog.data = [row('ADDA')];
+    mocks.catalog.isLoading = false;
+    mocks.categoriesLoading = true;
+    renderCatalog();
+    expect(screen.getByText('Loading catalog…')).toBeInTheDocument();
+    expect(screen.queryByText('No pieces match.')).toBeNull();
+  });
+
+  it('does not add an accessory at the price of the last visit: its page asks for today’s', () => {
+    mocks.catalog.data = [row('Cushion', 'ACCESSORY')];
+    mocks.catalog.isLoading = false;
+    mocks.catalog.dataUpdatedAt = 0;
+    const Where = () => <output>{useLocation().pathname}</output>;
+    render(<MemoryRouter initialEntries={['/catalog']}><Catalog /><Where /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: /Cushion.*Add/ }));
+    expect(mocks.addConfigured).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('/configure/Cushion');
   });
 
   it('preserves SKU search, category filtering and direct-add accessories', () => {

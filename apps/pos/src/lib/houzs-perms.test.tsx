@@ -100,6 +100,13 @@ describe('useMaintainAccess — a Houzs Title rename must not switch Maintain of
     expect(result.current.isLoading).toBe(true);
   });
 
+  it('does not hold a "yes" of one of them back for the other', async () => {
+    staffResult.isLoading = true;
+    stubMe({ permissions: ['*'], scm_config_writer: true });
+    const { result } = render();
+    await waitFor(() => expect(result.current).toEqual({ canMaintain: true, isLoading: false }));
+  });
+
   it('survives an /auth/me blip without throwing the page', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
     const { result } = render();

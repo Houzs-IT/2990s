@@ -263,10 +263,12 @@ export function useMaintainAccess(): { canMaintain: boolean; isLoading: boolean 
 
   /* Both reads must settle before a "no" is trustworthy — MaintainGate
      redirects on !canMaintain, and bouncing on "not answered yet" would kick a
-     legitimate holder back to the catalogue on every hard load of the URL. */
-  const isLoading = staff.isLoading || (IS_HOUZS && houzs.isLoading);
+     legitimate holder back to the catalogue on every hard load of the URL.
+     A "yes" from either is one already, and need not wait for the other. */
+  const canMaintain = byRole || byPerm;
+  const isLoading = !canMaintain && (staff.isLoading || (IS_HOUZS && houzs.isLoading));
 
-  return { canMaintain: byRole || byPerm, isLoading };
+  return { canMaintain, isLoading };
 }
 
 /**

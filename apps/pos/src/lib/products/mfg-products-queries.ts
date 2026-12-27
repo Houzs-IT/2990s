@@ -8,11 +8,13 @@
 //   - mutations invalidate the relevant cache keys
 // ----------------------------------------------------------------------------
 
+import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MaintPoolEntry, PosTierPrices, SofaPriceTier } from '@2990s/shared';
 import type { SeatHeightPrice } from '@2990s/shared/pos/seat-height-selling';
 import type { MaintenanceConfig, MaintenanceHistoryRow, PricedOption } from '@2990s/shared/pos/product-models';
 import { authedFetch } from '../apiClient';
+import { isLastAnswer, withLastAnswer } from '../last-answer';
 import { bodyOf, skuAfter, undoOf, type SkuChange } from './sku-prices';
 
 /* ────────────────────────── Types ────────────────────────────────────── */
@@ -68,6 +70,7 @@ export type MfgProductRow = {
      them). Columns still exist on the DB; UI / CSV no longer expose. */
   /** Free-text brand label — mainly used for MATTRESS SKUs. */
   branding: string | null;
+  barcode?: string | null;
   sub_assemblies: unknown;
   pieces: unknown;
   /** Sofa-only: flat array of `{ height, priceSen, tier? }` from seat_height_prices
@@ -98,38 +101,25 @@ export type MaintenanceResolved = {
 
 /* ────────────────────────── Hooks ────────────────────────────────────── */
 
-const skusQuery = (category?: MfgCategory, search?: string) => ({
-  queryKey: ['mfg-products', category ?? 'all', search ?? ''],
-  queryFn: async () => {
-    const params = new URLSearchParams();
-    if (category) params.set('category', category);
-    if (search) params.set('search', search);
-    const res = await authedFetch<{ products: MfgProductRow[] }>(
-      `/mfg-products${params.toString() ? `?${params.toString()}` : ''}`,
-    );
-    return res.products;
-  },
-});
+const skusQuery = {
+  queryKey: ['mfg-products', 'all'],
+  // It has the costs in it, so it stays on this device only while they are signed in.
+  ...withLastAnswer(async (ask): Promise<MfgProductRow[]> => (await ask<{ products: MfgProductRow[] }>('/mfg-products')).products, { mine: true }),
+};
 
-export function useMfgProducts(opts?: {
-  category?: MfgCategory;
-  search?: string;
-  /**
-   * Task #102 — Optional gate so search-as-you-type callers (SoLineCard's
-   * product picker) can avoid firing one query per keystroke. Defaults to
-   * `true` so existing callers (list pages, stock-take seeders, supplier
-   * detail product attach modal) keep their eager behaviour.
-   *
-   * Typical search-as-you-type usage:
-   *   useMfgProducts({
-   *     search: debouncedQ,
-   *     enabled: showPicker && debouncedQ.trim().length >= 2,
-   *   });
-   */
-  enabled?: boolean;
-}) {
-  return useQuery({
-    ...skusQuery(opts?.category, opts?.search),
+/** The SKUs of a category that have this text in what Houzs's own search looks through. */
+export function skusShown(skus: readonly MfgProductRow[], category?: MfgCategory, search = ''): MfgProductRow[] {
+  const text = search.trim().toLowerCase();
+  return skus.filter((s) => (!category || s.category === category)
+    && (!text || [s.code, s.name, s.description, s.barcode].some((x) => x?.toLowerCase().includes(text))));
+}
+
+/** Every SKU is one download, and a category or a search is cut from it here. Asking Houzs for
+ *  each chip and each letter typed made SKU Master wait for rows the tablet already had, up to
+ *  two seconds a time (owner 2026-12-27). */
+export function useMfgProducts(opts?: { category?: MfgCategory; search?: string; enabled?: boolean }) {
+  const { data: all, dataUpdatedAt, isLoading, isSuccess, isError, error, refetch } = useQuery({
+    ...skusQuery,
     enabled: opts?.enabled ?? true,
     staleTime: 30_000,
     // Surface schema-missing errors (HTTP 500 'relation does not exist')
@@ -138,6 +128,10 @@ export function useMfgProducts(opts?: {
     retry: 1,
     retryDelay: 800,
   });
+  const { category, search } = opts ?? {};
+  const data = useMemo(() => all && (category || search ? skusShown(all, category, search) : all), [all, category, search]);
+  /** `old`: still what this device was told the last time. Not for saving from yet: a sofa's prices go back as a whole. */
+  return { data, old: isLastAnswer(dataUpdatedAt), isLoading, isSuccess, isError, error, refetch };
 }
 
 export function useUpdateMfgProductPrices() {
@@ -169,8 +163,14 @@ export function useUpdateMfgProductPrices() {
         body: JSON.stringify(body),
       });
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['mfg-products'] });
+    onSuccess: (_, { id, code, name, branding, seatHeightPrices, sellPriceSen, pwpPriceSen, posTierPrices }) => {
+      // The row shows what was saved from now on: scrolled out of sight and back, it is drawn
+      // from the list again, which Houzs answers a moment later.
+      qc.setQueryData<MfgProductRow[]>(skusQuery.queryKey, (all) => all?.map((r) => (r.id === id ? {
+        ...skuAfter(r, { seatHeightPrices, sellPriceSen, pwpPriceSen: pwpPriceSen ?? undefined, posTierPrices }),
+        ...(code !== undefined ? { code } : {}), ...(name !== undefined ? { name } : {}), ...(branding !== undefined ? { branding } : {}),
+      } : r)));
+      void qc.invalidateQueries({ queryKey: ['mfg-products'] });
     },
   });
 }
@@ -188,8 +188,7 @@ export function useSaveSkuPrices(onSaved?: (done: number) => void) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (changes: readonly SkuChange[]): Promise<{ undo: SkuChange[]; error: Error | null }> => {
-      const all = skusQuery();
-      const rows = new Map((await qc.fetchQuery({ ...all, staleTime: 0 })).map((r) => [r.id, r]));
+      const rows = new Map((await qc.fetchQuery({ ...skusQuery, staleTime: 0 })).map((r) => [r.id, r]));
       const undo: SkuChange[] = [];
       try {
         for (const change of changes) {
@@ -201,7 +200,7 @@ export function useSaveSkuPrices(onSaved?: (done: number) => void) {
           onSaved?.(undo.length);
           const after = skuAfter(sku, body);
           rows.set(sku.id, after);
-          qc.setQueryData<MfgProductRow[]>(all.queryKey, (old) => old?.map((r) => (r.id === sku.id ? after : r)));
+          qc.setQueryData<MfgProductRow[]>(skusQuery.queryKey, (old) => old?.map((r) => (r.id === sku.id ? after : r)));
         }
         return { undo, error: null };
       } catch (error) {
