@@ -874,6 +874,18 @@
   .dialogPanel button { min-height: 44px; }
 }
 
+/* A Sofa Accessory's colour (owner 2026-12-27): the page's cream, not a white block,
+   with the choices as cards on it. */
+.colourPanel { background: var(--c-cream); border: 1px solid var(--line); box-shadow: 0 12px 32px rgba(34, 31, 32, .14); }
+.asSofa {
+  appearance: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  width: 100%; min-height: 52px; padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 12px;
+  background: #fff; color: var(--c-ink); font: 600 14px/1.3 var(--font-sans); text-align: left; cursor: pointer;
+}
+.asSofa:hover { border-color: var(--line-strong); }
+.asSofa[aria-pressed='true'] { border-color: var(--c-orange); box-shadow: 0 0 0 3px rgba(232, 107, 58, .18); }
+.asSofa > span { color: var(--fg-soft); font-weight: 400; font-size: 13px; text-align: right; }
+
 @keyframes phoneSheetEnter { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes phoneCanvasEnter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) {

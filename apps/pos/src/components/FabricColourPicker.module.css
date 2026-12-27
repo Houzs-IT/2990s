@@ -96,6 +96,26 @@
   box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--c-orange);
 }
 
+/* Fabric, then its colours (owner 2026-12-27): the fabrics are cards on the window,
+   the colours smaller cards inside a box that belongs to the fabric chosen. */
+.stepFabrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 8px; }
+.stepFabrics .fabricChip, .stepColour { background: #fff; border: 1.5px solid var(--line); }
+.stepFabrics .fabricChip:hover, .stepColour:hover { border-color: var(--line-strong); }
+.stepFabrics .fabricChip { min-width: 0; padding: 12px 14px; }
+.stepFabrics .fabricName { font-size: 15px; font-weight: 700; }
+.stepFabrics .fabricChipOn, .stepFabrics .fabricChipOn:hover { background: var(--c-burnt); border-color: var(--c-burnt); box-shadow: none; }
+.stepFabrics .fabricChipOn .fabricName, .stepFabrics .fabricChipOn .fabricMeta { color: #fff; }
+.stepColours { padding: 14px; border-radius: 14px; background: rgba(227, 208, 166, .32); }
+.stepHead { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+.stepGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
+.stepColour {
+  appearance: none; display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  min-width: 0; min-height: 52px; padding: 8px 10px; border-radius: 10px; text-align: left; cursor: pointer;
+}
+.stepColour[aria-pressed='true'], .stepColour[aria-pressed='true']:hover { border-color: var(--c-orange); box-shadow: 0 0 0 3px rgba(232, 107, 58, .18); }
+.stepName { overflow-wrap: anywhere; font-family: var(--font-sans); font-size: 13px; font-weight: 600; line-height: 1.25; color: var(--c-ink); }
+.stepSwatch { width: 100%; height: 22px; margin-bottom: 4px; border: 1px solid rgba(34, 31, 32, .2); border-radius: 6px; }
+
 @media (max-width: 767px) {
   .fabricChip { min-height: 44px; max-width: 100%; }
   .fabricChipOn:hover { border-color: var(--c-orange); } /* a finger leaves the hover behind */

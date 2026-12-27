@@ -41,7 +41,7 @@ const ADDON_CFG = { sofaTier2Delta: 125, sofaTier3Delta: 250, bedframeTier2Delta
 
 /* Controlled like the Configurator: the host owns fabricSel so chip taps
    round-trip through onChange / onClear. */
-const Host = ({ onSel, sofaTierExtraRM, grid }: { onSel?: (s: FabricSelection | null) => void; sofaTierExtraRM?: (tier: SofaPriceTier) => number | null; grid?: boolean }) => {
+const Host = ({ onSel, sofaTierExtraRM, grid, stepped }: { onSel?: (s: FabricSelection | null) => void; sofaTierExtraRM?: (tier: SofaPriceTier) => number | null; grid?: boolean; stepped?: boolean }) => {
   const [sel, setSel] = useState<FabricSelection | null>(null);
   const update = (next: FabricSelection | null) => { setSel(next); onSel?.(next); };
   return (
@@ -57,6 +57,7 @@ const Host = ({ onSel, sofaTierExtraRM, grid }: { onSel?: (s: FabricSelection | 
       optional
       onClear={() => update(null)}
       grid={grid}
+      stepped={stepped}
     />
   );
 };
@@ -169,5 +170,18 @@ describe('FabricColourPicker — in a window of a phone (owner 2026-12-27)', () 
     fireEvent.click(screen.getByRole('button', { name: /^Confirm later/ }));
     expect(seen.at(-1)).toBeNull();
     expect(screen.queryByText('Colour')).not.toBeInTheDocument();
+  });
+});
+
+describe('FabricColourPicker — stepped, in a window of its own (owner 2026-12-27)', () => {
+  it('shows a fabric\'s colours in a box named after it, once it is chosen', () => {
+    const seen: Array<FabricSelection | null> = [];
+    render(<Host stepped onSel={(s) => seen.push(s)} />);
+    expect(screen.getByText('Choose a fabric to see its colours.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^EZ/ }));
+    expect(screen.getByRole('region', { name: 'EZ colours' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'HOME-03 Grey' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'EZ-007 Sand' }));
+    expect(seen.at(-1)).toMatchObject({ fabricId: 'fab-ez', colourId: 'EZ-007', colourLabel: 'EZ-007 Sand' });
   });
 });
