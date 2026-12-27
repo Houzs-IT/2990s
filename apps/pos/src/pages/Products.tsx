@@ -148,6 +148,7 @@ import { emptySpecialAddon, oaSlugify, usedOnOrders } from '../lib/products/addo
 import { PwpRulesTab } from '../components/products/PwpRulesTab';
 import { CampaignPromosTab } from '../components/products/CampaignPromosTab';
 import { RuleTargetPicker, finalizeRuleTargets } from '../components/products/RuleTargetPicker';
+import { ProductPhoto } from '../components/ProductPhoto';
 import { ACCESSORY_COMBO_TARGET_NOTICE, hasUnsupportedComboTargets } from '../lib/sofa-combo-rule-support';
 import { useSofaCombos } from '../lib/products/sofa-combos-queries';
 import { lazyScreen } from '../lib/lazy-page';
@@ -1058,7 +1059,7 @@ const ProductModelsReadonlyList = ({ mode }: { mode: ProductsMode }) => {
                     }}
                   >
                     {m.photo_url ? (
-                      <img
+                      <ProductPhoto
                         /* Share the Catalog resolver so photos use the active
                            Houzs / legacy API, matching the model data source. */
                         src={resolvePhotoUrl(m.photo_url) ?? ''}

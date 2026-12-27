@@ -1,4 +1,5 @@
 import { useCatalog, useMfgCatalog } from '../lib/queries';
+import { photoAt } from './ProductPhoto';
 import styles from './ProductThumb.module.css';
 
 const initialOf = (name: string): string =>
@@ -36,7 +37,7 @@ export const ProductThumb = ({ productId, name, className }: {
   return (
     <div
       className={`${styles.thumb}${className ? ` ${className}` : ''}`}
-      style={photo ? { backgroundImage: `url(${photo})` } : undefined}
+      style={photo ? { backgroundImage: `url(${photoAt(640, photo)})` } : undefined}
       aria-hidden="true"
     >
       {!photo && <span className={styles.fallback}>{initialOf(name)}</span>}
