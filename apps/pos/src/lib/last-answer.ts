@@ -8,8 +8,11 @@
 //    has costs) is `mine`: kept for whoever is signed in, gone when they sign out.
 //  · To look at, not to save from: whatever sends back what it shows, or pays by it, waits for
 //    the new answer (isLastAnswer).
+//  · A new version of the POS may read a field that an answer from before it does not have. A screen
+//    that fails on one starts again without them (LastAnswerGuard).
 //  · It is in the browser's Cache storage, which index.html empties when the app comes up blank.
 
+import { Component, type ReactNode } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { authedFetch } from './apiClient';
 import { getHouzsStaffId, lastAnswersOf } from './houzsSession';
@@ -51,6 +54,9 @@ const storeFor = (mine: boolean | undefined): string | null => {
 /** The same answer comes in twice a minute while a screen is open: written down once. */
 const written = new Map<string, string>();
 
+/** A screen has failed on one: none is shown again until the POS is opened afresh. */
+let failed = false;
+
 function keep(url: string, text: string, mine: boolean | undefined): void {
   const store = storeFor(mine);
   if (!store || written.get(url) === text) return;
@@ -85,7 +91,7 @@ export function withLastAnswer<T>(read: (ask: Ask) => Promise<T>, { mine, server
       return (await kept.json()) as A;
     });
     // The new answer may have been the quicker one.
-    if (client.getQueryData(queryKey) !== undefined) return;
+    if (failed || client.getQueryData(queryKey) !== undefined) return;
     shown.add(at);
     client.setQueryData(queryKey, data, { updatedAt: at });
   };
@@ -95,4 +101,31 @@ export function withLastAnswer<T>(read: (ask: Ask) => Promise<T>, { mine, server
     return queryFn();
   };
   return { queryFn, persister };
+}
+
+/**
+ * Around the screens. One that fails while it shows a last answer most likely fails on that: they are
+ * all forgotten, and it starts again as if nothing had been kept. Any other failure goes on to the router.
+ */
+export class LastAnswerGuard extends Component<{ client: QueryClient; children: ReactNode }, { error?: unknown }> {
+  override state: { error?: unknown } = {};
+  static getDerivedStateFromError(error: unknown) { return { error }; }
+
+  old() { return this.props.client.getQueryCache().findAll({ predicate: (q) => isLastAnswer(q.state.dataUpdatedAt) }); }
+
+  override componentDidCatch() {
+    const old = this.old();
+    if (!old.length) return;
+    failed = true;
+    written.clear();
+    for (const store of [storeFor(false), storeFor(true)]) if (store) caches.delete(store).catch(() => {});
+    for (const q of old) q.reset();
+    this.setState({ error: undefined });
+  }
+
+  override render() {
+    if (this.state.error === undefined) return this.props.children;
+    if (this.old().length) return null;
+    throw this.state.error;
+  }
 }

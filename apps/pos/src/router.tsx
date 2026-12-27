@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import { createBrowserRouter, Navigate, Outlet, ScrollRestoration } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { Login } from './pages/Login';
 import { SetPassword } from './pages/SetPassword';
 import { Catalog } from './pages/Catalog';
@@ -8,6 +9,7 @@ import { MaintainGate } from './components/MaintainGate';
 import { HrGate } from './components/HrGate';
 import { MarketingGate } from './components/MarketingGate';
 import { loadConfiguratorRoute } from './lib/configurator-route';
+import { LastAnswerGuard } from './lib/last-answer';
 import { lazyPage } from './lib/lazy-page';
 import { useAutoUpdate } from './lib/app-update';
 
@@ -65,13 +67,14 @@ function RouteFallback({ children = 'Loading…' }: { children?: string }) {
 function RootLayout() {
   /* A new version takes over between two screens, by reloading onto the next one. */
   const switching = useAutoUpdate();
+  const client = useQueryClient();
   return (
     <>
       <ScrollRestoration />
       {/* One Suspense boundary covers every lazyPage() route element below. */}
       {switching ? <RouteFallback>Updating to the latest version…</RouteFallback> : (
         <Suspense fallback={<RouteFallback />}>
-          <Outlet />
+          <LastAnswerGuard client={client}><Outlet /></LastAnswerGuard>
         </Suspense>
       )}
     </>

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { Component, type ReactNode } from 'react';
 
 vi.mock('./supabase', () => ({ supabase: {} }));
 
@@ -152,6 +152,57 @@ describe('the answer of the last visit', () => {
       await later(2_500);
     }
     expect(put).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('a screen that fails', () => {
+  /** What the router does with a failed screen: it says so in the screen's place. */
+  class Router extends Component<{ children: ReactNode }, { said?: string }> {
+    override state: { said?: string } = {};
+    static getDerivedStateFromError(e: Error) { return { said: `failed: ${e.message}` }; }
+    override render() { return this.state.said ?? this.props.children; }
+  }
+  function show(pos: Pos, Screen: (p: { data: { names: string[]; hues: string[] } }) => ReactNode) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    clients.push(qc);
+    const read = pos.withLastAnswer((ask) => ask<{ names: string[]; hues: string[] }>('/names'));
+    const Page = () => {
+      const { data } = useQuery({ queryKey: ['names'], staleTime: 30_000, ...read });
+      return data ? <Screen data={data} /> : 'Loading…';
+    };
+    return render(<QueryClientProvider client={qc}><Router><pos.LastAnswerGuard client={qc}><Page /></pos.LastAnswerGuard></Router></QueryClientProvider>).container;
+  }
+  beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('on an answer from before a deploy starts again without it', async () => {
+    screen(await open(T));
+    await answer({ names: ['annsa'] });
+    await later(2_500);
+    cleanup();
+
+    // The new version shows a field that the answers did not have until now.
+    const drawn = vi.fn();
+    const page = show(await open(T + HOUR), ({ data }) => { drawn(data); return data.hues.join(); });
+    await waitFor(() => expect(drawn).toHaveBeenCalledWith({ names: ['annsa'] }));
+    await later(50);
+    expect(page.textContent).toBe('Loading…');
+    expect([...store.stores.keys()]).toEqual([]);
+    answers.splice(0, answers.length - 1);
+    await answer({ names: ['annsa'], hues: ['sand'] });
+    expect(page.textContent).toBe('sand');
+    // The new one is kept for the next opening.
+    await later(2_500);
+    cleanup();
+    const next = show(await open(T + 2 * HOUR), ({ data }) => data.hues.join());
+    await waitFor(() => expect(next.textContent).toBe('sand'));
+  });
+
+  it('on today’s answer goes on to the router', async () => {
+    const page = show(await open(T), ({ data }) => data.hues.join());
+    await answer({ names: ['annsa'] });
+    expect(page.textContent).toMatch(/^failed: /);
+    expect(server).toHaveBeenCalledTimes(1);
   });
 });
 

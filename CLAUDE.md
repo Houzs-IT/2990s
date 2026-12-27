@@ -436,6 +436,9 @@ POS asked for everything again at each opening, category and letter typed.
 - 🔑 **It is for looking at.** What saves back what it shows, or pays by it, waits for the new answer
   (`isLastAnswer`): SKU Master's Edit Prices, the commission report, an accessory added from its card, a product's
   own page, Marketing's story list. Keeping one more list means checking every screen that reads it.
+- 🔑 **After a deploy the first answer a screen gets can be from before it**, without a field that was just added.
+  A screen that fails on it starts again without what was kept (`LastAnswerGuard` in `router.tsx`); one that only
+  reads the missing field as nothing shows that for a second.
 - 🔑 **`useMfgProducts` and `useProductModels` are one download each.** A category or a search is cut from it on
   the device; don't ask Houzs for `?category=` or `?search=` again.
 - 🔑 **A long table draws only the rows in sight** (`components/products/RowsInSight.tsx`). A row that scrolls
