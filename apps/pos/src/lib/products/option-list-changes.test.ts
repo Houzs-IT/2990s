@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { MaintenanceConfig, MaintenanceHistoryRow } from '../../../lib/products/mfg-products-queries';
-import { addOption, editOption, historyOf, laterSaves, removeOption, savesOf, stopOf, versionsOf, type ListVersions } from './option-list-changes';
+import { historyOf } from '../../components/products/phone/option-list-history';
+import type { MaintenanceConfig, MaintenanceHistoryRow } from './mfg-products-queries';
+import { addOption, editOption, laterSaves, removeOption, renamesIn, savesOf, savesOfDraft, stopOf, versionsOf, type ListVersions } from './option-list-changes';
 import { nameToKeep, optionName, optionTitle, optionValues, sizeToKeep, sizeWords } from './option-lists';
 
 /* The option lists are saved as one block, with a version that may wait for a later day.
@@ -120,6 +121,72 @@ describe('a change to an option list', () => {
     expect(() => addOption(LISTS, 'brandings', { name: 'Hilton' })).toThrow('HILTON is already in the list.');
     expect(() => editOption(LISTS, 'divanHeights', '8"', { name: '10"' })).toThrow('10″ is already in the list.');
     expect(() => editOption(LISTS, 'divanHeights', '12"', { sellingPriceSen: 1 })).toThrow('12″ is no longer in the list.');
+  });
+});
+
+/* The tablet: Edit opens all the lists as they are today, and Save sends every change at once. */
+describe('what the tablet saves', () => {
+  const price = (config: MaintenanceConfig, name: string, sen: number) => editOption(config, 'divanHeights', name, { sellingPriceSen: sen });
+
+  it('is the draft as it stands when nothing waits, and nothing when nothing was changed', () => {
+    const draft = { ...price(LISTS, '8"', 9000), gaps: ['6"', '4"', '9"'], brandings: [] };
+    expect(savesOfDraft(nothingWaits, TODAY, LISTS, draft)).toEqual([{ effectiveFrom: TODAY, config: draft }]);
+    expect(savesOfDraft(twoWait, TODAY, LISTS, copy(LISTS))).toEqual([]);
+  });
+
+  it('leaves a list nobody touched as it is, odd entries and all', () => {
+    const twice = { ...LISTS, gaps: ['4"', '4"', '6"', ''] };
+    const waits: ListVersions = { now: LISTS, waiting: [{ day: '2027-01-01', config: twice, waiting: true, ids: ['a'] }] };
+    expect(savesOfDraft(waits, TODAY, LISTS, price(LISTS, '8"', 9000))[0]!.config.gaps).toBe(twice.gaps);
+  });
+
+  it('goes into every version that waits, for all the lists that were changed', () => {
+    const draft = { ...price(LISTS, '8"', 9000), sofaSizes: ['24', '28', '30', 'Flat'], brandings: ['HILTON', '2990S'] };
+    const saves = savesOfDraft(twoWait, TODAY, LISTS, draft);
+    expect(saves.map((s) => s.effectiveFrom)).toEqual(['2027-02-01', '2027-01-01', TODAY]);
+    expect(saves[0]!.config).toEqual({ ...price(february, '8"', 9000), sofaSizes: draft.sofaSizes, brandings: draft.brandings });
+    expect(saves[1]!.config).toEqual({ ...price(january, '8"', 9000), sofaSizes: draft.sofaSizes, brandings: draft.brandings });
+    expect(saves[2]!.config).toEqual(draft);
+  });
+
+  it('counts before what already waits for the same day, and leaves the rest of that day', () => {
+    const [, first] = savesOfDraft(twoWait, '2027-01-01', LISTS, price(LISTS, '10"', 35000));
+    expect(first).toEqual({ effectiveFrom: '2027-01-01', config: price(january, '10"', 35000) });
+    const saves = savesOfDraft(twoWait, '2027-01-15', LISTS, price(LISTS, '8"', 9000));
+    expect(saves).toEqual([
+      { effectiveFrom: '2027-02-01', config: price(february, '8"', 9000) }, { effectiveFrom: '2027-01-15', config: price(january, '8"', 9000) },
+    ]);
+  });
+
+  it('keeps what someone else saved while the draft was open', () => {
+    const now = { ...price(LISTS, '16"', 41000), brandings: ['HILTON', 'SEALY'] };
+    const [save] = savesOfDraft({ now, waiting: [] }, TODAY, LISTS, { ...price(LISTS, '8"', 9000), brandings: ['HILTON', '2990S'] });
+    expect(save!.config).toEqual({ ...price(price(LISTS, '16"', 41000), '8"', 9000), brandings: ['HILTON', 'SEALY', '2990S'] });
+  });
+
+  it('brings a new order and a new name into a version that has another price', () => {
+    const [ten, eight, sixteen] = [LISTS.divanHeights[1]!, LISTS.divanHeights[0]!, LISTS.divanHeights[2]!];
+    const moved = savesOfDraft(twoWait, TODAY, LISTS, { ...LISTS, divanHeights: [ten, eight, sixteen] });
+    expect(moved.map((s) => s.config.divanHeights.map((o) => [o.value, o.sellingPriceSen]))).toEqual([
+      [['10"', 29000], ['8"', undefined], ['16"', 39000]], [['10"', 29000], ['8"', undefined], ['16"', 39000]], [['10"', 19000], ['8"', undefined], ['16"', 39000]],
+    ]);
+    const draft = { ...LISTS, divanHeights: [eight, { ...ten, value: '10.5"' }, sixteen] };
+    expect(renamesIn('divanHeights', LISTS, draft)).toEqual([{ from: '10"', to: '10.5"' }]);
+    expect(savesOfDraft(twoWait, TODAY, LISTS, draft).map((s) => at(s.config, '10.5"')?.sellingPriceSen)).toEqual([29000, 29000, 19000]);
+  });
+
+  it('takes an entry out everywhere, and one put in stays where it was put', () => {
+    const saves = savesOfDraft(twoWait, TODAY, LISTS, { ...LISTS, gaps: ['3"', '4"', '6"'] });
+    expect(saves.map((s) => s.config.gaps)).toEqual([['3"', '4"', '6"', '7"'], ['3"', '4"', '6"', '7"'], ['3"', '4"', '6"']]);
+  });
+
+  it('has nothing left to rename when Houzs has renamed a compartment in every version', () => {
+    const named = (config: MaintenanceConfig, description?: string): MaintenanceConfig => ({
+      ...config, sofaCompartments: ['1A(LHF)', 'CORNER'], sofaCompartmentMeta: { CORNER: { ...LISTS.sofaCompartmentMeta!.CNR, ...(description ? { description } : {}) } },
+    });
+    const after: ListVersions = { now: named(LISTS), waiting: twoWait.waiting.map((w) => ({ ...w, config: named(w.config) })) };
+    expect(savesOfDraft(after, TODAY, LISTS, named(LISTS))).toEqual([]);
+    expect(savesOfDraft(after, TODAY, LISTS, named(LISTS, 'Corner, 95 cm')).map((s) => s.config.sofaCompartmentMeta!.CORNER!.description)).toEqual(['Corner, 95 cm', 'Corner, 95 cm', 'Corner, 95 cm']);
   });
 });
 

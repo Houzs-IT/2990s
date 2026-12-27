@@ -5,8 +5,8 @@ import { AskWindow, EditWindow } from './EditWindow';
 import { BigField, StartsField, TextField } from './fields';
 import { CompartmentPhoto } from './CompartmentPhoto';
 import { isEmpty, useDraft } from './draft';
-import { listsOn, type ListVersions, type OptionEdit } from './option-list-changes';
-import { entriesOf, entryName, listInfo, nameToKeep, optionName, optionTitle, optionValues, sizeToKeep, sizeWords, OPTION_LISTS, type OptionListKey, type OptionValues } from './option-lists';
+import { listsOn, type ListVersions, type OptionEdit } from '../../../lib/products/option-list-changes';
+import { entriesOf, entryName, listInfo, nameToKeep, optionName, optionTitle, optionValues, sizeToKeep, sizeWords, OPTION_LISTS, type OptionListKey, type OptionValues } from '../../../lib/products/option-lists';
 import type { OptionListState } from './useOptionList';
 import { useSaid } from './useSaid';
 

@@ -119,6 +119,13 @@ export const SignaturePad = forwardRef<
     if (ctx) ctx.clearRect(0, 0, SIGN_W, signHeight);
   }, [signHeight]);
 
+  // The ink lives only in this canvas. Back on this step after leaving it, the pad is empty, and
+  // "signed" from before would send the order without a signature.
+  useEffect(() => {
+    onChange(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the pad opens
+  }, []);
+
   useImperativeHandle(ref, () => ({
     getDataUrl: () => {
       if (!hasInk || !canvasRef.current) return null;

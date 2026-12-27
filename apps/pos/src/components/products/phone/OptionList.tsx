@@ -6,7 +6,7 @@ import { PhoneHeader } from '../../phone/PhoneHeader';
 import { Row, RowList } from '../../phone/RowList';
 import { writeRm } from './BigPrice';
 import { ChangeHistory, WaitingNote } from './ChangeHistory';
-import { entriesOf, entryName, listInfo, optionName, optionTitle, optionValues, sizeWords, type OptionListKey } from './option-lists';
+import { entriesOf, entryName, listInfo, optionName, optionTitle, optionValues, sizeWords, type OptionListKey } from '../../../lib/products/option-lists';
 import { OptionListWindow } from './OptionListWindow';
 import { ListNote, ModulePicture, Page, ViewOnly, useBack, type PhonePageProps } from './parts';
 import { StayingTabs } from './StayingTabs';

@@ -1,13 +1,12 @@
-// What changing one option list saves. Houzs keeps all the lists of Special Add-ons and
-// Maintenance as ONE block, and a new version of it for every save. A version that waits for
-// a later day carries every list as it was when it was made, and takes the place of whatever
-// was changed in between. So a change goes into the version of its own day and into every one
-// that waits after it, and nothing else in any of them moves (owner 2026-12-27).
+// What changing the option lists saves, one at a time on a phone and any of them together on
+// the tablet. Houzs keeps all the lists of Special Add-ons and Maintenance as ONE block, and a
+// new version of it for every save. A version that waits for a later day carries every list as
+// it was when it was made, and takes the place of whatever was changed in between. So a change
+// goes into the version of its own day and into every one that waits after it, and nothing else
+// in any of them moves (owner 2026-12-27).
 import { maintEntryWithValue } from '@2990s/shared';
-import type { MaintenanceConfig, MaintenanceHistoryRow, PricedOption } from '../../../lib/products/mfg-products-queries';
-import { writeSen } from './BigPrice';
-import type { HistoryDay } from './HistoryWindow';
-import { entriesOf, entryName, listInfo, optionName, optionValues, sizeWords, type OptionEntry, type OptionListKey } from './option-lists';
+import type { MaintenanceConfig, MaintenanceHistoryRow, PricedOption } from './mfg-products-queries';
+import { entriesOf, entryName, listInfo, optionName, OPTION_LISTS, type OptionEntry, type OptionListKey } from './option-lists';
 
 type Fields = Record<string, unknown>;
 
@@ -89,13 +88,38 @@ export function savesOf(versions: ListVersions, day: string, list: OptionListKey
   return [...laterSaves(versions, day, list, was, is, renamed), { effectiveFrom: day, config: is }];
 }
 
+/** What was changed in one list on `day`, for the versions that wait after it. */
+export const laterSaves = (versions: ListVersions, day: string, list: OptionListKey, was: MaintenanceConfig, is: MaintenanceConfig, renamed?: Renamed): ListSave[] =>
+  later(versions, day, (theirs) => carry(list, was, is, theirs, renamed && [renamed]));
+
 /** The last day first, and the day of the change after them all: when a save fails halfway,
  *  saving again finds what is still missing. */
-export const laterSaves = (versions: ListVersions, day: string, list: OptionListKey, was: MaintenanceConfig, is: MaintenanceConfig, renamed?: Renamed): ListSave[] =>
-  versions.waiting.filter((w) => w.day > day).reverse().flatMap((w) => {
-    const config = carry(list, was, is, w.config, renamed);
+const later = ({ waiting }: ListVersions, day: string, bring: (theirs: MaintenanceConfig) => MaintenanceConfig): ListSave[] =>
+  waiting.filter((w) => w.day > day).reverse().flatMap((w) => {
+    const config = bring(w.config);
     return config === w.config ? [] : [{ effectiveFrom: w.day, config }];
   });
+
+/** What the tablet saves: its Edit opens all the lists as they are (`was`), and Save sends them
+ *  for one day with whatever was changed in any of them (`is`). On that day it counts before what
+ *  was waiting for it already. */
+export function savesOfDraft(versions: ListVersions, day: string, was: MaintenanceConfig, is: MaintenanceConfig): ListSave[] {
+  const lists = (Object.keys(OPTION_LISTS) as OptionListKey[]).map((list) => ({ list, renamed: renamesIn(list, was, is) }));
+  const bring = (from: MaintenanceConfig, to: MaintenanceConfig, theirs: MaintenanceConfig, mine: boolean) =>
+    lists.reduce((config, { list, renamed }) => carry(list, from, to, config, renamed, mine), theirs);
+  const before = listsOn(versions, day);
+  const after = bring(was, is, before, true);
+  return after === before ? [] : [...later(versions, day, (theirs) => bring(before, after, theirs, false)), { effectiveFrom: day, config: after }];
+}
+
+/** Entries that were given another name where they stand. */
+export function renamesIn(list: OptionListKey, was: MaintenanceConfig, is: MaintenanceConfig): Renamed[] {
+  const [had, has] = [entriesOf(was, list), entriesOf(is, list)].map((entries) => entries.map((e) => entryName(e).trim())) as [string[], string[]];
+  return had.flatMap((from, i) => {
+    const to = has[i];
+    return from && to && from !== to && !has.includes(from) && !had.includes(to) ? [{ from, to }] : [];
+  });
+}
 
 /** Takes back what one list would change on a day. What the other lists change that day stays. */
 export function stopOf(versions: ListVersions, day: string, list: OptionListKey): { saves: ListSave[]; /** The rows to delete, the one that counts last. */ drop: string[] } {
@@ -113,50 +137,61 @@ export function stopOf(versions: ListVersions, day: string, list: OptionListKey)
     Object.assign(back, { [key]: orNone(words, before[key]) });
   }
   const later = laterSaves(versions, day, list, at.config, back);
-  return sameLists(back, before) ? { saves: later, drop: at.ids } : { saves: [...later, { effectiveFrom: day, config: back }], drop: [] };
+  return same(back, before) ? { saves: later, drop: at.ids } : { saves: [...later, { effectiveFrom: day, config: back }], drop: [] };
 }
 
 /* ── bringing a change into another version ───────────────────────────────── */
 
-/** What was changed in one list from `was` to `is`, made to `theirs` too, except where that
- *  has a change of its own. The same object back: nothing to bring. */
-function carry(list: OptionListKey, was: MaintenanceConfig, is: MaintenanceConfig, theirs: MaintenanceConfig, renamed?: Renamed): MaintenanceConfig {
-  const names = byName(theirs, list);
-  if (renamed) {
-    if (!names.has(renamed.from) || names.has(renamed.to)) return theirs;
-    const rename = (config: MaintenanceConfig) => editOption(config, list, renamed.from, { name: renamed.to });
-    return carry(list, rename(was), is, rename(theirs));
-  }
-  const [had, has] = [byName(was, list), byName(is, list)];
-  const entries = entriesOf(theirs, list).flatMap((entry): OptionEntry[] => {
-    const [before, after] = [had.get(entryName(entry)), has.get(entryName(entry))];
-    if (before && !after) return [];
-    return [before && after && typeof entry !== 'string' ? carryFields(fieldsOf(before), fieldsOf(after), fieldsOf(entry)) as unknown as OptionEntry : entry];
-  });
-  const all = [...has.values()];
-  all.forEach((entry, i) => {
-    if (!had.has(entryName(entry)) && !names.has(entryName(entry))) entries.splice(i === all.length - 1 ? entries.length : i, 0, entry);
-  });
-  const next = { ...theirs, [list]: orNone(entries, theirs[list]) };
+/** What was changed in one list from `was` to `is`, made to `theirs` too, except where that has
+ *  a change of its own. With `mine` this one counts there too. The same object back: nothing to
+ *  bring. */
+function carry(list: OptionListKey, was: MaintenanceConfig, is: MaintenanceConfig, theirs: MaintenanceConfig, renamed: readonly Renamed[] = [], mine = false): MaintenanceConfig {
   const key = wordsKey(list);
+  if (same(is[list], was[list]) && (!key || same(is[key], was[key]))) return theirs;
+  const before = renamed.reduce((config, r) => renameOption(config, list, r), was);
+  const into = renamed.reduce((config, r) => renameOption(config, list, r), theirs);
+  const [had, has, have] = [byName(before, list), byName(is, list), byName(into, list)];
+  // What either side took out stays out.
+  const ours = [...has.keys()].filter((n) => have.has(n) || !had.has(n));
+  const own = [...have.keys()].filter((n) => has.has(n) || !had.has(n));
+  const sameOrder = same([...had.keys()].filter((n) => have.has(n)), [...have.keys()].filter((n) => had.has(n)));
+  const entries = same(into[list], before[list]) ? entriesOf(is, list) : (sameOrder ? woven(ours, own) : woven(own, ours)).map((name) => {
+    const [old, now, entry] = [had.get(name), has.get(name), have.get(name)];
+    if (!entry) return now!;
+    if (!now || typeof entry === 'string' || (!old && !mine)) return entry;
+    return carryFields(old ? fieldsOf(old) : {}, fieldsOf(now), fieldsOf(entry), mine) as unknown as OptionEntry;
+  });
+  const next = { ...into, [list]: orNone([...entries], theirs[list]) };
   if (key) {
     const words: Record<string, Fields> = { ...theirs[key] };
     for (const name of new Set([...Object.keys(was[key] ?? {}), ...Object.keys(is[key] ?? {})])) {
-      const said = carryFields(was[key]?.[name] ?? {}, is[key]?.[name] ?? {}, words[name] ?? {});
+      const said = carryFields(was[key]?.[name] ?? {}, is[key]?.[name] ?? {}, words[name] ?? {}, mine);
       if (Object.keys(said).length) words[name] = said; else delete words[name];
     }
     Object.assign(next, { [key]: orNone(words, theirs[key]) });
   }
-  return sameLists(next, theirs) ? theirs : next;
+  return same(next, theirs) ? theirs : next;
 }
 
-function carryFields(was: Fields, is: Fields, theirs: Fields): Fields {
+function carryFields(was: Fields, is: Fields, theirs: Fields, mine: boolean): Fields {
   const next = { ...theirs };
   for (const key of new Set([...Object.keys(was), ...Object.keys(is)])) {
-    if (is[key] === was[key] || theirs[key] !== was[key]) continue;
+    if (is[key] === was[key] || (!mine && theirs[key] !== was[key])) continue;
     if (is[key] === undefined) delete next[key]; else next[key] = is[key];
   }
   return next;
+}
+/** Not where the old name is not there, or the new one already is: Houzs renames a compartment itself. */
+export const renameOption = (config: MaintenanceConfig, list: OptionListKey, { from, to }: Renamed): MaintenanceConfig => {
+  const names = byName(config, list);
+  return names.has(from) && !names.has(to)
+    ? { ...config, [list]: entriesOf(config, list).map((e) => (entryName(e) === from ? maintEntryWithValue(e, to) : e)) } : config;
+};
+/** The first names in their order, and each one that only `others` has after the one it follows there. */
+function woven(names: readonly string[], others: readonly string[]): string[] {
+  const all = [...names];
+  others.forEach((name, i) => { if (!all.includes(name)) all.splice(i ? all.indexOf(others[i - 1]!) + 1 : 0, 0, name); });
+  return all;
 }
 const fieldsOf = (entry: OptionEntry): Fields => (typeof entry === 'string' ? { value: entry } : { ...entry });
 const byName = (config: MaintenanceConfig, list: OptionListKey) => new Map(entriesOf(config, list).map((e) => [entryName(e), e]));
@@ -166,44 +201,4 @@ const orNone = <T extends object>(value: T, had: unknown): T | undefined => (had
 /** The database gives the keys of an object back in another order. */
 const inOrder = (value: unknown): unknown => (Array.isArray(value) ? value.map(inOrder)
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, inOrder(v)])) : value);
-const sameLists = (a: MaintenanceConfig, b: MaintenanceConfig): boolean => JSON.stringify(inOrder(a)) === JSON.stringify(inOrder(b));
-
-/* ── History ──────────────────────────────────────────────────────────────── */
-
-/** What changed in one list on which day, the newest first. */
-export function historyOf(rows: readonly MaintenanceHistoryRow[], list: OptionListKey): HistoryDay[] {
-  const versions = versionsOf(rows);
-  return versions.flatMap((v, i) => {
-    const before = versions[i - 1]?.config;
-    const changes = before ? differences(list, before, v.config) : [];
-    return changes.length ? [{ id: v.day, day: v.day, waiting: v.waiting, changes }] : [];
-  }).reverse();
-}
-
-const WORDS = [['label', 'name'], ['dimensions', 'size'], ['description', 'description']] as const;
-
-function differences(list: OptionListKey, before: MaintenanceConfig, after: MaintenanceConfig): HistoryDay['changes'] {
-  const [had, has] = [entriesOf(before, list).map(entryName), entriesOf(after, list).map(entryName)];
-  const line = (what: string, was: string, now: string) => ({ what, was: was || '–', now: now || '–' });
-  const renamed = new Set<string>();
-  const kept = has.flatMap((name, i) => {
-    const called = optionName(list, name);
-    const now = optionValues(after, list, name)!;
-    // In the same place with another name: it was renamed.
-    const old = had.includes(name) ? name : had[i] !== undefined && !has.includes(had[i]) ? had[i] : undefined;
-    if (old === undefined) return [line(called, '', now.sellingPriceSen ? writeSen(now.sellingPriceSen) : 'Added')];
-    if (old !== name) renamed.add(old);
-    const was = optionValues(before, list, old)!;
-    return [
-      ...(old !== name ? [line('Name', optionName(list, old), called)] : []),
-      ...(was.sellingPriceSen !== now.sellingPriceSen ? [line(called, writeSen(was.sellingPriceSen ?? 0), writeSen(now.sellingPriceSen ?? 0))] : []),
-      ...(was.active !== now.active ? [line(called, was.active ? 'On' : 'Off', now.active ? 'On' : 'Off')] : []),
-      ...WORDS.filter(([field]) => was[field] !== now[field]).map(([field, word]) => line(`${called}, ${word}`, sizeWords(was[field]), sizeWords(now[field]))),
-    ];
-  });
-  const gone = had.filter((name) => !has.includes(name) && !renamed.has(name)).map((name) => {
-    const { sellingPriceSen } = optionValues(before, list, name)!;
-    return line(optionName(list, name), sellingPriceSen ? writeSen(sellingPriceSen) : '', 'Removed');
-  });
-  return [...kept, ...gone];
-}
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(inOrder(a)) === JSON.stringify(inOrder(b));

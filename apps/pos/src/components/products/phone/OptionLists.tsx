@@ -1,7 +1,7 @@
 import { useMaintenanceConfig } from '../../../lib/products/mfg-products-queries';
 import { PhoneHeader } from '../../phone/PhoneHeader';
 import { ListTitle, Row, RowList } from '../../phone/RowList';
-import { entriesOf, isOptionList, listInfo } from './option-lists';
+import { entriesOf, isOptionList, listInfo } from '../../../lib/products/option-lists';
 import { Page, ViewOnly, useBack, type PhonePageProps } from './parts';
 import styles from './OptionLists.module.css';
 

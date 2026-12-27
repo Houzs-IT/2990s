@@ -27,6 +27,7 @@ vi.mock('../lib/apiClient', async (original) => {
   };
 });
 
+import { authedFetch } from '../lib/apiClient';
 import { getSimulationSnapshot, resetSimulation } from '../simulation/api';
 import { OrderStatus } from './OrderStatus';
 
@@ -115,6 +116,36 @@ describe('an order on a phone', () => {
     expect(screen.getByLabelText('Delivery date')).toHaveValue('2099-02-20');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  /* Owner 2026-12-27: the old dates stay in their fields after Move back, and the next Save changes
+     sent them, which put the order straight back into production. */
+  it.each([['a phone', true], ['a tablet', false]])('saves an order that was moved back without its old dates, on %s', async (_size, isPhone) => {
+    phone = isPhone;
+    await authedFetch(`/mfg-sales-orders/${NO}`, { method: 'PATCH', body: JSON.stringify({ customerDeliveryDate: '2099-02-20', processingDate: '2099-01-20', address2: null, version: 1 }) });
+    const DATES = 'Moving back took these dates off the order. Move to Proceed puts them back.';
+    const save = () => screen.getByRole('button', { name: 'Save changes' });
+    board();
+    if (isPhone) fireEvent.click(await screen.findByRole('tab', { name: /^Proceed/ }));
+    await open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Move to Order placed' }));
+    expect(await screen.findByText(DATES)).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+
+    type('Full name *', 'Tan Mei Ling');
+    fireEvent.click(save());
+    await waitFor(() => expect(order().debtor_name).toBe('Tan Mei Ling'));
+    await waitFor(() => expect(save()).toBeDisabled());
+    expect(order()).toMatchObject({ customer_delivery_date: null, processing_date: null });
+    expect(screen.getByLabelText('Processing date')).toHaveValue('2099-01-20');
+
+    // A date changed by hand is saved again, and Move to Proceed sends both either way.
+    type('Delivery date', '2099-03-01');
+    expect(screen.queryByText(DATES)).not.toBeInTheDocument();
+    expect(save()).toBeEnabled();
+    type('Delivery date', '2099-02-20');
+    fireEvent.click(screen.getByRole('button', { name: /Move to Proceed/ }));
+    await waitFor(() => expect(order()).toMatchObject({ customer_delivery_date: '2099-02-20', processing_date: '2099-01-20' }));
   });
 
   it('closes with Back, and asks first when something is not saved', async () => {

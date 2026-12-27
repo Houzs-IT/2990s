@@ -2,7 +2,7 @@ import { useSearchParams } from 'react-router';
 import { MessageProvider } from '../../phone/Message';
 import { AddonOrders } from './AddonOrders';
 import { AddonProducts } from './AddonProducts';
-import { isOptionList } from './option-lists';
+import { isOptionList } from '../../../lib/products/option-lists';
 import { OptionList } from './OptionList';
 import { OptionLists } from './OptionLists';
 import type { PhonePageProps } from './parts';

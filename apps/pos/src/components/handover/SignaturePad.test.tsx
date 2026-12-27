@@ -32,6 +32,16 @@ describe('phone signature bitmap', () => {
     expect(handle.current?.getDataUrl()).toBeNull();
   });
 
+  it('is not signed when it opens: the ink of the last time is gone', () => {
+    const changed = vi.fn();
+    const { unmount } = render(<SignaturePad onChange={changed} />);
+    fireEvent.pointerDown(screen.getByLabelText('Customer signature pad'), { clientX: 160, clientY: 80, buttons: 1 });
+    expect(changed).toHaveBeenLastCalledWith(true);
+    unmount();
+    render(<SignaturePad onChange={changed} />);
+    expect(changed).toHaveBeenLastCalledWith(false);
+  });
+
   it('does not reset a signed bitmap when the viewport changes', () => {
     const changed = vi.fn();
     const { rerender } = render(<SignaturePad onChange={changed} />);

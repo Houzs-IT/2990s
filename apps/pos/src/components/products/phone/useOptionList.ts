@@ -1,19 +1,14 @@
 import { useMemo } from 'react';
-import { todayMY } from '@2990s/shared';
-import {
-  useDeleteMaintenanceConfigRow, useMaintenanceConfig, useMaintenanceConfigHistory, useRenameSofaCompartment, useSaveMaintenanceConfig, type MaintenanceConfig,
-} from '../../../lib/products/mfg-products-queries';
-import {
-  addOption, editOption, historyOf, laterSaves, removeOption, savesOf, stopOf, versionsOf, type ListSave, type ListVersions, type OptionEdit, type Renamed,
-} from './option-list-changes';
+import { useDeleteMaintenanceConfigRow, useRenameSofaCompartment, type MaintenanceConfig } from '../../../lib/products/mfg-products-queries';
+import { addOption, editOption, removeOption, savesOf, stopOf, versionsOf, type ListVersions, type OptionEdit, type Renamed } from '../../../lib/products/option-list-changes';
+import type { OptionListKey } from '../../../lib/products/option-lists';
+import { useListVersions } from '../../../lib/products/useListVersions';
 import { loadingNote } from './loadingNote';
-import type { OptionListKey } from './option-lists';
+import { historyOf } from './option-list-history';
 
-/** One option list: what is in it, what changed when, and its saves (./option-list-changes). */
+/** One option list: what is in it, what changed when, and its saves (lib/products/option-list-changes). */
 export function useOptionList(list: OptionListKey) {
-  const resolved = useMaintenanceConfig('master');
-  const history = useMaintenanceConfigHistory('master');
-  const { mutateAsync: post } = useSaveMaintenanceConfig();
+  const { resolved, history, fresh, save, readAgain, changePhoto } = useListVersions();
   const { mutateAsync: drop } = useDeleteMaintenanceConfigRow();
   const { mutateAsync: rename } = useRenameSofaCompartment();
   const now = resolved.data?.data;
@@ -21,15 +16,6 @@ export function useOptionList(list: OptionListKey) {
   const versions = useMemo((): ListVersions | null => (now ? { now, waiting: versionsOf(rows ?? []).filter((v) => v.waiting) } : null), [now, rows]);
   const days = useMemo(() => historyOf(rows ?? [], list), [rows, list]);
 
-  /** As Houzs has them this moment: someone else may have saved one since the page was opened. */
-  const fresh = async (): Promise<ListVersions> => {
-    const { data } = await resolved.refetch({ throwOnError: true });
-    if (!data?.data) throw new Error('The lists could not be read. Try again.');
-    const waiting = data.hasPendingPriceChange ? (await history.refetch({ throwOnError: true })).data?.history ?? [] : [];
-    return { now: data.data, waiting: versionsOf(waiting).filter((v) => v.waiting) };
-  };
-  const save = async (saves: readonly ListSave[]) => { for (const s of saves) await post({ scope: 'master', ...s }); };
-  const readAgain = () => Promise.all([resolved.refetch(), history.refetch()]);
   const change = async (day: string, make: (config: MaintenanceConfig) => MaintenanceConfig, renamed?: Renamed) => {
     await save(savesOf(await fresh(), day, list, make, renamed));
     await readAgain();
@@ -58,14 +44,7 @@ export function useOptionList(list: OptionListKey) {
       for (const id of ids) await drop(id);
       await readAgain();
     },
-    /** `send` puts a photo into today's version, or takes it out; the ones that wait get the same. */
-    changePhoto: async (send: () => Promise<unknown>) => {
-      const before = await fresh();
-      await send();
-      const after = await fresh();
-      await save(laterSaves(after, todayMY(), list, before.now, after.now));
-      await readAgain();
-    },
+    changePhoto,
   };
 }
 export type OptionListState = ReturnType<typeof useOptionList>;

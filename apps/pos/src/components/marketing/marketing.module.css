@@ -1175,6 +1175,24 @@
 
 /* What fills the screen stays clear of the camera and of the line at the bottom. */
 @media (max-width: 767px) {
+  /* Every tab and ⋯ are on the screen at once (owner 2026-12-27: the last ones ran off it).
+     Maintenance has no tab of its own here: ⋯, where it is opened, carries the line. */
+  .page { padding: 16px 16px calc(var(--edge-bottom) + 36px); }
+  .tabs { gap: 0; }
+  .tab { position: relative; flex: 1 1 0; min-width: 0; justify-content: center; padding: 8px 4px; font-size: 13px; line-height: 1.25; }
+  .tabBadge { position: absolute; top: 0; right: 0; padding: 1px 6px; }
+  .tabFromMore { display: none; }
+  .moreWrap { flex: none; display: flex; align-items: center; align-self: stretch; margin: 0 0 -1px; border-bottom: 2px solid transparent; }
+  .moreWrapOn { border-bottom-color: var(--c-orange); }
+  .moreBtn { width: 44px; height: 44px; }
+  .viewSeg { display: flex; width: 100%; }
+  .viewSegBtn { flex: 1 1 auto; justify-content: center; min-height: 40px; padding: 8px 6px; }
+  .viewSegBtn .icon { display: none; }
+  /* The sales tables are wider than a phone: each scrolls in its own card, and the page stays. */
+  .card20 { overflow-x: auto; }
+  .prodGrid, .segGrid { min-width: 460px; }
+  .prodGridMargin, .segGridMargin { min-width: 530px; }
+  .rosterGrid { min-width: 900px; }
   .drawerHead { padding-top: calc(var(--edge-top) + 8px); }
   .drawerFoot { padding-bottom: calc(var(--edge-bottom) + 4px); }
   /* Back, what it is for and Save in one row; the seat sizes scroll in the next. */

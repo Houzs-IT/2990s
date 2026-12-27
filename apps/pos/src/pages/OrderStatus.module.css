@@ -1346,6 +1346,8 @@
   font-size: var(--fs-12);
   color: var(--fg-muted);
 }
+/* Under both dates. */
+.datesOff { grid-column: 1 / -1; margin: 0; }
 .detailSaveBtn,
 .detailProceedBtn {
   display: inline-flex;

@@ -284,6 +284,17 @@
   line-height: 1;
   color: var(--fg);
 }
+/* The total moved after the payment was confirmed. */
+.amountMoved {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(232, 107, 58, 0.14);
+  color: var(--c-ink);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+.amountMoved strong { white-space: nowrap; }
 .amountInput::-webkit-outer-spin-button,
 .amountInput::-webkit-inner-spin-button {
   -webkit-appearance: none;

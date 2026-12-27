@@ -1646,12 +1646,17 @@ const OrderDetail = ({ order, isPhone, onClose }: {
   // Local edit state. Resync ONLY when switching orders, not on background
   // refetches of the same order — otherwise typing would get blown away.
   const [edited, setEdited] = useState<MyOrderRow>(() => ({ ...order, approvalCode: null }));
+  /* Moving back takes both dates off the order in Houzs. They stay in their fields for Move to
+     Proceed, and until one is changed by hand Save changes leaves them out: a Processing Date sends
+     the order straight back to production (owner 2026-12-27). */
+  const [offOrder, setOffOrder] = useState<Pick<MyOrderRow, 'processingDate' | 'deliveryDate'> | null>(null);
+  const datesWait = offOrder !== null && edited.processingDate === offOrder.processingDate && edited.deliveryDate === offOrder.deliveryDate;
   /* Resync on order switch. approvalCode is blanked every time: it is NOT a
      header field (absent from `dirty` + buildPatch) — it only feeds the NEXT
      payment's approval code. Seeding it from order.approval_code made a new
      payment silently inherit the PREVIOUS payment's terminal ref (Loo
      2026-06-09); the post-record onSuccess clears it for the same reason. */
-  useEffect(() => { setEdited({ ...order, approvalCode: null }); }, [order.id]);
+  useEffect(() => { setEdited({ ...order, approvalCode: null }); setOffOrder(null); }, [order.id]);
   /** The fields as they were last saved: `order` is the old one until the list is read again. */
   const [settled, setSettled] = useState<MyOrderRow | null>(null);
 
@@ -1676,8 +1681,7 @@ const OrderDetail = ({ order, isPhone, onClose }: {
   const paidSoFar = order.paid;
 
   // Earliest delivery date = order placed_at + 30 days (production + logistics
-  // window). Sales can't quote a date earlier than that — matches the
-  // "As fast as possible" default in the Handover Target Date step.
+  // window). Sales can't quote a date earlier than that.
   const minDeliveryDate = useMemo(() => {
     const placedAt = new Date(order.placedAt);
     placedAt.setDate(placedAt.getDate() + 30);
@@ -1799,11 +1803,10 @@ const OrderDetail = ({ order, isPhone, onClose }: {
     edited.customerPostcode !== order.customerPostcode ||
     edited.customerCity !== order.customerCity ||
     edited.customerState !== order.customerState ||
-    edited.deliveryDate !== order.deliveryDate ||
-    edited.processingDate !== order.processingDate;
+    (!datesWait && (edited.deliveryDate !== order.deliveryDate || edited.processingDate !== order.processingDate));
 
   // SO header PATCH body — camelCase keys per the API contract.
-  const buildPatch = (): Record<string, unknown> => {
+  const buildPatch = (withDates = !datesWait): Record<string, unknown> => {
     const patch: Record<string, unknown> = {
       debtorName: edited.customerName.trim() || null,
       phone: edited.customerPhone?.trim() || null,
@@ -1819,10 +1822,10 @@ const OrderDetail = ({ order, isPhone, onClose }: {
     // (it grandfathers an unchanged elapsed date only if we don't re-send it).
     // The Processing Date also triggers the backend's variant-completeness and
     // Processing ≤ Delivery checks, surfaced via the Save error line.
-    if (edited.deliveryDate !== order.deliveryDate) {
+    if (withDates && edited.deliveryDate !== order.deliveryDate) {
       patch.customerDeliveryDate = edited.deliveryDate || null;
     }
-    if (edited.processingDate !== order.processingDate) {
+    if (withDates && edited.processingDate !== order.processingDate) {
       // Both payload spellings — see soProcessingDatePayload. Houzs's header
       // PATCH map lost `internalExpectedDd` in the 0286 rename, so the legacy
       // key alone was accepted and then silently dropped: the date never
@@ -1968,7 +1971,7 @@ const OrderDetail = ({ order, isPhone, onClose }: {
         // Houzs proceeds an order only when a Processing Date is in the patch
         // (proceededAt is ignored), so send it even when unchanged.
         body: JSON.stringify({
-          ...buildPatch(),
+          ...buildPatch(true),
           ...soProcessingDatePayload(edited.processingDate || null),
           version: await currentVersion(),
         }),
@@ -2001,8 +2004,7 @@ const OrderDetail = ({ order, isPhone, onClose }: {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['my-orders'] });
-      // The dates are off the order now and still in the fields, to set again: nobody typed them.
-      if (!dirty) setSettled(edited);
+      if (edited.processingDate) setOffOrder({ processingDate: edited.processingDate, deliveryDate: edited.deliveryDate });
       done('Back in Order placed');
     },
   });
@@ -2386,6 +2388,11 @@ const OrderDetail = ({ order, isPhone, onClose }: {
                   min={minDeliveryDate}
                 />
               </DetailField>
+              {editablePlaced && datesWait && (
+                <p className={`${styles.fieldHint} ${styles.datesOff}`}>
+                  Moving back took these dates off the order. Move to Proceed puts them back.
+                </p>
+              )}
             </div>
           </section>
 
