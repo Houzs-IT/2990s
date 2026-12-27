@@ -2768,6 +2768,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
           const done = <Button variant="primary" onClick={() => setAccessoryColourFor(null)}>Done</Button>;
           const choice = (
             <>
+              {isPhone ? <>
               <p style={{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-soft)' }}>
                 This piece is made in the sofa&apos;s fabric ({sofaColour}) unless you choose another here.
               </p>
@@ -2780,6 +2781,16 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                   Same as the sofa
                 </Button>
               </div>
+              </> : (
+                <button
+                  type="button"
+                  aria-pressed={!piece.fabric}
+                  className={styles.asSofa}
+                  onClick={() => setAccessoryFabric(piece.id, undefined)}
+                >
+                  Same as the sofa <span>{fabricSel ? sofaColour : 'Sofa fabric not chosen yet'}</span>
+                </button>
+              )}
               <FabricColourPicker
                 productFabrics={fabricSeriesRows}
                 fabricId={piece.fabric?.fabricId ?? null}
@@ -2795,6 +2806,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                 category="SOFA"
                 enabledColourIds={productId?.startsWith('mfg-') ? fabricCodes : null}
                 grid={isPhone}
+                stepped={!isPhone}
               />
             </>
           );
@@ -2809,20 +2821,20 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             <div
               className={styles.dialogBackdrop}
               style={{
-                position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)',
+                position: 'fixed', inset: 0, background: 'rgba(34, 31, 32, 0.3)',
                 display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
                 padding: '8vh 16px', zIndex: 1000,
               }}
               onClick={() => setAccessoryColourFor(null)}
             >
               <div
-                className={styles.dialogPanel}
+                className={`${styles.dialogPanel} ${styles.colourPanel}`}
                 role="dialog"
                 aria-modal="true"
                 aria-label={`Colour · ${o.name}`}
                 onClick={(e) => e.stopPropagation()}
                 style={{
-                  background: 'var(--c-paper)', borderRadius: 'var(--radius-md)',
+                  borderRadius: 'var(--radius-md)',
                   padding: 24, width: '100%', maxWidth: 520, maxHeight: '84vh', overflowY: 'auto',
                   display: 'flex', flexDirection: 'column', gap: 16,
                 }}
