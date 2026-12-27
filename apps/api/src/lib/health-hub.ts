@@ -1,0 +1,355 @@
+/**
+ * The health report this system sends the Houzs IT Hub, every 5 minutes from the
+ * Worker's cron (src/index.ts).
+ *
+ * The hub's System health page rates every system on four golden signals — speed,
+ * load, errors, capacity — and until now 2990's only showed speed, measured by the
+ * hub pinging api.2990shome.com from outside. Nothing was reported from in here, so
+ * load, errors and capacity read "not watched".
+ *
+ * WHICH SIGNAL A CHECK FEEDS IS DECIDED BY ITS KEY. The hub has no hand-written
+ * mapping for the code 2990, so it matches each check's key against words
+ * (backend/src/services/health/signals.ts in Houzs-IT/houzs-hub):
+ *
+ *   capacity  db_size | storage | disk | capacity | quota   -> db_size
+ *   load      traffic | requests                            -> requests_24h
+ *   errors    error | crash | problem | screens | fail       -> errors_24h
+ *   speed     speed | latency | slow                         -> db_speed
+ *
+ * Rename a key and its signal silently goes back to "not watched" — the hub says
+ * nothing, the card just empties. A check sent with status "off" watches nothing
+ * either, which is how db_size is sent: see CAPACITY below.
+ *
+ * Two rules this file exists to keep:
+ *  - NOTHING PERSONAL EVER LEAVES. Counts, times and fixed sentences only — no
+ *    name, key, address, customer or staff id. Every sentence in a problem comes
+ *    from PROBLEM below, never from a database row.
+ *  - A FAILED REPORT MUST NEVER DISTURB THE POS. One try per tick, 10 s timeout,
+ *    and every path returns rather than throws.
+ */
+
+export type HealthStatus = 'ok' | 'warning' | 'critical' | 'off';
+
+/** One stat card on the hub's page: `value` is the figure, `summary` the line under it. */
+export interface HealthCheck {
+  key: string;
+  label: string;
+  value: string;
+  status: HealthStatus;
+  summary: string;
+}
+
+export interface HealthProblem {
+  at: string;
+  what: string;
+  where: string | null;
+  error: string | null;
+}
+
+export interface HealthReport {
+  ok: boolean;
+  time: string;
+  db: { ok: boolean; latency_ms: number };
+  counts: Record<string, number>;
+  checks: HealthCheck[];
+  problems: HealthProblem[];
+}
+
+/**
+ * What was measured this tick. `null` means "could not be measured", which is a
+ * different fact from zero and is never reported as zero.
+ */
+export interface HealthFacts {
+  time: string;
+  db: { ok: boolean; latency_ms: number };
+  /** Rows written to `orders` in the last 24 h. */
+  orders24h: number | null;
+  /** Rows written to `mfg_sales_orders` in the last 24 h. */
+  salesOrders24h: number | null;
+  /** Payment slip uploads that failed their content check (hash/size mismatch). */
+  slipFailures24h: number | null;
+  /** Payment slip uploads abandoned and cleared by the reaper — routine, not a fault. */
+  slipsExpired24h: number | null;
+  problems: HealthProblem[];
+}
+
+/** The hub's own rule for a slow answer, so a card here reads the same as the page. */
+const SLOW_MS = 2000;
+
+/** The hub drops anything past these; cut here so it is our own numbers that survive. */
+const MAX_CHECKS = 40;
+const MAX_PROBLEMS = 30;
+
+const TIMEOUT_MS = 10_000;
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * CAPACITY. The database size cannot be read from here. This Worker reaches Supabase
+ * only through PostgREST (service role key, @supabase/supabase-js) which exposes no
+ * size function, and none of the 130-odd migrations in packages/db defines an RPC that
+ * returns one. A number invented from row counts would not be a size, so the check is
+ * sent switched off with the reason on it: the hub then shows capacity as not watched
+ * rather than as healthy, which is the true state.
+ */
+const DB_SIZE_OFF =
+  'Database size is not measured. This API reaches Supabase through PostgREST, which has no size function, so nothing here can read it.';
+
+/** A recorded fault in plain words. Fixed sentences only — a row's own text is never sent. */
+const PROBLEM: Record<string, string> = {
+  'hash_mismatch (size differ)': 'A payment slip arrived different from what was uploaded',
+};
+
+const PROBLEM_FALLBACK = 'A payment slip upload failed its check';
+
+export const HEALTH_CHECK_KEYS = ['db_speed', 'requests_24h', 'errors_24h', 'db_size'] as const;
+
+/**
+ * The report, from the measurements. Pure: no clock, no network, no database — so the
+ * keys, the wording and the one place `critical` is allowed are all unit-testable.
+ *
+ * `critical` pages IT and sends an email, so it is used for one thing only: the
+ * database itself not answering. Everything else is `warning` at worst.
+ */
+export function buildHealthReport(facts: HealthFacts): HealthReport {
+  const { db } = facts;
+
+  const speed: HealthCheck = db.ok
+    ? {
+        key: 'db_speed',
+        label: 'Database answer time',
+        value: `${db.latency_ms} ms`,
+        status: db.latency_ms >= SLOW_MS ? 'warning' : 'ok',
+        summary:
+          db.latency_ms >= SLOW_MS
+            ? 'The database is answering slowly. Screens will feel heavy.'
+            : 'How long the database took to answer one small read just now',
+      }
+    : {
+        key: 'db_speed',
+        label: 'Database answer time',
+        value: '—',
+        status: 'critical',
+        summary: 'The database did not answer. Nothing can be read or saved.',
+      };
+
+  const written =
+    facts.orders24h === null && facts.salesOrders24h === null
+      ? null
+      : (facts.orders24h ?? 0) + (facts.salesOrders24h ?? 0);
+
+  // No request counter exists in this system — nothing counts HTTP calls — so load is
+  // the work it recorded: orders and sales orders written in the last 24 h. Said plainly
+  // on the card, because the key has to contain "requests" for the hub to read it as load.
+  const load: HealthCheck =
+    written === null
+      ? {
+          key: 'requests_24h',
+          label: 'Work written in 24 h',
+          value: '—',
+          status: 'off',
+          summary: 'Could not be counted this time. Counted again in 5 minutes.',
+        }
+      : {
+          key: 'requests_24h',
+          label: 'Work written in 24 h',
+          value: String(written),
+          status: 'ok',
+          summary: 'Orders and sales orders written here in 24 hours. This system counts no web requests.',
+        };
+
+  // Only the content-check failures are faults. An abandoned upload the reaper cleared is
+  // the reaper working, so it is named in the line under the figure and not counted in it.
+  const errors: HealthCheck =
+    facts.slipFailures24h === null
+      ? {
+          key: 'errors_24h',
+          label: 'Errors in 24 h',
+          value: '—',
+          status: 'off',
+          summary: 'Could not be counted this time. Counted again in 5 minutes.',
+        }
+      : {
+          key: 'errors_24h',
+          label: 'Errors in 24 h',
+          value: String(facts.slipFailures24h),
+          status: facts.slipFailures24h > 0 ? 'warning' : 'ok',
+          summary: `Payment slips that failed their check${
+            facts.slipsExpired24h ? ` · ${plural(facts.slipsExpired24h, 'abandoned upload')} cleared` : ''
+          }`,
+        };
+
+  const capacity: HealthCheck = {
+    key: 'db_size',
+    label: 'Database size',
+    value: '—',
+    status: 'off',
+    summary: DB_SIZE_OFF,
+  };
+
+  const counts: Record<string, number> = {};
+  if (facts.orders24h !== null) counts.orders_24h = facts.orders24h;
+  if (facts.salesOrders24h !== null) counts.sales_orders_24h = facts.salesOrders24h;
+  if (facts.slipFailures24h !== null) counts.slip_failures_24h = facts.slipFailures24h;
+  if (facts.slipsExpired24h !== null) counts.slip_uploads_cleared_24h = facts.slipsExpired24h;
+
+  const checks = [speed, load, errors, capacity].slice(0, MAX_CHECKS);
+
+  return {
+    ok: db.ok && !checks.some((c) => c.status === 'critical'),
+    time: facts.time,
+    db,
+    counts,
+    checks,
+    problems: facts.problems.slice(0, MAX_PROBLEMS),
+  };
+}
+
+/** A Supabase client, named loosely on purpose: the Worker builds it, the tests mock it. */
+type Db = {
+  from: (table: string) => any;
+};
+
+/** One measurement, or null when it could not be taken. A sick database must not hide the rest. */
+async function tryCount(db: Db, table: string, since: string): Promise<number | null> {
+  try {
+    const { count, error } = await db
+      .from(table)
+      .select('*', { count: 'exact', head: true })
+      .gte('created_at', since);
+    return error ? null : (count ?? 0);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Measure this system now. Never reads a stored status, never throws: each measurement
+ * is taken on its own and answers null when it cannot be taken.
+ */
+export async function measureHealth(db: Db, now = new Date()): Promise<HealthReport> {
+  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+
+  const started = Date.now();
+  const dbState = await (async () => {
+    try {
+      // One indexed row from a tiny table: the cheapest honest round trip to Postgres.
+      const { error } = await db.from('showrooms').select('id').limit(1);
+      return { ok: !error, latency_ms: Date.now() - started };
+    } catch {
+      return { ok: false, latency_ms: Date.now() - started };
+    }
+  })();
+
+  const [orders24h, salesOrders24h] = await Promise.all([
+    tryCount(db, 'orders', since),
+    tryCount(db, 'mfg_sales_orders', since),
+  ]);
+
+  // `pending_slip_uploads` is the only table in this database that records a fault.
+  // There is no failed_at column, so the window is created_at: the upload TTL is one
+  // hour, so a row is marked failed within an hour of being made and the count is a
+  // true 24 h picture give or take that hour.
+  const slips = await (async () => {
+    try {
+      const { data, error } = await db
+        .from('pending_slip_uploads')
+        .select('error_msg, created_at')
+        .eq('status', 'failed')
+        .gte('created_at', since)
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (error) return null;
+      return (data ?? []) as { error_msg: string | null; created_at: string }[];
+    } catch {
+      return null;
+    }
+  })();
+
+  // 'reaper: expired' is an abandoned upload, not a fault (lib/reaper.ts writes it).
+  const faults = slips?.filter((r) => !(r.error_msg ?? '').startsWith('reaper: expired')) ?? null;
+
+  return buildHealthReport({
+    time: now.toISOString(),
+    db: dbState,
+    orders24h,
+    salesOrders24h,
+    slipFailures24h: faults ? faults.length : null,
+    slipsExpired24h: slips ? slips.length - (faults?.length ?? 0) : null,
+    problems: (faults ?? []).slice(0, MAX_PROBLEMS).map((r) => ({
+      at: r.created_at,
+      // Fixed sentences, and a place that names no staff member, showroom or order.
+      what: PROBLEM[r.error_msg ?? ''] ?? PROBLEM_FALLBACK,
+      where: 'Payment slip upload',
+      error: r.error_msg && PROBLEM[r.error_msg] ? r.error_msg : null,
+    })),
+  });
+}
+
+export type SendResult =
+  | { sent: false; reason: 'not_configured' }
+  | { sent: false; reason: 'refused'; status: number }
+  | { sent: false; reason: 'unreachable' }
+  | { sent: true; ok: boolean };
+
+export interface HealthHubEnv {
+  IT_HUB_URL?: string;
+  IT_HUB_API_KEY?: string;
+}
+
+/**
+ * Measure and send. Called from the cron; answers what happened and never throws, so a
+ * hub outage or a wrong key costs this system nothing but a log line.
+ *
+ * With no address or no key nothing is measured and nothing is sent — the owner sets
+ * both as Worker secrets himself, and until he does this is simply off.
+ */
+export async function sendHealthReport(env: HealthHubEnv, db: Db): Promise<SendResult> {
+  const base = (env.IT_HUB_URL ?? '').trim().replace(/\/+$/, '');
+  const key = (env.IT_HUB_API_KEY ?? '').trim();
+  if (!base || !key) {
+    console.log(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        event: 'hub_health_skipped',
+        reason: 'IT_HUB_URL or IT_HUB_API_KEY not set',
+      }),
+    );
+    return { sent: false, reason: 'not_configured' };
+  }
+
+  try {
+    const report = await measureHealth(db);
+    const res = await fetch(`${base}/api/v1/sys/health`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(report),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      console.error(
+        JSON.stringify({ ts: new Date().toISOString(), event: 'hub_health_refused', status: res.status }),
+      );
+      return { sent: false, reason: 'refused', status: res.status };
+    }
+    console.log(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        event: 'hub_health_sent',
+        ok: report.ok,
+        db_ms: report.db.latency_ms,
+        checks: report.checks.map((c) => `${c.key}:${c.status}`).join(','),
+      }),
+    );
+    return { sent: true, ok: report.ok };
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        event: 'hub_health_error',
+        message: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    return { sent: false, reason: 'unreachable' };
+  }
+}

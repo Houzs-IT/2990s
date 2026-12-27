@@ -24,6 +24,10 @@ custom_domain = true
 #   wrangler secret put R2_SECRET_ACCESS_KEY
 #   wrangler secret put ANTHROPIC_API_KEY     <- Scan Order OCR (routes/scan-so.ts);
 #                                                optional - endpoint 503s until set.
+#   wrangler secret put IT_HUB_URL            <- the Houzs IT Hub this system reports
+#   wrangler secret put IT_HUB_API_KEY           its health to (lib/health-hub.ts).
+#                                                BOTH optional - with either one unset the
+#                                                5-minute cron measures and sends nothing.
 [vars]
 SUPABASE_URL = "https://dolvxrchzbnqvahocwsu.supabase.co"
 
@@ -126,6 +130,9 @@ preview_bucket_name = "2990s-so-item-photos-preview"
 binding = "IMAGES"
 
 # Cron triggers:
+#   "*/5 * * * *"  — health report to the Houzs IT Hub (every 5 min; must match
+#                    HUB_HEALTH_CRON in src/index.ts). Measures and sends nothing
+#                    until IT_HUB_URL and IT_HUB_API_KEY are set as secrets.
 #   "*/10 * * * *" — slip-orphan reaper (every 10 min)
 #   "0 20 * * SUN" — weekly scan-SO salesperson-rule distill
 #                    (Sun 20:00 UTC = Mon 04:00 MYT; must match
@@ -134,4 +141,4 @@ binding = "IMAGES"
 #                    "* * 0" with "invalid cron string" and the whole
 #                    `wrangler deploy` fails (hit 2026-06-12).
 [triggers]
-crons = ["*/10 * * * *", "0 20 * * SUN"]
+crons = ["*/5 * * * *", "*/10 * * * *", "0 20 * * SUN"]

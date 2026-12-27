@@ -83,6 +83,7 @@ import { supabaseAuth } from './middleware/auth';
 import { readOnlyGuard } from './middleware/read-only';
 import { sweepUploads } from './lib/ai/files';
 import { reapOnce } from './lib/reaper';
+import { sendHealthReport } from './lib/health-hub';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -231,14 +232,28 @@ app.onError((err, c) => {
 // `wrangler deploy` fails (hit 2026-06-12).
 const WEEKLY_DISTILL_CRON = '0 20 * * SUN';
 
+// The health report to the Houzs IT Hub (lib/health-hub.ts). Must match the first entry
+// in wrangler.toml [triggers] crons exactly — event.cron is the literal trigger string,
+// and this one is matched BEFORE the reaper's, which is the fallback branch below.
+const HUB_HEALTH_CRON = '*/5 * * * *';
+
 // CF Workers entrypoint with both fetch + scheduled handlers.
 // scheduled() runs on the cron triggers in wrangler.toml:
+//   "*/5 * * * *"   → health report to the Houzs IT Hub (every 5 min)
 //   "*/10 * * * *"  → slip-orphan reaper (every 10 min)
 //   "0 20 * * SUN"  → weekly per-salesperson scan-SO rule distill
 export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
+
+    // The hub rates this system on four golden signals and, until this reported from in
+    // here, only saw the one it could measure from outside (speed). sendHealthReport
+    // answers what happened and never throws: a hub outage costs a log line, nothing more.
+    if (event.cron === HUB_HEALTH_CRON) {
+      ctx.waitUntil(sendHealthReport(env, supabase));
+      return;
+    }
 
     if (event.cron === WEEKLY_DISTILL_CRON) {
       ctx.waitUntil((async () => {

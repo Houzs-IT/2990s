@@ -58,6 +58,15 @@ export interface Env {
   //   npx wrangler secret put ANTHROPIC_API_KEY
   ANTHROPIC_API_KEY?: string;
 
+  // The Houzs IT Hub, which this system reports its own health to every 5 minutes
+  // (lib/health-hub.ts, called from the cron in index.ts). BOTH OPTIONAL: with either
+  // one unset nothing is measured and nothing is sent, and one line is logged — so
+  // merging this changes nothing until the owner sets them:
+  //   npx wrangler secret put IT_HUB_URL
+  //   npx wrangler secret put IT_HUB_API_KEY
+  IT_HUB_URL?: string;
+  IT_HUB_API_KEY?: string;
+
   // R2 binding (Phase 4 slip workflow)
   SLIPS: R2Bucket;
 
