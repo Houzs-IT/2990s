@@ -379,16 +379,6 @@ export const Handover = () => {
   /* A typed SO number still being checked prices delivery at the full rate for
      a moment. The discount is built from that figure, so wait for the answer. */
   const removalPending = Boolean(removal) && soTyped.length > 0 && !linkSettled;
-  const setDeliveryFeeRemoved = (removed: boolean) => {
-    if (removed === Boolean(form.deliveryFeeRemoved)) return;
-    // The total changes, so the payment is recorded and signed for again.
-    setForm((f) => ({
-      ...f,
-      deliveryFeeRemoved: removed,
-      ...(f.paymentPreset === 'custom' ? {} : { paymentPreset: 'full' as const, amountPaid: 0 }),
-      paymentRecorded: false, signed: false, acknowledgedTerms: false,
-    }));
-  };
   const total = Math.max(0, subtotal + addonTotal + deliveryFee.total - discountTotal);
 
   /* Can this screen offer a venue at all? React Query dedupes both of these
@@ -653,8 +643,8 @@ export const Handover = () => {
        · the cart line takes the server's per-unit price;
        · the signature is voided — the customer signed a total that no longer
          exists, and re-signing is the whole point of going back;
-       · the step returns to Confirm, where the deposit floor recomputes off the
-         new total (validateConfirmPayment already nets the voucher out).
+       · the step returns to Confirm, which takes the payment to the new total
+         (paymentForTotal) and says what is still to collect.
      The voucher plan re-derives itself from `voucherLines` via the effect
      above, so its share moves with the price without anything here. */
   const applyDriftFix = () => {
@@ -730,7 +720,7 @@ export const Handover = () => {
                   feeRM: removableFee,
                   removed: removal !== null,
                   canRemove: removalPlan !== null,
-                  set: setDeliveryFeeRemoved,
+                  set: (removed) => update('deliveryFeeRemoved', removed),
                 }}
               />
             )}

@@ -132,6 +132,8 @@ export interface HandoverForm {
    *  is charged the reduced cross / special-cross rate. Empty = standalone order. */
   crossCategorySourceSo: string;
   paymentPreset: PaymentPreset;
+  /** The order total the payment above was worked out for (paymentForTotal). */
+  paymentTotal?: number;
   approvalCode: string;
   slipUploadSessionId: string | null;
   paymentRecorded: boolean;
@@ -141,6 +143,29 @@ export interface HandoverForm {
    *  Sign & confirm step. Required alongside the signature to place the order. */
   acknowledgedTerms: boolean;
 }
+
+/* ── the amount paid, when the total moves ────────────────────────────────── */
+
+/** What each button of Confirm payment comes to. */
+export const presetAmounts = (total: number): Record<Exclude<PaymentPreset, 'custom'>, number> =>
+  ({ full: total, half: Math.round(total / 2), seventy: Math.round(total * 0.7) });
+
+/** The button an amount is that of. */
+export const presetOf = (amount: number, total: number): PaymentPreset => {
+  const of = presetAmounts(total);
+  return amount === of.full ? 'full' : amount === of.half ? 'half' : amount === of.seventy ? 'seventy' : 'custom';
+};
+
+/** The total moved since the payment was worked out: a voucher, an updated price, a delivery fee
+ *  removed, another cart. What the form takes over, or null when nothing moved. An amount from one
+ *  of the buttons moves with the total, unless it was confirmed as received: then that much is in
+ *  hand, whatever the total is now, and it is confirmed again. The customer signs the new total. */
+export const paymentForTotal = (f: HandoverForm, total: number): Partial<HandoverForm> | null => {
+  if (Object.is(f.paymentTotal, total)) return null;
+  const moved = { paymentTotal: total, paymentRecorded: false, signed: false, acknowledgedTerms: false };
+  if (f.paymentPreset === 'custom') return moved;
+  return f.paymentRecorded ? { ...moved, paymentPreset: 'custom' } : { ...moved, amountPaid: presetAmounts(total)[f.paymentPreset] };
+};
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -319,7 +344,7 @@ const targetDateBlockers = (f: HandoverForm, todayIso: string = todayLocalIso(),
   }
   const b: string[] = [];
   if (!f.deliveryDate) {
-    b.push('Pick a delivery date, or check "As fast as possible" / "For further notice"');
+    b.push('Pick a delivery date, or choose "For further notice"');
     return b;
   }
   // Loo 2026-06-11 — live no-past check (the input `min` attr alone goes stale
@@ -410,8 +435,7 @@ export const getStepBlockers = (
 
 // Min delivery date = order_date + 30 days (production + logistics window).
 // Used both at order placement (today as baseline) and in OrderStatus drawer
-// edits (placedAt as baseline). Matches the "As fast as possible" target in
-// TargetDateStep. Returns ISO YYYY-MM-DD.
+// edits (placedAt as baseline). Returns ISO YYYY-MM-DD.
 export const computeMinCalendarDate = (orderDate: Date): string => {
   const earliest = new Date(orderDate);
   earliest.setDate(orderDate.getDate() + 30);

@@ -134,9 +134,9 @@ export const Marketing = () => {
             </button>
           ))}
           {tab === 'maintenance' && (
-            <button type="button" role="tab" aria-selected className={`${s.tab} ${s.tabActive}`}>Maintenance</button>
+            <button type="button" role="tab" aria-selected className={`${s.tab} ${s.tabActive} ${s.tabFromMore}`}>Maintenance</button>
           )}
-          <div className={s.moreWrap}>
+          <div className={`${s.moreWrap} ${tab === 'maintenance' ? s.moreWrapOn : ''}`}>
             <button
               type="button"
               className={`${s.moreBtn} ${moreOpen ? s.moreBtnOpen : ''}`}

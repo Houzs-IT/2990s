@@ -446,9 +446,9 @@ Owner 2026-12-27: 49 phone screens approved from drawings and built, **below 768
 - 🔑 **A sofa's price there** goes through `useSaveSkuPrices`: it reads the SKUs again, changes one slot
   of `seat_height_prices` with `upsertHeightTierSelling` and sends the whole list, one SKU after the other.
 - 🔑 **Option lists (heights, sizes, compartments …) are one block in Houzs**, and a version that waits
-  for a later day has every list as it was when it was made. A save on a phone (`useOptionList`) goes
-  into the waiting versions as well. The tablet's Maintenance saves only the one day: a change made
-  today is gone again on the day an older waiting version starts.
+  for a later day has every list as it was when it was made. So a save, on the phone or in the tablet's
+  Maintenance, writes the change into the waiting versions as well (`lib/products/option-list-changes.ts`,
+  `useListVersions`). Never post a whole draft for one day: it is undone when an older version starts.
 - **The sofa builder is the same `CustomBuilder`**, only where a module lands differs: + puts it at the
   sofa's open end, − closes the gap, and the sofa stays inside the room (`lib/sofa-room.ts`). Prices,
   snapping and `analyzeSofa` know nothing of it. The canonical auto-convert waits until Add module closes.
@@ -850,6 +850,9 @@ Owner 2026-12-23: the salesperson charges the system's delivery fee or removes i
 nothing (`apps/pos/src/lib/delivery-fee-removal.ts`). Removed: product 3,780, fee 250 → the
 customer pays 3,780, products 3,530, service 250. Commission and every target use 3,530.
 
+- 🔑 **The amount paid belongs to a total** (`paymentForTotal`, owner 2026-12-27): whatever moves the
+  total (this, a voucher, an updated price, the cart), an amount from one of the three buttons moves
+  with it. Once it is confirmed as received it stays, is confirmed again, and the customer signs again.
 - Sent as per-line `discountCenti`, added to any voucher share, with `applyDeliveryFee` still
   true, so Houzs books SVC-DELIVERY as usual. The order `note` records who removed it.
 - No sofa cap here, unlike the voucher: Houzs spreads a build's discount over its module rows
@@ -877,6 +880,9 @@ their own name, the owner's rule since 2026-06-05.
 - The list is salespeople only (`/staff/pickable?onlySales=1`), as in Houzs's own order form.
   The full roster has the office, the drivers and the lorries' own logins in it.
 - The venue does not follow the colleague: it is picked by hand, as it is on most orders.
+- 🔑 Moving an order back takes its dates off in Houzs, and they stay in their fields for Move to
+  Proceed. Save changes leaves them out until one is changed by hand: a Processing Date in ANY save
+  puts the order back into production (owner 2026-12-27).
 - My Orders › "Move back to edit" asks `scm.so.remove_processing_date` the same way. Houzs has
   let everyone clear a Processing Date before that day since 2026-12-04, but the tablets still
   offer it to key holders only.

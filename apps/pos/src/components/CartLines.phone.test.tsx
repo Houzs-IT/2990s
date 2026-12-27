@@ -46,22 +46,20 @@ beforeEach(() => { mocks.isPhone = true; useCart.setState({ lines: LINES, source
 afterEach(cleanup);
 
 describe('customer order window', () => {
-  it('locks a sofa’s cushion on a phone, as the Cart does', () => {
+  it.each([['a phone', true], ['a tablet', false]])('locks a sofa’s cushion on %s, as the Cart does', (_size, isPhone) => {
+    mocks.isPhone = isPhone;
     sheet();
     expect(works('Decrease')).toEqual([true, false, true]);
     expect(works('Increase')).toEqual([true, false, false]);
     expect(works('Remove')).toHaveLength(2);
   });
 
-  it('is as it was on a tablet', () => {
-    mocks.isPhone = false;
-    sheet();
-    expect(works('Decrease')).toEqual([true, true, true]);
-    expect(works('Remove')).toHaveLength(3);
-    expect(screen.getAllByText('Free gift')).toHaveLength(2);
-  });
-
   it('says "Free gift" once on a phone, and still names the campaign when there is one', () => {
+    mocks.isPhone = false;
+    const tablet = sheet();
+    expect(screen.getAllByText('Free gift')).toHaveLength(2);
+    tablet.unmount();
+    mocks.isPhone = true;
     const { unmount } = sheet();
     expect(screen.getAllByText('Free gift')).toHaveLength(1);
     unmount();

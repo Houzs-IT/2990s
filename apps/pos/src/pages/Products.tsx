@@ -92,8 +92,6 @@ import {
   useCreateMfgProduct,
   useDeleteMfgProduct,
   useMaintenanceConfig,
-  useMaintenanceConfigHistory,
-  useSaveMaintenanceConfig,
   useRenameSofaCompartment,
   useMfgProductSuppliers,
   useUploadSofaCompartmentPhoto,
@@ -128,6 +126,9 @@ import {
 import { resolveCompartmentMeta, type CompartmentMeta } from '../lib/products/compartment-meta';
 import { hiddenFromPos, inModular } from '../lib/products/modular-list';
 import { modularChipPools, seedModularOptions } from '../lib/products/modular-options';
+import { renameOption, renamesIn, savesOfDraft } from '../lib/products/option-list-changes';
+import { useListVersions } from '../lib/products/useListVersions';
+import { serverWords } from '../lib/server-words';
 import { DrawerShell } from '../components/products/DrawerShell';
 import { ModularBulkDrawer, ModularCategoryMenu } from '../components/products/ModularBulkDrawer';
 import { FabricsTable, SeriesSofaPrice } from '../components/products/FabricsTable';
@@ -2932,9 +2933,9 @@ export const MaintenanceTab = ({
     mode ?? (readonly ? 'view' : 'full');
   const canAdd  = effectiveMode !== 'view';
   const canEdit = effectiveMode === 'full';
-  const resolved = useMaintenanceConfig(scope);
-  const history = useMaintenanceConfigHistory(scope);
-  const save = useSaveMaintenanceConfig();
+  const lists = useListVersions(scope);
+  const { resolved, history } = lists;
+  const [saving, setSaving] = useState(false);
   const renameCompartment = useRenameSofaCompartment();
 
   // Brandings empty-state suggestions — mirror of the Backend useBrandingPool
@@ -2996,6 +2997,8 @@ export const MaintenanceTab = ({
      edit mode on. add-only + view tiers hard-clamp it off. */
   const editMode = canEdit ? editModeRaw : false;
   const [draft, setDraft] = useState<MaintenanceConfig | null>(null);
+  /** The lists as they were when Edit was pressed: what the draft differs in is the change. */
+  const openedWith = useRef<MaintenanceConfig | null>(null);
   const [showMaintHistory, setShowMaintHistory] = useState(false);
 
   // Count fabric_trackings rows for the left-rail "Fabrics (N)" badge.
@@ -3027,6 +3030,7 @@ export const MaintenanceTab = ({
     ) {
       copy.brandings = [...brandingDistinct];
     }
+    openedWith.current = seed;
     setDraft(copy);
     setEditMode(true);
   };
@@ -3036,10 +3040,36 @@ export const MaintenanceTab = ({
     setEditMode(false);
   };
 
+  /** Saves a change for one day. A version that waits for a later day gets it too: it would
+   *  put back the lists of the day it was made (owner 2026-12-27). */
+  const commit = async (day: string, was: MaintenanceConfig, is: MaintenanceConfig): Promise<boolean> => {
+    setSaving(true);
+    try {
+      // A scope with nothing saved in it yet starts from the draft.
+      await lists.save(resolved.data?.data ? savesOfDraft(await lists.fresh(), day, was, is) : [{ effectiveFrom: day, config: is }]);
+      await lists.readAgain();
+      return true;
+    } catch (e) {
+      // eslint-disable-next-line no-alert
+      alert(`Not everything was saved: ${serverWords(e)}\nSave again.`);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSave = async () => {
-    if (!draft) return;
-    const effectiveFrom = window.prompt('Effective from (YYYY-MM-DD)?', new Date().toISOString().slice(0, 10));
-    if (!effectiveFrom) return;
+    let was = openedWith.current;
+    if (!draft || !was) return;
+    const asked = window.prompt('Effective from (YYYY-MM-DD)?', todayMY())?.trim();
+    if (!asked) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(asked)) {
+      // eslint-disable-next-line no-alert
+      alert(`Write the day as YYYY-MM-DD, for example ${todayMY()}.`);
+      return;
+    }
+    // A day that has passed counts from today.
+    const effectiveFrom = asked < todayMY() ? todayMY() : asked;
     // Maintenance-is-master (Loo 2026-06-04: "what maintenance change all will
     // follow"). Detect in-place compartment code RENAMES (same row, new text,
     // old code gone from the list, new code not previously there) and have Houzs
@@ -3047,20 +3077,7 @@ export const MaintenanceTab = ({
     // in use, and then nothing here is saved. Master scope only — supplier
     // scopes are surcharge overlays, never the code authority.
     if (scope === 'master') {
-      // ACTIVE toggles — entries may be { value, active } objects; the rename
-      // cascade compares VALUES only (an active flip is not a rename).
-      const baseline = maintValues(
-        resolved.data?.data?.sofaCompartments ?? masterFallback.data?.data?.sofaCompartments,
-      );
-      const next = maintValues(draft.sofaCompartments);
-      const renames: Array<{ from: string; to: string }> = [];
-      const len = Math.min(baseline.length, next.length);
-      for (let i = 0; i < len; i++) {
-        const from = (baseline[i] ?? '').trim();
-        const to = (next[i] ?? '').trim();
-        if (!from || !to || from === to) continue;
-        if (!next.includes(from) && !baseline.includes(to)) renames.push({ from, to });
-      }
+      const renames = renamesIn('sofaCompartments', was, draft);
       if (renames.length > 0) {
         const summary = renames.map((r) => `${r.from} → ${r.to}`).join('\n');
         // eslint-disable-next-line no-alert
@@ -3078,21 +3095,15 @@ export const MaintenanceTab = ({
             alert(`Rename ${r.from} → ${r.to} failed: ${e instanceof Error ? e.message : String(e)}\nNothing was partially renamed for this pair; fix and retry.`);
             return;
           }
+          // It has its new name now, also when what follows fails and Save is pressed again.
+          was = openedWith.current = renameOption(was, 'sofaCompartments', r);
         }
       }
     }
     // PR #208 — write back to the same scope this tab was mounted with.
     // Supplier scope (e.g. 'supplier:abc-123') gets its own append-only row;
     // master scope is unchanged for the SO / selling-price flow.
-    save.mutate(
-      { scope, config: draft, effectiveFrom },
-      {
-        onSuccess: () => {
-          setDraft(null);
-          setEditMode(false);
-        },
-      },
-    );
+    if (await commit(effectiveFrom, was, draft)) cancelEdit();
   };
 
   /* Add-only quick-add path (commander 2026-05-28 tightening):
@@ -3101,22 +3112,14 @@ export const MaintenanceTab = ({
      append that lands as today's effective row. The MaintenanceList
      calls this with the post-mutation config (existing + the new item).
      Falls back to noop if there's no config to start from. */
-  const handleQuickAdd = (next: MaintenanceConfig) => {
-    const today = new Date().toISOString().slice(0, 10);
-    save.mutate(
-      { scope, config: next, effectiveFrom: today },
-      {
-        // Refetch will pull the new row; nothing else to reset since we
-        // never entered edit mode.
-      },
-    );
-  };
+  const handleQuickAdd = (next: MaintenanceConfig) => { if (config) void commit(todayMY(), config, next); };
 
   if (resolved.isLoading) {
     return <p className={styles.eyebrow}>Loading maintenance config…</p>;
   }
 
-  if (resolved.isError) {
+  // Saving reads the lists again first: when that fails, what was typed stays on the screen.
+  if (resolved.isLoadingError) {
     return (
       <div className={styles.bannerWarn}>
         <strong>Failed to load maintenance config.</strong>{' '}
@@ -3227,8 +3230,8 @@ export const MaintenanceTab = ({
                 <Button variant="ghost" size="sm" onClick={cancelEdit}>
                   <span>Cancel</span>
                 </Button>
-                <Button variant="primary" size="sm" onClick={handleSave} disabled={save.isPending}>
-                  <span>{save.isPending ? 'Saving…' : 'Save'}</span>
+                <Button variant="primary" size="sm" onClick={handleSave} disabled={saving}>
+                  <span>{saving ? 'Saving…' : 'Save'}</span>
                 </Button>
               </>
             ))}
@@ -3250,6 +3253,7 @@ export const MaintenanceTab = ({
           addOnly={!canEdit && canAdd}
           onChange={(next) => setDraft(next)}
           onQuickAdd={handleQuickAdd}
+          changePhoto={lists.changePhoto}
           priced={active.priced}
           /* Brandings empty-state DISTINCT suggestions (parity with Backend);
              only consumed by the 'brandings' string-pool branch. */
@@ -3316,6 +3320,7 @@ const SofaCompartmentsList = ({
   addOnly = false,
   onChange,
   onQuickAdd,
+  changePhoto,
   dragRowProps,
   draftValue,
   setDraftValue,
@@ -3325,6 +3330,7 @@ const SofaCompartmentsList = ({
   addOnly?: boolean;
   onChange: (next: MaintenanceConfig) => void;
   onQuickAdd?: (next: MaintenanceConfig) => void;
+  changePhoto: (send: () => Promise<unknown>) => Promise<void>;
   dragRowProps: (i: number) => HTMLAttributes<HTMLDivElement>;
   draftValue: string;
   setDraftValue: (v: string) => void;
@@ -3340,6 +3346,10 @@ const SofaCompartmentsList = ({
   const uploadPhoto = useUploadSofaCompartmentPhoto();
   const deletePhoto = useDeleteSofaCompartmentPhoto();
   const [uploadingCode, setUploadingCode] = useState<string | null>(null);
+  const removePhoto = (code: string) => {
+    // eslint-disable-next-line no-alert
+    changePhoto(() => deletePhoto.mutateAsync(code)).catch((err) => alert(`Not removed: ${serverWords(err)}`));
+  };
 
   const writeMeta = (code: string, patch: Partial<CompartmentMeta>) => {
     const next = JSON.parse(JSON.stringify(config)) as MaintenanceConfig;
@@ -3456,7 +3466,7 @@ const SofaCompartmentsList = ({
                     e.preventDefault();
                     // eslint-disable-next-line no-alert
                     if (!confirm(`Remove uploaded photo for ${code}?`)) return;
-                    deletePhoto.mutate(code);
+                    removePhoto(code);
                   }}
                 >
                   <label
@@ -3490,13 +3500,10 @@ const SofaCompartmentsList = ({
                         e.target.value = '';
                         if (!file) return;
                         setUploadingCode(code);
-                        uploadPhoto.mutate({ code, file }, {
-                          onSettled: () => setUploadingCode(null),
-                          onError: (err) => {
-                            // eslint-disable-next-line no-alert
-                            alert(`Upload failed: ${err instanceof Error ? err.message : String(err)}`);
-                          },
-                        });
+                        changePhoto(() => uploadPhoto.mutateAsync({ code, file }))
+                          // eslint-disable-next-line no-alert
+                          .catch((err) => alert(`Upload failed: ${serverWords(err)}`))
+                          .finally(() => setUploadingCode(null));
                       }}
                     />
                   </label>
@@ -3507,7 +3514,7 @@ const SofaCompartmentsList = ({
                         e.stopPropagation();
                         // eslint-disable-next-line no-alert
                         if (!confirm(`Remove uploaded photo for ${code}?`)) return;
-                        deletePhoto.mutate(code);
+                        removePhoto(code);
                       }}
                       title="Remove uploaded photo"
                       aria-label={`Remove photo for ${code}`}
@@ -4112,6 +4119,7 @@ const MaintenanceList = ({
   addOnly = false,
   onChange,
   onQuickAdd,
+  changePhoto,
   priced,
   brandingSuggestions,
 }: {
@@ -4126,6 +4134,7 @@ const MaintenanceList = ({
       handler POSTs immediately with today as effective_from. */
   onQuickAdd?: (next: MaintenanceConfig) => void;
   onChange: (next: MaintenanceConfig) => void;
+  changePhoto: (send: () => Promise<unknown>) => Promise<void>;
   priced: boolean;
   /** DISTINCT branding values (products + models) shown read-only when the
       Brandings pool is empty. Parity with the Backend Maintenance editor. */
@@ -4222,6 +4231,7 @@ const MaintenanceList = ({
         addOnly={addOnly}
         onChange={onChange}
         onQuickAdd={onQuickAdd}
+        changePhoto={changePhoto}
         dragRowProps={dragRowProps}
         draftValue={draftValue}
         setDraftValue={setDraftValue}

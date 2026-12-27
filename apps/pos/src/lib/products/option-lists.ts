@@ -1,9 +1,9 @@
-// The option lists of Products › Special Add-ons and Maintenance on a phone: what each is
-// called, what an entry of it has, and how its values are written on the screen.
+// The option lists of Products › Special Add-ons and Maintenance: what each is called on a
+// phone, what an entry of it has, and how its values are written on the screen.
 import { maintEntryActive, maintEntryValue, type MaintPoolEntry } from '@2990s/shared';
-import { resolveCompartmentMeta } from '../../../lib/products/compartment-meta';
-import type { MaintenanceConfig, PricedOption } from '../../../lib/products/mfg-products-queries';
-import { resolveSizeInfo } from '../../../lib/products/size-info';
+import { resolveCompartmentMeta } from './compartment-meta';
+import type { MaintenanceConfig, PricedOption } from './mfg-products-queries';
+import { resolveSizeInfo } from './size-info';
 
 export interface OptionListInfo {
   title: string;

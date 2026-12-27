@@ -336,6 +336,8 @@ export const CustomerOrderSheet = ({ open, onClose }: Props) => {
   );
 };
 
+const FOLLOWS_SOFA = 'Follows the sofa — change it in the sofa’s Custom build';
+
 interface CartItemProps {
   line: CartLine;
   isPhone: boolean;
@@ -369,9 +371,9 @@ const CartItem = ({ line, isPhone, product, mfgRow, activeCampaigns, comboModule
     cells?: Array<{ moduleId?: string }>;
   };
   const alreadyFree = Boolean(cfgAny.freeItemCampaignId);
-  // A cushion or an arm follows its sofa. On a phone it is locked here as on the Cart
-  // page (owner 2026-12-27); the tablet's sheet still shows it like any other line.
-  const ofSofa = isPhone && Boolean(accessoryOfKey(line.config));
+  // A cushion or an arm follows its sofa: locked here as on the Cart page. Its × took it
+  // off the sofa, and + and − did nothing (owner 2026-12-27).
+  const ofSofa = Boolean(accessoryOfKey(line.config));
   const blocked = Boolean(cfgAny.pwp) || Boolean(cfgAny.isFreeGift) || ofSofa;
   // mfgRow carries camelCase: modelId + category (uppercase enum e.g. 'SOFA').
   const covering = (blocked || alreadyFree) ? [] : campaignsCoveringLine(
@@ -399,7 +401,7 @@ const CartItem = ({ line, isPhone, product, mfgRow, activeCampaigns, comboModule
   // "make free" is beside the name.
   const qty = (
     <div className={styles.itemQty}>
-      <button type="button" onClick={onDec} disabled={ofSofa} aria-label="Decrease">
+      <button type="button" onClick={onDec} disabled={ofSofa} title={ofSofa ? FOLLOWS_SOFA : undefined} aria-label="Decrease">
         <Minus size={12} strokeWidth={2} />
       </button>
       <span>{line.qty}</span>
@@ -407,8 +409,8 @@ const CartItem = ({ line, isPhone, product, mfgRow, activeCampaigns, comboModule
         type="button"
         onClick={onInc}
         disabled={qtyLocked}
-        title={
-          'pwp' in line.config && line.config.pwp === true
+        title={ofSofa ? FOLLOWS_SOFA
+          : 'pwp' in line.config && line.config.pwp === true
             ? 'PWP — one unit per code'
             : 'isFreeGift' in line.config && line.config.isFreeGift === true
               ? 'Free gift — quantity follows the qualifying item'
