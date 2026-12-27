@@ -22,6 +22,7 @@ import type { Depth } from '@2990s/shared';
 import { RequestPhotoTile } from './RequestPhotoTile';
 import { AddDisplayModal } from './AddDisplayModal';
 import { ShowroomDialog } from './ShowroomDialog';
+import { photoAt } from '../ProductPhoto';
 import s from './marketing.module.css';
 
 type CatFilter = 'all' | DisplayType;
@@ -420,7 +421,7 @@ export const ShowroomDisplayTab = ({ state, toast }: { state: MarketingState; to
                       onClick={() => setDrawerId(it.id)}
                       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDrawerId(it.id); } }}
                     >
-                      <div className={s.displayPic} style={bg(photo)}>
+                      <div className={s.displayPic} style={bg(photo && photoAt(640, photo))}>
                         {it.type === 'sofa' && !shot && (
                           <SofaLayoutPreview layout={it.layout} pieces={it.accessories} pieceOptions={opts.sofaAccessoryById} modules={it.modules} depth={seatDepth(it.seat)} art={opts.moduleArt} pad={18} />
                         )}

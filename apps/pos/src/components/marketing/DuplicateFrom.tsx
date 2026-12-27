@@ -17,6 +17,7 @@ import {
 import type { MarketingOptions } from './marketing-options';
 import type { ShowroomOption } from '../../lib/marketing-api';
 import { SofaLayoutPreview } from './SofaLayoutPreview';
+import { photoAt } from '../ProductPhoto';
 import s from './marketing.module.css';
 
 /** ⋯ at the end of a form's type chips, and its menu. */
@@ -159,7 +160,7 @@ export const DuplicateFrom = ({
     const photo = d.type === 'sofa' ? null : live ?? d.photoUrl;
     return (
       <button key={d.id} type="button" className={s.dupItem} disabled={!!busy} onClick={() => void pick(d.id, { kind: 'display', item: d })}>
-        <span className={s.dupThumb} style={bg(photo)}>
+        <span className={s.dupThumb} style={bg(photo && photoAt(640, photo))}>
           {d.type === 'sofa' && <SofaLayoutPreview layout={d.layout} pieces={d.accessories} pieceOptions={opts.sofaAccessoryById} modules={d.modules} depth={seatDepth(d.seat)} art={opts.moduleArt} />}
           {d.type !== 'sofa' && !photo && <span className={s.dupInitial}>{(d.name || '?').charAt(0).toUpperCase()}</span>}
         </span>

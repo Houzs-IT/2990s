@@ -29,6 +29,7 @@ import { piecesOut, preparePhoto, useAddDisplay, useDisplayPhoto, useEditDisplay
 import { ComponentBuilder } from './ComponentBuilder';
 import { DuplicateFrom, FormMoreMenu } from './DuplicateFrom';
 import { SofaLayoutPreview } from './SofaLayoutPreview';
+import { photoAt } from '../ProductPhoto';
 import s from './marketing.module.css';
 
 /** A copied piece the catalogue cannot name — a new product from the launch
@@ -87,7 +88,7 @@ export function copiedAdd(opts: MarketingOptions, c: DisplayCopy): AddState {
   };
 }
 
-const bg = (url: string | null | undefined) => (url ? { backgroundImage: `url("${url}")` } : undefined);
+const small = (url: string | null | undefined) => (url ? { backgroundImage: `url("${photoAt(640, url)}")` } : undefined);
 /** A copy can bring a blank (a launch request not filled in yet): shown as
  *  "—" rather than as the first option it is not. */
 const blankOption = (v: string) => (v ? null : <option value="">—</option>);
@@ -297,7 +298,7 @@ export const AddDisplayModal = ({ showroom, opts, displays, requests, showrooms,
                   <div className={s.modelGrid}>
                     {a.product && (
                       <button type="button" className={`${s.modelTile} ${product ? s.modelTileOn : ''}`} onClick={() => set({ modelId: '' })}>
-                        <span className={`${s.modelTilePhoto} ${s.modelTileArt}`} style={isSofa ? undefined : bg(a.product.photoUrl)}>
+                        <span className={`${s.modelTilePhoto} ${s.modelTileArt}`} style={isSofa ? undefined : small(a.product.photoUrl)}>
                           {isSofa && <SofaLayoutPreview layout={a.layout} pieces={a.accessories} pieceOptions={opts.sofaAccessoryById} modules={a.modules} depth={seatDepth(a.seat)} art={opts.moduleArt} pad={4} />}
                         </span>
                         <span className={s.modelTileName}>{a.product.name}</span>
@@ -306,7 +307,7 @@ export const AddDisplayModal = ({ showroom, opts, displays, requests, showrooms,
                     )}
                     {models.map((m) => (
                       <button key={m.id} type="button" className={`${s.modelTile} ${m.id === a.modelId ? s.modelTileOn : ''}`} onClick={() => pickModel(m.id)}>
-                        <span className={s.modelTilePhoto} style={bg(m.photoUrl)} />
+                        <span className={s.modelTilePhoto} style={small(m.photoUrl)} />
                         <span className={s.modelTileName}>{m.name}</span>
                       </button>
                     ))}

@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 import { resolvePhotoUrl } from '../../lib/queries';
 import type { ProductModelRow } from '../../lib/products/product-models-queries';
 import { useSetSeries, type StoriesState } from '../../lib/product-story-api';
+import { ProductPhoto } from '../ProductPhoto';
 import { SeriesCards } from './SeriesCards';
 import { Icon, Pic } from './parts';
 import { field, label } from './editor-parts';
@@ -64,7 +65,7 @@ const ModelPhoto = ({ raw, name }: { raw: string | null; name: string }) => {
   const src = resolvePhotoUrl(raw);
   const [failed, setFailed] = useState<string | null>(null);
   return src && failed !== src
-    ? <img src={src} alt={name} loading="lazy" onError={() => setFailed(src)} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
+    ? <ProductPhoto src={src} alt={name} loading="lazy" onError={() => setFailed(src)} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
     : <span style={{ fontSize: 12, color: '#5C5455' }}>No photo yet</span>;
 };
 

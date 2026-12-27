@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { ChevronRight, Search, X } from 'lucide-react';
 import { CategoryArtwork } from '../../CategoryArtwork';
+import { ProductPhoto } from '../../ProductPhoto';
 import { PhoneHeader } from '../../phone/PhoneHeader';
 import { UnderlineTabs } from '../../phone/UnderlineTabs';
 import { resolveCompartmentMeta } from '../../../lib/products/compartment-meta';
@@ -99,7 +100,7 @@ export function ListHead({ placeholder = 'Search a product or SKU', filter, chip
 const ARTWORK: Record<string, 'sofa' | 'mattress' | 'bedframe'> = { SOFA: 'sofa', MATTRESS: 'mattress', BEDFRAME: 'bedframe' };
 /** The Model's photo, or the drawn picture of its category. */
 export const ProductPicture = ({ product }: { product: Pick<Product, 'photoUrl' | 'category'> }) => (product.photoUrl
-  ? <img src={resolvePhotoUrl(product.photoUrl) ?? ''} alt="" loading="lazy" />
+  ? <ProductPhoto src={resolvePhotoUrl(product.photoUrl) ?? ''} alt="" loading="lazy" />
   : <span className={styles.artwork}><CategoryArtwork category={ARTWORK[product.category] ?? 'accessory'} /></span>);
 
 /** One product in a list: picture, name, a small line, something to look at, a value at the right. */
