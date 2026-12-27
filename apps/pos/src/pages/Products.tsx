@@ -78,6 +78,8 @@ import {
   type MaintPoolEntry,
   ORDINARY_SOFA_TIER,
   SOFA_MODULES,
+  SOFA_PRICE_TIERS,
+  bedframePriceAt,
   normalizeCompartmentCode,
   resolveSofaQuickPresets,
   type SofaQuickPreset,
@@ -130,8 +132,9 @@ import { renameOption, renamesIn, savesOfDraft } from '../lib/products/option-li
 import { useListVersions } from '../lib/products/useListVersions';
 import { serverWords } from '../lib/server-words';
 import { DrawerShell } from '../components/products/DrawerShell';
+import { ImportPrices } from '../components/products/ImportPrices';
 import { ModularBulkDrawer, ModularCategoryMenu } from '../components/products/ModularBulkDrawer';
-import { FabricsTable, SeriesSofaPrice } from '../components/products/FabricsTable';
+import { FabricsTable, SeriesPrice } from '../components/products/FabricsTable';
 import { groupFabricPricingSeries, groupFabricSeries } from '../lib/fabric-series-groups';
 import { useFabricSeriesNames } from '../lib/fabric-series-queries';
 import { FabricSeriesTierTable } from '../components/products/FabricSeriesTierTable';
@@ -140,8 +143,11 @@ import { upgradePricesOn, useUpgradePrices, type UpgradePriceChange } from '../l
 import { FabricAllowedSection } from '../components/products/FabricAllowedSection';
 import { SofaComboTab } from '../components/products/SofaComboTab';
 import { SofaTierHint, SofaTierToggle } from '../components/products/SofaTierToggle';
-import { sofaModuleCharges } from '../lib/products/sofa-tier-charges';
-import { exportSkusCsv } from '../lib/products/export-skus';
+import { hasLevels, SOFA_TIER_SHORT } from '../lib/sofa-price-tiers';
+import { atLevel, bodyOf, offeredSizes } from '../lib/products/sku-prices';
+import { whenBlank } from '../lib/products/sofa-tier-charges';
+import { productsOf } from '../lib/products/products-list';
+import { exportSkusCsv } from '../lib/products/skus-csv';
 import { emptySpecialAddon, oaSlugify, usedOnOrders } from '../lib/products/addons';
 import { PwpRulesTab } from '../components/products/PwpRulesTab';
 import { CampaignPromosTab } from '../components/products/CampaignPromosTab';
@@ -221,7 +227,7 @@ function useProductsMode(): ProductsMode {
 }
 
 /* Modal shell shown when a POS user clicks into a flow the POS port
-   intentionally deferred (New Model dialog, CSV import). Acts as a soft
+   intentionally deferred (New Model dialog). Acts as a soft
    pointer back to the Backend portal — where sales_director has the
    full editor. */
 const ScopeDeferredNotice = ({
@@ -1840,9 +1846,9 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const editMode = canEdit ? editModeRaw : false;
   // Keep the SKU's base_model as the filter key; display the saved Model name.
   const [modelFilter, setModelFilter] = useState<string>('all');
-  // Which of the sofa's four selling prices the grid shows and edits (owner
-  // 2026-12-25: the fabric chosen decides which one a sofa is sold at).
-  const [sofaTier, setSofaTier] = useState<SofaPriceTier>(ORDINARY_SOFA_TIER);
+  // Which of a sofa's or a bedframe's six selling prices the grid shows and edits
+  // (owner 2026-12-25 and 12-27: the fabric chosen decides which one is charged).
+  const [tierPicked, setTier] = useState<SofaPriceTier>(ORDINARY_SOFA_TIER);
 
   const { data: products, isLoading, error } = useMfgProducts({
     category: category === 'all' ? undefined : category,
@@ -1861,8 +1867,14 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const allRows = useMemo(() => products ?? [], [products]);
   const isSofaView = category === 'SOFA';
   const isMattressView = category === 'MATTRESS';
-  // A blank cell shows what the module sells at instead.
-  const sofaCharges = useMemo(() => sofaModuleCharges(everyProduct ?? []), [everyProduct]);
+  const hasTiers = hasLevels(category);
+  // Every other product has one price, and it is kept where Price 2 is.
+  const tier = hasTiers ? tierPicked : ORDINARY_SOFA_TIER;
+  // What a blank sofa cell says: not sold there, or only in a set.
+  const { data: combos } = useSofaCombos({ customerId: null });
+  const blankPrice = useMemo(() => whenBlank(everyProduct ?? [], combos ?? []), [everyProduct, combos]);
+  const everything = useMemo(() => productsOf(everyProduct ?? [], productModels ?? []), [everyProduct, productModels]);
+  const offered = useMemo(() => offeredSizes(everything), [everything]);
   const sofaSizes = config.data?.data?.sofaSizes
     ? maintValues(config.data.data.sofaSizes)
     : ['24', '26', '28', '30', '32', '35'];
@@ -1906,7 +1918,7 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   // Drawer + modal state
   const [newSkuOpen, setNewSkuOpen] = useState(false);
   const [suppliersRow, setSuppliersRow] = useState<MfgProductRow | null>(null);
-  const [importing, setImporting] = useState(false);
+  const [importing, setImporting] = useState<'open' | 'saving' | null>(null);
   // PR #73 — "+ New SKU" now opens the Model creation dialog (with the
   // active category filter pre-filled). The legacy single-SKU drawer
   // stays around in `newSkuOpen` for the ACCESSORY / SERVICE fall-back
@@ -2041,24 +2053,23 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
             />
           </div>
           {/* Export is allowed for everyone — useful audit trail / quote
-              reference. Add affordances (Import + New SKU) gate on canAdd
-              (sales_director + admin). Bulk Delete + Edit Prices gate on
-              canEdit (admin only). */}
-          <Button variant="ghost" size="md" onClick={() => exportSkusCsv(rows)}>
+              reference. New SKU gates on canAdd (sales_director + admin);
+              Import, bulk Delete + Edit Prices on canEdit (admin only). */}
+          <Button variant="ghost" size="md" onClick={() => exportSkusCsv(productsOf(rows, productModels ?? []))}>
             <Download {...ICON_PROPS} />
             <span>Export SKUs</span>
           </Button>
+          {canEdit && (
+            <Button variant="ghost" size="md" disabled={!everyProduct || !productModels} onClick={() => setImporting('open')}>
+              <Upload {...ICON_PROPS} />
+              <span>Import prices</span>
+            </Button>
+          )}
           {canAdd && (
-            <>
-              <Button variant="ghost" size="md" onClick={() => setImporting(true)}>
-                <Upload {...ICON_PROPS} />
-                <span>Import SKUs</span>
-              </Button>
-              <Button variant="ghost" size="md" onClick={() => setNewModelOpen(true)}>
-                <Plus {...ICON_PROPS} />
-                <span>New SKU</span>
-              </Button>
-            </>
+            <Button variant="ghost" size="md" onClick={() => setNewModelOpen(true)}>
+              <Plus {...ICON_PROPS} />
+              <span>New SKU</span>
+            </Button>
           )}
           {canEdit && (
             <>
@@ -2097,11 +2108,11 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
           The currently-selected Model is always promoted into the visible
           row so commander can see the active filter without opening the
           popover.
-          The sofa price tier is at the end of the same row, and what the tier
-          is for beside the count: neither takes a row of its own (owner
-          2026-12-25). */}
+          The price tier of sofas and bedframes is at the end of the same row,
+          and what the tier is for beside the count: neither takes a row of its
+          own (owner 2026-12-25). */}
       <div className={styles.listHead}>
-        {(showModelRail || isSofaView) && (
+        {(showModelRail || hasTiers) && (
           <div className={styles.filterRow}>
             {showModelRail && (
               <ModelFilterRail
@@ -2110,7 +2121,7 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
                 onChange={setModelFilter}
               />
             )}
-            {isSofaView && <SofaTierToggle value={sofaTier} onChange={setSofaTier} />}
+            {hasTiers && <SofaTierToggle value={tier} onChange={setTier} />}
           </div>
         )}
         <div className={styles.countRow}>
@@ -2119,7 +2130,7 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
               ? 'Loading products…'
               : `${rows.length} products · Production configs from SKU sheet`}
           </p>
-          {isSofaView && <SofaTierHint value={sofaTier} />}
+          {hasTiers && <SofaTierHint value={tier} what={isSofaView ? 'sofa' : 'bedframe'} />}
         </div>
       </div>
 
@@ -2202,8 +2213,9 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
                   isSofaView={isSofaView}
                   isMattressView={isMattressView}
                   sofaSizes={sofaSizes}
-                  sofaTier={sofaTier}
-                  sofaCharges={sofaCharges}
+                  tier={tier}
+                  blankPrice={blankPrice}
+                  offered={offered.get(row.id)}
                   /* Suppliers drawer + bulk-delete checkbox + truck icon are
                      admin-only (canEdit). sales_director / view roles see
                      selling prices but never the supplier purchase-cost data. */
@@ -2238,12 +2250,9 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
       </div>
 
       {newSkuOpen && <NewSkuDrawer onClose={() => setNewSkuOpen(false)} />}
-      {/* New Model dialog + Import deferred from the POS port — they pull in
-          the supplier multi-picker + CSV parser dependency trees that aren't
-          worth duplicating on the tablet side. sales_director can still
-          create new Models / import SKUs from the Backend portal. The
-          New SKU + Import buttons are also hidden on POS, so these states
-          only ever flip via legacy refs (defense-in-depth). */}
+      {/* New Model dialog deferred from the POS port — it pulls in the supplier
+          multi-picker dependency tree that isn't worth duplicating on the
+          tablet side. New Models and SKUs are made in Houzs ERP. */}
       {newModelOpen && (
         <ScopeDeferredNotice
           title="New Model from POS — open Backend"
@@ -2252,17 +2261,16 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
       )}
       {suppliersRow && <ProductSuppliersDrawer row={suppliersRow} onClose={() => setSuppliersRow(null)} />}
       {importing && (
-        <ScopeDeferredNotice
-          title="Import SKUs from POS — open Backend"
-          onClose={() => setImporting(false)}
-        />
+        <DrawerShell title="Import prices" onClose={() => setImporting((now) => (now === 'saving' ? now : null))}>
+          <ImportPrices products={everything} onBusy={(busy) => setImporting(busy ? 'saving' : 'open')} />
+        </DrawerShell>
       )}
     </>
   );
 };
 
 const ProductRow = ({
-  row, editMode, isSofaView, isMattressView, sofaSizes, sofaTier, sofaCharges, onOpenSuppliers,
+  row, editMode, isSofaView, isMattressView, sofaSizes, tier, blankPrice, offered, onOpenSuppliers,
   showSelectCol = true, selected, onToggleSelected,
 }: {
   row: MfgProductRow;
@@ -2270,8 +2278,11 @@ const ProductRow = ({
   isSofaView: boolean;
   isMattressView: boolean;
   sofaSizes: string[];
-  sofaTier: SofaPriceTier;
-  sofaCharges: ReturnType<typeof sofaModuleCharges>;
+  /** The level the prices shown are for. */
+  tier: SofaPriceTier;
+  blankPrice: ReturnType<typeof whenBlank>;
+  /** The seat sizes this sofa module is on the POS at. */
+  offered?: ReadonlySet<string>;
   onOpenSuppliers?: (row: MfgProductRow) => void;
   /** Render the leading select checkbox column (admin/full mode only).
       add-only + view tiers don't have a bulk-delete affordance so the
@@ -2289,8 +2300,8 @@ const ProductRow = ({
   // Local draft of the seat_height_prices array — buffers user edits before
   // committing on blur. Reset whenever the row's data changes upstream.
   const [draftSeat, setDraftSeat] = useState<SeatHeightPrice[] | null>(null);
-  const [draftSell, setDraftSell] = useState<number | null>(null);
-  const [draftPwp, setDraftPwp] = useState<number | null>(null);
+  // The price and the PWP price as typed, by the level they were typed at.
+  const [drafts, setDrafts] = useState<Partial<Record<SofaPriceTier, { price?: number | null; pwp?: number | null }>>>({});
   const [draftBranding, setDraftBranding] = useState<string | null>(null);
   const update = useUpdateMfgProductPrices();
 
@@ -2300,22 +2311,35 @@ const ProductRow = ({
   // POS writes the buyer SELLING price at the tier shown, preserving any
   // Backend-owned cost on the entry.
   const updateSofaCell = (size: string, newSellingSen: number | null) => {
-    const next = upsertHeightTierSelling(seatArr, size, sofaTier, newSellingSen);
+    const next = upsertHeightTierSelling(seatArr, size, tier, newSellingSen);
     setDraftSeat(next);
     update.mutate({ id: row.id, seatHeightPrices: next });
   };
 
-  // SELLING price (sell_price_sen). The mattress + base-price cells write this;
-  // base_price_sen / price1_sen are COST and not editable from the POS side.
-  const flushSellPrice = (val: number | null) => {
-    update.mutate({ id: row.id, sellPriceSen: val });
+  // The SELLING price and the PWP (换购) price of everything but a sofa, at the
+  // level shown. base_price_sen / price1_sen are COST and not editable from the
+  // POS side; a price never set shows it until the first edit (0109 split), except
+  // on a bedframe, where a blank price means it is not sold (owner 2026-12-27).
+  const saved = bedframePriceAt(row, tier);
+  const priceSen = drafts[tier]?.price !== undefined ? drafts[tier].price
+    : row.category === 'BEDFRAME' ? saved.sellSen || null
+      : row.sell_price_sen ?? row.base_price_sen;
+  const pwpSen = drafts[tier]?.pwp !== undefined ? drafts[tier].pwp : saved.pwpSen || null;
+  const commit = (amounts: { price?: number | null; pwp?: number | null }) => {
+    setDrafts((typed) => ({ ...typed, [tier]: { ...typed[tier], ...amounts } }));
+    update.mutate({ id: row.id, ...bodyOf({ id: row.id, name: row.code, ...atLevel(tier, amounts) }, row) });
   };
-
-  // PWP (换购) SELLING base price (0128). Parallel to sell price; mattress +
-  // bedframe only (sofa column reserved/unused). NOT NULL column → cleared = 0.
-  const flushPwpPrice = (val: number | null) => {
-    update.mutate({ id: row.id, pwpPriceSen: val ?? 0 });
-  };
+  const priceCells = (
+    <>
+      <td className={priceSen ? styles.price : styles.priceEmpty}>
+        {editMode ? <PriceInput key={tier} valueSen={priceSen} onCommit={(price) => commit({ price })} />
+          : priceSen === null && row.category === 'BEDFRAME' ? <NotSold /> : fmtRm(priceSen)}
+      </td>
+      <td className={pwpSen ? styles.price : styles.priceEmpty}>
+        {editMode ? <PriceInput key={tier} valueSen={pwpSen} onCommit={(pwp) => commit({ pwp })} /> : fmtRm(pwpSen)}
+      </td>
+    </>
+  );
 
   return (
     <tr
@@ -2404,24 +2428,24 @@ const ProductRow = ({
             {row.model_name || row.base_model || '—'}
           </td>
           {sofaSizes.map((s) => {
-            const sen = sellingForHeightTier(seatArr, s, sofaTier);
-            const sellsAtSen = sen == null ? sofaCharges(row, s, sofaTier) : null;
+            const sen = sellingForHeightTier(seatArr, s, tier) || null;
+            const blank = sen ? null : blankPrice(row, s, tier);
+            const otherHand = blank && 'sen' in blank ? blank.sen : null;
             return (
               <td key={s} className={sen ? styles.price : styles.priceEmpty}>
                 {editMode ? (
                   <PriceInput
                     // One input per tier: it keeps what was typed, which must
                     // never be saved into the next tier shown.
-                    key={sofaTier}
+                    key={tier}
                     valueSen={sen}
-                    placeholderSen={sellsAtSen}
+                    placeholderSen={otherHand}
                     onCommit={(v) => updateSofaCell(s, v)}
                   />
-                ) : sellsAtSen != null ? (
-                  <span style={{ color: 'var(--fg-soft)' }}>{fmtRm(sellsAtSen)}</span>
-                ) : (
-                  fmtRm(sen)
-                )}
+                ) : sen ? fmtRm(sen)
+                  : otherHand ? <span title="Blank: sells at its other hand's price">{fmtRm(otherHand)}</span>
+                    : offered?.has(s) ? <NotSold sets={blank && 'sets' in blank ? blank.sets : []} />
+                      : <span title="Not turned on in Modular">—</span>}
               </td>
             );
           })}
@@ -2445,80 +2469,26 @@ const ProductRow = ({
             )}
           </td>
           <td>{row.size_label ?? '—'}</td>
-          {/* Single Price column for mattress — SELLING (sell_price_sen).
-              0109 split: base_price_sen is COST; this editor writes the
-              customer-facing selling price. Display falls back to base_price_sen
-              only until the first sell edit (matches the POS catalog read). */}
-          <td className={(draftSell ?? row.sell_price_sen ?? row.base_price_sen) ? styles.price : styles.priceEmpty}>
-            {editMode ? (
-              <PriceInput
-                valueSen={draftSell ?? row.sell_price_sen ?? row.base_price_sen}
-                onCommit={(v) => {
-                  setDraftSell(v);
-                  flushSellPrice(v);
-                }}
-              />
-            ) : (
-              fmtRm(row.sell_price_sen ?? row.base_price_sen)
-            )}
-          </td>
-          {/* PWP (换购) price — selling-side, parallel to the price above.
-              0 = not set → shows "—". NOT NULL column so cleared commits 0. */}
-          <td className={(draftPwp ?? row.pwp_price_sen) ? styles.price : styles.priceEmpty}>
-            {editMode ? (
-              <PriceInput
-                valueSen={draftPwp ?? (row.pwp_price_sen || null)}
-                onCommit={(v) => {
-                  setDraftPwp(v);
-                  flushPwpPrice(v);
-                }}
-              />
-            ) : (
-              row.pwp_price_sen ? fmtRm(row.pwp_price_sen) : '—'
-            )}
-          </td>
+          {priceCells}
         </>
       ) : (
         <>
           <td><span className={styles.catPill}>{productCategoryLabel(row.category)}</span></td>
           <td>{row.size_label ?? '—'}</td>
-          {/* "Price 2" column for bedframe/accessory/service — SELLING
-              (sell_price_sen). base_price_sen is COST (0109 split); display
-              falls back to it until the first sell edit. */}
-          <td className={(draftSell ?? row.sell_price_sen ?? row.base_price_sen) ? styles.price : styles.priceEmpty}>
-            {editMode ? (
-              <PriceInput
-                valueSen={draftSell ?? row.sell_price_sen ?? row.base_price_sen}
-                onCommit={(v) => {
-                  setDraftSell(v);
-                  flushSellPrice(v);
-                }}
-              />
-            ) : (
-              fmtRm(row.sell_price_sen ?? row.base_price_sen)
-            )}
-          </td>
-          {/* PWP (换购) price — selling-side, parallel to Base Price. 0 = not
-              set → shows "—". NOT NULL column so cleared commits 0. */}
-          <td className={(draftPwp ?? row.pwp_price_sen) ? styles.price : styles.priceEmpty}>
-            {editMode ? (
-              <PriceInput
-                valueSen={draftPwp ?? (row.pwp_price_sen || null)}
-                onCommit={(v) => {
-                  setDraftPwp(v);
-                  flushPwpPrice(v);
-                }}
-              />
-            ) : (
-              row.pwp_price_sen ? fmtRm(row.pwp_price_sen) : '—'
-            )}
-          </td>
+          {priceCells}
         </>
       )}
       <td className={styles.numCell}>{fmtUnit(row.unit_m3_milli)}</td>
     </tr>
   );
 };
+
+/** What a blank price means (owner 2026-12-27). `sets` = the combos it is in there. */
+const NotSold = ({ sets = [] }: { sets?: readonly string[] }) => (
+  <span className={styles.notSold} title={sets.length ? `Priced as part of ${sets.join(', ')}` : undefined}>
+    {sets.length ? 'Only sold in a set' : 'No price, not sold'}
+  </span>
+);
 
 /* Free-text branding input for Mattress rows. Commits on blur or Enter. */
 const BrandingInput = ({
@@ -2564,7 +2534,7 @@ const PriceInput = ({
 }: {
   valueSen: number | null;
   onCommit: (v: number | null) => void;
-  /** What it sells at while left blank. */
+  /** What it sells at while left blank: its other hand's price. */
   placeholderSen?: number | null;
 }) => {
   const [local, setLocal] = useState<string>(
@@ -2877,7 +2847,7 @@ const MAINTENANCE_TABS: {
   { key: 'orderAddons', label: 'Order Add-ons', description: 'Whole-order one-time fees (Dispose old mattress/bedframe, Lift access). Picked at checkout, not bound to a Model.', priced: false, section: 'Order Add-ons' },
 
   // ── Common (cross-category single pool) ─────────────────────────────────
-  { key: 'fabrics', label: 'Fabrics', description: 'Every fabric colour, and which price a sofa in it sells at: Price 1 to 4, set per sofa in SKU Master and Combo Pricing.', priced: false, section: 'Common' },
+  { key: 'fabrics', label: 'Fabrics', description: 'Every fabric colour, and which price a sofa and a bedframe in it sell at: Price 1 to 6, set in SKU Master and Combo Pricing.', priced: false, section: 'Common' },
   { key: 'fabricPricing', label: 'Fabric Add-on', description: 'An extra amount on top of the sofa or bedframe price — set Add-on A and B, and which fabrics carry one.', priced: false, section: 'Common' },
 
   // ── Products Maintenance (cross-category, drives Model "+ Add Codes") ──
@@ -3936,9 +3906,7 @@ const SofaQuickPresetsList = ({
               title="Default tier applied when this preset is used in the New Combo dialog"
             >
               <option value="">— Any tier —</option>
-              <option value="PRICE_1">PRICE_1</option>
-              <option value="PRICE_2">PRICE_2</option>
-              <option value="PRICE_3">PRICE_3</option>
+              {SOFA_PRICE_TIERS.map((t) => <option key={t} value={t}>{SOFA_TIER_SHORT[t]}</option>)}
             </select>
           ) : (
             <span style={{
@@ -3946,7 +3914,7 @@ const SofaQuickPresetsList = ({
               fontSize: 'var(--fs-11)',
               color: 'var(--fg-soft)',
             }}>
-              {p.defaultTier ?? '—'}
+              {p.defaultTier ? SOFA_TIER_SHORT[p.defaultTier] : '—'}
             </span>
           )}
           {editMode ? (
@@ -4878,7 +4846,7 @@ const CodeFormatPanel = ({
    Fabric Add-on (migration 0124; called Fabric Pricing until 2026-12-25).
    Master Admin sets the 4 amounts (sofa + bedframe, Add-on A + B) and which
    fabrics carry one. It is added per item on top of the product's own selling
-   price (like the delivery fee); a sofa's own price by fabric is Price 1-4, in
+   price (like the delivery fee); a sofa's or a bedframe's own price by fabric is Price 1-6, in
    SKU Master. The cost/procurement side (fabric_trackings) is untouched.
    ════════════════════════════════════════════════════════════════════════ */
 export const FabricPricingPanel = () => {
@@ -5001,7 +4969,7 @@ export const FabricPricingPanel = () => {
     <div style={{ padding: 'var(--space-5)', maxWidth: 820 }}>
       <p style={{ fontSize: 'var(--fs-13)', color: 'var(--fg-muted)', marginBottom: 'var(--space-4)' }}>
         选到有 add-on 的布，每件 sofa / bedframe 在它自己的卖价上再加这里的金额（每件各加一次，像 delivery fee）。
-        沙发本身按布料卖哪个价（Price 1–4），在 Fabrics 里选。改这里只动 POS 卖价，不动成本 / 采购。
+        沙发和 bedframe 本身按布料卖哪个价（Price 1–6），在 Fabrics 里选。改这里只动 POS 卖价，不动成本 / 采购。
       </p>
 
       {canEdit && <StartsFromField startsOn={startsOn} onChange={(day) => { setStartsOn(day); setSuccess(null); }} whenLater="下面是那天的价，在这一页改的都等到那天才变。" />}
@@ -5821,7 +5789,7 @@ const FabricsMaintenancePanel = () => {
         {/* /fabric-tracking lives on Backend — POS doesn't have it. Hide the
             link entirely to avoid 404s from sales-side staff who click. */}
       </div>
-      {!readonly && <SeriesSofaPrice rows={everyFabric ?? []} />}
+      {!readonly && <SeriesPrice rows={everyFabric ?? []} />}
       <FabricsTable rows={rows} isLoading={isLoading} error={error} readonly={readonly} />
     </div>
   );
@@ -6169,53 +6137,6 @@ const MaintenanceHistoryDialog = ({
         })}
       </div>
       <footer className={styles.drawerFooter}>
-        <Button variant="ghost" size="md" onClick={onClose}>Close</Button>
-      </footer>
-    </div>
-  </div>
-);
-
-/* ════════════════════════════════════════════════════════════════════════
-   CSV Export + Import
-   ════════════════════════════════════════════════════════════════════════ */
-
-// PR #104 — Commander 2026-05-26: "fabric_usage_centi / production_time_minutes
-// / fabric_color 全删 不需要这个功能". These manufacturing-specific fields
-// were ported in from HOOKKA but don't apply to 2990's retail catalogue;
-// dropping them from the CSV export so commander's spreadsheet stays focused.
-// Schema columns + API field writers also stripped (apps/api/src/routes/
-// mfg-products.ts) so future imports don't resurrect the data.
-// The export itself: lib/products/export-skus.ts.
-
-const ImportSkusDialog = ({ onClose }: { onClose: () => void }) => (
-  <div className={styles.drawerBackdrop} onClick={onClose}>
-    <div
-      onClick={(e) => e.stopPropagation()}
-      style={{
-        background: 'var(--c-cream)',
-        border: '1px solid var(--line-strong)',
-        borderRadius: 'var(--radius-xl)',
-        boxShadow: 'var(--shadow-3)',
-        width: 'min(560px, 95vw)',
-        padding: 'var(--space-5)',
-      }}
-    >
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-4)' }}>
-        <h2 className={styles.drawerTitle}>Import SKUs</h2>
-        <button type="button" className={styles.iconBtn} onClick={onClose}><X {...ICON_PROPS} /></button>
-      </header>
-      <p style={{ fontSize: 'var(--fs-13)', color: 'var(--fg-muted)' }}>
-        CSV import wires through the new POST /mfg-products endpoint one row at a time.
-        For bulk seeding (200+ rows at once) keep using the SQL seed file —
-        the row-by-row path here is meant for &lt;50 edits.
-      </p>
-      <input type="file" accept=".csv" style={{ marginTop: 'var(--space-3)' }}
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (!f) return;
-          alert(`CSV upload received: ${f.name} (${f.size} bytes). Server-side batch import endpoint TODO — for now use seed SQL.`);
-        }} />
-      <footer style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'var(--space-4)' }}>
         <Button variant="ghost" size="md" onClick={onClose}>Close</Button>
       </footer>
     </div>

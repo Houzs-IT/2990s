@@ -27,6 +27,8 @@ const combo = (id: string, over: Partial<SofaComboRule> = {}): SofaComboRule => 
   tierPrices: { PRICE_4: { sellingPricesByHeight: { 24: 599_000 }, pwpPricesByHeight: {} } },
   label: 'Family set', notes: 'from the fair', effectiveFrom: '2026-12-01', createdAt: '2026-12-01T00:00:00Z', updatedAt: '', createdBy: null, deletedAt: null, ...over,
 });
+/** Every level by name, which is how a save goes: Houzs keeps the prices of one that is not named. */
+const levels = (over: Record<string, unknown> = {}) => ({ ...Object.fromEntries(['PRICE_1', 'PRICE_3', 'PRICE_HTL', 'PRICE_4', 'PRICE_FTL'].map((t) => [t, { sellingPricesByHeight: {}, pwpPricesByHeight: {} }])), ...over });
 const sent = (method: string) => authedFetch.mock.calls.filter(([, init]) => init?.method === method).map(([path, init]) => [path, init.body ? JSON.parse(init.body as string) : null]);
 
 beforeEach(() => {
@@ -82,7 +84,7 @@ describe('Combo Pricing on a phone', () => {
     await screen.findByText('Saved. 1A LHF + 1NA + 1A RHF sells at RM 3,590');
     expect(sent('PUT')).toEqual([[`${PATH}/one`, {
       pricesByHeight: { 24: 77_700 }, label: 'Family set', notes: 'from the fair', effectiveFrom: TODAY,
-      sellingPricesByHeight: { 24: 359_000, 28: 379_000 }, pwpPricesByHeight: { 24: 299_000 }, tierPrices: { PRICE_4: { sellingPricesByHeight: { 24: 599_000 }, pwpPricesByHeight: {} } },
+      sellingPricesByHeight: { 24: 359_000, 28: 379_000 }, pwpPricesByHeight: { 24: 299_000 }, tierPrices: levels({ PRICE_4: { sellingPricesByHeight: { 24: 599_000 }, pwpPricesByHeight: {} } }),
     }]]);
     // What it changes next is the version that was just made.
     tap(/seat 24″, RM 3,590/);
@@ -116,10 +118,17 @@ describe('Combo Pricing on a phone', () => {
     expect(sent('PUT')).toEqual([[`${PATH}/one`, expect.objectContaining({ sellingPricesByHeight: { 24: 379_000, 28: 379_000 }, pwpPricesByHeight: { 24: 299_000 } })]]);
   });
 
-  it('shows in grey what a blank price sells at', async () => {
+  it('says a set with no price at a level is not sold there, and what its pieces come to', async () => {
     open();
-    fireEvent.click(await screen.findByRole('tab', { name: 'Price 3 (HL)' }));
-    expect(screen.getByRole('button', { name: /seat 24″, RM 3,490, blank here, saves RM 480/ })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Price 4 (HTL)' }));
+    expect(screen.getByText('Not sold at Price 4 (HTL): P2, P5 (FL) only')).toBeInTheDocument();
+    tap('1A LHF + 1NA + 1A RHF, seat 24″, No price, not sold. Change price');
+    expect(screen.getByText('No price: not sold as a set. Not every piece has a price of its own')).toBeInTheDocument();
+    tap('Close');
+    fireEvent.click(screen.getByRole('tab', { name: 'Price 2' }));
+    tap(/seat 24″, RM 3,490/);
+    tap('Leave it blank');
+    expect(screen.getByText('No price: not sold as a set. Its pieces are RM 3,970 one by one')).toBeInTheDocument();
   });
 
   it('will not leave a combo without any price', async () => {
@@ -134,13 +143,13 @@ describe('Combo Pricing on a phone', () => {
 
   it('deletes the price on the screen, or the combo with every version of it', async () => {
     open();
-    fireEvent.click(await screen.findByRole('tab', { name: 'Price 4 (FL)' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Price 5 (FL)' }));
     tap(/^More about/);
     tap('Delete this combo');
-    expect(screen.getByRole('dialog')).toHaveTextContent('Its Price 2 stays. Price 4 (FL) fabrics then sell at its Price 2.');
-    tap('Delete Price 4 (FL) only');
-    await screen.findByText('Deleted Price 4 (FL) of 1A LHF + 1NA + 1A RHF');
-    expect(sent('PUT')).toEqual([[`${PATH}/one`, expect.objectContaining({ tierPrices: {}, sellingPricesByHeight: { 24: 349_000, 28: 379_000 } })]]);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Its Price 2 stays. Price 5 (FL) fabrics then pay for each piece on its own.');
+    tap('Delete Price 5 (FL) only');
+    await screen.findByText('Deleted Price 5 (FL) of 1A LHF + 1NA + 1A RHF');
+    expect(sent('PUT')).toEqual([[`${PATH}/one`, expect.objectContaining({ tierPrices: levels(), sellingPricesByHeight: { 24: 349_000, 28: 379_000 } })]]);
     tap(/^More about/);
     tap('Delete this combo');
     tap('Delete the combo');
@@ -162,14 +171,15 @@ describe('Combo Pricing on a phone', () => {
     tap('Set prices');
     fireEvent.change(screen.getByRole('textbox', { name: 'Seat 24″, Price 2, RM' }), { target: { value: '2290' } });
     expect(screen.getByText('saves 389')).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Seat 24″, Price 3 (HL), RM' })).toHaveAttribute('placeholder', '2,290');
-    expect(screen.getByRole('textbox', { name: 'Seat 28″, Price 2, RM' })).toHaveAttribute('placeholder', '–');
+    // A level left blank takes no other level's price.
+    expect(screen.getByRole('textbox', { name: 'Seat 24″, Price 3 (HL), RM' })).toHaveAttribute('placeholder', '–');
+    expect(screen.getByRole('textbox', { name: 'Seat 24″, Price 6 (FTL), RM' })).toHaveValue('');
     tap('Copy 24″ to every seat');
     tap('Save combo · 2 prices');
     await screen.findByText('Saved. New combo 1A + 1NA + Sand back × 1, 2 prices');
     expect(sent('POST')).toEqual([[PATH, {
       baseModel: 'BOOQIT', modules: [['1A(LHF)', '1A(RHF)'], ['1NA']], accessories: [{ modelId: 'sb', qty: 1 }], tier: 'PRICE_2', customerId: null,
-      sellingPricesByHeight: { 24: 229_000, 28: 229_000 }, tierPrices: {}, label: '1A(LHF) / 1A(RHF) + 1NA + SB01 × 1', effectiveFrom: TODAY, notes: null,
+      sellingPricesByHeight: { 24: 229_000, 28: 229_000 }, tierPrices: levels(), label: '1A(LHF) / 1A(RHF) + 1NA + SB01 × 1', effectiveFrom: TODAY, notes: null,
     }]]);
   });
 

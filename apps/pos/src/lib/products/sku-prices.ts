@@ -1,13 +1,15 @@
-// One product's SKU prices on a phone (screens 25 and 26): which SKUs share a row, what a
-// blank one sells at, and what a change sends. A sofa's price is one slot of the SKU's
-// `seat_height_prices`, which also holds the COST: it is only ever changed through
-// upsertHeightTierSelling, and the whole list goes back.
-import { moduleCodeFromSku, normalizeCompartmentCode, SOFA_PRICE_TIERS, type SofaPriceTier } from '@2990s/shared';
+// SKU prices, for the phone's SKU Master (screens 25 and 26) and the CSV import: which SKUs
+// share a row, what a blank one means, and what a change sends. A sofa's price is one slot of
+// the SKU's `seat_height_prices`, which also holds the COST: it is only ever changed through
+// upsertHeightTierSelling, and the whole list goes back. A bedframe's prices at the levels
+// besides Price 2 are `pos_tier_prices`, sent one level at a time.
+import { bedframePriceAt, moduleCodeFromSku, normalizeCompartmentCode, ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, type PosTierPrices, type SofaPriceTier } from '@2990s/shared';
 import { moduleGroup, splitHand, type Hand, type ModuleGroup } from '../sofa-module-words';
 import type { MfgProductRow } from './mfg-products-queries';
 import type { Product } from './products-list';
+import { seatSizesOf } from './seat-sizes';
 import { sellingForHeightTier, upsertHeightTierSelling, type SeatHeightPrice } from './seat-height-selling';
-import { sofaModuleSoldAt } from './sofa-tier-charges';
+import { sofaModuleCharges } from './sofa-tier-charges';
 
 type Sku = MfgProductRow;
 
@@ -28,7 +30,7 @@ export interface ModuleRow {
   skus: Sku[];
 }
 
-/** Every price of one is the other's too, at every seat size and Price 1-4. */
+/** Every price of one is the other's too, at every seat size and Price 1-6. */
 function samePrices(a: Sku, b: Sku): boolean {
   const sizes = new Set([a, b].flatMap((s) => (s.seat_height_prices ?? []).map((p) => p.height)));
   return (a.sell_price_sen || null) === (b.sell_price_sen || null)
@@ -56,45 +58,66 @@ export function notOnPos(product: Pick<Product, 'model' | 'category'>, skus: rea
   return skus.filter((s) => s.pos_active === false || (on && !on.has(moduleCodeOf(s))));
 }
 
-/** What the picked SKUs sell at once this price is blank: the lowest and the highest, and the
- *  Price 1-4 it comes from (this one = from the other hand). null = one of them has no other price. */
-export function soldWhenBlank(skus: readonly Sku[], picked: readonly string[], sizes: readonly string[], tier: SofaPriceTier):
-{ low: number; high: number; tier: SofaPriceTier } | null {
+/** The seat sizes each sofa SKU is on the POS at, by its id. Elsewhere a blank price is
+ *  not one that is missing. */
+export const offeredSizes = (products: readonly Product[]): Map<string, ReadonlySet<string>> => new Map(products.filter((p) => p.category === 'SOFA').flatMap((p) => {
+  const off = new Set(notOnPos(p, p.skus));
+  const sizes = new Set(seatSizesOf(p).filter((s) => s.sold).map((s) => s.size));
+  return p.skus.map((sku) => [sku.id, off.has(sku) ? new Set<string>() : sizes] as const);
+}));
+
+/** What the picked SKUs sell at once this price is blank, which is their other hand's: the
+ *  lowest and the highest, `null` when one of them would not be sold on its own. */
+export function soldWhenBlank(skus: readonly Sku[], picked: readonly string[], sizes: readonly string[], tier: SofaPriceTier): { low: number; high: number } | null {
   const without = skus.map((s) => (picked.includes(s.id)
     ? { ...s, seat_height_prices: sizes.reduce<SeatHeightPrice[]>((list, size) => upsertHeightTierSelling(list, size, tier, null), s.seat_height_prices ?? []) }
     : s));
-  const soldAt = sofaModuleSoldAt(without);
-  const sold = without.filter((s) => picked.includes(s.id)).flatMap((s) => sizes.map((size) => soldAt(s, size, tier)));
-  if (!sold.length || sold.some((x) => !x)) return null;
-  const all = sold as { sen: number; tier: SofaPriceTier }[];
-  return { low: Math.min(...all.map((x) => x.sen)), high: Math.max(...all.map((x) => x.sen)), tier: all[0]!.tier };
+  const charges = sofaModuleCharges(without);
+  const sold = without.filter((s) => picked.includes(s.id)).flatMap((s) => sizes.map((size) => charges(s, size, tier) ?? 0));
+  return sold.length && sold.every((sen) => sen > 0) ? { low: Math.min(...sold), high: Math.max(...sold) } : null;
 }
 
-/** A change to one SKU: for a sofa some seat sizes at a Price 1-4, for the others the price
- *  and the PWP price. null = blank; left out = not touched. */
-export interface SkuChange {
+type Amounts = { price?: number | null; pwp?: number | null };
+/** A change to one SKU: for a sofa some seat sizes at a Price 1-6, for the others the price
+ *  and the PWP price, and for a bedframe those two at its other levels as well. null = blank;
+ *  left out = not touched. */
+export interface SkuChange extends Amounts {
   id: string;
   /** "1A LHF", "King": to say what was saved and what was not. */
   name: string;
   seats?: readonly { size: string; tier: SofaPriceTier; sen: number | null }[];
-  price?: number | null;
-  pwp?: number | null;
+  levels?: readonly (Amounts & { tier: SofaPriceTier })[];
 }
 
+/** The price and the PWP price of an SKU at one level: Price 2 is where a product that has
+ *  only one price keeps it. */
+export const atLevel = (tier: SofaPriceTier, amounts: Amounts): Pick<SkuChange, 'price' | 'pwp' | 'levels'> =>
+  (tier === ORDINARY_SOFA_TIER ? amounts : { levels: [{ tier, ...amounts }] });
+
+interface SkuBody { seatHeightPrices?: SeatHeightPrice[]; sellPriceSen?: number | null; pwpPriceSen?: number; posTierPrices?: PosTierPrices }
+
 /** What is sent for it. A sofa's list goes back whole, with its costs. */
-export const bodyOf = (change: SkuChange, sku: Sku): { seatHeightPrices?: SeatHeightPrice[]; sellPriceSen?: number | null; pwpPriceSen?: number } => ({
+export const bodyOf = (change: SkuChange, sku: Sku): SkuBody => ({
   ...(change.seats ? { seatHeightPrices: change.seats.reduce<SeatHeightPrice[]>((list, s) => upsertHeightTierSelling(list, s.size, s.tier, s.sen), sku.seat_height_prices ?? []) } : {}),
   ...(change.price !== undefined ? { sellPriceSen: change.price } : {}),
   // The column cannot be empty: 0 is no PWP price.
   ...(change.pwp !== undefined ? { pwpPriceSen: change.pwp ?? 0 } : {}),
+  ...(change.levels ? { posTierPrices: Object.fromEntries(change.levels.map(({ tier, price, pwp }) => [tier, {
+    ...(price !== undefined ? { sellingPriceSen: price } : {}),
+    ...(pwp !== undefined ? { pwpPriceSen: pwp } : {}),
+  }])) } : {}),
 });
 
 /** The SKU as it is once that was saved. */
-export const skuAfter = (sku: Sku, body: ReturnType<typeof bodyOf>): Sku => ({
+export const skuAfter = (sku: Sku, body: SkuBody): Sku => ({
   ...sku,
   ...(body.seatHeightPrices ? { seat_height_prices: body.seatHeightPrices } : {}),
   ...(body.sellPriceSen !== undefined ? { sell_price_sen: body.sellPriceSen } : {}),
   ...(body.pwpPriceSen !== undefined ? { pwp_price_sen: body.pwpPriceSen } : {}),
+  ...(body.posTierPrices ? { pos_tier_prices: {
+    ...sku.pos_tier_prices,
+    ...Object.fromEntries(SOFA_PRICE_TIERS.flatMap((t) => { const at = body.posTierPrices![t]; return at ? [[t, { ...sku.pos_tier_prices?.[t], ...at }]] : []; })),
+  } } : {}),
 });
 
 /** The change that puts it back as it was. */
@@ -104,13 +127,19 @@ export const undoOf = (change: SkuChange, sku: Sku): SkuChange => ({
   ...(change.seats ? { seats: change.seats.map((s) => ({ ...s, sen: ownPrice(sku, s.size, s.tier) })) } : {}),
   ...(change.price !== undefined ? { price: sku.sell_price_sen } : {}),
   ...(change.pwp !== undefined ? { pwp: sku.pwp_price_sen || null } : {}),
+  ...(change.levels ? { levels: change.levels.map(({ tier, price, pwp }) => {
+    const { sellSen, pwpSen } = bedframePriceAt(sku, tier);
+    return { tier, ...(price !== undefined ? { price: sellSen || null } : {}), ...(pwp !== undefined ? { pwp: pwpSen || null } : {}) };
+  }) } : {}),
 });
 
 /** One change in place of another: it has to be a different one to be worth saving. */
 export const changesSku = (change: SkuChange, sku: Sku): boolean =>
   !!change.seats?.some((s) => (s.sen || null) !== ownPrice(sku, s.size, s.tier))
-  || (change.price !== undefined && (change.price || null) !== (sku.sell_price_sen || null))
-  || (change.pwp !== undefined && (change.pwp || null) !== (sku.pwp_price_sen || null));
+  || [{ tier: ORDINARY_SOFA_TIER, price: change.price, pwp: change.pwp }, ...(change.levels ?? [])].some(({ tier, price, pwp }) => {
+    const { sellSen, pwpSen } = bedframePriceAt(sku, tier);
+    return (price !== undefined && (price || 0) !== sellSen) || (pwp !== undefined && (pwp || 0) !== pwpSen);
+  });
 
 /* ─────────────── Change all ─────────────── */
 

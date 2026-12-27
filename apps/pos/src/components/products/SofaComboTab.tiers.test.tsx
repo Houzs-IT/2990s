@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import '@testing-library/jest-dom/vitest';
 import type { SofaComboRule } from '../../lib/products/sofa-combos-queries';
 
-/* Owner 2026-12-25: 「combo need got p1 p2 p3 as well」, with its usual price at Price 2. */
+/* Owner 2026-12-25: 「combo need got p1 p2 p3 as well」, with its usual price at Price 2.
+   Six levels since 2026-12-27, and at one it has no price for it is not sold as a set. */
 const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), remove: vi.fn(), rule: {} as SofaComboRule, skus: [] as unknown[] }));
 const skusAt = (tier: string) => [['2A(LHF)', 200_000], ['L(RHF)', 150_000]].map(([module, sellingPriceSen]) => ({
   code: `TANNAH-${module}`, base_model: 'TANNAH', model_name: 'TANNAH', sell_price_sen: null, seat_height_prices: [{ height: '24', tier, sellingPriceSen }],
@@ -35,35 +36,40 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 const pick = (scope: HTMLElement, tier: string) => fireEvent.click(within(scope).getByRole('button', { name: tier }));
+const BLANK = { sellingPricesByHeight: {}, pwpPricesByHeight: {} };
+/** Every level by name, which is how a save goes: Houzs keeps the prices of one that is not named. */
+const levels = (over: Record<string, unknown> = {}, blank: unknown = BLANK) => ({ PRICE_1: blank, PRICE_3: blank, PRICE_HTL: blank, PRICE_4: blank, PRICE_FTL: blank, ...over });
 
 describe('Combo Pricing by fabric tier', () => {
   it('keeps the toggle on the Model filter’s row, and what the tier is for beside the count', () => {
     const { container } = render(<SofaComboTab mode="full" />);
     expect(screen.getByRole('group', { name: 'Price tier' }).parentElement).toContainElement(screen.getByLabelText('Model'));
     const count = screen.getByText('1 rule').parentElement;
-    expect(count).toHaveTextContent('Used for every fabric');
-    pick(container, 'P4 (FL)');
-    expect(count).toHaveTextContent('Used when the fabric is set to Price 4 (FL)');
+    expect(count).toHaveTextContent('Used when the fabric is set to Price 2 in Fabrics, and while a sofa has no fabric yet. No price here = not sold in those fabrics.');
+    pick(container, 'P5 (FL)');
+    expect(count).toHaveTextContent('Used when the fabric is set to Price 5 (FL) in Fabrics. No price here');
   });
 
-  it('shows each tier’s price, and what a blank one sells at instead', () => {
+  it('shows each tier’s own price, and never another’s where it has none', () => {
     const { container } = render(<SofaComboTab mode="full" />);
-    const grey = { color: 'var(--fg-soft)' };
     expect(within(container).getByRole('button', { name: 'P2' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText('RM 2,990.00')).not.toHaveStyle(grey);
-    pick(container, 'P4 (FL)');
+    expect(screen.getByText('RM 2,990.00')).toBeInTheDocument();
+    pick(container, 'P5 (FL)');
     expect(screen.getByText('RM 5,990.50')).toBeInTheDocument();
-    for (const blank of ['P3 (HL)', 'P1']) {
-      pick(container, blank);
-      expect(screen.getByText('RM 2,990.00')).toHaveStyle(grey);
+    for (const [short, name] of [['P1', 'Price 1'], ['P3 (HL)', 'Price 3 (HL)'], ['P4 (HTL)', 'Price 4 (HTL)'], ['P6 (FTL)', 'Price 6 (FTL)']] as const) {
+      pick(container, short);
+      expect(screen.queryByText(/^RM /)).not.toBeInTheDocument();
+      expect(within(screen.getByRole('group', { name: `Not sold at ${name}` })).getByText('P2, P5 (FL) only')).toBeInTheDocument();
     }
   });
 
-  it('shows a combo still kept at Price 1 under Price 2 as what it sells at, and edits it where it is', async () => {
+  it('shows a combo still kept at Price 1 there, and edits it where it is', async () => {
     Object.assign(mocks.rule, { tier: 'PRICE_1', tierPrices: {} });
     mocks.skus = skusAt('PRICE_1');
     render(<SofaComboTab mode="full" />);
-    expect(screen.getByText('RM 2,990.00')).toHaveStyle({ color: 'var(--fg-soft)' });
+    expect(within(screen.getByRole('group', { name: 'Not sold at Price 2' })).getByText('P1 only')).toBeInTheDocument();
+    pick(document.body, 'P1');
+    expect(screen.getByText('RM 2,990.00')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save new effective row' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
@@ -120,12 +126,12 @@ describe('Combo Pricing by fabric tier', () => {
 
   it('edits the tier it is showing and saves every tier together', async () => {
     const { container } = render(<SofaComboTab mode="full" />);
-    pick(container, 'P3 (HL)');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    pick(container, 'P4 (HTL)');
+    fireEvent.click(screen.getByRole('button', { name: 'Set a price' }));
     const dialog = screen.getByText('Edit combo').parentElement!.parentElement!;
     expect(screen.getByLabelText('Selling price at 24"')).toHaveValue('');
     fireEvent.change(screen.getByLabelText('Selling price at 24"'), { target: { value: '4,990' } });
-    pick(dialog, 'P4 (FL)');
+    pick(dialog, 'P5 (FL)');
     expect(screen.getByLabelText('Selling price at 24"')).toHaveValue('5,990.50');
     pick(dialog, 'P2');
     expect(screen.getByLabelText('PWP price at 24"')).toHaveValue('1,990.00');
@@ -134,11 +140,10 @@ describe('Combo Pricing by fabric tier', () => {
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({
       id: 'c1',
       sellingPricesByHeight: { 24: 299_000, 28: null }, pwpPricesByHeight: { 24: 199_000, 28: null },
-      tierPrices: {
-        PRICE_1: { sellingPricesByHeight: none, pwpPricesByHeight: none },
-        PRICE_3: { sellingPricesByHeight: { 24: 499_000, 28: null }, pwpPricesByHeight: none },
+      tierPrices: levels({
+        PRICE_HTL: { sellingPricesByHeight: { 24: 499_000, 28: null }, pwpPricesByHeight: none },
         PRICE_4: { sellingPricesByHeight: { 24: 599_050, 28: null }, pwpPricesByHeight: none },
-      },
+      }, { sellingPricesByHeight: none, pwpPricesByHeight: none }),
     })));
   });
 
@@ -147,19 +152,21 @@ describe('Combo Pricing by fabric tier', () => {
     const { container } = render(<SofaComboTab mode="full" />);
     const heights = () => screen.getAllByText(/^\d\d"$/).map((e) => e.textContent);
     expect(heights()).toEqual(['24"', '28"']);
-    pick(container, 'P4 (FL)');
+    expect(screen.getByText('28"').parentElement).toHaveTextContent('28"No price, not sold');
+    pick(container, 'P5 (FL)');
     expect(heights()).toEqual(['24"', '28"']);
+    expect(screen.getByText('24"').parentElement).toHaveTextContent('24"No price, not sold');
   });
 
   it('opens the tier a price it cannot read is in', () => {
     render(<SofaComboTab mode="full" />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByText('Edit combo').parentElement!.parentElement!;
-    pick(dialog, 'P4 (FL)');
+    pick(dialog, 'P5 (FL)');
     fireEvent.change(screen.getByLabelText('Selling price at 24"'), { target: { value: '59x0' } });
     pick(dialog, 'P1');
     fireEvent.click(screen.getByRole('button', { name: 'Save new effective row' }));
-    expect(within(dialog).getByRole('alert')).toHaveTextContent('Check the selling price at 24", Price 4 (FL).');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Check the selling price at 24", Price 5 (FL).');
     expect(screen.getByLabelText('Selling price at 24"')).toHaveValue('59x0');
     expect(mocks.update).not.toHaveBeenCalled();
   });
@@ -169,7 +176,7 @@ describe('Combo Pricing by fabric tier', () => {
     fireEvent.click(screen.getByRole('button', { name: 'History' }));
     const entry = screen.getByText('Effective 01/01/2020', { selector: 'strong' }).parentElement!.parentElement!;
     expect(within(entry).getByText('P2').parentElement).toHaveTextContent('RM 2,990.00');
-    expect(within(entry).getByText('P4 (FL)').parentElement).toHaveTextContent('RM 5,990.50');
+    expect(within(entry).getByText('P5 (FL)').parentElement).toHaveTextContent('RM 5,990.50');
     expect(within(entry).queryByText('P1')).not.toBeInTheDocument();
   });
 });
@@ -192,23 +199,21 @@ describe('each tier on its own', () => {
     expect(bin()).not.toBeInTheDocument();
     const note = within(screen.getByRole('group', { name: 'Not sold at Price 2' }));
     expect(note.getByText(SET)).toBeInTheDocument();
-    expect(note.getByText('P4 (FL) only')).toBeInTheDocument();
+    expect(note.getByText('P5 (FL) only')).toBeInTheDocument();
     pick(container, 'P1');
     expect(screen.getByRole('group', { name: 'Not sold at Price 1' })).toBeInTheDocument();
 
-    pick(container, 'P4 (FL)');
-    expect(screen.getByText('RM 5,990.50')).toHaveStyle({ color: 'var(--c-ink)' });
+    pick(container, 'P5 (FL)');
+    expect(screen.getByText('RM 5,990.50')).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: /^Not sold at/ })).not.toBeInTheDocument();
   });
 
-  it('shows one priced at P2 only on the other tiers in grey, with nothing there to delete', () => {
+  it('has nothing to delete at a tier where it has no price', () => {
     mocks.rule.tierPrices = {};
     const { container } = render(<SofaComboTab mode="full" />);
-    expect(screen.getByText('RM 2,990.00')).toHaveStyle({ color: 'var(--c-ink)' });
     expect(bin()).toBeInTheDocument();
-    for (const other of ['P1', 'P3 (HL)', 'P4 (FL)']) {
+    for (const other of ['P1', 'P3 (HL)', 'P4 (HTL)', 'P5 (FL)', 'P6 (FTL)']) {
       pick(container, other);
-      expect(screen.getByText('RM 2,990.00')).toHaveStyle({ color: 'var(--fg-soft)' });
       expect(bin()).not.toBeInTheDocument();
     }
   });
@@ -220,53 +225,33 @@ describe('each tier on its own', () => {
     const dialog = screen.getByText('Edit combo').parentElement!.parentElement!;
     expect(within(dialog).getByRole('button', { name: 'P2' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByLabelText('Selling price at 24"')).toHaveValue('');
-    pick(dialog, 'P4 (FL)');
+    pick(dialog, 'P5 (FL)');
     expect(screen.getByLabelText('Selling price at 24"')).toHaveValue('5,990.50');
   });
 
   it('deletes P2 and leaves the other tiers', async () => {
     render(<SofaComboTab mode="full" />);
     const dialog = openDelete();
-    expect(dialog.getByText(/Its Price 4 \(FL\) stays\. Price 2 fabrics then pay for each piece on its own, and so does a sofa with no fabric chosen yet\./)).toBeInTheDocument();
+    expect(dialog.getByText(/Its Price 5 \(FL\) stays\. Price 2 fabrics then pay for each piece on its own, and so does a sofa with no fabric chosen yet\. A piece with no price there is then not sold\./)).toBeInTheDocument();
     fireEvent.click(dialog.getByRole('button', { name: 'Delete Price 2 only' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
     expect(mocks.update).toHaveBeenCalledWith({
       id: 'c1', pricesByHeight: {}, sellingPricesByHeight: {}, pwpPricesByHeight: {},
-      tierPrices: { PRICE_4: { sellingPricesByHeight: { 24: 599_050 }, pwpPricesByHeight: {} } },
+      tierPrices: levels({ PRICE_4: { sellingPricesByHeight: { 24: 599_050 }, pwpPricesByHeight: {} } }),
       label: null, effectiveFrom: '2020-01-01', notes: null,
     });
     expect(mocks.remove).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
-  it('deletes P4 and leaves P2, and says what leather then sells at', async () => {
+  it('deletes P5 and leaves P2, and says what leather then pays', async () => {
     const { container } = render(<SofaComboTab mode="full" />);
-    pick(container, 'P4 (FL)');
+    pick(container, 'P5 (FL)');
     const dialog = openDelete();
-    expect(dialog.getByText(/Price 4 \(FL\) fabrics then sell at its Price 2\./)).toBeInTheDocument();
-    fireEvent.click(dialog.getByRole('button', { name: 'Delete Price 4 (FL) only' }));
+    expect(dialog.getByText('Its Price 2 stays. Price 5 (FL) fabrics then pay for each piece on its own. A piece with no price there is then not sold.')).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete Price 5 (FL) only' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({
-      sellingPricesByHeight: { 24: 299_000 }, pwpPricesByHeight: { 24: 199_000 }, tierPrices: {},
-    })));
-  });
-
-  it('says a sofa priced in leather is then paid for piece by piece, not at the ordinary set price', () => {
-    mocks.skus = [...skusAt('PRICE_2'), ...skusAt('PRICE_4').map((s) => ({ ...s, seat_height_prices: s.seat_height_prices.map((p) => ({ ...p, sellingPriceSen: 400_000 })) }))];
-    const { container } = render(<SofaComboTab mode="full" />);
-    pick(container, 'P4 (FL)');
-    expect(openDelete().getByText(/Price 4 \(FL\) fabrics then pay for each piece on its own\./)).toBeInTheDocument();
-  });
-
-  it('deletes a Price 1 of its own, and says those fabrics go back to Price 2', async () => {
-    mocks.rule.tierPrices = { PRICE_1: { sellingPricesByHeight: { 24: 279_000 }, pwpPricesByHeight: {} } };
-    const { container } = render(<SofaComboTab mode="full" />);
-    pick(container, 'P1');
-    expect(screen.getByText('RM 2,790.00')).toHaveStyle({ color: 'var(--c-ink)' });
-    const dialog = openDelete();
-    expect(dialog.getByText('Its Price 2 stays. Price 1 fabrics then sell at its Price 2.')).toBeInTheDocument();
-    fireEvent.click(dialog.getByRole('button', { name: 'Delete Price 1 only' }));
-    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({
-      sellingPricesByHeight: { 24: 299_000 }, pwpPricesByHeight: { 24: 199_000 }, tierPrices: {},
+      sellingPricesByHeight: { 24: 299_000 }, pwpPricesByHeight: { 24: 199_000 }, tierPrices: levels(),
     })));
   });
 
@@ -314,13 +299,13 @@ describe('each tier on its own', () => {
     await waitFor(() => expect(pageTier()).toBe('P3 (HL)'));
 
     // One priced on the page's own tier leaves the page where it is.
-    pick(container, 'P1');
+    pick(container, 'P2');
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     pick(screen.getByText('Edit combo').parentElement!.parentElement!, 'P3 (HL)');
     fireEvent.change(screen.getByLabelText('Selling price at 24"'), { target: { value: '3990' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save new effective row' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
-    expect(pageTier()).toBe('P1');
+    expect(pageTier()).toBe('P2');
   });
 
   it('gives a viewer the line without the button', () => {

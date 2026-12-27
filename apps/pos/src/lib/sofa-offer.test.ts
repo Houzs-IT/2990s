@@ -1,19 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { SOFA_PRICE_TIERS, computeSofaPrice, type Cell, type SofaComboRow, type SofaPriceTier, type SofaProductPricing } from '@2990s/shared';
-import { describeUncharged, sofaOffer, unchargedModules } from './sofa-offer';
+import { cellsFromComboModules } from './sofa-combo-cells';
+import { describeUnsold, sofaOffer, unsoldModules } from './sofa-offer';
 
-/** Prices as the Configurator hands them over: only modules priced at `height`. */
+/** Prices as the Configurator hands them over, in an ordinary fabric: only modules priced at `height`. */
 const pricing = (
   prices: Record<string, number>,
   combos: SofaComboRow[] = [],
   height = '36',
 ): SofaProductPricing => ({
-  compartments: Object.entries(prices).map(([compartmentId, rm]) => ({ compartmentId, active: true, priceSen: rm * 100 })),
-  bundles: [], reclinerUpgradeSen: 0, combos, fabricTier: 'PRICE_1', comboHeight: height, baseModel: '',
+  compartments: Object.entries(prices).map(([compartmentId, rm]) => ({ compartmentId, active: true, priceSen: rm * 100, tierPricesSen: { PRICE_2: rm * 100 } })),
+  bundles: [], reclinerUpgradeSen: 0, combos, fabricTier: 'PRICE_2', comboHeight: height, baseModel: '',
 });
 
 const combo = (modules: string[][], prices: Record<string, number | null>, over: Partial<SofaComboRow> = {}): SofaComboRow => ({
-  id: modules.map((s) => s.join('/')).join('+'), baseModel: '9081', modules, accessories: [], tier: 'PRICE_1', customerId: null,
+  id: modules.map((s) => s.join('/')).join('+'), baseModel: '9081', modules, accessories: [], tier: 'PRICE_2', customerId: null,
   pricesByHeight: Object.fromEntries(Object.entries(prices).map(([h, rm]) => [h, rm == null ? null : rm * 100])),
   effectiveFrom: '2026-01-01', createdAt: '2026-01-01T00:00:00Z', deletedAt: null, label: null, ...over,
 });
@@ -24,7 +25,7 @@ const shown = (offer: ReturnType<typeof sofaOffer>) => Object.fromEntries(offer.
 
 /* Owner 2026-12-25: a compartment shows on the tablet only when it is on in
    Modular AND the system can charge for it: it has a price at that seat size, or
-   it is part of a combo that has one. Then it reads TBC. */
+   it is part of a combo that has one. Then it is only sold in a set. */
 describe('sofaOffer · what the Custom build may offer at one seat size', () => {
   it('9081 at 36": everything is on in Modular, only the 2S has a price, so only the 2S shows', () => {
     expect(shown(sofaOffer(TICKED, '36', pricing({ '2S': 2990 })))).toEqual({ '2S': 299_000 });
@@ -84,104 +85,118 @@ const row = (...ids: string[]): Cell[] => {
   let x = 0;
   return ids.map((moduleId, i) => { const cell: Cell = { id: `c${i}`, moduleId, x, y: 0, rot: 0 }; x += width[moduleId] ?? 95; return cell; });
 };
-const uncharged = (cells: Cell[], p: SofaProductPricing) => unchargedModules(computeSofaPrice(cells, '24', p).groups, cells, '24', p);
+const unsold = (cells: Cell[], p: SofaProductPricing) => unsoldModules(computeSofaPrice(cells, '24', p), cells).map((u) => u.code);
 
-describe('unchargedModules · what is on the canvas and nothing charges for', () => {
+describe('unsoldModules · what is on the canvas and nothing charges for', () => {
   const at24 = (prices: Record<string, number>, combos: SofaComboRow[] = []) => pricing(prices, combos, '24');
 
   it('nothing, when every module has a price', () => {
-    expect(uncharged(row('1A(LHF)', '2A(RHF)'), at24({ '1A(LHF)': 1390, '2A(RHF)': 2090 }))).toEqual([]);
+    expect(unsold(row('1A(LHF)', '2A(RHF)'), at24({ '1A(LHF)': 1390, '2A(RHF)': 2090 }))).toEqual([]);
   });
 
   it('nothing, when a combo covers the ones without a price', () => {
-    expect(uncharged(row('1A(LHF)', '2A(RHF)'), at24({}, [combo(ONE_TWO, { 24: 2990 })]))).toEqual([]);
+    expect(unsold(row('1A(LHF)', '2A(RHF)'), at24({}, [combo(ONE_TWO, { 24: 2990 })]))).toEqual([]);
   });
 
   it('the piece left over beside the combo', () => {
     // 1A + 1NA + 2A: the combo covers 1A + 2A, and 1NA has no price of its own.
-    expect(uncharged(row('1A(LHF)', '1NA', '2A(RHF)'), at24({}, [combo(ONE_TWO, { 24: 2990 })]))).toEqual(['1NA']);
-    expect(uncharged(row('1A(LHF)', '1NA', '2A(RHF)'), at24({ '1NA': 990 }, [combo(ONE_TWO, { 24: 2990 })]))).toEqual([]);
+    expect(unsold(row('1A(LHF)', '1NA', '2A(RHF)'), at24({}, [combo(ONE_TWO, { 24: 2990 })]))).toEqual(['1NA']);
+    expect(unsold(row('1A(LHF)', '1NA', '2A(RHF)'), at24({ '1NA': 990 }, [combo(ONE_TWO, { 24: 2990 })]))).toEqual([]);
   });
 
   it('each module once, when the build completes no combo', () => {
-    expect(uncharged(row('1A(LHF)', '1NA', '1NA', '1A(RHF)'), at24({}, [combo(ONE_TWO, { 24: 2990 })]))).toEqual(['1A(LHF)', '1NA', '1A(RHF)']);
+    expect(unsold(row('1A(LHF)', '1NA', '1NA', '1A(RHF)'), at24({}, [combo(ONE_TWO, { 24: 2990 })]))).toEqual(['1A(LHF)', '1NA', '1A(RHF)']);
   });
 });
 
-/* A sofa sells at the price of its fabric's tier, else at the nearest cheaper one
-   (owner 2026-12-25). What shows follows the chosen fabric the same way. */
-describe('sofaOffer · in a fabric of a dearer tier', () => {
+/* Owner 2026-12-27: a sofa sells at the price of its own fabric's level, never at another's.
+   What shows follows the chosen fabric the same way. */
+describe('sofaOffer · by the level of the chosen fabric', () => {
   type ByTier = Partial<Record<SofaPriceTier, number>>;
   const inFabric = (fabricTier: SofaPriceTier, modules: Record<string, ByTier>, combos: SofaComboRow[]): SofaProductPricing => ({
     ...pricing({}, combos, '24'), fabricTier,
-    compartments: Object.entries(modules).map(([compartmentId, { PRICE_1 = 0, ...dearer }]) => ({
-      compartmentId, active: true, priceSen: PRICE_1 * 100,
-      tierPricesSen: Object.fromEntries(Object.entries(dearer).map(([t, rm]) => [t, rm * 100])),
+    compartments: Object.entries(modules).map(([compartmentId, own]) => ({
+      compartmentId, active: true, priceSen: 0, tierPricesSen: Object.fromEntries(Object.entries(own).map(([t, rm]) => [t, rm * 100])),
     })),
   });
-  const setAt = (prices: ByTier): SofaComboRow => combo(ONE_TWO, { 24: prices.PRICE_1 ?? null }, {
-    tierPrices: Object.fromEntries(Object.entries(prices).filter(([t]) => t !== 'PRICE_1').map(([t, rm]) => [t, { pricesByHeight: { 24: rm * 100 } }])),
+  const setAt = (prices: ByTier): SofaComboRow => combo(ONE_TWO, { 24: prices.PRICE_2 ?? null }, {
+    tierPrices: Object.fromEntries(Object.entries(prices).filter(([t]) => t !== 'PRICE_2').map(([t, rm]) => [t, { pricesByHeight: { 24: rm * 100 } }])),
   });
   const at24 = (p: SofaProductPricing) => shown(sofaOffer(['1A(LHF)', '2A(RHF)'], '24', p));
 
-  it('a combo with one price for every fabric still brings its pieces', () => {
-    expect(at24(inFabric('PRICE_3', {}, [setAt({ PRICE_1: 2990 })]))).toEqual({ '1A(LHF)': null, '2A(RHF)': null });
+  // The owner's three cases, for half thick leather (Price 4).
+  it('no Price 4 and no set at Price 4: not offered in half thick leather', () => {
+    const others = { PRICE_1: 1190, PRICE_2: 1390, PRICE_3: 1990, PRICE_4: 2990, PRICE_FTL: 3490 };
+    expect(at24(inFabric('PRICE_HTL', { '1A(LHF)': others, '2A(RHF)': others }, []))).toEqual({});
+  });
+  it('no Price 4, but a set at Price 4 has it: offered, sold only in that set', () => {
+    const p = inFabric('PRICE_HTL', { '1A(LHF)': { PRICE_2: 1390 }, '2A(RHF)': { PRICE_2: 2090 } }, [setAt({ PRICE_HTL: 4690 })]);
+    expect(at24(p)).toEqual({ '1A(LHF)': null, '2A(RHF)': null });
+    const whole = computeSofaPrice(row('1A(LHF)', '2A(RHF)'), '24', p);
+    expect([whole.total, whole.unpricedCellIds]).toEqual([469_000, []]);
+    expect(unsold(row('1A(LHF)'), p)).toEqual(['1A(LHF)']);
+  });
+  it('no Price 4, and only a set at Price 3 has it: not offered', () => {
+    expect(at24(inFabric('PRICE_HTL', { '1A(LHF)': { PRICE_3: 1990 }, '2A(RHF)': { PRICE_3: 2990 } }, [setAt({ PRICE_3: 4190 })]))).toEqual({});
   });
 
-  it('a compartment priced only for leather shows once a leather is chosen', () => {
+  it('a compartment priced only for leather shows once that leather is chosen', () => {
     const only = { '2A(RHF)': { PRICE_3: 3090 } };
-    expect(at24(inFabric('PRICE_1', only, []))).toEqual({});
-    expect(at24(inFabric('PRICE_3', only, []))).toEqual({ '2A(RHF)': 309_000 });
+    for (const tier of SOFA_PRICE_TIERS) expect(at24(inFabric(tier, only, []))).toEqual(tier === 'PRICE_3' ? { '2A(RHF)': 309_000 } : {});
   });
 
-  it('a piece with a leather price cannot join the ordinary combo, so that combo brings nothing in leather', () => {
-    const modules = { '2A(RHF)': { PRICE_1: 2090, PRICE_3: 3090 } };
-    expect(at24(inFabric('PRICE_1', modules, [setAt({ PRICE_1: 2990 })]))).toEqual({ '1A(LHF)': null, '2A(RHF)': 209_000 });
-    expect(at24(inFabric('PRICE_3', modules, [setAt({ PRICE_1: 2990 })]))).toEqual({ '2A(RHF)': 309_000 });
-    expect(at24(inFabric('PRICE_3', modules, [setAt({ PRICE_1: 2990, PRICE_3: 4990 })]))).toEqual({ '1A(LHF)': null, '2A(RHF)': 309_000 });
+  it('a set is offered at the levels it is priced at, whatever its modules cost', () => {
+    const modules = { '2A(RHF)': { PRICE_2: 2090, PRICE_3: 3090 } };
+    expect(at24(inFabric('PRICE_2', modules, [setAt({ PRICE_2: 2990 })]))).toEqual({ '1A(LHF)': null, '2A(RHF)': 209_000 });
+    expect(at24(inFabric('PRICE_3', modules, [setAt({ PRICE_2: 2990 })]))).toEqual({ '2A(RHF)': 309_000 });
+    expect(at24(inFabric('PRICE_3', modules, [setAt({ PRICE_2: 2990, PRICE_3: 4990 })]))).toEqual({ '1A(LHF)': null, '2A(RHF)': 309_000 });
   });
 
   // 1A + 2A with every mix of prices: both show exactly when the total leaves neither out.
   it('agrees with the total for every mix of prices', () => {
-    const own: ByTier[] = [{}, { PRICE_1: 1390 }, { PRICE_2: 1590 }, { PRICE_4: 2390 }, { PRICE_1: 1390, PRICE_3: 1990 }];
-    const sets: ByTier[] = [{}, { PRICE_1: 2990 }, { PRICE_2: 3290 }, { PRICE_1: 2990, PRICE_3: 4990 }, { PRICE_4: 5990 }];
+    const own: ByTier[] = [{}, { PRICE_2: 1390 }, { PRICE_HTL: 1590 }, { PRICE_4: 2390 }, { PRICE_2: 1390, PRICE_3: 1990 }];
+    const sets: ByTier[] = [{}, { PRICE_2: 2990 }, { PRICE_HTL: 3290 }, { PRICE_2: 2990, PRICE_3: 4990 }, { PRICE_FTL: 5990 }];
     const cells = row('1A(LHF)', '2A(RHF)');
     let seen = 0;
     for (const fabric of SOFA_PRICE_TIERS) for (const one of own) for (const two of own) for (const set of sets) {
       const p = inFabric(fabric, { '1A(LHF)': one, '2A(RHF)': two }, [setAt(set)]);
       const everything = Object.keys(at24(p)).length === 2;
-      expect([JSON.stringify({ fabric, one, two, set }), everything]).toEqual([JSON.stringify({ fabric, one, two, set }), uncharged(cells, p).length === 0]);
+      expect([JSON.stringify({ fabric, one, two, set }), everything]).toEqual([JSON.stringify({ fabric, one, two, set }), unsold(cells, p).length === 0]);
       seen++;
     }
-    expect(seen).toBe(500);
+    expect(seen).toBe(750);
   });
 });
 
-describe('describeUncharged · why the sofa cannot be added yet', () => {
+describe('describeUnsold · why the sofa cannot be added yet', () => {
   const set = combo(ONE_TWO, { 36: 3990 });
+  const says = (cells: Cell[], p: SofaProductPricing, offer = sofaOffer(TICKED, '36', p), pieces: { id: string; modelId: string; cellId: string }[] = [], tier: SofaPriceTier = 'PRICE_2') =>
+    describeUnsold(unsoldModules(computeSofaPrice(cells, '36', p), cells, offer, pieces, () => 'BC07-MF'), '36', tier);
 
-  it('names the seat size for a piece with no price there', () => {
-    expect(describeUncharged(['1A(LHF)'], '36')).toEqual({
-      short: '1A(LHF) has no price', full: 'No price at 36″: 1A(LHF).',
-    });
-    expect(describeUncharged(['1A(LHF)', '2A(RHF)'], 'DEFAULT')).toEqual({
-      short: '2 modules have no price', full: 'No price: 1A(LHF), 2A(RHF).',
-    });
+  it('names the piece with no price, its seat size, and the fabric when it is not an ordinary one', () => {
+    expect(says(row('1A(LHF)'), pricing({}))).toEqual({ short: '1A(LHF) has no price', full: '1A(LHF) has no price at 36″.' });
+    expect(says(row('1A(LHF)', '2A(RHF)'), pricing({}))).toEqual({ short: '2 modules have no price', full: '1A(LHF) and 2A(RHF) have no price at 36″.' });
+    expect(says(row('1A(LHF)'), pricing({}), undefined, [], 'PRICE_HTL')?.full).toBe('1A(LHF) has no price at 36″ in this fabric (Price 4 (HTL)).');
+    const flat = row('1A(LHF)');
+    expect(describeUnsold(unsoldModules(computeSofaPrice(flat, 'DEFAULT', pricing({})), flat), 'DEFAULT')?.full).toBe('1A(LHF) has no price.');
   });
 
-  it('names the sets a TBC piece is priced in', () => {
-    const offer = sofaOffer(TICKED, '36', pricing({}, [set, combo([['2A(LHF)', '2A(RHF)'], ['L(LHF)']], { 36: 4490 })]));
-    expect(describeUncharged(['1A(LHF)'], '36', offer)?.full).toBe('1A(LHF) is priced only in a set: 1A + 2A.');
-    expect(describeUncharged(['2A(RHF)'], '36', offer)?.full).toBe('2A(RHF) is priced only in a set: 1A + 2A, or 2A + L(LHF).');
+  it('says what is still missing from the set a piece is sold in', () => {
+    const p = pricing({}, [set, combo([['2A(LHF)', '2A(RHF)'], ['L(LHF)']], { 36: 4490 })]);
+    expect(says(row('1A(LHF)'), p)).toEqual({ short: 'Add 2A to finish the set', full: '1A(LHF) is only sold in a set. Add 2A for 1A + 2A.' });
+    expect(says(row('2A(RHF)'), p)).toEqual({ short: '2A(RHF) is only sold in a set', full: '2A(RHF) is only sold in a set. Add 1A for 1A + 2A or L(LHF) for 2A + L(LHF).' });
   });
 
-  it('says which accessories the set comes with', () => {
+  it('counts the accessories of a set as well', () => {
     const withPieces = combo([['1B(LHF)', '1B(RHF)'], ['L(LHF)', 'L(RHF)']], { 36: 3990 }, { accessories: [{ modelId: 'cushion', qty: 2 }] });
-    const offer = sofaOffer(['1B(LHF)', '1B(RHF)', 'L(LHF)', 'L(RHF)'], '36', pricing({}, [withPieces]), () => true);
-    expect(describeUncharged(['L(LHF)'], '36', offer, () => 'BC07-MF')?.full).toBe('L(LHF) is priced only in a set: 1B + L with BC07-MF × 2.');
+    const p = pricing({}, [withPieces]);
+    const offer = sofaOffer(['1B(LHF)', '1B(RHF)', 'L(LHF)', 'L(RHF)'], '36', p, () => true);
+    const both = cellsFromComboModules([['1B(LHF)'], ['L(RHF)']], '36');
+    expect(says(both, p, offer)?.full).toBe('1B(LHF) and L(RHF) are only sold in a set. Add BC07-MF × 2 for 1B + L with BC07-MF × 2.');
+    expect(says(both, p, offer, [{ id: 'p1', modelId: 'cushion', cellId: both[0]!.id! }])?.full).toBe('1B(LHF) and L(RHF) are only sold in a set. Add BC07-MF × 1 for 1B + L with BC07-MF × 2.');
   });
 
-  it('is silent when everything is charged', () => {
-    expect(describeUncharged([], '36')).toBeNull();
+  it('is silent when everything is sold', () => {
+    expect(describeUnsold([], '36')).toBeNull();
   });
 });

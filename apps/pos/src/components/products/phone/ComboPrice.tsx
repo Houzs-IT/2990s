@@ -2,11 +2,10 @@
 // PWP voucher, at the seat sizes that are ticked, from the day that is chosen.
 import { useState } from 'react';
 import { SOFA_PRICE_TIERS, type SofaPriceTier } from '@2990s/shared';
-import { hasPrice, pricesAt, sellsInstead, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
+import { hasPrice, pricesAt, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
 import { versionAfter, versionOn, withPrices } from '../../../lib/products/combo-changes';
 import { seatLabel } from '../../../lib/products/seat-sizes';
 import { useChangeSofaCombo, useSofaComboHistory, type SofaComboRule } from '../../../lib/products/sofa-combos-queries';
-import { sofaComboCharges } from '../../../lib/products/sofa-tier-charges';
 import { SOFA_TIER_NAME } from '../../../lib/sofa-price-tiers';
 import { shortDay } from '../../phone/days';
 import { useMessage } from '../../phone/Message';
@@ -43,11 +42,8 @@ export function ComboPrice({ rule, sofa, tier, height, field, onClose }: {
   const name = comboWords(rule.modules);
   const heights = heightsOf(now, sofa.sizes);
 
-  // What it sells at while these are blank, asked of the pricing engine.
-  const blank = { ...now, ...withPrices(now, tier, on, { selling: null }) };
-  const charged = sofaComboCharges(sofa.product.skus, [...sofa.combos.filter((c) => c.id !== rule.id), blank]);
-  const then = charged(blank, on[0]!, tier);
-  const from = sellsInstead(blank, tier, charged);
+  // What its pieces cost one by one, which is how they sell while it is blank.
+  const then = sofa.partsSen(rule, on[0]!, tier);
 
   /** To hold a price against, when it is known at the chosen seat sizes. */
   const against = (what: string, at: (h: string) => number | null, words: Omit<Compare, 'say' | 'sen'>): Compare | null => {
@@ -69,9 +65,8 @@ export function ComboPrice({ rule, sofa, tier, height, field, onClose }: {
           label: 'Combo price',
           saved: saved(selling),
           from: then,
-          // The engine gives no figure for a set with accessories that would not sell as one.
-          whenBlank: then === null ? (rule.accessories?.length ? 'Blank: each piece is charged by itself' : 'No price yet') : from ? `Blank: sells at ${writeRm(then)}, its ${SOFA_TIER_NAME[from]}` : `Blank: ${writeRm(then)}, each piece by itself`,
-          clear: from ? `Leave blank and use ${SOFA_TIER_NAME[from]}` : 'Leave it blank',
+          whenBlank: `No price: not sold as a set. ${then === null ? 'Not every piece has a price of its own' : `Its pieces are ${writeRm(then)} one by one`}`,
+          clear: 'Leave it blank',
           compare: against(rule.accessories?.length ? 'Its pieces add up to' : 'Modules add up to', (h) => sofa.partsSen(rule, h, tier), { below: 'Saves', above: 'above', same: 'Saves nothing' }),
         },
         {
@@ -81,7 +76,7 @@ export function ComboPrice({ rule, sofa, tier, height, field, onClose }: {
           from: shown ?? then,
           whenBlank: 'No PWP price: a voucher changes nothing',
           clear: 'No PWP price',
-          compare: ({ price }) => against('Combo price', (h) => (price === shown ? selling?.[h] : price) ?? charged(blank, h, tier), { below: 'Saves', above: 'above it', same: 'Saves nothing' }),
+          compare: ({ price }) => against('Combo price', (h) => (price === shown ? selling?.[h] : price) ?? null, { below: 'Saves', above: 'above it', same: 'Saves nothing' }),
         },
       ]}
       onSave={async ({ price, pwp: voucher }) => {
@@ -92,7 +87,7 @@ export function ComboPrice({ rule, sofa, tier, height, field, onClose }: {
           }
           return prices;
         }, day);
-        const what = price ? `sells at ${writeRm(price)}` : price === null ? `has no ${SOFA_TIER_NAME[tier]} of its own` : voucher ? `sells at ${writeRm(voucher)} with a PWP voucher` : 'has no PWP price';
+        const what = price ? `sells at ${writeRm(price)}` : price === null ? `has no ${SOFA_TIER_NAME[tier]} now` : voucher ? `sells at ${writeRm(voucher)} with a PWP voucher` : 'has no PWP price';
         say(`Saved. ${name} ${what}${fromWords(day)}`);
       }}
       onClose={onClose}

@@ -1,7 +1,8 @@
-// Products › Fabrics on a phone: the fabrics by series, and the Price 1-4 their sofas sell at.
-import { ORDINARY_SOFA_TIER } from '@2990s/shared';
+// Products › Fabrics on a phone: the fabrics by series, and the Price 1-6 their sofas and bedframes sell at.
+import { ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS } from '@2990s/shared';
 import { groupFabricSeries, type ColourRef, type SeriesRef } from '../../../lib/fabric-series-groups';
-import { fabricSofaTier, type FabricTrackingRow } from '../../../lib/products/fabric-queries';
+import type { FabricTrackingRow } from '../../../lib/products/fabric-queries';
+import { FABRIC_USES, fabricLevel, SOFA_TIER_CODE, type FabricUse } from '../../../lib/sofa-price-tiers';
 
 export interface FabricSeries extends SeriesRef { fabrics: FabricTrackingRow[] }
 
@@ -25,10 +26,18 @@ export function fabricName({ fabric_code: code, fabric_description: description 
   return codeKey(name).includes(codeKey(code)) ? { name } : { name, code };
 }
 
-/** "P2", or "P3, P4" when they differ. An ordinary series is all P2. */
-export function sofaTiers(fabrics: readonly FabricTrackingRow[]): { words: string; ordinary: boolean } {
-  const tiers = [...new Set(fabrics.map(fabricSofaTier))].sort();
-  return { words: tiers.map((t) => t.replace('PRICE_', 'P')).join(', '), ordinary: tiers.every((t) => t === ORDINARY_SOFA_TIER) };
+/** "P2", or "P3, P5" when they differ, and "Sofa P5 · Bed P2" when a bedframe sells at another
+ *  price than a sofa. An ordinary series is all P2. */
+export function fabricLevels(fabrics: readonly FabricTrackingRow[]): { words: string; ordinary: boolean } {
+  const at = (use: FabricUse) => {
+    const levels = new Set(fabrics.map((f) => fabricLevel(f, use)));
+    return SOFA_PRICE_TIERS.filter((t) => levels.has(t)).map((t) => SOFA_TIER_CODE[t]).join(', ');
+  };
+  const same = fabrics.every((f) => fabricLevel(f, 'SOFA') === fabricLevel(f, 'BEDFRAME'));
+  return {
+    words: same ? at('SOFA') : `Sofa ${at('SOFA')} · Bed ${at('BEDFRAME')}`,
+    ordinary: fabrics.every((f) => FABRIC_USES.every((use) => fabricLevel(f, use) === ORDINARY_SOFA_TIER)),
+  };
 }
 
 /** The ids by what each has now: a choice made for all of them is put back group by group. */

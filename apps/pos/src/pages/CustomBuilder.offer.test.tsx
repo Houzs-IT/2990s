@@ -15,7 +15,7 @@ import { useCart, type SofaConfigSnapshot } from '../state/cart';
 /* Owner 2026-12-25, with 9081 as the example: 30" and 36" are on in Modular and so
    is every compartment, but at 36" only the 2S has a price. So at 36" only the 2S
    can be picked, unless a combo at 36" prices the others together: then they show
-   as TBC, so the salesperson can build that combo. */
+   as only sold in a set, so the salesperson can build that combo. */
 
 beforeAll(() => {
   if (!('ResizeObserver' in window)) {
@@ -48,11 +48,11 @@ const customizer = (codes = ON): SofaCustomizerData => ({
   accessories: [], accessoriesNeeded: [], modelId: 'model-9081', modelName: '9081', modelCode: '9081',
 });
 const pricingAt = (height: string, prices: Record<string, number>, combos: SofaComboRow[] = []): SofaProductPricing => ({
-  compartments: Object.entries(prices).map(([compartmentId, rm]) => ({ compartmentId, active: true, priceSen: rm * 100 })),
-  bundles: [], reclinerUpgradeSen: 0, seatUpgradeLabel: null, combos, fabricTier: 'PRICE_1', comboHeight: height, baseModel: '',
+  compartments: Object.entries(prices).map(([compartmentId, rm]) => ({ compartmentId, active: true, priceSen: rm * 100, tierPricesSen: { PRICE_2: rm * 100 } })),
+  bundles: [], reclinerUpgradeSen: 0, seatUpgradeLabel: null, combos, fabricTier: 'PRICE_2', comboHeight: height, baseModel: '',
 });
 const setOf = (id: string, modules: string[][], prices: Record<string, number>): SofaComboRow => ({
-  id, baseModel: '9081', modules, accessories: [], tier: 'PRICE_1', customerId: null,
+  id, baseModel: '9081', modules, accessories: [], tier: 'PRICE_2', customerId: null,
   pricesByHeight: Object.fromEntries(Object.entries(prices).map(([h, rm]) => [h, rm * 100])),
   effectiveFrom: '2026-01-01', createdAt: '2026-01-01T00:00:00Z', deletedAt: null, label: null,
 });
@@ -92,18 +92,19 @@ function mount(overrides: Partial<Props>) {
 /** The modules on offer, with what each card says it costs. */
 const offered = () => Object.fromEntries(ON.flatMap((code) => {
   const card = screen.queryByText(code)?.closest('button');
-  return card ? [[code, /RM\s?[\d,]+|TBC/.exec(card.textContent ?? '')?.[0].replace(/\s/g, '') ?? null]] : [];
+  return card ? [[code, /RM\s?[\d,]+|Only sold in a set/.exec(card.textContent ?? '')?.[0].replace(/^RM\s/, 'RM') ?? null]] : [];
 }));
 
+const SET = 'Only sold in a set';
 describe('Custom build · what can be picked at a seat size', () => {
   it('shows only the 2S at 36", the one compartment with a price there', () => {
     mount({});
     expect(offered()).toEqual({ '2S': 'RM2,990' });
   });
 
-  it('brings back the ones a combo prices together at 36", as TBC', () => {
+  it('brings back the ones a combo prices together at 36", as only sold in a set', () => {
     mount({ pricing: pricingAt('36', { '2S': 2990 }, [ONE_TWO]) });
-    expect(offered()).toEqual({ '2S': 'RM2,990', '1A(LHF)': 'TBC', '1A(RHF)': 'TBC', '2A(LHF)': 'TBC', '2A(RHF)': 'TBC' });
+    expect(offered()).toEqual({ '2S': 'RM2,990', '1A(LHF)': SET, '1A(RHF)': SET, '2A(LHF)': SET, '2A(RHF)': SET });
   });
 
   it('follows the seat size', () => {
@@ -119,7 +120,7 @@ describe('Custom build · what can be picked at a seat size', () => {
     expect(screen.queryByText(/has a price/)).not.toBeInTheDocument();
     view.rerender({ sellingDataReady: true });
     expect(screen.queryByText('Loading modules…')).not.toBeInTheDocument();
-    expect(screen.getByText('No module has a price at 36″ yet. Try another seat size.')).toBeInTheDocument();
+    expect(screen.getByText('No module has a price at 36″ yet. Try another fabric or seat size.')).toBeInTheDocument();
   });
 
   it('leaves Marketing’s layout alone: it buys, so everything on in Modular shows', () => {
@@ -129,7 +130,7 @@ describe('Custom build · what can be picked at a seat size', () => {
 });
 
 describe('Custom build · nothing goes into the cart without a price', () => {
-  it('sells the TBC pieces once they make the combo, at the combo price', () => {
+  it('sells the pieces of a set once they make it, at its price', () => {
     mount({ pricing: pricingAt('36', { '2S': 2990 }, [ONE_TWO]), cells: oneTwo() });
     fireEvent.click(screen.getByRole('button', { name: 'Add to cart' }));
     const lines = useCart.getState().lines;
@@ -137,11 +138,11 @@ describe('Custom build · nothing goes into the cart without a price', () => {
     expect((lines[0]!.config as SofaConfigSnapshot).total).toBe(3990);
   });
 
-  it('refuses TBC pieces that make no combo, and names the set they are priced in', () => {
+  it('refuses pieces of a set until it is whole, and says what is still missing', () => {
     mount({ pricing: pricingAt('36', { '2S': 2990 }, [ONE_TWO]), cells: oneOne() });
-    const button = screen.getByRole('button', { name: 'Resolve · 2 modules have no price' });
+    const button = screen.getByRole('button', { name: 'Resolve · Add 2A to finish the set' });
     expect(button).toBeDisabled();
-    expect(screen.getByText('1A(LHF), 1A(RHF) are priced only in a set: 1A + 2A.')).toBeInTheDocument();
+    expect(screen.getByText('1A(LHF) and 1A(RHF) are only sold in a set. Add 2A for 1A + 2A.')).toBeInTheDocument();
     expect(screen.queryByText('Total')).not.toBeInTheDocument();
     fireEvent.click(button);
     expect(useCart.getState().lines).toHaveLength(0);
@@ -150,12 +151,12 @@ describe('Custom build · nothing goes into the cart without a price', () => {
   it('refuses modules left on the canvas from a seat size that had prices for them', () => {
     mount({ cells: oneTwo() });
     expect(screen.getByRole('button', { name: 'Resolve · 2 modules have no price' })).toBeDisabled();
-    expect(screen.getByText('No price at 36″: 1A(LHF), 2A(RHF).')).toBeInTheDocument();
+    expect(screen.getByText('1A(LHF) and 2A(RHF) have no price at 36″.')).toBeInTheDocument();
   });
 
   it('says nothing about prices while the combos are still loading', () => {
     mount({ pricing: pricingAt('36', {}), cells: oneTwo(), sellingDataReady: false });
-    expect(screen.queryByText(/No price at/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no price/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add to cart' })).toBeDisabled();
   });
 

@@ -4,7 +4,7 @@ import { Search, X } from 'lucide-react';
 import { HeaderButton } from '../../phone/HeaderButton';
 import { PhoneHeader } from '../../phone/PhoneHeader';
 import { Row, RowList } from '../../phone/RowList';
-import { sofaTiers } from './fabric-series';
+import { fabricLevels } from './fabric-series';
 import { FabricTabs } from './FabricTabs';
 import { FabricTiers } from './FabricTiers';
 import { OnTheComputer } from './OnTheComputer';
@@ -12,7 +12,7 @@ import { ListHead, ListNote, Page, ViewOnly, useBack, type PhonePageProps } from
 import { useFabrics } from './useFabrics';
 import styles from './FabricList.module.css';
 
-/** The series and the price a sofa in each sells at. The magnifier finds one colour. */
+/** The series and the price a sofa or a bedframe in each sells at. The magnifier finds one colour. */
 export function FabricList({ readonly }: PhonePageProps) {
   const { series, note } = useFabrics();
   const back = useBack('/products');
@@ -44,7 +44,7 @@ export function FabricList({ readonly }: PhonePageProps) {
             <div className={styles.series}>
               <RowList card>
                 {series.map((s) => {
-                  const { words: tiers, ordinary } = sofaTiers(s.fabrics);
+                  const { words: tiers, ordinary } = fabricLevels(s.fabrics);
                   return <Row key={s.id} to={`/products/fabrics?series=${encodeURIComponent(s.id)}`} name={s.label} value={<span data-plain={ordinary ? '' : undefined}>{tiers}</span>} />;
                 })}
               </RowList>

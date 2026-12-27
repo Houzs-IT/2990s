@@ -1,4 +1,4 @@
-import type { SofaPriceTier } from '@2990s/shared';
+import type { PosTierPrices, SofaPriceTier } from '@2990s/shared';
 
 /** Fictional, local-only data for exercising the real POS screens. Prices use
  * the existing API's sen/RM units. No live identifiers, customer data or URLs. */
@@ -17,8 +17,9 @@ const fabricCodes = {
   LHL: ['LHL-01', 'LHL-02'],
   LFL: ['LFL-01', 'LFL-02'],
 };
-/** The Price 1-4 sofas in each fabric sell at. As in production, ordinary
- *  fabrics are Price 2, where the usual prices are. */
+/** The level sofas in each fabric sell at. As in production, ordinary fabrics are
+ *  Price 2, where the usual prices are, and full leather is kept as PRICE_4,
+ *  which the screens call Price 5. */
 export const fabricSofaTier = (code: string): SofaPriceTier =>
   code.startsWith('LFL') ? 'PRICE_4' : code.startsWith('LHL') ? 'PRICE_3' : 'PRICE_2';
 export const moduleCodes = ['1A(LHF)', '1A(RHF)', '1B(LHF)', '1B(RHF)', '1NA', '1S', '2A(LHF)', '2A(RHF)', '2NA', 'CNR', 'STOOL'];
@@ -39,7 +40,7 @@ const commonModel = { active: true, branding: '2990', created_at: timestamp, upd
 export const models = [
   { ...commonModel, id: 'demo-model-booqit', name: 'BOOQIT', model_code: 'BOOQIT', category: 'SOFA', description: 'Modular comfort, arranged your way.', allowed_options: { compartments: moduleCodes, sizes: ['24', '28'], fabrics: [...fabricCodes.CG, ...fabricCodes.EZ, ...fabricCodes.LHL, ...fabricCodes.LFL], leg_heights: ['6'], specials: ['SOFA-FULL', 'PACK-BACK'], sofa_accessories: ['demo-model-back-cushion', 'demo-model-sand-back', 'demo-model-long-pillow', 'demo-model-arm'] } },
   { ...commonModel, id: 'demo-model-akka', name: 'AKKA-FIRM', model_code: 'AKKA-FIRM', category: 'MATTRESS', description: 'Firm support. Queen and King sizes.', allowed_options: { sizes: ['Q', 'K'], thickness: '31' } },
-  { ...commonModel, id: 'demo-model-aria', name: 'ARIA', model_code: 'ARIA', category: 'BEDFRAME', description: 'Choose your fabric, gap, legs and divan height.', allowed_options: { sizes: ['Q', 'K'], fabrics: fabricCodes.BF, gaps, leg_heights: legs, divan_heights: divans, specials: ['DIVAN-COVER', 'HB-COVER', 'DRAWER-L', 'DRAWER-R', 'DRAWER-F', 'HB-STRAIGHT'] } },
+  { ...commonModel, id: 'demo-model-aria', name: 'ARIA', model_code: 'ARIA', category: 'BEDFRAME', description: 'Choose your fabric, gap, legs and divan height.', allowed_options: { sizes: ['Q', 'K'], fabrics: [...fabricCodes.BF, ...fabricCodes.LHL, ...fabricCodes.LFL], gaps, leg_heights: legs, divan_heights: divans, specials: ['DIVAN-COVER', 'HB-COVER', 'DRAWER-L', 'DRAWER-R', 'DRAWER-F', 'HB-STRAIGHT'] } },
   { ...commonModel, id: 'demo-model-protector-k', name: 'King waterproof mattress protector', model_code: 'PROTECTOR-K', category: 'ACCESSORY', description: 'Waterproof protection for a King mattress', allowed_options: {} },
   { ...commonModel, id: 'demo-model-protector-q', name: 'Queen waterproof mattress protector', model_code: 'PROTECTOR-Q', category: 'ACCESSORY', description: 'Waterproof protection for a Queen mattress', allowed_options: {} },
   { ...commonModel, id: 'demo-model-pillow', name: 'Contour pillow', model_code: 'CONTOUR-PILLOW', category: 'ACCESSORY', description: 'Supportive contour pillow', allowed_options: {} },
@@ -66,19 +67,20 @@ export const models = [
 ];
 const sku = (id: string, code: string, name: string, category: string, modelIndex: number, price: number, size: string | null = null, pwp: number | null = null) => ({
   id, code, name, category, model_id: models[modelIndex]!.id, base_model: models[modelIndex]!.model_code, description: models[modelIndex]!.description ?? 'Fictional demonstration product', branding: '2990', size_code: size, size_label: size === 'K' ? 'King · 183×190 cm' : size === 'Q' ? 'Queen · 152×190 cm' : null,
-  sell_price_sen: price, pwp_price_sen: pwp, base_price_sen: null, price1_sen: null, seat_height_prices: null as null | Array<{ height: string; tier: string; sellingPriceSen: number }>, included_addons: [], default_free_gifts: [], retail_product_id: null, status: 'ACTIVE', pos_active: true, unit_m3_milli: 0, sku_code: code, sub_assemblies: null, pieces: null, default_variants: null, updated_at: timestamp, product_models: models[modelIndex]!,
+  sell_price_sen: price, pwp_price_sen: pwp, pos_tier_prices: {} as PosTierPrices, base_price_sen: null, price1_sen: null, seat_height_prices: null as null | Array<{ height: string; tier: string; sellingPriceSen: number }>, included_addons: [], default_free_gifts: [], retail_product_id: null, status: 'ACTIVE', pos_active: true, unit_m3_milli: 0, sku_code: code, sub_assemblies: null, pieces: null, default_variants: null, updated_at: timestamp, product_models: models[modelIndex]!,
 });
 const modulePrices = [199000, 199000, 199000, 199000, 149000, 199000, 299000, 299000, 249000, 149000, 99000];
 export const products = [
-  // Full leather (Price 4) costs RM 1,000 more a module; half leather has no
-  // price of its own, so it sells at Price 2.
+  // Full leather (Price 5) costs RM 1,000 more a module. Half leather has no
+  // price, so no sofa is sold in it.
   ...moduleCodes.map((code, i) => ({ ...sku(`mfg-demo-booqit-${i}`, `BOOQIT-${code}`, `BOOQIT ${code}`, 'SOFA', 0, modulePrices[i]!), seat_height_prices: ['24', '28'].flatMap((height) => [
     { height, tier: 'PRICE_2', sellingPriceSen: modulePrices[i]! },
     { height, tier: 'PRICE_4', sellingPriceSen: modulePrices[i]! + 100000 },
   ]) })),
   sku('mfg-demo-akka-k', 'AKKA-FIRM MATT (K)', '2990 AKKA-FIRM MATTRESS (183X190X31CM)', 'MATTRESS', 1, 299000, 'K'),
   sku('mfg-demo-akka-q', 'AKKA-FIRM MATT (Q)', '2990 AKKA-FIRM MATTRESS (152X190X31CM)', 'MATTRESS', 1, 299000, 'Q'),
-  sku('mfg-demo-aria-k', 'ARIA-(K)', 'ARIA BEDFRAME KING', 'BEDFRAME', 2, 299000, 'K', 149000),
+  // Full leather has a price on the King only, and half leather on neither.
+  { ...sku('mfg-demo-aria-k', 'ARIA-(K)', 'ARIA BEDFRAME KING', 'BEDFRAME', 2, 299000, 'K', 149000), pos_tier_prices: { PRICE_4: { sellingPriceSen: 459000, pwpPriceSen: 249000 } } as PosTierPrices },
   sku('mfg-demo-aria-q', 'ARIA-(Q)', 'ARIA BEDFRAME QUEEN', 'BEDFRAME', 2, 299000, 'Q', 149000),
   sku('mfg-demo-protector-k', 'PROTECTOR-K', 'King waterproof mattress protector', 'ACCESSORY', 3, 15900),
   sku('mfg-demo-protector-q', 'PROTECTOR-Q', 'Queen waterproof mattress protector', 'ACCESSORY', 4, 15900),

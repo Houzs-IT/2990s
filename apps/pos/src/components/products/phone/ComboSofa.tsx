@@ -1,20 +1,18 @@
 // Combo Pricing, one sofa (screen 30): a card for each set with its price at every seat size.
 import { useMemo, useState, type CSSProperties } from 'react';
 import { MoreHorizontal, Plus } from 'lucide-react';
-import { ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, todayMY, type SofaPriceTier } from '@2990s/shared';
-import { listedAt, ownTier, pricedTiers, pricesAt, sellsFrom } from '@2990s/shared/pos/sofa-combo-rule';
+import { ORDINARY_SOFA_TIER, todayMY, type SofaPriceTier } from '@2990s/shared';
+import { listedAt, pricedTiers, pricesAt } from '@2990s/shared/pos/sofa-combo-rule';
 import { versionAfter } from '../../../lib/products/combo-changes';
 import type { Product } from '../../../lib/products/products-list';
 import { seatLabel } from '../../../lib/products/seat-sizes';
 import { useSofaComboHistory, type SofaComboRule } from '../../../lib/products/sofa-combos-queries';
-import { sofaComboCharges } from '../../../lib/products/sofa-tier-charges';
 import { SOFA_TIER_NAME, SOFA_TIER_SHORT } from '../../../lib/sofa-price-tiers';
 import { BottomBar } from '../../phone/BottomBar';
 import { shortDay } from '../../phone/days';
 import { HeaderButton } from '../../phone/HeaderButton';
 import { MessageProvider } from '../../phone/Message';
 import { PhoneButton } from '../../phone/PhoneButton';
-import { Segment } from '../../phone/Segment';
 import { Window } from '../../phone/Window';
 import { writeRm } from './BigPrice';
 import { comboSofaData, heightsOf, setOf, type ComboSofaData } from './ComboData';
@@ -23,6 +21,7 @@ import { ComboHistory } from './ComboHistory';
 import { ComboNew } from './ComboNew';
 import { ComboPrice } from './ComboPrice';
 import { comboWords, ownName, sinceWords } from './ComboWords';
+import { LevelSegment } from './LevelSegment';
 import { ListNote, MenuRow, ModulePicture, Page, ProductHeader, ViewOnly } from './parts';
 import styles from './Combos.module.css';
 
@@ -37,7 +36,6 @@ export function ComboSofa({ product, products, combos, readonly }: { product: Pr
   const close = () => setAsking(null);
 
   const sofa = useMemo(() => comboSofaData(product, products, combos), [product, products, combos]);
-  const chargedAt = useMemo(() => sofaComboCharges(product.skus, combos), [product.skus, combos]);
 
   // By name, so that a card stays where it is when its price is saved.
   const cards = [...combos].sort((a, b) => Number(listedAt(b, tier)) - Number(listedAt(a, tier))
@@ -52,7 +50,7 @@ export function ComboSofa({ product, products, combos, readonly }: { product: Pr
         {combos.length > 0 && (
           <div className={styles.tier}>
             <span aria-hidden>Price</span>
-            <div><Segment label="Price" value={tier} onChange={setTier} options={SOFA_PRICE_TIERS.map((t) => ({ value: t, label: SOFA_TIER_SHORT[t], spoken: SOFA_TIER_NAME[t] }))} /></div>
+            <div><LevelSegment value={tier} onChange={setTier} /></div>
           </div>
         )}
         {cards.map((rule) => (
@@ -61,7 +59,6 @@ export function ComboSofa({ product, products, combos, readonly }: { product: Pr
             rule={rule}
             sofa={sofa}
             tier={tier}
-            chargedAt={chargedAt}
             onPrice={readonly ? undefined : (height) => setAsking({ what: 'price', rule, height, field: 'price' })}
             onMenu={() => setAsking({ what: readonly ? 'history' : 'menu', rule })}
           />
@@ -88,7 +85,7 @@ export function ComboSofa({ product, products, combos, readonly }: { product: Pr
         <ComboNew
           sofa={sofa}
           // To a Price it is sold at, if it is not sold at the one on the screen.
-          onSaved={(priced) => { if (!sellsFrom(tier).some((t) => priced.includes(t))) setTier(priced[0]!); }}
+          onSaved={(priced) => { if (!priced.includes(tier)) setTier(priced[0]!); }}
           onClose={close}
         />
       )}
@@ -96,11 +93,10 @@ export function ComboSofa({ product, products, combos, readonly }: { product: Pr
   );
 }
 
-function ComboCard({ rule, sofa, tier, chargedAt, onPrice, onMenu }: {
+function ComboCard({ rule, sofa, tier, onPrice, onMenu }: {
   rule: SofaComboRule;
   sofa: ComboSofaData;
   tier: SofaPriceTier;
-  chargedAt: ReturnType<typeof sofaComboCharges>;
   /** Left out for someone who may only look. */
   onPrice?: (height: string) => void;
   onMenu: () => void;
@@ -132,17 +128,15 @@ function ComboCard({ rule, sofa, tier, chargedAt, onPrice, onMenu }: {
       </div>
       <div className={styles.prices} style={{ '--columns': heights.length === 1 ? 1 : heights.length === 2 || heights.length === 4 ? 2 : 3 } as CSSProperties}>
         {heights.map((h) => {
-          const own = selling?.[h] ?? null;
-          // Blank here: what the pricing engine charges instead, in grey.
-          const sen = own ?? (sold && tier !== ownTier(rule) ? chargedAt(rule, h, tier) : null);
+          const sen = selling?.[h] ?? null;
           const parts = sen === null ? null : sofa.partsSen(rule, h, tier);
           const gap = parts === null ? 0 : parts - sen!;
-          const held = parts === null ? '' : gap > 0 ? `saves ${writeRm(gap)}` : gap < 0 ? `${writeRm(-gap)} above` : 'saves nothing';
+          const held = parts === null ? (sen === null ? 'No price, not sold' : '') : gap > 0 ? `saves ${writeRm(gap)}` : gap < 0 ? `${writeRm(-gap)} above` : 'saves nothing';
           const away = sofa.sizes.length > 0 && !sofa.sizes.includes(h);
           const inside = (
             <>
               <span>{seatLabel(h)}{away && ' · not sold'}</span>
-              <strong data-look={own === null && sen !== null ? 'inherited' : undefined}>{sen !== null ? writeRm(sen) : onPrice ? 'Set price' : '–'}</strong>
+              <strong>{sen !== null ? writeRm(sen) : onPrice ? 'Set price' : '–'}</strong>
               {held && <small data-gap={gap > 0 ? 'saves' : gap < 0 ? 'above' : undefined}>{held}</small>}
             </>
           );
@@ -151,7 +145,7 @@ function ComboCard({ rule, sofa, tier, chargedAt, onPrice, onMenu }: {
               key={h}
               type="button"
               data-blank={sen === null ? '' : undefined}
-              aria-label={`${name}, seat ${seatLabel(h)}, ${sen === null ? 'no price' : [`${writeRm(sen)}${own === null ? ', blank here' : ''}`, held].filter(Boolean).join(', ')}. Change price`}
+              aria-label={`${name}, seat ${seatLabel(h)}, ${[sen === null ? '' : writeRm(sen), held].filter(Boolean).join(', ')}. Change price`}
               onClick={() => onPrice(h)}
             >{inside}</button>
           ) : <div key={h}>{inside}</div>;

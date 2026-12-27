@@ -318,6 +318,12 @@
   cursor: not-allowed;
 }
 
+.sizeNone {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--fg-muted);
+}
+
 .sizeCardName {
   font-family: var(--font-title);
   font-weight: var(--w-bold);

@@ -1,0 +1,23 @@
+.body { display: flex; flex-direction: column; gap: 14px; color: var(--c-ink); font: 400 14px/1.5 var(--font-sans); letter-spacing: 0; }
+.phone { padding: 4px 20px 8px; font-size: 15px; }
+.body p, .body ul, .body ol { margin: 0; }
+.how { display: grid; gap: 8px; padding-left: 20px; }
+.said { font-weight: 600; overflow-wrap: anywhere; }
+.said small { display: block; color: var(--fg-muted); font-size: 12px; font-weight: 400; }
+.problem { color: var(--c-error); overflow-wrap: anywhere; }
+
+.problems { padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--c-cream); font-size: 13px; }
+.problems summary { font-weight: 600; cursor: pointer; }
+.problems ul { display: grid; gap: 4px; padding: 8px 0 0 18px; max-height: 180px; overflow-y: auto; }
+.problems li { overflow-wrap: anywhere; }
+
+.moves { max-height: 52vh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-md); background: #fff; }
+.moves table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.moves th { position: sticky; top: 0; padding: 8px 12px; background: var(--c-paper); color: var(--fg-muted); font-size: 12px; font-weight: 600; text-align: right; }
+.moves td { padding: 7px 12px; border-top: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.moves th:first-child, .moves td:first-child { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.moves td:last-child { color: var(--c-burnt); font-weight: 700; }
+.moves p { padding: 8px 12px; border-top: 1px solid var(--line); color: var(--fg-muted); }
+
+.buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.buttons p { color: var(--fg-muted); font-weight: 600; }

@@ -1,8 +1,9 @@
 // Changing the prices of SKUs: the window of one that is not a sofa's, and the saving that
 // screens 24 and 25 share.
 import { useState, type ReactNode } from 'react';
+import { bedframePriceAt, ORDINARY_SOFA_TIER, type SofaPriceTier } from '@2990s/shared';
 import { useSaveSkuPrices, type MfgProductRow } from '../../../lib/products/mfg-products-queries';
-import type { SkuChange } from '../../../lib/products/sku-prices';
+import { atLevel, type SkuChange } from '../../../lib/products/sku-prices';
 import { serverWords } from '../../../lib/server-words';
 import { useMessage } from '../../phone/Message';
 import { PhoneButton } from '../../phone/PhoneButton';
@@ -55,9 +56,10 @@ export function useSaver(): { save: SavePrices; window: ReactNode } {
   };
 }
 
-/** The price and the PWP price of one SKU. */
-export function SkuPriceWindow({ sku, title, sub, name, start, save, onClose }: {
+/** The price and the PWP price of one SKU: a bedframe's at one of Price 1 to 6. */
+export function SkuPriceWindow({ sku, tier = ORDINARY_SOFA_TIER, title, sub, name, start, save, onClose }: {
   sku: MfgProductRow;
+  tier?: SofaPriceTier;
   title: string;
   sub: string;
   /** What the message calls it: "Hilton King". */
@@ -70,19 +72,20 @@ export function SkuPriceWindow({ sku, title, sub, name, start, save, onClose }: 
     price === undefined ? '' : price === null ? 'has no price now' : `sells at ${writeRm(price)}`,
     pwp === undefined ? '' : pwp === null ? 'has no PWP price now' : `is ${writeRm(pwp)} with PWP`,
   ].filter(Boolean).join(' and ');
+  const { sellSen, pwpSen } = bedframePriceAt(sku, tier);
   return (
     <PriceWindow
       title={title}
       sub={sub}
       start={start}
       fields={[
-        { id: 'price', label: 'Price', saved: [sku.sell_price_sen || null], whenBlank: 'No price yet', clear: 'Leave it blank' },
+        { id: 'price', label: 'Price', saved: [sellSen || null], whenBlank: sku.category === 'BEDFRAME' ? 'No price: not sold in these fabrics' : 'No price yet', clear: 'Leave it blank' },
         {
-          id: 'pwp', label: 'PWP price', saved: [sku.pwp_price_sen || null], from: sku.sell_price_sen, whenBlank: 'No PWP price yet', clear: 'No PWP price',
+          id: 'pwp', label: 'PWP price', saved: [pwpSen || null], from: sellSen, whenBlank: 'No PWP price yet', clear: 'No PWP price',
           compare: ({ price }) => (price ? { say: 'Normal price', sen: price, below: 'Saves', above: 'above it', same: 'Same price' } : null),
         },
       ]}
-      onSave={(values) => save([{ id: sku.id, name, ...values }], `Saved. ${name} ${said(values)}`)}
+      onSave={(values) => save([{ id: sku.id, name, ...atLevel(tier, values) }], `Saved. ${name} ${said(values)}`)}
       onClose={onClose}
     />
   );

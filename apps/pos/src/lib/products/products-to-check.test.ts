@@ -65,7 +65,7 @@ describe('comboPartsSen', () => {
   it('adds up the pieces, a module priced on its other hand included', () => {
     const parts = comboPartsSen(rows, () => 9_900);
     expect(parts({ baseModel: 'GOOD', modules: [['1A(RHF)', '1A(LHF)'], ['2NA']], accessories: [{ modelId: 'cushion', qty: 2 }] }, '24', 'PRICE_2')).toBe(149_000 + 199_000 + 19_800);
-    expect(parts({ baseModel: 'GOOD', modules: [['1A(LHF)']] }, '24', 'PRICE_3')).toBe(149_000); // blank there: sells at Price 2
+    expect(parts({ baseModel: 'GOOD', modules: [['1A(LHF)']] }, '24', 'PRICE_3')).toBeNull(); // no price there: not sold
   });
   it('says nothing while a piece has no price', () => {
     expect(comboPartsSen(rows, () => null)({ baseModel: 'GOOD', modules: [['2NA']], accessories: [{ modelId: 'cushion', qty: 1 }] }, '24', 'PRICE_2')).toBeNull();

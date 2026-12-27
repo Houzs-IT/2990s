@@ -24,8 +24,8 @@ import { useSofaModulePrices } from './sofa-module-prices';
 const sofaSku = (patch: Partial<MfgCatalogApiRow> = {}): MfgCatalogApiRow => ({
   id: 'mfg-1na', code: 'UBORR-1NA', name: 'Uborr 1NA', category: 'SOFA',
   description: null, branding: null, size_label: null, size_code: null,
-  sell_price_sen: 99000, pwp_price_sen: null,
-  seat_height_prices: null,
+  sell_price_sen: null, pwp_price_sen: null,
+  seat_height_prices: [{ height: '24', tier: 'PRICE_2', sellingPriceSen: 99000 }],
   included_addons: null, base_model: 'Uborr', model_id: 'model-uborr',
   retail_product_id: null, status: 'ACTIVE', pos_active: true,
   product_models: {
@@ -85,7 +85,7 @@ describe('whole-catalog reads share one download', () => {
 
   it('still answers the voucher cap for a Model whose sofas carry no price', async () => {
     const { wrapper } = setup();
-    api.mockResolvedValue({ products: [sofaSku({ sell_price_sen: null })] });
+    api.mockResolvedValue({ products: [sofaSku({ seat_height_prices: null })] });
 
     const prices = renderHook(() => useSofaModulePrices(), { wrapper });
     await waitFor(() => expect(prices.result.current.pricesFor('mfg-1na', '24')).not.toBeNull());

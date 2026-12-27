@@ -274,12 +274,47 @@ describe('isolated mobile POS simulation', () => {
     const order = async () => (await send(`/mfg-sales-orders/${docNo}`)).json();
     const itemId = (await order()).items[0].id;
     const setFabric = (fabricId: string, code: string) => send(`/mfg-sales-orders/${docNo}/items/${itemId}/tbc-update`, 'POST', { variants: { fabricId, colourId: code, fabricCode: code } });
-    // Half leather is Price 3, which BOOQIT has no price for: still the RM 2,990 set.
-    expect((await setFabric('LHL', 'LHL-01')).status).toBe(200);
+    // Half leather is Price 3, which BOOQIT has no price for: refused, and the order stays.
+    const refused = await setFabric('LHL', 'LHL-01');
+    expect([refused.status, await refused.json()]).toEqual([409, expect.objectContaining({ error: 'not_priced', reason: expect.stringMatching(/^1A\(LHF\), 1NA, and 1A\(RHF\) have no price at 28″ in this fabric \(Price 3 \(HL\)\)\./) })]);
     expect((await order()).salesOrder.total_revenue_sen).toBe(299000);
     // Full leather: 1A 2,990 + 1NA 2,490 + 1A 2,990, since the set has no leather price.
     expect((await setFabric('LFL', 'LFL-01')).status).toBe(200);
     expect((await order()).salesOrder.total_revenue_sen).toBe(847000);
+  });
+
+  it('refuses an order for what has no price in its fabric, and moves a bedframe by its own levels (owner 2026-12-27)', async () => {
+    const bed = (code: string, fabricId: string, colourId: string, unitPriceSen: number) => ({ itemCode: code, itemGroup: 'bedframe', qty: 1, unitPriceSen, variants: { fabricId, colourId, fabricCode: colourId, sizeId: 'king' } });
+    const place = (item: object) => send('/mfg-sales-orders', 'POST', { ...validOrder(), items: [item], depositSen: 459000 });
+    const no = await place(bed('ARIA-(Q)', 'LFL', 'LFL-01', 0));
+    expect([no.status, await no.json()]).toEqual([409, expect.objectContaining({ error: 'not_priced', itemCode: 'ARIA-(Q)', level: 'PRICE_4' })]);
+    const cells = buildDefaultSofaCells(['1A(LHF)', '1NA', '1A(RHF)'].map((moduleId) => ({ moduleId })), '28');
+    const sofa = await place({ itemCode: 'BOOQIT-1A(LHF)', itemGroup: 'sofa', qty: 1, unitPriceSen: 0, variants: { cells, depth: '28', fabricId: 'LHL', colourId: 'LHL-01' } });
+    expect([sofa.status, (await sofa.json()).modules]).toEqual([409, ['1A(LHF)', '1NA', '1A(RHF)']]);
+
+    // A bedframe's level is apart from the sofa's: half leather sells as full on bedframes.
+    await send('/fabric-tracking/pos-sofa-tier', 'PATCH', { ids: ['demo-fabric-LHL-01'], tier: 'PRICE_4', category: 'BEDFRAME' });
+    const { docNo } = await (await send('/mfg-sales-orders', 'POST', { ...validOrder(), items: [bed('ARIA-(K)', 'BF', 'BF-01', 299000)] })).json();
+    const line = async () => (await (await send(`/mfg-sales-orders/${docNo}`)).json()).items[0];
+    const { id } = await line();
+    expect((await send(`/mfg-sales-orders/${docNo}/items/${id}/tbc-update`, 'POST', { variants: { fabricId: 'LHL', colourId: 'LHL-01', fabricCode: 'LHL-01' } })).status).toBe(200);
+    expect((await line()).unit_price_sen).toBe(459000);
+  });
+
+  it('names the levels of 2026-12-27 only to a POS that asks for them', async () => {
+    await send('/fabric-tracking/pos-sofa-tier', 'PATCH', { ids: ['demo-fabric-LHL-02'], tier: 'PRICE_HTL' });
+    const level = async (query: string) => (await (await send(`/fabric-colours${query}`)).json()).colours.find((c: { colourId: string }) => c.colourId === 'LHL-02').sofaPriceTier;
+    expect([await level(''), await level('?priceLevels=6')]).toEqual(['PRICE_3', 'PRICE_HTL']);
+  });
+
+  it('keeps a bedframe’s prices by level, one at a time', async () => {
+    const king = async () => (await (await send('/mfg-products')).json()).products.find((p: { id: string }) => p.id === 'mfg-demo-aria-k');
+    const save = (body: object, id = 'mfg-demo-aria-k') => send(`/mfg-products/${id}`, 'PATCH', body);
+    expect((await save({ posTierPrices: { PRICE_HTL: { sellingPriceSen: 399000 } } })).status).toBe(200);
+    expect((await save({ posTierPrices: { PRICE_4: { pwpPriceSen: null } } })).status).toBe(200);
+    expect(await king()).toMatchObject({ sell_price_sen: 299000, pos_tier_prices: { PRICE_HTL: { sellingPriceSen: 399000 }, PRICE_4: { sellingPriceSen: 459000, pwpPriceSen: null } } });
+    expect((await save({ posTierPrices: { PRICE_2: { sellingPriceSen: 1 } } })).status).toBe(400);
+    expect((await save({ posTierPrices: { PRICE_4: { sellingPriceSen: 1 } } }, 'mfg-demo-akka-k')).status).toBe(409);
   });
 
   it('returns each selected month’s sales summary and defaults to the current Malaysia month', async () => {

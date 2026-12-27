@@ -1,7 +1,7 @@
 import { tabKeys, type TabOption } from './tabKeys';
 import styles from './Segment.module.css';
 
-/** One choice out of a few, in a pill: 24″ / 28″, P1 to P4, Rules / Free gifts / Free items. */
+/** One choice out of a few, in a pill: 24″ / 28″, P1 to P6, Rules / Free gifts / Free items. */
 export function Segment<T extends string>({ label, options, value, onChange, tall }: {
   label: string;
   options: readonly TabOption<T>[];

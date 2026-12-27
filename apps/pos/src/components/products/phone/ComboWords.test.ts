@@ -44,8 +44,8 @@ describe('the history of a combo', () => {
     expect(comboHistory([first, later, dearer], '2026-12-27')).toEqual([
       { id: 'later', day: '2027-01-01', waiting: true, changes: [
         { what: 'Price 2 · 28″', was: 'RM 4,690', now: 'blank' },
-        { what: 'Price 4 (FL) · 24″', was: '–', now: 'RM 5,490' },
-        { what: 'Price 4 (FL) · 24″ · PWP', was: '–', now: 'RM 3,990' },
+        { what: 'Price 5 (FL) · 24″', was: '–', now: 'RM 5,490' },
+        { what: 'Price 5 (FL) · 24″ · PWP', was: '–', now: 'RM 3,990' },
       ] },
       { id: 'dearer', day: '2026-12-20', waiting: false, changes: [
         { what: 'Price 2 · 24″', was: 'RM 4,490', now: 'RM 4,590' },

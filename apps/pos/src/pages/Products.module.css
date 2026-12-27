@@ -419,6 +419,17 @@
   text-align: right;
 }
 
+/* "No price, not sold": in two lines, so that a seat size's column stays as wide
+   as a price. */
+.notSold {
+  display: inline-block;
+  width: 66px;
+  font-size: 11px;
+  line-height: 1.25;
+  white-space: normal;
+  color: var(--fg-muted);
+}
+
 .numCell {
   font-family: var(--font-mono);
   font-size: var(--fs-13);

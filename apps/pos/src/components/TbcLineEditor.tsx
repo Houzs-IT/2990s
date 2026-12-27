@@ -33,11 +33,12 @@ import {
   useCompartmentFabricTierOverrides,
   type ProductFabricRow,
   type BedframeOptionRow,
+  type MfgCatalogApiRow,
 } from '../lib/queries';
 import { FabricColourPicker, type FabricSelection } from './FabricColourPicker';
 import { OptionSelect } from './BedframeOptions';
-import { sofaTierOfFabric } from '../lib/sofa-price-tiers';
-import { orderedSofaPrices } from '../lib/sofa-fabric-change';
+import { bedframeTierOfFabric, sofaTierOfFabric } from '../lib/sofa-price-tiers';
+import { orderedBedframePrices, orderedSofaPrices } from '../lib/sofa-fabric-change';
 import { SpecialAddonsPicker, sofaBuildCompartments, specialSelSurchargeRM, specialSelsSurchargeFor, type SpecialSel } from './SpecialAddonsPicker';
 import { Button } from '@2990s/design-system';
 import styles from './TbcLineEditor.module.css';
@@ -62,6 +63,8 @@ export interface TbcEditTarget {
   buildCells?: Array<{ moduleId: string; x: number; y: number; rot: number }>;
 }
 
+type LineProduct = Pick<MfgCatalogApiRow, 'id' | 'model_id' | 'category' | 'base_model' | 'name' | 'sell_price_sen' | 'pwp_price_sen' | 'pos_tier_prices'>;
+
 /* Resolve the SO line's mfg product row by CODE — the SO stores item_code,
    while every configurator data hook keys on mfg_products.id ('mfg-…'). */
 const useMfgProductByCode = (code: string) =>
@@ -69,14 +72,15 @@ const useMfgProductByCode = (code: string) =>
     enabled: !!code,
     queryKey: ['mfg-product-by-code', code],
     staleTime: 60_000,
-    queryFn: async (): Promise<{ id: string; model_id: string | null; category: string; base_model: string | null } | null> => {
+    queryFn: async (): Promise<LineProduct | null> => {
       // Houzs GET /mfg-products?search= narrows the list; match the exact code.
-      const { products } = await authedFetch<{
-        products: Array<{ id: string; code: string; model_id: string | null; category: string; base_model: string | null }>;
-      }>(`/mfg-products?search=${encodeURIComponent(code)}`);
+      const { products } = await authedFetch<{ products: Array<LineProduct & { code: string }> }>(`/mfg-products?search=${encodeURIComponent(code)}`);
       const row = (products ?? []).find((p) => p.code === code);
       return row
-        ? { id: row.id, model_id: row.model_id, category: row.category, base_model: row.base_model }
+        ? {
+          id: row.id, model_id: row.model_id, category: row.category, base_model: row.base_model,
+          name: row.name, sell_price_sen: row.sell_price_sen, pwp_price_sen: row.pwp_price_sen, pos_tier_prices: row.pos_tier_prices ?? null,
+        }
         : null;
     },
   });
@@ -311,26 +315,28 @@ export const TbcLineEditor = ({ docNo, target, onTouched, onSaved, onClose }: {
     ? fabricTierAddon(category, tierOf(fabricSel?.fabricId ?? null), addonCfgQ.data, modelFabricOverride)
       - fabricTierAddon(category, tierOf((v.fabricId as string | undefined) ?? null), addonCfgQ.data, modelFabricOverride)
     : 0;
-  // The sofa's own price in the new fabric (owner 2026-12-25), on top of the
-  // add-on's difference above.
+  // The sofa's or the bedframe's own price in the new fabric (owner 2026-12-25, bedframes
+  // 2026-12-27), on top of the add-on's difference above.
   const sofaModelQ = useSofaCustomizerData(category === 'SOFA' ? productId : undefined);
   const sofaCombosQ = useSofaCombos(product.data?.base_model, { enabled: category === 'SOFA' && !!product.data?.base_model });
-  const sofaPrices = useMemo(
+  const linePrices = useMemo(
     () => (category === 'SOFA' && sofaModelQ.data && sofaCombosQ.data
       ? orderedSofaPrices(
         { itemCode: target.itemCode, variants: v, isPwp: target.isPwp, ...(target.buildCells ? { buildCells: target.buildCells } : {}) },
         sofaModelQ.data, sofaCombosQ.data,
       )
-      : null),
-    [category, sofaModelQ.data, sofaCombosQ.data, target.itemCode, target.isPwp, target.buildCells, v],
+      : category === 'BEDFRAME' && product.data ? orderedBedframePrices({ variants: v, isPwp: target.isPwp }, product.data)
+        : null),
+    [category, sofaModelQ.data, sofaCombosQ.data, product.data, target.itemCode, target.isPwp, target.buildCells, v],
   );
-  const sofaPricesLoading = category === 'SOFA' && fabricTouched && (sofaModelQ.isLoading || sofaCombosQ.isLoading);
-  const sofaTierDeltaRM = fabricTouched && sofaPrices
-    ? sofaPrices.changeRM(
-      sofaTierOfFabric({ fabricId: v.fabricId as string | undefined, colourId: v.colourId as string | undefined }, fabricLib.data, fabricColours.data),
-      sofaTierOfFabric(fabricSel, fabricLib.data, fabricColours.data),
+  const linePricesLoading = fabricTouched && (category === 'SOFA' ? sofaModelQ.isLoading || sofaCombosQ.isLoading : category === 'BEDFRAME' && product.isLoading);
+  const levelOf = category === 'BEDFRAME' ? bedframeTierOfFabric : sofaTierOfFabric;
+  const levelChange = fabricTouched && linePrices
+    ? linePrices.change(
+      levelOf({ fabricId: v.fabricId as string | undefined, colourId: v.colourId as string | undefined }, fabricLib.data, fabricColours.data),
+      levelOf(fabricSel, fabricLib.data, fabricColours.data),
     )
-    : 0;
+    : { rm: 0 };
 
   /* ── Sofa leg height ──────────────────────────────────────────────── */
   const sofaLegOpts = useSofaLegHeights(target.itemGroup === 'sofa' ? productId : undefined);
@@ -432,7 +438,7 @@ export const TbcLineEditor = ({ docNo, target, onTouched, onSaved, onClose }: {
     onTouched?.(touched);
     return () => onTouched?.(false);
   }, [onTouched, touched]);
-  const deltaRM = fabricDeltaRM + sofaTierDeltaRM + sofaLegDeltaRM + bfDeltaRM + specialsDeltaRM + extraDeltaRM;
+  const deltaRM = fabricDeltaRM + (levelChange.rm ?? 0) + sofaLegDeltaRM + bfDeltaRM + specialsDeltaRM + extraDeltaRM;
   const belowFloor = deltaRM < 0;
 
   /* ── Save (variants delta) ────────────────────────────────────────── */
@@ -557,7 +563,7 @@ export const TbcLineEditor = ({ docNo, target, onTouched, onSaved, onClose }: {
           category={category ?? 'SOFA'}
           addonConfig={isAccessory ? null : addonCfgQ.data ?? null}
           modelOverride={isAccessory ? null : modelFabricOverride}
-          {...(sofaPrices ? { sofaTierExtraRM: sofaPrices.extraRM } : {})}
+          {...(linePrices ? { levelExtraRM: linePrices.extraRM } : {})}
           enabledColourIds={allowedFabricCodes}
           optional
           onClear={() => setFabricSel(null)}
@@ -627,8 +633,8 @@ export const TbcLineEditor = ({ docNo, target, onTouched, onSaved, onClose }: {
       {/* Price impact preview — the server recomputes the same delta and is
           authoritative; a negative delta can't be saved (floor rule). */}
       {touched && (
-        <div className={`${styles.deltaNote} ${belowFloor ? styles.deltaNoteBad : ''}`}>
-          {sofaPricesLoading ? 'Working out the price…' : deltaRM > 0
+        <div className={`${styles.deltaNote} ${belowFloor || levelChange.no ? styles.deltaNoteBad : ''}`}>
+          {linePricesLoading ? 'Working out the price…' : levelChange.no ? levelChange.no : deltaRM > 0
             ? `Adds ${fmtRM(deltaRM)}${target.qty > 1 ? ` × ${target.qty}` : ''} to the bill`
             : deltaRM === 0
               ? 'No price change'
@@ -654,7 +660,7 @@ export const TbcLineEditor = ({ docNo, target, onTouched, onSaved, onClose }: {
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
         <Button
           variant="primary"
-          disabled={!touched || belowFloor || sofaPricesLoading || save.isPending}
+          disabled={!touched || belowFloor || !!levelChange.no || linePricesLoading || save.isPending}
           onClick={() => { setError(null); save.mutate(); }}
         >
           {save.isPending ? 'Saving…' : 'Save changes'}

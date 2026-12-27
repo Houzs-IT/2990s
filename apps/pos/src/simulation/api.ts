@@ -2,13 +2,13 @@ import { splitVoucherAcrossLines } from '@2990s/shared/voucher-split';
 import { PAYMENT_METHOD_CODES } from '@2990s/shared/payment-methods';
 import { canonicalizeVariants, missingVariantAxes } from '@2990s/shared/so-variant-rule';
 import { buildSpecialsPoolFromAddons, computeMfgLinePrice, type MfgPricingProduct } from '@2990s/shared/mfg-pricing';
-import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode, todayMY, type SofaPriceTier } from '@2990s/shared';
+import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode, todayMY, bedframePriceAt, computeSofaSellingAtTier, ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, sofaHeightKey, sofaModulePriceBookFromSkus, type PosTierPrices, type SofaPriceTier } from '@2990s/shared';
 import { meetsProceedGate, meetsProcessingDatePaymentGate } from '@2990s/shared/order-rules';
 import { splitSofaBuildIntoModuleLines } from '@2990s/shared/so-sofa-split';
 import { planVoucher } from '../lib/voucher-apply';
 import { NO_VENUE, type SalesPlaceEntry } from '../lib/sales-place';
-import { orderedSofaPrices, type OrderedSofa } from '../lib/sofa-fabric-change';
-import { comboTierPricesOf, sofaTierOfFabric } from '../lib/sofa-price-tiers';
+import { orderedBedframePrices, orderedSofaPrices, type OrderedSofa } from '../lib/sofa-fabric-change';
+import { bedframeTierOfFabric, comboTierPricesOf, sofaTierOfFabric } from '../lib/sofa-price-tiers';
 // Pure calendar helper used by the actual API's board and sales summary. It
 // performs no I/O and keeps inclusive MY-local date ranges consistent.
 import { monthBoundsMy, rangeBoundsMy } from '../../../api/src/lib/my-time';
@@ -25,7 +25,7 @@ import { aiConnectorDispatch, resetAiConnector } from './ai-connector';
 export const SIMULATION_STORAGE_KEY = '2990:mobile-simulation:v1';
 type Row = Record<string, any>;
 type StoredOrder = { salesOrder: Row; items: Row[]; payments: Row[] };
-type Store = { version: 1; serial: number; cart: { lines: Row[]; sourceQuoteId: string | null }; orders: StoredOrder[]; quotes: Row[]; picks: Row[]; pwp: Row[]; slips: Record<string, Row>; redemptions: Row[]; idempotency: Record<string, { body: string; docNo: string }>; modelOptions?: Record<string, Row>; modelActive?: Record<string, boolean>; skuPosActive?: Record<string, boolean>; skuSeatPrices?: Record<string, Row[]>; skuPrices?: Record<string, Row>; fabricSofaTiers?: Record<string, SofaPriceTier>; combos?: Row[]; sharedPicks?: Row[]; specialAddons?: Row[] };
+type Store = { version: 1; serial: number; cart: { lines: Row[]; sourceQuoteId: string | null }; orders: StoredOrder[]; quotes: Row[]; picks: Row[]; pwp: Row[]; slips: Record<string, Row>; redemptions: Row[]; idempotency: Record<string, { body: string; docNo: string }>; modelOptions?: Record<string, Row>; modelActive?: Record<string, boolean>; skuPosActive?: Record<string, boolean>; skuSeatPrices?: Record<string, Row[]>; skuPrices?: Record<string, Row>; fabricSofaTiers?: Record<string, SofaPriceTier>; fabricBedframeTiers?: Record<string, SofaPriceTier>; combos?: Row[]; sharedPicks?: Row[]; specialAddons?: Row[] };
 let memory: Store | undefined;
 // Modular saves (PATCH /product-models/:id, and a SKU's posActive through PATCH
 // /mfg-products/:id) change a fixture Model's allowed_options and active, and a
@@ -34,7 +34,7 @@ const ORIGINAL_MODEL_OPTIONS = new Map(fixtures.models.map((m) => [m.id, JSON.st
 const ORIGINAL_MODEL_ACTIVE = new Map(fixtures.models.map((m) => [m.id, m.active]));
 const ORIGINAL_POS_ACTIVE = new Map(fixtures.products.map((p) => [p.id, p.pos_active]));
 const ORIGINAL_SEAT_PRICES = new Map(fixtures.products.map((p) => [p.id, p.seat_height_prices]));
-const ORIGINAL_PRICES = new Map((fixtures.products as Row[]).map((p) => [p.id, { sell_price_sen: p.sell_price_sen, pwp_price_sen: p.pwp_price_sen }]));
+const ORIGINAL_PRICES = new Map((fixtures.products as Row[]).map((p) => [p.id, { sell_price_sen: p.sell_price_sen, pwp_price_sen: p.pwp_price_sen, pos_tier_prices: p.pos_tier_prices }]));
 function applyModelOptions(store: Store) {
   for (const m of fixtures.models as Row[]) {
     m.allowed_options = store.modelOptions?.[m.id] ?? JSON.parse(ORIGINAL_MODEL_OPTIONS.get(m.id) ?? '{}');
@@ -226,23 +226,53 @@ const liveCombosOf = (store: Store, baseModel: string | null) => {
 /** A tier left empty is not kept. */
 const pricedTiers = (tiers: Row): Row => Object.fromEntries(Object.entries(tiers)
   .filter(([, at]) => [at.sellingPricesByHeight, at.pwpPricesByHeight].some((grid) => Object.values(grid ?? {}).some((v) => v != null))));
-// Price 1-4 by fabric (owner 2026-12-25), as Houzs answers and charges it.
+// Price 1-6 by fabric (owner 2026-12-27), as Houzs answers and charges it. A
+// bedframe's level is the sofa's until someone sets it apart.
 const fabricTierOf = (store: Store, code: string): SofaPriceTier => store.fabricSofaTiers?.[code] ?? fixtures.fabricSofaTier(code);
-const pricedColours = (store: Store) => fixtures.fabricColours.map((c) => ({ ...c, sofaPriceTier: fabricTierOf(store, c.colourId) }));
-const pricedLibrary = (store: Store) => fixtures.fabrics.map((f) => ({
-  ...f,
-  id: String(f.id),
-  sofaPriceTier: pricedColours(store).filter((c) => c.fabricId === f.id).map((c) => c.sofaPriceTier).sort().at(-1) ?? null,
-}));
-/** What a new fabric does to a sofa on an order, in sen. */
-function sofaFabricDeltaSen(store: Store, sofa: OrderedSofa, after: Row): number {
+const pricedColours = (store: Store) => fixtures.fabricColours.map((c) => {
+  const sofaPriceTier = fabricTierOf(store, c.colourId);
+  return { ...c, sofaPriceTier, bedframePriceTier: store.fabricBedframeTiers?.[c.colourId] ?? sofaPriceTier };
+});
+/** A series sells at its dearest colour's level while its colour is open. */
+const pricedLibrary = (store: Store) => fixtures.fabrics.map((f) => {
+  const colours = pricedColours(store).filter((c) => c.fabricId === f.id);
+  const dearest = (field: 'sofaPriceTier' | 'bedframePriceTier') => [...SOFA_PRICE_TIERS].reverse().find((t) => colours.some((c) => c[field] === t)) ?? null;
+  return { ...f, id: String(f.id), sofaPriceTier: dearest('sofaPriceTier'), bedframePriceTier: dearest('bedframePriceTier') };
+});
+/** Houzs names the two levels new on 2026-12-27 only to a POS that asks for them. */
+const levelsFor = <R extends { sofaPriceTier: SofaPriceTier | null; bedframePriceTier: SofaPriceTier | null }>(params: URLSearchParams, rows: R[]): R[] => {
+  const old = (t: SofaPriceTier | null) => (t === 'PRICE_HTL' ? 'PRICE_3' : t === 'PRICE_FTL' ? 'PRICE_4' : t);
+  return params.get('priceLevels') === '6' ? rows : rows.map((r) => ({ ...r, sofaPriceTier: old(r.sofaPriceTier), bedframePriceTier: old(r.bedframePriceTier) }));
+};
+const levelOf = (store: Store, group: unknown, v: Row): SofaPriceTier =>
+  (group === 'bedframe' ? bedframeTierOfFabric : sofaTierOfFabric)(v, pricedLibrary(store), pricedColours(store));
+const sellingRowsOf = (base: string) => fixtures.products.filter((p) => p.base_model === base)
+  .map((p) => ({ code: p.code, sellPriceSen: p.sell_price_sen, seatHeightPrices: p.seat_height_prices as never }));
+const engineCombosOf = (store: Store, base: string) => liveCombosOf(store, base)
+  .map((r) => ({ ...r, pricesByHeight: r.sellingPricesByHeight, tierPrices: comboTierPricesOf(r.tierPrices) })) as never;
+/** What a new fabric does to a sofa or a bedframe on an order, in sen. */
+function fabricChange(store: Store, item: Row, sofa: OrderedSofa, after: Row): { deltaSen: number } | { no: string } {
+  const bedframe = item.item_group === 'bedframe' ? fixtures.products.find((p) => p.code === item.item_code) : undefined;
+  if (item.item_group !== 'sofa' && !bedframe) return { deltaSen: 0 };
   const base = splitSofaCode(sofa.itemCode).baseModel;
-  const sellingRows = fixtures.products.filter((p) => p.base_model === base)
-    .map((p) => ({ code: p.code, sellPriceSen: p.sell_price_sen, seatHeightPrices: p.seat_height_prices as never }));
-  const combos = liveCombosOf(store, base)
-    .map((r) => ({ ...r, pricesByHeight: r.sellingPricesByHeight, tierPrices: comboTierPricesOf(r.tierPrices) })) as never;
-  const tier = (v: Row) => sofaTierOfFabric(v, pricedLibrary(store), pricedColours(store));
-  return Math.round(orderedSofaPrices(sofa, { sellingRows, modelCode: base }, combos).changeRM(tier(sofa.variants), tier(after)) * 100);
+  const prices = bedframe ? orderedBedframePrices(sofa, bedframe) : orderedSofaPrices(sofa, { sellingRows: sellingRowsOf(base), modelCode: base }, engineCombosOf(store, base));
+  const moved = prices.change(levelOf(store, item.item_group, item.variants), levelOf(store, item.item_group, after));
+  return moved.no === undefined ? { deltaSen: Math.round(moved.rm * 100) } : { no: moved.no };
+}
+/** Houzs refuses a line that nothing prices at its fabric's level (owner 2026-12-27). */
+function notPriced(store: Store, line: Row): Response | null {
+  const v: Row = line.variants ?? {};
+  const level = levelOf(store, line.itemGroup, v);
+  const product = fixtures.products.find((p) => p.code === line.itemCode);
+  const refuse = (modules?: string[]) => json({ error: 'not_priced', reason: `${product?.name ?? line.itemCode} has no price in this fabric.`, itemCode: line.itemCode, level, ...(modules ? { modules } : {}) }, 409);
+  if (v.freeItem || v.freeGift) return null;
+  if (line.itemGroup === 'bedframe' && product) return bedframePriceAt(product, level).sellSen > 0 ? null : refuse();
+  if (line.itemGroup !== 'sofa' || !Array.isArray(v.cells) || !v.cells.length) return null;
+  const base = splitSofaCode(String(line.itemCode)).baseModel;
+  const depth = sofaHeightKey(v) || '24';
+  const cells = v.cells.map((c: Row, i: number) => ({ id: `c${i}`, moduleId: normalizeCompartmentCode(c.moduleId), x: c.x ?? 0, y: c.y ?? 0, rot: c.rot ?? 0 }));
+  const { unpricedCellIds } = computeSofaSellingAtTier(cells as never, depth, sofaModulePriceBookFromSkus(sellingRowsOf(base), base, depth), engineCombosOf(store, base), level);
+  return unpricedCellIds.length ? refuse(cells.filter((c: Row) => unpricedCellIds.includes(c.id)).map((c: Row) => c.moduleId)) : null;
 }
 const buildCompartmentsOf = (members: Row[]): string[] =>
   members.map((l) => normalizeCompartmentCode(splitSofaCode(String(l.item_code)).sizeCode)).filter(Boolean);
@@ -333,32 +363,39 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
     save();
     return json({ ok: true, changed: 1 });
   }
-  // The selling and the PWP price of a SKU that is no sofa module.
-  if (/^\/mfg-products\/[^/]+$/.test(path) && method === 'PATCH' && ('sellPriceSen' in body || 'pwpPriceSen' in body)) {
+  // The selling and the PWP price of a SKU that is no sofa module, and a bedframe's
+  // at the other levels: only the ones named change, and null clears one.
+  if (/^\/mfg-products\/[^/]+$/.test(path) && method === 'PATCH' && ('sellPriceSen' in body || 'pwpPriceSen' in body || 'posTierPrices' in body)) {
     const id = path.split('/')[2]!;
+    const product = fixtures.products.find((p) => p.id === id);
+    const levels = Object.entries((body.posTierPrices ?? {}) as PosTierPrices);
+    if (levels.length && product?.category !== 'BEDFRAME') return failure('not_a_bedframe', 'Only a bedframe has prices by fabric here.', 409);
+    if (levels.some(([t]) => t === ORDINARY_SOFA_TIER || !SOFA_PRICE_TIERS.includes(t as SofaPriceTier))) return failure('invalid_level', 'No such price level.');
     store.skuPrices = { ...(store.skuPrices ?? {}), [id]: {
       ...(store.skuPrices?.[id] ?? {}),
       ...('sellPriceSen' in body ? { sell_price_sen: body.sellPriceSen } : {}),
       ...('pwpPriceSen' in body ? { pwp_price_sen: body.pwpPriceSen } : {}),
+      ...(levels.length ? { pos_tier_prices: { ...product!.pos_tier_prices, ...Object.fromEntries(levels.map(([t, at]) => [t, { ...product!.pos_tier_prices[t as SofaPriceTier], ...at }])) } } : {}),
     } };
     applyModelOptions(store);
     save();
     return json({ ok: true, changed: 1 });
   }
   if (/^\/mfg-products\/[^/]+\/price-history$/.test(path)) return json({ history: [] });
-  if (path === '/fabric-library') return json({ fabrics: pricedLibrary(store) });
-  if (path === '/fabric-colours') return json({ colours: pricedColours(store) });
+  if (path === '/fabric-library') return json({ fabrics: levelsFor(params, pricedLibrary(store)) });
+  if (path === '/fabric-colours') return json({ colours: levelsFor(params, pricedColours(store)) });
   if (path === '/fabric-tracking' && method === 'GET') {
     const q = (params.get('search') ?? '').toLowerCase();
     return json({ fabrics: pricedColours(store).filter((c) => `${c.colourId} ${c.label}`.toLowerCase().includes(q)).map((c) => ({
       id: `demo-fabric-${c.colourId}`, fabric_code: c.colourId, fabric_description: `${c.colourId} ${c.label}`, fabric_category: 'S-FABR',
-      price_tier: null, sofa_price_tier: fixtures.fabricSofaTier(c.colourId), pos_sofa_price_tier: c.sofaPriceTier, bedframe_price_tier: 'PRICE_2',
+      price_tier: null, sofa_price_tier: fixtures.fabricSofaTier(c.colourId), pos_sofa_price_tier: c.sofaPriceTier, pos_bedframe_price_tier: store.fabricBedframeTiers?.[c.colourId] ?? null, bedframe_price_tier: 'PRICE_2',
       supplier_code: null, series: fixtures.fabrics.find((f) => f.id === c.fabricId)?.label ?? null, is_active: true,
     })) });
   }
   if (path === '/fabric-tracking/pos-sofa-tier' && method === 'PATCH') {
     const codes = (body.ids as string[]).map((id) => id.replace('demo-fabric-', ''));
-    store.fabricSofaTiers = { ...(store.fabricSofaTiers ?? {}), ...Object.fromEntries(codes.map((code) => [code, body.tier])) };
+    const field = body.category === 'BEDFRAME' ? 'fabricBedframeTiers' : 'fabricSofaTiers';
+    store[field] = { ...(store[field] ?? {}), ...Object.fromEntries(codes.map((code) => [code, body.tier])) };
     save();
     return json({ ok: true, updated: codes.length });
   }
@@ -548,6 +585,7 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
       if (offenders.length) return json({ error: 'variants_incomplete', offenders, simulation: true }, 409);
     }
     for (const l of body.items) if (!Number.isFinite(money(l, 'unitPrice')) || Number(l.qty) <= 0 || money(l, 'unitPrice') < 0 || money(l, 'discount') > Number(l.qty) * money(l, 'unitPrice')) return failure('invalid_items', 'Check quantity, price and discount.');
+    for (const line of body.items) { const refused = notPriced(store, line); if (refused) return refused; }
     const usedCodes = new Set<string>();
     for (const line of body.items) {
       const product = fixtures.products.find((p) => p.code === line.itemCode);
@@ -614,7 +652,7 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
       order.payments.push(paymentFromPayload(body)); refreshTotals(order); save(); return json({ ok: true }, 201);
     }
     if (rest === 'items' && method === 'POST') {
-      const blocked = itemEditIssue(order); if (blocked) return blocked;
+      const blocked = itemEditIssue(order) ?? notPriced(store, body); if (blocked) return blocked;
       const additions = linesFromPayload(body, order.items.length);
       const issue = dateIssue(order.salesOrder, [...order.items, ...additions]); if (issue) return issue;
       order.items.push(...additions); refreshTotals(order); save(); return json({ ok: true }, 201);
@@ -630,11 +668,12 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
         if (order.salesOrder.processing_date && missingVariantAxes(item.item_group, variants).length) return failure('variants_incomplete', 'Remove the dates before returning required variants to Confirm later.', 409);
         const members = item.variants.buildKey ? order.items.filter((l) => l.variants?.buildKey === item.variants.buildKey) : [item];
         const compartments = item.item_group === 'sofa' ? buildCompartmentsOf(members) : null;
-        const delta = variantSurcharge(item, variants, compartments) - variantSurcharge(item, item.variants, compartments)
-          + (item.item_group === 'sofa' ? sofaFabricDeltaSen(store, {
-            itemCode: item.item_code, variants: item.variants, isPwp: Boolean(item.variants.pwp),
-            buildCells: members.map((m) => ({ moduleId: splitSofaCode(String(m.item_code)).sizeCode, x: m.variants.x ?? 0, y: m.variants.y ?? 0, rot: m.variants.rot ?? 0 })),
-          }, variants) : 0);
+        const fabric = fabricChange(store, item, {
+          itemCode: item.item_code, variants: item.variants, isPwp: Boolean(item.variants.pwp),
+          buildCells: members.map((m) => ({ moduleId: splitSofaCode(String(m.item_code)).sizeCode, x: m.variants.x ?? 0, y: m.variants.y ?? 0, rot: m.variants.rot ?? 0 })),
+        }, variants);
+        if ('no' in fabric) return json({ error: 'not_priced', reason: fabric.no, itemCode: item.item_code, simulation: true }, 409);
+        const delta = variantSurcharge(item, variants, compartments) - variantSurcharge(item, item.variants, compartments) + fabric.deltaSen;
         if (delta < 0) return failure('price_floor', 'The edited variants cannot reduce this booked item below its current price.', 409);
         for (const member of members) {
           member.variants = { ...member.variants, ...patch };
@@ -658,6 +697,7 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
       }
       else if (action === 'tbc-swap-sofa') {
         if (!body.item?.itemCode || body.item.itemGroup !== 'sofa') return failure('item_code_required', 'The replacement sofa build is missing.');
+        const refused = notPriced(store, body.item); if (refused) return refused;
         const oldMembers = item.variants.buildKey ? order.items.filter((l) => l.variants?.buildKey === item.variants.buildKey) : [item];
         const oldTotal = oldMembers.reduce((sum, l) => sum + l.total_sen, 0);
         const replacements = linesFromPayload(body.item, order.items.length);

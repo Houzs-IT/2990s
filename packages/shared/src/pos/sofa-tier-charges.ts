@@ -1,17 +1,18 @@
-// What a sofa is charged where a Price 1-4 is left blank (owner 2026-12-25), for
-// the grey figures in SKU Master and Combo Pricing. The pricing engine works
-// them out, so they are what an order would be billed.
+// What SKU Master says where a module's Price 1-6 is left blank (owner 2026-12-27): it is
+// not sold in those fabrics, or only in a set that is priced there. The pricing engine
+// works it out, so it is what an order would be told.
 import {
+  combosAtTier,
   computeSofaSellingAtTier,
   moduleCodeFromSku,
+  normalizeComboModules,
   normalizeCompartmentCode,
   sofaModulePriceBookFromSkus,
-  sofaSoldTier,
   type SofaModulePriceBook,
   type SofaPriceTier,
   type SofaComboRow,
 } from '../index';
-import { cellsFromComboModules } from './sofa-combo-cells';
+import { comboName } from './sofa-combo-rule';
 import { comboTierPricesOf, type ComboTierPricesWire } from './sofa-price-tiers';
 import type { SeatHeightPrice } from './seat-height-selling';
 
@@ -19,6 +20,9 @@ import type { SeatHeightPrice } from './seat-height-selling';
 export interface SkuPriceRow { code: string; base_model: string | null; sell_price_sen: number | null; seat_height_prices: SeatHeightPrice[] | null }
 /** As much of a combo as its price needs, as the API sends it. */
 export type ComboPriceRow = Omit<SofaComboRow, 'pricesByHeight' | 'tierPrices'> & { sellingPricesByHeight: Record<string, number | null>; tierPrices?: ComboTierPricesWire | null };
+
+/** The combo as the pricing engine reads it. */
+export const comboToEngine = (r: ComboPriceRow): SofaComboRow => ({ ...r, pricesByHeight: r.sellingPricesByHeight, tierPrices: comboTierPricesOf(r.tierPrices) });
 
 /** One Model's prices at one seat size, from every one of its rows: a module can
  *  be priced on its other hand. */
@@ -38,37 +42,38 @@ const priceBooks = (rows: readonly SkuPriceRow[]) => {
   };
 };
 
-/** One module sold on its own, and the Price 1-4 it then sells at: where a blank one gets its price from. null = no price at all. */
-export const sofaModuleSoldAt = (rows: readonly SkuPriceRow[]) => {
+/** One module sold on its own, SEN. null = it has no price there, so it is not. */
+export const sofaModuleCharges = (rows: readonly SkuPriceRow[]) => {
   const bookOf = priceBooks(rows);
-  return (row: SkuPriceRow, size: string, tier: SofaPriceTier): { sen: number; tier: SofaPriceTier } | null => {
+  return (row: SkuPriceRow, size: string, tier: SofaPriceTier): number | null => {
     const moduleId = normalizeCompartmentCode(moduleCodeFromSku(row.code, row.base_model));
-    const cells = [{ id: 'module', moduleId, x: 0, y: 0, rot: 0 as const }];
-    const priceAt = (t: SofaPriceTier) => computeSofaSellingAtTier(cells, size, bookOf(row.base_model, size), [], t);
-    const sen = priceAt(tier).total;
-    return sen ? { sen, tier: sofaSoldTier(tier, priceAt) } : null;
+    return computeSofaSellingAtTier([{ id: 'module', moduleId, x: 0, y: 0, rot: 0 }], size, bookOf(row.base_model, size), [], tier).total || null;
   };
 };
-/** One module sold on its own. null = no price at all. */
-export const sofaModuleCharges = (rows: readonly SkuPriceRow[]) => {
-  const soldAt = sofaModuleSoldAt(rows);
-  return (row: SkuPriceRow, size: string, tier: SofaPriceTier): number | null => soldAt(row, size, tier)?.sen ?? null;
+
+/** The combos that sell a module where it has no price of its own: those priced at
+ *  that seat size and level with it in one of their slots. */
+export const setsSelling = (rules: readonly ComboPriceRow[]) => {
+  const combos = rules.filter((r) => !r.deletedAt).map(comboToEngine);
+  return (row: Pick<SkuPriceRow, 'code' | 'base_model'>, size: string, tier: SofaPriceTier): SofaComboRow[] => {
+    const code = normalizeCompartmentCode(moduleCodeFromSku(row.code, row.base_model));
+    return combosAtTier(combos.filter((c) => c.baseModel === row.base_model), tier)
+      .filter((c) => (c.pricesByHeight[size] ?? 0) > 0 && normalizeComboModules(c.modules).some((slot) => slot.includes(code)));
+  };
 };
 
-/** A combo's modules laid out as one sofa. null = nothing to charge, or a set
- *  with accessories that would not sell as a set: its pieces are then charged
- *  one by one. */
-export const sofaComboCharges = (rows: readonly SkuPriceRow[], rules: readonly ComboPriceRow[]) => {
-  const bookOf = priceBooks(rows);
-  const combos = rules.map((r) => ({ ...r, pricesByHeight: r.sellingPricesByHeight, tierPrices: comboTierPricesOf(r.tierPrices) }));
-  return (rule: ComboPriceRow, height: string, tier: SofaPriceTier): number | null => {
-    const cells = cellsFromComboModules(rule.modules, height);
-    const pieces = (rule.accessories ?? []).flatMap(({ modelId, qty }) => Array.from({ length: qty }, (_, i) => (
-      { id: `${modelId}-${i}`, modelId, cellId: cells[0]?.id ?? '', priceSen: 0 })));
-    const sold = computeSofaSellingAtTier(
-      cells, height, bookOf(rule.baseModel, height), combos.filter((c) => c.baseModel === rule.baseModel), tier, pieces,
-    );
-    const asSet = sold.groups.some((g) => (g.comboMatchedAccessoryIds ?? []).length === pieces.length);
-    return pieces.length > 0 && !asSet ? null : sold.total || null;
+/** What a module without a price of its own is there: sold at its other hand's price, sold
+ *  only in a set, or not sold. */
+export type WhenBlank = { sen: number } | { sets: string[] } | null;
+
+/** Asks the pricing engine that, so it is what an order would be told. */
+export const whenBlank = (skus: readonly SkuPriceRow[], rules: readonly ComboPriceRow[]) => {
+  const charges = sofaModuleCharges(skus);
+  const sets = setsSelling(rules);
+  return (row: SkuPriceRow, size: string, tier: SofaPriceTier): WhenBlank => {
+    const sen = charges(row, size, tier);
+    if (sen) return { sen };
+    const names = sets(row, size, tier).map(comboName);
+    return names.length ? { sets: names } : null;
   };
 };

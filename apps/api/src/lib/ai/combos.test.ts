@@ -6,17 +6,18 @@ vi.mock('@supabase/supabase-js', async () => (await import('../../../test/connec
 const inDays = (n: number): string => new Date(Date.now() + 8 * 3_600_000 + n * 86_400_000).toISOString().slice(0, 10);
 const combosNow = async (): Promise<any[]> => (await screen('GET', '/pos-pools/sofa-combos')).rules;
 const lastWrite = (): any => writes().at(-1);
+/** A level left blank is still named: Houzs keeps the prices of one that is not. */
+const NONE = { sellingPricesByHeight: {}, pwpPricesByHeight: {} };
 beforeEach(() => start());
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('combo prices', () => {
-  it('lists them by sofa, and says what one sells at in a fabric it has no price for', async () => {
+  it('lists them by sofa, and says in which fabrics one is not sold as a set', async () => {
     const boss = await app('boss');
     const all = await boss.look('combo_prices');
     expect(all).toMatchObject({ total: 3, sofas: [{ sofa: 'BOOQIT' }, { sofa: 'NORDA', combos: [{ name: 'NORDA 1A + 2A', compartments: '1A(LHF) / 1A(RHF) + 2A(LHF) / 2A(RHF)', prices: { 'Price 2': '26″ RM 3,490' } }] }] });
     const one = await boss.look('combo_prices', { product: 'booqit', combo: '1A(LHF) + 1NA + 1A(RHF)' });
-    // Its leather modules have prices of their own, so leather pays for each piece.
-    expect(one.without_a_price_of_its_own_it_sells_at).toEqual({ 'Price 1': '24″ RM 2,990, 28″ RM 2,990', 'Price 3 (HL)': '24″ RM 2,990, 28″ RM 2,990', 'Price 4 (FL)': '24″ RM 8,470, 28″ RM 8,470' });
+    expect(one).toMatchObject({ prices: { 'Price 2': '24″ RM 2,990, 28″ RM 2,990' }, no_price_so_not_sold_as_a_set_at: 'Price 1, Price 3 (HL), Price 4 (HTL), Price 5 (FL), Price 6 (FTL)' });
     expect(one.history).toEqual([expect.objectContaining({ starts_on: expect.stringMatching(/^\d{4}-/), saved_on: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) })]);
     expect((await boss.look('combo_prices', { product: 'BOOQIT', combo: 'Nothing' })).refused).toMatch(/No combo of BOOQIT matches/);
     expect((await (await app('sales')).look('combo_prices')).refused).toBeTruthy();
@@ -25,11 +26,11 @@ describe('combo prices', () => {
   it('makes one that sells either way round, with its accessories in it', async () => {
     const boss = await app('boss');
     const ask = await boss.propose('create_combo', {
-      product: 'BOOQIT', layout: '1b lhf + 2A(RHF)', either_way_round: true, includes: [{ name: 'Back cushion', quantity: 2 }], prices: [{ price_rm: 3990, pwp_price_rm: 2990 }, { price_level: 'Price 4', seat_size: '28', price_rm: 5990.5 }], notes: 'Year end', starts_on: inDays(-1),
+      product: 'BOOQIT', layout: '1b lhf + 2A(RHF)', either_way_round: true, includes: [{ name: 'Back cushion', quantity: 2 }], prices: [{ price_rm: 3990, pwp_price_rm: 2990 }, { price_level: 'Price 5 (FL)', seat_size: '28', price_rm: 5990.5 }], notes: 'Year end', starts_on: inDays(-1),
     });
     expect(ask.shown).toContain('1B(LHF) / 1B(RHF) + 2A(LHF) / 2A(RHF)');
     expect(ask.shown).toContain('Price 2: empty → 24″ RM 3,990, 28″ RM 3,990');
-    expect(ask.shown).toContain('Price 4 (FL): empty → 28″ RM 5,990.50');
+    expect(ask.shown).toContain('Price 5 (FL): empty → 28″ RM 5,990.50');
     expect(ask.shown).toContain('2 × Back cushion');
     expect(ask.shown).not.toContain('this way round only');
     expect(writes()).toEqual([]);
@@ -38,7 +39,7 @@ describe('combo prices', () => {
       method: 'POST', path: '/pos-pools/sofa-combos',
       body: {
         baseModel: 'BOOQIT', modules: [['1B(LHF)', '1B(RHF)'], ['2A(RHF)', '2A(LHF)']], accessories: [{ modelId: 'demo-model-back-cushion', qty: 2 }], tier: 'PRICE_2', customerId: null, sellingPricesByHeight: { 24: 399000, 28: 399000 }, pwpPricesByHeight: { 24: 299000, 28: 299000 },
-        tierPrices: { PRICE_4: { sellingPricesByHeight: { 28: 599050 } } }, label: '1B(LHF) / 1B(RHF) + 2A(LHF) / 2A(RHF) + DEMO-BC × 2', effectiveFrom: inDays(-1), notes: 'Year end',
+        tierPrices: { PRICE_1: NONE, PRICE_3: NONE, PRICE_HTL: NONE, PRICE_4: { sellingPricesByHeight: { 28: 599050 }, pwpPricesByHeight: {} }, PRICE_FTL: NONE }, label: '1B(LHF) / 1B(RHF) + 2A(LHF) / 2A(RHF) + DEMO-BC × 2', effectiveFrom: inDays(-1), notes: 'Year end',
       },
     });
     // The tablet sells the mirrored sofa at it, cushions and all.
@@ -72,9 +73,9 @@ describe('combo prices', () => {
     const combo = '1B(LHF) + CNR + 2A(RHF)';
     instead['GET /pwp-rules'] = () => ({ rules: [{ id: 'r', rewardComboIds: ['demo-combo-corner', combosId.corner] }] });
     const combosId = { corner: (await combosNow()).find((c) => c.label === combo).id };
-    const ask = await boss.propose('edit_combo', { product: 'BOOQIT', combo, prices: [{ seat_size: '28"', price_rm: 3190 }], take_off: [{ price_level: 'Price 4', what: 'the price', seat_size: '24' }] });
+    const ask = await boss.propose('edit_combo', { product: 'BOOQIT', combo, prices: [{ seat_size: '28"', price_rm: 3190 }], take_off: [{ price_level: 'Price 5 (FL)', what: 'the price', seat_size: '24' }] });
     expect(ask.shown).toContain('Price 2: 24″ RM 2,990, 28″ RM 2,990 → 24″ RM 2,990, 28″ RM 3,190');
-    expect(ask.shown).toContain('Price 4 (FL): 24″ RM 5,490, 28″ RM 5,490 → 28″ RM 5,490');
+    expect(ask.shown).toContain('Price 5 (FL): 24″ RM 5,490, 28″ RM 5,490 → 28″ RM 5,490');
     expect(ask.shown).toContain('A PWP & Promo rule names this combo. Choose the combo there again afterwards');
     await ask.yes();
     expect(lastWrite()).toMatchObject({ method: 'PUT', path: `/pos-pools/sofa-combos/${combosId.corner}`, body: { sellingPricesByHeight: { 24: 299000, 28: 319000 }, pwpPricesByHeight: { 24: 199000, 28: 199000 }, tierPrices: { PRICE_4: { sellingPricesByHeight: { 24: null, 28: 549000 } } }, label: combo, effectiveFrom: '2020-01-01' } });
@@ -129,12 +130,11 @@ describe('combo prices', () => {
   it('takes away one price, or the combo with every version of it', async () => {
     const boss = await app('boss');
     const combo = '1B(LHF) + CNR + 2A(RHF)';
-    const one = await boss.propose('delete_combo', { product: 'BOOQIT', combo, only_price_level: 'Price 4' });
-    expect(one.shown).toContain('Its Price 2 stays.');
-    expect(one.shown).toMatch(/Price 4 \(FL\) fabrics then (sell at its Price 2|pay for each piece by itself)\./);
+    const one = await boss.propose('delete_combo', { product: 'BOOQIT', combo, only_price_level: 'Price 5 (FL)' });
+    expect(one.shown).toContain('Its Price 2 stays. Price 5 (FL) fabrics then pay for each piece by itself. A piece with no price there is then not sold.');
     await one.yes();
-    expect(lastWrite()).toMatchObject({ method: 'PUT', body: { sellingPricesByHeight: { 24: 299000, 28: 299000 }, tierPrices: {} } });
-    expect(await boss.refused('delete_combo', { product: 'BOOQIT', combo, only_price_level: 'Price 3' })).toMatch(/has no price of its own at Price 3 \(HL\)\. It has Price 2/);
+    expect(lastWrite()).toMatchObject({ method: 'PUT', body: { sellingPricesByHeight: { 24: 299000, 28: 299000 }, tierPrices: { PRICE_1: NONE, PRICE_3: NONE, PRICE_HTL: NONE, PRICE_4: NONE, PRICE_FTL: NONE } } });
+    expect(await boss.refused('delete_combo', { product: 'BOOQIT', combo, only_price_level: 'Price 3 (HL)' })).toMatch(/has no price of its own at Price 3 \(HL\)\. It has Price 2/);
 
     const all = await boss.propose('delete_combo', { product: 'BOOQIT', combo });
     expect(all.shown).toContain('Its compartments then sell at their own prices.');

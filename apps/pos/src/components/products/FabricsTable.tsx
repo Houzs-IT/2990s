@@ -6,18 +6,17 @@
 //   2. Products → Maintenance → Fabrics sub-tab
 //
 // Columns: Fabric Code · Series · Description · Supplier Code (editable) · Sofa
-// price (the Price 1-4 a sofa in this fabric sells at) · Bedframe cost tier
-// (Houzs's, cycle on click).
+// price and Bedframe price (the Price 1-6 each sells at in this fabric) · Bedframe
+// cost tier (Houzs's, cycle on click).
 // ----------------------------------------------------------------------------
 
 import { useState } from 'react';
 import { Layers, Check, X, Trash2 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { SOFA_PRICE_TIERS, type SofaPriceTier } from '@2990s/shared';
-import { SOFA_TIER_NAME, SOFA_TIER_SHORT } from '../../lib/sofa-price-tiers';
+import { FABRIC_USES, FABRIC_USE_NAME, fabricLevel, SOFA_TIER_NAME, SOFA_TIER_SHORT, type FabricUse } from '../../lib/sofa-price-tiers';
 import {
-  fabricSofaTier,
-  useSetFabricSofaTier,
+  useSetFabricLevel,
   useUpdateFabricTier,
   useUpdateFabricSupplierCode,
   useUpdateFabricDescription,
@@ -33,17 +32,15 @@ import styles from './FabricTracking.module.css';
    historical rows still render, but new clicks never produce a PRICE_3.
    When a legacy PRICE_3 row IS encountered we cycle it forward to PRICE_1
    on the next click so commander can clean those up by tapping through. */
-const TIER_NEXT: Record<FabricTier, FabricTier> = {
+const TIER_NEXT: Partial<Record<FabricTier, FabricTier>> = {
   PRICE_1: 'PRICE_2',
   PRICE_2: 'PRICE_1',
-  PRICE_3: 'PRICE_1',
-  PRICE_4: 'PRICE_1',
 };
 
 const tierShort = (t: FabricTier | null): string =>
   t ? `Price ${t.replace('PRICE_', '')}` : '—';
 
-const SofaTierSelect = ({ label, value, disabled, onPick }: {
+const LevelSelect = ({ label, value, disabled, onPick }: {
   label: string;
   /** null = nothing chosen yet. */
   value: SofaPriceTier | null;
@@ -62,23 +59,33 @@ const SofaTierSelect = ({ label, value, disabled, onPick }: {
   </select>
 );
 
-/** Sets the sofa price of every colour in a series at once. */
-export const SeriesSofaPrice = ({ rows }: { rows: FabricTrackingRow[] }) => {
-  const save = useSetFabricSofaTier();
+/** Sets the sofa or the bedframe price of every colour in a series at once. */
+export const SeriesPrice = ({ rows }: { rows: FabricTrackingRow[] }) => {
+  const save = useSetFabricLevel();
+  const [use, setUse] = useState<FabricUse>('SOFA');
   const [series, setSeries] = useState('');
   const [picked, setPicked] = useState<SofaPriceTier | null>(null);
   const names = [...new Set(rows.flatMap((r) => (r.series ? [r.series] : [])))].sort((a, b) => a.localeCompare(b));
   const members = rows.filter((r) => series !== '' && r.series === series);
-  const now = new Set(members.map(fabricSofaTier));
+  const now = new Set(members.map((r) => fabricLevel(r, use)));
   const tier = picked ?? (now.size === 1 ? [...now][0]! : null);
   const set = () => {
-    if (!tier || !confirm(`Sofas in all ${members.length} ${series} fabrics will sell at ${SOFA_TIER_NAME[tier]}. Continue?`)) return;
-    save.mutate({ ids: members.map((r) => r.id), tier }, { onSuccess: () => setPicked(null) });
+    if (!tier || !confirm(`${FABRIC_USE_NAME[use]}s in all ${members.length} ${series} fabrics will sell at ${SOFA_TIER_NAME[tier]}. Continue?`)) return;
+    save.mutate({ ids: members.map((r) => r.id), tier, use }, { onSuccess: () => setPicked(null) });
   };
 
   return (
     <div className={styles.seriesPrice}>
-      <span>Sofa price of a whole series</span>
+      <span>Price of a whole series</span>
+      <select
+        className={styles.tierSelect}
+        aria-label="Sofa or bedframe"
+        value={use}
+        disabled={save.isPending}
+        onChange={(e) => { setUse(e.target.value as FabricUse); setPicked(null); }}
+      >
+        {FABRIC_USES.map((u) => <option key={u} value={u}>{FABRIC_USE_NAME[u]}</option>)}
+      </select>
       <select
         className={styles.tierSelect}
         aria-label="Series"
@@ -89,7 +96,7 @@ export const SeriesSofaPrice = ({ rows }: { rows: FabricTrackingRow[] }) => {
         <option value="">Choose a series</option>
         {names.map((name) => <option key={name} value={name}>{name}</option>)}
       </select>
-      <SofaTierSelect label="Sofa price of the series" value={tier} disabled={!series || save.isPending} onPick={setPicked} />
+      <LevelSelect label={`${FABRIC_USE_NAME[use]} price of the series`} value={tier} disabled={!series || save.isPending} onPick={setPicked} />
       <Button
         variant="secondary" size="sm" onClick={set}
         disabled={!series || !tier || save.isPending || (now.size === 1 && now.has(tier))}
@@ -145,6 +152,7 @@ export const FabricsTable = ({
             <th>Description</th>
             <th>Supplier Code</th>
             <th>Sofa price</th>
+            <th>Bedframe price</th>
             <th>Bedframe cost tier</th>
             <th />
           </tr>
@@ -152,13 +160,13 @@ export const FabricsTable = ({
         <tbody>
           {isLoading && (
             <tr>
-              <td colSpan={7} className={styles.emptyRow}>Loading fabrics…</td>
+              <td colSpan={8} className={styles.emptyRow}>Loading fabrics…</td>
             </tr>
           )}
           {!isLoading && rows.map((row) => <FabricRow key={row.id} row={row} />)}
           {!isLoading && !error && rows.length === 0 && (
             <tr>
-              <td colSpan={7} className={styles.emptyRow}>
+              <td colSpan={8} className={styles.emptyRow}>
                 <Layers size={32} strokeWidth={1.5} />
                 <div style={{ marginTop: 8 }}>No fabrics yet — click "+ New Fabric" to add one.</div>
               </td>
@@ -170,8 +178,23 @@ export const FabricsTable = ({
   </>
 );
 
+/** The level a sofa, or a bedframe, in one fabric sells at. */
+const LevelCell = ({ row, use }: { row: FabricTrackingRow; use: FabricUse }) => {
+  const save = useSetFabricLevel();
+  return (
+    <td>
+      <LevelSelect
+        label={`${FABRIC_USE_NAME[use]} price of ${row.fabric_code}`}
+        value={save.isPending ? save.variables.tier : fabricLevel(row, use)}
+        disabled={save.isPending}
+        onPick={(tier) => save.mutate({ ids: [row.id], tier, use })}
+      />
+      {save.isError && <div role="alert" className={styles.saveError}>Could not save: {save.error.message}</div>}
+    </td>
+  );
+};
+
 const FabricRow = ({ row }: { row: FabricTrackingRow }) => {
-  const setSofaTier = useSetFabricSofaTier();
   const updateTier = useUpdateFabricTier();
   const deleteFabric = useDeleteFabric();
 
@@ -187,21 +210,13 @@ const FabricRow = ({ row }: { row: FabricTrackingRow }) => {
       <td><SeriesCell id={row.id} value={row.series ?? ''} /></td>
       <td><DescriptionCell id={row.id} value={row.fabric_description ?? ''} /></td>
       <td><SupplierCodeCell id={row.id} value={row.supplier_code ?? ''} /></td>
-      <td>
-        <SofaTierSelect
-          label={`Sofa price of ${row.fabric_code}`}
-          value={setSofaTier.isPending ? setSofaTier.variables.tier : fabricSofaTier(row)}
-          disabled={setSofaTier.isPending}
-          onPick={(tier) => setSofaTier.mutate({ ids: [row.id], tier })}
-        />
-        {setSofaTier.isError && <div role="alert" className={styles.saveError}>Could not save: {setSofaTier.error.message}</div>}
-      </td>
+      {FABRIC_USES.map((use) => <LevelCell key={use} row={row} use={use} />)}
       <td>
         <button
           type="button"
           className={styles.tierPicker}
           onClick={() => updateTier.mutate({
-            id: row.id, field: 'bedframePriceTier', tier: TIER_NEXT[row.bedframe_price_tier ?? row.price_tier ?? 'PRICE_2'],
+            id: row.id, field: 'bedframePriceTier', tier: TIER_NEXT[row.bedframe_price_tier ?? row.price_tier ?? 'PRICE_2'] ?? 'PRICE_1',
           })}
           title="Click to switch between Price 1 and Price 2"
         >

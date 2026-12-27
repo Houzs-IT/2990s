@@ -5,6 +5,7 @@ import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import type { MfgProductRow } from '../../../lib/products/mfg-products-queries';
+import { skuAfter } from '../../../lib/products/sku-prices';
 import { SkuMaster } from './SkuMaster';
 
 const authedFetch = vi.hoisted(() => vi.fn());
@@ -17,22 +18,27 @@ const sku = (id: string, code: string, category: string, more: Partial<MfgProduc
 });
 const cost = (height: string, sellingPriceSen: number, priceSen: number) => ({ height, tier: 'PRICE_2', priceSen, sellingPriceSen });
 let rows: ReturnType<typeof sku>[];
+let combos: object[];
 const patches = () => authedFetch.mock.calls.filter(([, init]) => init?.method === 'PATCH').map(([path, init]) => [path, JSON.parse(init.body as string)]);
 
 beforeEach(() => {
+  combos = [];
   rows = [
     sku('a', 'BOOQIT-1A(LHF)', 'SOFA', { base_model: 'BOOQIT', model_id: 'm', seat_height_prices: [cost('24', 149_000, 50_000), cost('28', 159_000, 60_000)] as never }),
     sku('b', 'BOOQIT-1A(RHF)', 'SOFA', { base_model: 'BOOQIT', model_id: 'm', seat_height_prices: [cost('24', 149_000, 51_000), cost('28', 159_000, 61_000)] as never }),
     sku('c', 'PILLOW', 'ACCESSORY', { sell_price_sen: 9_900, base_price_sen: 4_000 } as never),
+    sku('k', 'HILTON-(K)', 'BEDFRAME', { base_model: 'HILTON', model_id: 'h', size_code: 'K', sell_price_sen: 169_000, pwp_price_sen: 149_000, pos_tier_prices: { PRICE_4: { sellingPriceSen: 299_000 } } }),
   ];
   authedFetch.mockReset().mockImplementation(async (path: string, init?: RequestInit) => {
     if (init?.method === 'PATCH') {
       const body = JSON.parse(init.body as string);
-      rows = rows.map((r) => (path.endsWith(`/${r.id}`) ? { ...r, ...('seatHeightPrices' in body ? { seat_height_prices: body.seatHeightPrices } : {}), ...('sellPriceSen' in body ? { sell_price_sen: body.sellPriceSen } : {}) } : r));
+      rows = rows.map((r) => (path.endsWith(`/${r.id}`) ? skuAfter(r as never, body) as never : r));
       return { ok: true, changed: 1 };
     }
     if (path.startsWith('/mfg-products')) return { products: rows };
-    if (path.startsWith('/product-models')) return { models: [{ id: 'm', model_code: 'BOOQIT', name: 'Booqit', category: 'SOFA', active: true, photo_url: null, allowed_options: { sizes: ['24', '28'], compartments: ['1A(LHF)', '1A(RHF)'] } }] };
+    if (path.startsWith('/product-models')) return { models: [{ id: 'm', model_code: 'BOOQIT', name: 'Booqit', category: 'SOFA', active: true, photo_url: null, allowed_options: { sizes: ['24', '28'], compartments: ['1A(LHF)', '1A(RHF)'] } }, { id: 'h', model_code: 'HILTON', name: 'Hilton', category: 'BEDFRAME', active: true, photo_url: null, allowed_options: { sizes: ['K'] } }] };
+    if (path.startsWith('/maintenance-config')) return { data: { sofaSizes: ['24', '28'] } };
+    if (path.startsWith('/pos-pools/sofa-combos')) return { rules: combos };
     return { rules: [], data: null };
   });
 });
@@ -60,6 +66,79 @@ describe('SKU Master on a phone', () => {
     expect(rows.slice(0, 2).map((r) => r.seat_height_prices)).toEqual([
       [cost('24', 149_000, 50_000), cost('28', 159_000, 60_000)], [cost('24', 149_000, 51_000), cost('28', 159_000, 61_000)],
     ]);
+  });
+
+  it('says a module with no price at a level is not sold there, or only in a set', async () => {
+    combos = [{ id: 's', baseModel: 'BOOQIT', modules: [['1A(LHF)'], ['1A(RHF)']], tier: 'PRICE_2', customerId: null, sellingPricesByHeight: {}, tierPrices: { PRICE_HTL: { sellingPricesByHeight: { 24: 399_000 }, pwpPricesByHeight: {} } }, label: null, effectiveFrom: '2020-01-01', deletedAt: null }];
+    open('/products/sku?m=m');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Price 5 (FL)' }));
+    fireEvent.click(screen.getByRole('button', { name: '1A LHF + RHF, No price, not sold. Change price' }));
+    expect(screen.getByText('No price: not sold in these fabrics')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Price 4 (HTL)' }));
+    expect(await screen.findByRole('button', { name: '1A LHF + RHF, Only sold in a set. Change price' })).toBeInTheDocument();
+  });
+
+  it('has a bedframe’s two prices at each level, and saves only the one on the screen', async () => {
+    open('/products/sku');
+    // One size only, and still a page of its own: one window has no room for six levels.
+    fireEvent.click(await screen.findByRole('button', { name: /^Hilton/ }));
+    cleanup();
+    open('/products/sku?m=h');
+    expect(await screen.findByRole('button', { name: /price, RM 1,690\. Change/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Price 5 (FL)' }));
+    expect(screen.getByRole('button', { name: /price, RM 2,990\. Change/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Price 6 (FTL)' }));
+    expect(screen.getByText('No price, not sold')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^(?!.*PWP).*price, none yet\. Change/ }));
+    expect(screen.getByText('No price: not sold in these fabrics')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Price' }), { target: { value: '3490' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save RM 3,490' }));
+    await screen.findByText(/^Saved\. Hilton/);
+    expect(patches()).toEqual([['/mfg-products/k', { posTierPrices: { PRICE_FTL: { sellingPriceSen: 349_000 } } }]]);
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await screen.findByText('Put back as it was');
+    expect(patches()[1]).toEqual(['/mfg-products/k', { posTierPrices: { PRICE_FTL: { sellingPriceSen: null } } }]);
+  });
+
+  it('imports a price list: every change is shown before it is saved, and can be put back', async () => {
+    open('/products/sku');
+    await screen.findByText('PILLOW');
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Import prices (CSV)' }));
+    const choose = (text: string) => fireEvent.change(screen.getByLabelText('Price list'), { target: { files: [Object.assign(new File([text], 'prices.csv'), { text: async () => text })] } });
+    choose('Code,P4\nPILLOW,1');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The column “P4” is not in today’s price list');
+    choose('Code,Seat size,Price,P2,P6 (FTL)\nPILLOW,,129,,\nHILTON-(K),,,0,3490\nBOOQIT-1A(LHF),24,,1490,\nGONE,,5,,');
+    expect(await screen.findByText('3 prices on 2 SKUs will change.')).toBeInTheDocument();
+    expect(screen.getByText('Line 5: there is no SKU GONE.')).toBeInTheDocument();
+    expect(screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
+      ['PILLOW', 'RM 99', 'RM 129'], ['HILTON-(K) · P2', 'RM 1,690', 'No price, not sold'], ['HILTON-(K) · P6 (FTL)', '–', 'RM 3,490'],
+    ]);
+    expect(patches()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save 3 prices' }));
+    expect(await screen.findByText('Saved: 3 prices on 2 SKUs.')).toBeInTheDocument();
+    expect(patches()).toEqual([['/mfg-products/c', { sellPriceSen: 12_900 }], ['/mfg-products/k', { sellPriceSen: null, posTierPrices: { PRICE_FTL: { sellingPriceSen: 349_000 } } }]]);
+    fireEvent.click(screen.getByRole('button', { name: 'Put the old prices back' }));
+    expect(await screen.findByText('Put back as they were.')).toBeInTheDocument();
+    expect(rows.find((r) => r.id === 'k')).toMatchObject({ sell_price_sen: 169_000, pos_tier_prices: { PRICE_FTL: { sellingPriceSen: null } } });
+  });
+
+  it('says how far an import got when a price is refused', async () => {
+    open('/products/sku');
+    await screen.findByText('PILLOW');
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Import prices (CSV)' }));
+    const text = 'Code,Price,P2\nPILLOW,129,\nHILTON-(K),,1790';
+    fireEvent.change(screen.getByLabelText('Price list'), { target: { files: [Object.assign(new File([text], 'prices.csv'), { text: async () => text })] } });
+    const answer = authedFetch.getMockImplementation()!;
+    authedFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH' && path.endsWith('/k')) throw new Error('403 Forbidden: {"error":"forbidden","message":"You cannot change prices."}');
+      return answer(path, init);
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Save 2 prices' }));
+    expect(await screen.findByText('1 SKU of 2 saved. It stopped at HILTON-(K): You cannot change prices. Choose the same file again to go on: what is saved already is skipped.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Put the old prices back' })).toBeInTheDocument();
   });
 
   it('changes every price with one request for each SKU', async () => {

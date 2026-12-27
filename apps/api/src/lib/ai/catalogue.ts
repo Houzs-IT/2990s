@@ -58,7 +58,8 @@ export const maintenance = async (k: Kit): Promise<Record<string, unknown>> =>
 export interface Fabrics { library: FabricLibraryRow[]; colours: FabricColourRow[]; names: FabricSeriesName[] }
 export async function fabrics(k: Kit): Promise<Fabrics> {
   const [{ fabrics: library }, { colours }, { fabrics: names }] = await Promise.all([
-    k.houzs<{ fabrics?: FabricLibraryRow[] }>('/fabric-library'), k.houzs<{ colours?: FabricColourRow[] }>('/fabric-colours'),
+    // priceLevels: this reader knows all six (a POS from before 2026-12-27 is told four).
+    k.houzs<{ fabrics?: FabricLibraryRow[] }>('/fabric-library?priceLevels=6'), k.houzs<{ colours?: FabricColourRow[] }>('/fabric-colours?priceLevels=6'),
     k.houzs<{ fabrics?: FabricSeriesName[] }>('/fabric-tracking/lite'),
   ]);
   return { library: library ?? [], colours: colours ?? [], names: names ?? [] };

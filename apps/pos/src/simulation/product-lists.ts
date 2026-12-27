@@ -66,7 +66,8 @@ export function resetProductLists(): void {
 
 /* ── the option lists ─────────────────────────────────────────────────────── */
 
-const newestFirst = (s: ListsStore) => [...s.versions].sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.createdAt.localeCompare(a.createdAt));
+/** Reversed first: of two saved within one millisecond the later one counts. */
+const newestFirst = (s: ListsStore) => [...s.versions].reverse().sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.createdAt.localeCompare(a.createdAt));
 const listsOn = (s: ListsStore, day: string) => newestFirst(s).find((v) => v.effectiveFrom <= day)!;
 
 function renameCompartment(s: ListsStore, from: string, to: string): Response {

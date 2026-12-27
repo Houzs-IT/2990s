@@ -28,7 +28,7 @@ export function ComboDelete({ rule, sofa, tier, onClose }: { rule: SofaComboRule
   const name = comboWords(rule.modules);
   const priced = pricedTiers(rule);
   const here = priced.includes(tier);
-  const { others, words } = deletingAt(rule, tier, sofa.product.skus);
+  const { others, words } = deletingAt(rule, tier);
   const only = here && others.length > 0;
 
   const run = async (deletion: () => Promise<unknown>, done: string) => {

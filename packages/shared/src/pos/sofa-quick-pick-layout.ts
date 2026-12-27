@@ -1,7 +1,7 @@
-import { ORDINARY_SOFA_TIER, cellBbox, cellEdges, cellsBbox, computeSofaPrice, edgeContacts, findModule, mirrorCode, mirrorModules, sofaTierWalk, type Cell, type Depth, type SofaPriceTier, type SofaProductPricing } from '../index';
+import { ORDINARY_SOFA_TIER, cellBbox, cellEdges, cellsBbox, combosAtTier, computeSofaPrice, edgeContacts, findModule, mirrorCode, mirrorModules, type Cell, type Depth, type SofaPriceTier, type SofaProductPricing } from '../index';
 import { cellsFromComboModules } from './sofa-combo-cells';
 import { accessoriesTotalSen, pricedAccessories, type PlacedAccessory, type SofaAccessoryOption } from './sofa-accessories';
-import { unchargedModules } from './sofa-offer';
+import { unsoldModules } from './sofa-offer';
 
 /** Saved geometry keeps accessory attachments stable, including repeated modules. */
 export interface SofaQuickPickLayout {
@@ -69,7 +69,7 @@ export function reflowSofaQuickPickCells(cells: readonly Cell[], from: Depth, to
 }
 
 /** Combo-covered pieces are already in the sofa price; charge only extras.
- *  `uncharged`: modules nothing charges for, so `totalSen` is short and the layout
+ *  `unsold`: modules nothing charges for, so `totalSen` is short and the layout
  *  can't be sold (sofa-offer.ts). */
 export function priceSofaQuickPickLayout(
   layout: SofaQuickPickLayout,
@@ -84,34 +84,41 @@ export function priceSofaQuickPickLayout(
   const accessoryPriceSen = accessoriesTotalSen(layout.accessories.filter((piece) => !includedAccessoryIds.has(piece.id)), options);
   return {
     sofaPrice, includedAccessoryIds, accessoryPriceSen, totalSen: sofaPrice.total + accessoryPriceSen,
-    uncharged: unchargedModules(sofaPrice.groups, layout.cells, depth, pricing),
+    unsold: unsoldModules(sofaPrice, layout.cells),
   };
 }
 
-/** What this layout costs more, in RM, in a fabric of each Price 1-4 than in an
- *  ordinary one (Price 2) — for the fabric chips. Without a layout: 0 while the
- *  Model sells at one price in every fabric, null once a tier has prices of its
- *  own. */
+/** What a fabric does to a price: RM it adds, 'varies' while there is no layout to work
+ *  it out for, or 'unsold' when nothing here has a price in it. */
+export type FabricPriceChange = number | 'varies' | 'unsold';
+
+/** What this layout costs more, in RM, in a fabric of each Price 1-6 than in an
+ *  ordinary one (Price 2) — for the fabric chips. */
 export function sofaTierExtras(
   layout: SofaQuickPickLayout,
   depth: Depth,
   pricing: SofaProductPricing,
   options: ReadonlyMap<string, SofaAccessoryOption>,
-): (tier: SofaPriceTier) => number | null {
-  const totalSen = (fabricTier: SofaPriceTier) => priceSofaQuickPickLayout(layout, depth, { ...pricing, fabricTier }, options).totalSen;
-  // A blank Price 1 comes in as the module's Price 2, so there it takes a
-  // different figure to be a price of its own.
-  const pricedAt = (tier: SofaPriceTier) => (pricing.combos ?? []).some((c) => c.tierPrices?.[tier])
-    || pricing.compartments.some((c) => (tier === 'PRICE_1'
-      ? (c.tierPricesSen?.[ORDINARY_SOFA_TIER] ?? c.priceSen) !== c.priceSen
-      : c.tierPricesSen?.[tier]));
-  const extras = new Map<SofaPriceTier, number | null>();
+): (tier: SofaPriceTier) => FabricPriceChange {
+  const height = pricing.comboHeight ?? String(depth);
+  const pricedAt = (tier: SofaPriceTier): boolean => pricing.compartments.some((c) => (c.tierPricesSen?.[tier] ?? 0) > 0)
+    || combosAtTier(pricing.combos ?? [], tier).some((c) => (c.pricesByHeight[height] ?? 0) > 0);
+  const known = new Map<SofaPriceTier, number | null>();
+  /** The layout's price at one level; null = not sold in it. */
+  const priceAt = (fabricTier: SofaPriceTier): number | null => {
+    const had = known.get(fabricTier);
+    if (had !== undefined) return had;
+    const { totalSen, unsold } = priceSofaQuickPickLayout(layout, depth, { ...pricing, fabricTier }, options);
+    const sen = unsold.length === 0 ? totalSen : null;
+    known.set(fabricTier, sen);
+    return sen;
+  };
   return (tier) => {
-    const apart = tier < ORDINARY_SOFA_TIER ? [tier] : sofaTierWalk(tier).filter((t) => t > ORDINARY_SOFA_TIER);
-    if (!apart.some(pricedAt)) return 0;
-    if (layout.cells.length === 0) return null;
-    if (!extras.has(tier)) extras.set(tier, (totalSen(tier) - totalSen(ORDINARY_SOFA_TIER)) / 100);
-    return extras.get(tier) ?? null;
+    if (layout.cells.length === 0) return !pricedAt(tier) ? 'unsold' : tier === ORDINARY_SOFA_TIER ? 0 : 'varies';
+    const at = priceAt(tier);
+    if (at == null) return 'unsold';
+    const usual = priceAt(ORDINARY_SOFA_TIER);
+    return usual == null ? 'varies' : (at - usual) / 100;
   };
 }
 

@@ -9,7 +9,7 @@
 // ----------------------------------------------------------------------------
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { MaintPoolEntry, SofaPriceTier } from '@2990s/shared';
+import type { MaintPoolEntry, MfgFabricTier, SofaQuickPreset } from '@2990s/shared';
 import { fmtCenti } from '@2990s/shared';
 import { supabase } from './supabase';
 import { authedFetch, humanApiError } from './authed-fetch';
@@ -27,7 +27,9 @@ if (!API_URL) {
 
 export type MfgCategory = 'BEDFRAME' | 'SOFA' | 'ACCESSORY' | 'MATTRESS' | 'SERVICE';
 
-export type { SofaPriceTier };
+/** The four tiers this screen's prices are kept at. The POS has two selling
+    levels more (its P4 and P6), and they live in Houzs, never in this database. */
+export type SofaPriceTier = MfgFabricTier;
 
 export type SeatHeightPrice = {
   height: string;
@@ -186,7 +188,7 @@ export type MaintenanceConfig = {
     modules: string[];
     sortOrder?: number;
     active?: boolean;
-    defaultTier?: SofaPriceTier;
+    defaultTier?: SofaQuickPreset['defaultTier'];
   }[];
   // PR #92 — Commander 2026-05-26: "King, 6FT, 183 那些，如果我要改的话，怎
   // 么样去改呢？" The size code alone (K/Q/S/...) used to be the only thing

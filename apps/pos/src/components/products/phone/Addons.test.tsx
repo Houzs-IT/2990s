@@ -208,8 +208,8 @@ describe('fabrics', () => {
     await ask('/fabric-tracking/pos-sofa-tier', 'PATCH', { ids: [second.id], tier: 'PRICE_4' });
     show(<Fabrics readonly={false} />, `/?series=${encodeURIComponent(first.series.toUpperCase())}`);
     fireEvent.click(await screen.findByRole('button', { name: /^All/ }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Price 3 (HL)' }));
-    await said('All: P3');
+    fireEvent.click(within(screen.getByRole('tablist', { name: 'Sofa price of All' })).getByRole('tab', { name: 'Price 3 (HL)' }));
+    await said('All, sofa: P3');
     await tap('Undo');
     await said('Put back as it was');
     const now = (await ask('/fabric-tracking')).fabrics;

@@ -8,8 +8,9 @@
 // live aggregation in the API route.
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { ORDINARY_SOFA_TIER, type SofaPriceTier } from '@2990s/shared';
+import type { SofaPriceTier } from '@2990s/shared';
 import { authedFetch } from '../apiClient';
+import type { FabricUse } from '../sofa-price-tiers';
 
 // Converter writes affect the display grouping as well as the selling library.
 // Await the refresh so a successful save is visible when its editor closes.
@@ -32,9 +33,11 @@ export type FabricTrackingRow = {
   price_tier: FabricTier | null;
   /** COST tier: what Houzs pays the supplier for a sofa in this fabric. */
   sofa_price_tier: FabricTier | null;
-  /** The Price 1-4 a sofa in this fabric SELLS at (owner 2026-12-25). Unset =
-   *  it follows the cost tier: fabricSofaTier. */
+  /** The Price 1-6 a sofa in this fabric SELLS at (owner 2026-12-25). Unset =
+   *  it follows the cost tier: fabricLevel. */
   pos_sofa_price_tier?: FabricTier | null;
+  /** The same for a bedframe, set apart (owner 2026-12-27). Unset = the sofa's. */
+  pos_bedframe_price_tier?: FabricTier | null;
   bedframe_price_tier: FabricTier | null;
   price_sen: number;
   soh_sen: number;
@@ -75,20 +78,15 @@ export function useFabricTrackings(opts?: {
   });
 }
 
-/** The tier a sofa in this fabric sells at, as Houzs's order re-price reads it
- *  (its scm/lib/sofa-fabric-tiers.ts). */
-export const fabricSofaTier = (row: Pick<FabricTrackingRow, 'sofa_price_tier' | 'pos_sofa_price_tier'>): SofaPriceTier =>
-  row.pos_sofa_price_tier ?? row.sofa_price_tier ?? ORDINARY_SOFA_TIER;
-
-/** Sets the Price 1-4 sofas in these fabrics sell at. Houzs's cost tier is a
- *  column of its own and stays as it is. */
-export function useSetFabricSofaTier() {
+/** Sets the Price 1-6 sofas or bedframes in these fabrics sell at. Houzs's cost tier is
+ *  a column of its own and stays as it is. */
+export function useSetFabricLevel() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: { ids: string[]; tier: SofaPriceTier }) =>
+    mutationFn: ({ ids, tier, use }: { ids: string[]; tier: SofaPriceTier; use: FabricUse }) =>
       authedFetch<{ ok: true; updated: number }>('/fabric-tracking/pos-sofa-tier', {
         method: 'PATCH',
-        body: JSON.stringify(args),
+        body: JSON.stringify({ ids, tier, ...(use === 'BEDFRAME' ? { category: use } : {}) }),
       }),
     onSuccess: () => invalidateFabricCatalog(qc),
   });
