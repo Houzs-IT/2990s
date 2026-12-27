@@ -21,6 +21,7 @@ import { commission } from './routes/commission';
 import { marketing } from './routes/marketing';
 import { mcp, mcpWellKnown } from './routes/mcp';
 import { productStories } from './routes/product-stories';
+import { productPhotos } from './routes/product-photos';
 import { pwpRules } from './routes/pwp-rules';
 import { pwpCodes } from './routes/pwp-codes';
 import { specialAddons } from './routes/special-addons';
@@ -200,6 +201,8 @@ app.route('/marketing', marketing);
 /* /product-stories — POS Marketing › Product story and the public links to it
    (owner 2026-12-21); see routes/product-stories.ts for who may do what. */
 app.route('/product-stories', productStories);
+/* /product-photos — a Model's photo, no larger than the POS draws it. Public, as it is on Houzs. */
+app.route('/product-photos', productPhotos);
 
 /* The AI Connector (owner 2026-12-25): /mcp is what Claude and ChatGPT connect to,
    with keys of its own; /ai-connector is the POS page that decides who may, and
