@@ -378,6 +378,32 @@ const missingDeductions = (rows: unknown[], owed: ReadonlySet<string>): string[]
     !o.carried && owed.has(String(o.docNo)) && !o.deliveryFee,
   ).map((o: { docNo?: unknown }) => String(o.docNo));
 
+/** 0236 — an item KPI credited to one named order its rule does not reach. */
+const CREDIT_SELECT = 'so_doc_no, kpi_item_id, staff_id, credited_on, reason';
+const creditToWire = (r: Record<string, unknown>) => ({
+  docNo: String(r.so_doc_no),
+  kpiItemId: String(r.kpi_item_id),
+  staffId: String(r.staff_id),
+  creditedOn: String(r.credited_on ?? '').slice(0, 10),
+  reason: String(r.reason ?? ''),
+});
+
+commission.get('/kpi-order-credits', async (c) => {
+  const g = await gate(c, HR_READ);
+  if (!g.ok) return g.res;
+  const { data, error } = await admin(c).from('hr_kpi_order_credits').select(CREDIT_SELECT).order('so_doc_no');
+  if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
+  return c.json({ credits: ((data ?? []) as unknown as Record<string, unknown>[]).map(creditToWire) });
+});
+
+/** Whether a close's rows show the order a credit pays (missingDeductions'
+ *  reason: an older copy of the report does not know the list). */
+const showsCredit = (rows: unknown[], docNo: string): boolean => rows.some((row) => {
+  const detail = (row as { kpiDetail?: unknown } | null)?.kpiDetail;
+  return Array.isArray(detail) && detail.some((k: { orders?: unknown }) =>
+    Array.isArray(k?.orders) && k.orders.some((o: { docNo?: unknown }) => o?.docNo === docNo));
+});
+
 /* ── item KPI rules ───────────────────────────────────────────────────────── */
 
 const ITEM_KPI_SELECT =
@@ -806,6 +832,18 @@ commission.post('/payout/close', async (c) => {
     return c.json({
       error: 'delivery_fee_not_deducted',
       reason: `these figures leave out the delivery fee deduction of ${undeducted.join(', ')} — refresh the Commission page in the POS and close from there`,
+    }, 409);
+  }
+
+  const credited = await sb.from('hr_kpi_order_credits').select(CREDIT_SELECT);
+  if (credited.error) return c.json({ error: 'fetch_failed', reason: credited.error.message }, 500);
+  const uncredited = ((credited.data ?? []) as unknown as Record<string, unknown>[]).map(creditToWire)
+    .filter((k) => k.creditedOn >= d.from && k.creditedOn <= d.to && !showsCredit(d.rows, k.docNo))
+    .map((k) => k.docNo);
+  if (uncredited.length > 0) {
+    return c.json({
+      error: 'kpi_credit_missing',
+      reason: `these figures leave out the KPI credit of ${uncredited.join(', ')} — refresh the Commission page in the POS and close from there`,
     }, 409);
   }
 

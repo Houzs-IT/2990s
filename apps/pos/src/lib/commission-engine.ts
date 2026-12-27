@@ -54,7 +54,7 @@ import {
 } from './commission-kpi-units';
 import {
   useCommissionConfig, useCommissionKpiItems, useCommissionOverrideLevels,
-  useCommissionProfiles, useLockedState, usePayoutPeriod, useShowroomTargets,
+  useCommissionProfiles, useKpiOrderCredits, useLockedState, usePayoutPeriod, useShowroomTargets,
   type CommissionKpiItem, type CommissionProfile,
 } from './commission-api';
 import { useCommissionRevenue, type CommissionOrder } from './commission-revenue-queries';
@@ -239,6 +239,7 @@ export function useCommissionReport(from: string, to: string) {
   const revenueQ = useCommissionRevenue(from, to);
   const closedQ = usePayoutPeriod(from, to);
   const lockedQ = useLockedState();
+  const creditsQ = useKpiOrderCredits();
 
   // The catalogue is already cached by the rest of the POS.
   const catalogQ = useMfgCatalog();
@@ -306,7 +307,7 @@ export function useCommissionReport(from: string, to: string) {
 
   const isLoading =
     configQ.isLoading || profilesQ.isLoading || kpiQ.isLoading || levelsQ.isLoading
-    || targetsQ.isLoading || revenueQ.isLoading || closedQ.isLoading || lockedQ.isLoading
+    || targetsQ.isLoading || revenueQ.isLoading || closedQ.isLoading || lockedQ.isLoading || creditsQ.isLoading
     || (carryApplies && lockedRevenueQ.isLoading) || linesLoading
     || (needLines && pricesQ.isLoading);
 
@@ -315,7 +316,7 @@ export function useCommissionReport(from: string, to: string) {
      record is an input too: without it the changes since the lock are unknown. */
   const error =
     configQ.error ?? profilesQ.error ?? kpiQ.error ?? levelsQ.error ?? targetsQ.error
-    ?? revenueQ.error ?? closedQ.error ?? lockedQ.error
+    ?? revenueQ.error ?? closedQ.error ?? lockedQ.error ?? creditsQ.error
     ?? (carryApplies ? lockedRevenueQ.error : null) ?? linesError
     ?? (needLines ? pricesQ.error : null)
     /* A short read is an error too, so the period cannot be closed on it: a
@@ -384,6 +385,19 @@ export function useCommissionReport(from: string, to: string) {
       addOrderUnits(tallies, f.staffId, f.docNo, f.kpiUnits, flagByKey);
     }
 
+    /* ── credited orders (0236) ────────────────────────────────────────────
+       The KPI only, in the period of its credit date. Not in `own`, so a lock
+       does not record it: the next period would take it back as an order that
+       left. Skipped where the rule already counted the order. */
+    const credits = (creditsQ.data ?? []).filter((k) =>
+      k.creditedOn >= from && k.creditedOn <= to
+      && !own.some((f) => f.docNo === k.docNo && f.kpiUnits[k.kpiItemId]));
+    for (const k of credits) {
+      if (addOrderUnits(tallies, k.staffId, k.docNo, { [k.kpiItemId]: 1 }, flagByKey) > 0) {
+        warnings.push(`${k.docNo} is credited with a KPI item that is no longer active, so it is not paid here.`);
+      }
+    }
+
     /* ── v5 carry ─────────────────────────────────────────────────────────── */
     let carry: CommissionCarry | null = null;
     let carriedRecord: OrderBaseline[] = [];
@@ -447,6 +461,14 @@ export function useCommissionReport(from: string, to: string) {
       excludedCenti: own[i]?.excludedCenti ?? 0,
       totalCenti: o.totalCenti, goodsKnown: o.goodsKnown, carried: null, deliveryFee: o.deliveryFee,
     }));
+    for (const k of credits) {
+      // Listed for its KPI alone; its goods are in the period of its SO date.
+      if (orders.some((o) => o.docNo === k.docNo)) continue;
+      addInput(k.staffId, {
+        docNo: k.docNo, soDate: null, goodsCenti: 0, excludedCenti: 0,
+        totalCenti: null, goodsKnown: false, carried: null, kpiCredit: k.reason,
+      });
+    }
     const lockedSoDate = new Map(lockedOrders.map((o) => [o.docNo, o.soDate]));
     for (const ch of carry?.changes ?? []) {
       addInput(ch.staffId, {
@@ -586,7 +608,7 @@ export function useCommissionReport(from: string, to: string) {
     isLoading, error, configQ.data, profilesQ.data, kpiQ.data, levelsQ.data, targetsQ.data,
     revenueQ.data, catalogQ.data, pricesQ.data, activeItems, activeFlags, orders, from, to,
     targets.options, targets.ready, carryApplies, locked, lockedRevenueQ.data,
-    lockedOrders, changedLocked, baselineOf,
+    lockedOrders, changedLocked, baselineOf, creditsQ.data,
   ]);
 
   return { report, closed: closedQ.data ?? null, locked, isLoading, error };

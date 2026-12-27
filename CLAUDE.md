@@ -728,6 +728,16 @@ report stops when the list cannot be read). A row changes by migration; there is
   Houzs ERP has its own copy of this tab, which does not know the list until it is ported.
 - ⚠️ If one of these orders is later charged its fee in Houzs, remove its row, or it is deducted twice.
 
+## OPEX › Commission — a KPI credited to one named order (2026-12-25)
+
+Fabric KPI rules start by SO date. Owner 2026-12-25: `2990-SO-2608-046` (placed 2026-08-25,
+upgraded to EMBRACE 2026-11-25) earns its RM 50 in the 16 Nov – 15 Dec period; **that order
+only**, the rule is unchanged for every other order. The list is `public.hr_kpi_order_credits`
+(migration `0236`; apply it BEFORE the API deploys). It adds the KPI amount only: no goods, no
+upgrade exclusion, and a lock does not record it as an order. A row changes by migration, and
+must be removed by hand if its order is cancelled.
+⚠️ The report shows this RM 50, but Venture Portal pays it (owner 2026-12-27): do not pay it from the POS report too.
+
 ## Modular › "Show in POS" — the SKUs' shelf flag, not the Model (2026-10-24)
 
 Owner 2026-10-24: a new SKU must not reach the tablet until someone switches it on in

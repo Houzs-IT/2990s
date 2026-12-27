@@ -79,6 +79,17 @@ export interface DeliveryFeeDeduction {
   reason: string;
 }
 
+/** 0236 — an item KPI credited to one named order its rule does not reach, paid
+ *  in the period that contains `creditedOn`. */
+export interface KpiOrderCredit {
+  docNo: string;
+  kpiItemId: string;
+  staffId: string;
+  /** YYYY-MM-DD */
+  creditedOn: string;
+  reason: string;
+}
+
 /** What the next open period compares orders with (GET /payout/locked). */
 export interface LockedState {
   /** First day of the period that pays the changes; null while nothing is locked. */
@@ -266,6 +277,14 @@ export function useClearShowroomTarget() {
  *  screen: orders shown without it would look right and pay too much. */
 export const fetchDeliveryFeeDeductions = (): Promise<DeliveryFeeDeduction[]> =>
   call<{ deductions: DeliveryFeeDeduction[] }>('/delivery-fee-deductions').then((r) => r.deductions);
+
+export function useKpiOrderCredits() {
+  return useQuery({
+    queryKey: ['commission', 'kpi-order-credits'],
+    staleTime: 60_000,
+    queryFn: () => call<{ credits: KpiOrderCredit[] }>('/kpi-order-credits').then((r) => r.credits),
+  });
+}
 
 export function useCommissionKpiItems() {
   return useQuery({

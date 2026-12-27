@@ -166,6 +166,12 @@ const DEDUCTIONS = [
   { docNo: 'SIM-C-2612-11', amountCenti: 12_500, reason: 'Only half the delivery fee was collected' },
 ];
 
+/* An August order upgraded to a KPI fabric in November (0236). */
+const KPI_CREDITS = [{
+  docNo: 'SIM-C-2608-46', kpiItemId: 'sim-kpi-1', staffId: 'demo-sales', creditedOn: '2026-11-25',
+  reason: 'Upgraded to CG on 2026-11-25',
+}];
+
 /** GET /mfg-sales-orders (a range) and GET /mfg-sales-orders/:docNo/items for
  *  the demo commission orders. Null for anything else. */
 export function commissionOrdersDispatch(path: string, method: string, params: URLSearchParams): Response | null {
@@ -211,6 +217,7 @@ export function commissionDispatch(path: string, method: string, body: Row, para
   if (sub === '/profiles' && method === 'GET') return json({ profiles: store.profiles });
   if (sub === '/override-levels' && method === 'GET') return json({ levels: [] });
   if (sub === '/delivery-fee-deductions' && method === 'GET') return json({ deductions: DEDUCTIONS });
+  if (sub === '/kpi-order-credits' && method === 'GET') return json({ credits: KPI_CREDITS });
 
   const profile = /^\/profiles\/([^/]+)$/.exec(sub);
   if (profile && method === 'PATCH') {

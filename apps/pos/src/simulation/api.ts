@@ -312,6 +312,10 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
   if (path === '/model-free-gifts') return json(fixtures.modelGifts);
   if (path === '/free-item-campaigns') return json(fixtures.freeItemCampaigns);
   if (path === '/delivery-fees') return json(fixtures.deliveryFees);
+  if (path === '/upgrade-prices' && method === 'GET') return json({ changes: [], prices: [{
+    from: '2000-01-01', addonConfig: fixtures.tierFees, modelOverrides: [], compartmentOverrides: [], specialAddons: [],
+    fabrics: fixtures.fabrics.map((f) => ({ id: f.id, sofaTier: f.sofaTier, bedframeTier: f.bedframeTier })),
+  }] });
   if (path === '/fabric-tier-addon') return json(fixtures.tierFees);
   if (['/delivery-fees/special', '/fabric-tier-addon/special', '/fabric-tier-addon/compartment-special'].includes(path)) return json([]);
   if (path === '/so-dropdown-options') return json({ options: fixtures.dropdownOptions });
