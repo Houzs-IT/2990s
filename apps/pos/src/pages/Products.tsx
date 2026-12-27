@@ -102,7 +102,6 @@ import {
   type MfgProductRow,
   type MaintenanceConfig,
   type PricedOption,
-  type SeatHeightPrice,
   type SofaPriceTier,
   type ProductSupplierRow,
 } from '../lib/products/mfg-products-queries';
@@ -142,6 +141,7 @@ import { upgradePricesOn, useUpgradePrices, type UpgradePriceChange } from '../l
 import { FabricAllowedSection } from '../components/products/FabricAllowedSection';
 import { SofaComboTab } from '../components/products/SofaComboTab';
 import { SofaTierHint, SofaTierToggle } from '../components/products/SofaTierToggle';
+import { skuAfter, type SkuPrices } from '../lib/products/sku-prices';
 import { sofaModuleCharges } from '../lib/products/sofa-tier-charges';
 import { exportSkusCsv } from '../lib/products/export-skus';
 import { emptySpecialAddon, oaSlugify, usedOnOrders } from '../lib/products/addons';
@@ -1849,7 +1849,7 @@ const widestSku = (rows: readonly MfgProductRow[]): MfgProductRow => {
     category: longest((r) => r.category),
     branding: longest((r) => r.branding),
     size_label: longest((r) => r.size_label),
-    sell_price_sen: highest((r) => r.sell_price_sen ?? r.base_price_sen),
+    sell_price_sen: highest((r) => r.sell_price_sen),
     pwp_price_sen: highest((r) => r.pwp_price_sen),
     unit_m3_milli: highest((r) => r.unit_m3_milli),
     seat_height_prices: [...seats].flatMap(([height, sellingPriceSen]) => SOFA_PRICE_TIERS.map((tier) => ({ height, tier, sellingPriceSen }))),
@@ -2336,36 +2336,20 @@ const ProductRow = memo(({
   // Master Admin's Modular ON/OFF (allowed_options), which the server mirrors
   // onto pos_active (Chairman 2026-06-01). The standalone "Visible" toggle was
   // removed so Modular is the single source of truth.
-  // Local draft of the seat_height_prices array — buffers user edits before
-  // committing on blur. Reset whenever the row's data changes upstream.
-  const [draftSeat, setDraftSeat] = useState<SeatHeightPrice[] | null>(null);
-  const [draftSell, setDraftSell] = useState<number | null>(null);
-  const [draftPwp, setDraftPwp] = useState<number | null>(null);
+  // Prices on their way to Houzs: shown until the list has them, and a sofa's next seat size is
+  // saved together with them. Refused, the cells show what is saved again.
+  const [sent, setSent] = useState<SkuPrices>({});
   const [draftBranding, setDraftBranding] = useState<string | null>(null);
   const update = useUpdateMfgProductPrices();
-
-  // The effective array we read from — draft if mid-edit, else the server row.
-  const seatArr = draftSeat ?? row.seat_height_prices ?? [];
-
-  // POS writes the buyer SELLING price at the tier shown, preserving any
-  // Backend-owned cost on the entry.
-  const updateSofaCell = (size: string, newSellingSen: number | null) => {
-    const next = upsertHeightTierSelling(seatArr, size, sofaTier, newSellingSen);
-    setDraftSeat(next);
-    update.mutate({ id: row.id, seatHeightPrices: next });
+  const save = (prices: SkuPrices) => {
+    setSent((before) => ({ ...before, ...prices }));
+    update.mutate({ id: row.id, ...prices }, { onSettled: () => setSent({}) });
   };
-
-  // SELLING price (sell_price_sen). The mattress + base-price cells write this;
-  // base_price_sen / price1_sen are COST and not editable from the POS side.
-  const flushSellPrice = (val: number | null) => {
-    update.mutate({ id: row.id, sellPriceSen: val });
-  };
-
-  // PWP (换购) SELLING base price (0128). Parallel to sell price; mattress +
-  // bedframe only (sofa column reserved/unused). NOT NULL column → cleared = 0.
-  const flushPwpPrice = (val: number | null) => {
-    update.mutate({ id: row.id, pwpPriceSen: val ?? 0 });
-  };
+  /* Only selling prices are shown and saved here. base_price_sen and price1_sen are COST: they
+     stood in for a missing price until 2026-12-27, and a tap in and out of the cell would have
+     saved the cost as the price. */
+  const { sell_price_sen: sellSen, pwp_price_sen: pwpSen, seat_height_prices } = skuAfter(row, sent);
+  const seatArr = seat_height_prices ?? [];
 
   const { visibility, ...tr } = rowProps(row.id, place);
   return (
@@ -2467,7 +2451,8 @@ const ProductRow = memo(({
                     key={sofaTier}
                     valueSen={sen}
                     placeholderSen={sellsAtSen}
-                    onCommit={(v) => updateSofaCell(s, v)}
+                    // The cost Houzs keeps in the same entry stays as it is.
+                    onCommit={(v) => save({ seatHeightPrices: upsertHeightTierSelling(seatArr, s, sofaTier, v) })}
                   />
                 ) : sellsAtSen != null ? (
                   <span style={{ color: 'var(--fg-soft)' }}>{fmtRm(sellsAtSen)}</span>
@@ -2497,73 +2482,28 @@ const ProductRow = memo(({
             )}
           </td>
           <td>{row.size_label ?? '—'}</td>
-          {/* Single Price column for mattress — SELLING (sell_price_sen).
-              0109 split: base_price_sen is COST; this editor writes the
-              customer-facing selling price. Display falls back to base_price_sen
-              only until the first sell edit (matches the POS catalog read). */}
-          <td className={(draftSell ?? row.sell_price_sen ?? row.base_price_sen) ? styles.price : styles.priceEmpty}>
-            {editMode ? (
-              <PriceInput
-                valueSen={draftSell ?? row.sell_price_sen ?? row.base_price_sen}
-                onCommit={(v) => {
-                  setDraftSell(v);
-                  flushSellPrice(v);
-                }}
-              />
-            ) : (
-              fmtRm(row.sell_price_sen ?? row.base_price_sen)
-            )}
+          {/* Single Price column for mattress. */}
+          <td className={sellSen ? styles.price : styles.priceEmpty}>
+            {editMode ? <PriceInput valueSen={sellSen} onCommit={(v) => save({ sellPriceSen: v })} /> : fmtRm(sellSen)}
           </td>
           {/* PWP (换购) price — selling-side, parallel to the price above.
               0 = not set → shows "—". NOT NULL column so cleared commits 0. */}
-          <td className={(draftPwp ?? row.pwp_price_sen) ? styles.price : styles.priceEmpty}>
-            {editMode ? (
-              <PriceInput
-                valueSen={draftPwp ?? (row.pwp_price_sen || null)}
-                onCommit={(v) => {
-                  setDraftPwp(v);
-                  flushPwpPrice(v);
-                }}
-              />
-            ) : (
-              row.pwp_price_sen ? fmtRm(row.pwp_price_sen) : '—'
-            )}
+          <td className={pwpSen ? styles.price : styles.priceEmpty}>
+            {editMode ? <PriceInput valueSen={pwpSen || null} onCommit={(v) => save({ pwpPriceSen: v ?? 0 })} /> : fmtRm(pwpSen || null)}
           </td>
         </>
       ) : (
         <>
           <td><span className={styles.catPill}>{productCategoryLabel(row.category)}</span></td>
           <td>{row.size_label ?? '—'}</td>
-          {/* "Price 2" column for bedframe/accessory/service — SELLING
-              (sell_price_sen). base_price_sen is COST (0109 split); display
-              falls back to it until the first sell edit. */}
-          <td className={(draftSell ?? row.sell_price_sen ?? row.base_price_sen) ? styles.price : styles.priceEmpty}>
-            {editMode ? (
-              <PriceInput
-                valueSen={draftSell ?? row.sell_price_sen ?? row.base_price_sen}
-                onCommit={(v) => {
-                  setDraftSell(v);
-                  flushSellPrice(v);
-                }}
-              />
-            ) : (
-              fmtRm(row.sell_price_sen ?? row.base_price_sen)
-            )}
+          {/* "Price 2" column for bedframe/accessory/service. */}
+          <td className={sellSen ? styles.price : styles.priceEmpty}>
+            {editMode ? <PriceInput valueSen={sellSen} onCommit={(v) => save({ sellPriceSen: v })} /> : fmtRm(sellSen)}
           </td>
           {/* PWP (换购) price — selling-side, parallel to Base Price. 0 = not
               set → shows "—". NOT NULL column so cleared commits 0. */}
-          <td className={(draftPwp ?? row.pwp_price_sen) ? styles.price : styles.priceEmpty}>
-            {editMode ? (
-              <PriceInput
-                valueSen={draftPwp ?? (row.pwp_price_sen || null)}
-                onCommit={(v) => {
-                  setDraftPwp(v);
-                  flushPwpPrice(v);
-                }}
-              />
-            ) : (
-              row.pwp_price_sen ? fmtRm(row.pwp_price_sen) : '—'
-            )}
+          <td className={pwpSen ? styles.price : styles.priceEmpty}>
+            {editMode ? <PriceInput valueSen={pwpSen || null} onCommit={(v) => save({ pwpPriceSen: v ?? 0 })} /> : fmtRm(pwpSen || null)}
           </td>
         </>
       )}
@@ -2620,20 +2560,14 @@ const PriceInput = ({
   /** What it sells at while left blank. */
   placeholderSen?: number | null;
 }) => {
-  const [local, setLocal] = useState<string>(
-    valueSen == null ? '' : (valueSen / 100).toFixed(2),
-  );
-
+  // What was typed and is not saved. null: the cell shows what is saved, and leaving it saves nothing.
+  const [typed, setTyped] = useState<string | null>(null);
   const commit = () => {
-    const trimmed = local.trim();
-    if (trimmed === '') {
-      // Leaving a blank cell blank saves nothing.
-      if (valueSen != null) onCommit(null);
-      return;
-    }
-    const parsed = Number(trimmed);
-    if (!Number.isFinite(parsed)) return;
-    onCommit(Math.round(parsed * 100));
+    if (typed === null) return;
+    const sen = typed.trim() === '' ? null : Math.round(Number(typed) * 100);
+    if (sen !== null && !Number.isFinite(sen)) return;
+    if (sen !== valueSen) onCommit(sen);
+    setTyped(null);
   };
 
   const placeholder = placeholderSen ? (placeholderSen / 100).toFixed(2) : undefined;
@@ -2642,10 +2576,11 @@ const PriceInput = ({
     <input
       type="number"
       step="0.01"
-      value={local}
+      value={typed ?? (valueSen == null ? '' : (valueSen / 100).toFixed(2))}
       placeholder={placeholder}
-      onChange={(e) => setLocal(e.target.value)}
-      onBlur={commit}
+      onChange={(e) => setTyped(e.target.value)}
+      // Something that is no number ("12-") reads as an empty field: not a price taken off.
+      onBlur={(e) => { if (!e.target.validity.badInput) commit(); }}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
       style={{
         width: 84,
