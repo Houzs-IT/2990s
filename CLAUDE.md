@@ -1225,6 +1225,16 @@ of its own (No add-on / Add-on A / Add-on B).
   levels, and not at all within one; with no price at either it is refused
   (`pos/sofa-fabric-change.ts` shows what Houzs's `tbc-update` books). Read the level of a
   chosen fabric live (`sofaTierOfFabric`, `bedframeTierOfFabric`); never store it in the cart.
+- 🔑 **The POS asks for the fabric lists with `?priceLevels=6`** (`/fabric-library`, `/fabric-colours`). A page
+  that does not ask is one from before 2026-12-27, which knows four levels: Houzs tells it half leather for half
+  thick and full leather for full thick. The order is priced at the real level all the same, so without the flag a
+  thick leather shows the thinner one's price and Houzs answers with drift.
+- **Houzs's retail-price lock and its sentinel do not watch `pos_tier_prices`.** No cost writer touches that
+  column; each change is in `scm.master_price_history` as `pos_tier_selling:<level>` or `pos_tier_pwp:<level>`.
+- ⚠️ **A reward bedframe** moves between its PWP prices when its fabric changes level, and one redeemed free under
+  a promo code stays free. Two gaps, left because every bedframe fabric was at P2 on 2026-12-27: Houzs takes "free"
+  to mean the SKU has no PWP price today at the level it was sold at, and the tablet does not know a promo code from
+  a PWP one, so it says "no PWP price" for the free one and does not send the change.
 
 ## Sofa combos — the POS's own table inside Houzs (since 2026-09-26)
 
