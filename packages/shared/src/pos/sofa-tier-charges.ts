@@ -8,6 +8,7 @@ import {
   normalizeComboModules,
   normalizeCompartmentCode,
   sofaModulePriceBookFromSkus,
+  todayMY,
   type SofaModulePriceBook,
   type SofaPriceTier,
   type SofaComboRow,
@@ -54,7 +55,7 @@ export const sofaModuleCharges = (rows: readonly SkuPriceRow[]) => {
 /** The combos that sell a module where it has no price of its own: those priced at
  *  that seat size and level with it in one of their slots. */
 export const setsSelling = (rules: readonly ComboPriceRow[]) => {
-  const combos = rules.filter((r) => !r.deletedAt).map(comboToEngine);
+  const combos = rules.filter((r) => !r.deletedAt && r.effectiveFrom <= todayMY()).map(comboToEngine);
   return (row: Pick<SkuPriceRow, 'code' | 'base_model'>, size: string, tier: SofaPriceTier): SofaComboRow[] => {
     const code = normalizeCompartmentCode(moduleCodeFromSku(row.code, row.base_model));
     return combosAtTier(combos.filter((c) => c.baseModel === row.base_model), tier)

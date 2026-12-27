@@ -72,7 +72,8 @@ describe('what a blank price means in SKU Master', () => {
     expect(means(LEATHER_ARMS[2]!, '28', 'PRICE_HTL')).toBeNull();
     expect(means(LEATHER_ARMS[2]!, '24', 'PRICE_3')).toBeNull();
     expect(means(LEATHER_ARMS[1]!, '24', 'PRICE_4')).toEqual({ sen: 500_000 });
-    expect(whenBlank(LEATHER_ARMS, [{ ...priced, deletedAt: '2026-12-01' }])(LEATHER_ARMS[2]!, '24', 'PRICE_HTL')).toBeNull();
+    // Deleted, or not in force yet.
+    for (const gone of [{ deletedAt: '2026-12-01' }, { effectiveFrom: '2999-01-01' }]) expect(whenBlank(LEATHER_ARMS, [{ ...priced, ...gone }])(LEATHER_ARMS[2]!, '24', 'PRICE_HTL')).toBeNull();
   });
 });
 
