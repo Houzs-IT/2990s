@@ -39,6 +39,7 @@ import { fmtAccessoryPrice } from '../lib/sofa-accessories';
 import { preloadConfiguratorRoute } from '../lib/configurator-route';
 import { isLastAnswer } from '../lib/last-answer';
 import { CategoryArtwork } from '../components/CategoryArtwork';
+import { ProductPhoto } from '../components/ProductPhoto';
 import { Topbar } from '../components/Topbar';
 import { CustomerOrderFab } from '../components/CustomerOrderFab';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -821,8 +822,9 @@ function SellingCard({ p, series, badge, blocked = false, addToOrder, eagerPhoto
         className={styles.photo}
       >
         {p.photoUrl && (
-          <img
+          <ProductPhoto
             src={p.photoUrl}
+            sizes="(max-width: 419px) 92vw, (max-width: 767px) 46vw, 272px"
             alt=""
             draggable={false}
             loading={eagerPhoto ? 'eager' : 'lazy'}

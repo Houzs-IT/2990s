@@ -22,6 +22,7 @@ import { useSaveQuote, useUpdateQuote } from '../lib/quotes';
 import { useFreePwpCodes } from '../lib/products/pwp-queries';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { CountryPhoneInput } from './CountryPhoneInput';
+import { photoAt } from './ProductPhoto';
 import styles from './CustomerOrderSheet.module.css';
 
 interface Props {
@@ -463,7 +464,7 @@ const CartItem = ({ line, isPhone, product, mfgRow, activeCampaigns, comboModule
     <div className={styles.item}>
       <div
         className={styles.itemPhoto}
-        style={photo ? { backgroundImage: `url(${photo})` } : undefined}
+        style={photo ? { backgroundImage: `url(${photoAt(640, photo)})` } : undefined}
         aria-hidden="true"
       >
         {!photo && productInitial(title)}

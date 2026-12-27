@@ -444,6 +444,10 @@ POS asked for everything again at each opening, category and letter typed.
 - 🔑 **A long table draws only the rows in sight** (`components/products/RowsInSight.tsx`). A row that scrolls
   away is gone from the page with what it held, except the one being typed in, so what was saved goes into the
   list at once.
+- 🔑 **A product's photo is drawn small**, through `ProductPhoto`, or `photoAt` in a CSS background
+  (`components/ProductPhoto.tsx`): Houzs keeps what was uploaded, about 230 KB each. Our API makes one of 640 or 1080
+  pixels with Cloudflare Images (5,000 new ones a month are free), keeps it in R2 (`product-photos/`), and sends the
+  original when that fails. Only at the moment of drawing: anything that saves an address saves the one on Houzs.
 - 🔑 **A page is a `lazyPage`** (`router.tsx`): the one the POS opens on is fetched before the first draw. React
   shows a "Loading…" for at least 0.3 s once it appears. No top-level `await` in `main.tsx`: the page's file waits
   for `main` to finish, and `main` for it.
