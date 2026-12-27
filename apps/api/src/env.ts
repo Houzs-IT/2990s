@@ -1,7 +1,7 @@
 // Cloudflare Workers env bindings. Secrets are populated via
 // `wrangler secret put` (see wrangler.toml). Public vars come from [vars].
 
-import type { R2Bucket } from '@cloudflare/workers-types';
+import type { ImagesBinding, R2Bucket } from '@cloudflare/workers-types';
 
 export interface Env {
   // Public
@@ -79,6 +79,10 @@ export interface Env {
   // Bucket stays private; the SO photo routes proxy reads through the
   // Worker so callers never hit R2 directly.
   SO_ITEM_PHOTOS: R2Bucket;
+
+  // Cloudflare Images: makes the small product photos (routes/product-photos.ts).
+  // Optional: without it they are the originals.
+  IMAGES?: ImagesBinding;
 }
 
 // Hono context augmentation — middleware sets these.
