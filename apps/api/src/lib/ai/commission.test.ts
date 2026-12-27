@@ -42,6 +42,7 @@ const scheme = () => ({
     reopened_by_name: null, reopened_at: null, reopen_reason: null,
     orders_json: [was('SIM-C-2610-01', 'demo-sales', 299_000), was('SIM-C-2611-02', 'demo-sales-2', 312_500, true), was('SIM-C-2611-03', 'demo-sales', 299_000), was('SIM-C-2611-04', 'demo-sales-2', 312_500, true)],
   }],
+  hr_kpi_order_credits: [] as Array<Record<string, unknown>>,
   hr_delivery_fee_deductions: [
     { so_doc_no: 'SIM-C-2611-10', amount_centi: 25_000, reason: 'Delivery fee not collected' }, { so_doc_no: 'SIM-C-2612-11', amount_centi: 12_500, reason: 'Only half the delivery fee was collected' },
   ],
@@ -90,6 +91,14 @@ describe('what a period pays', () => {
     expect(r).not.toHaveProperty('can_be_closed');
   });
 
+  it('pays a KPI credited to a named order, in the period of its credit date only', async () => {
+    table('hr_kpi_order_credits').push({ so_doc_no: '2990-SO-2608-046', kpi_item_id: 'k1', staff_id: 'demo-sales', credited_on: '2026-11-25', reason: 'Upgraded on 2026-11-25' });
+    const hr = await app('hr');
+    expect((await hr.look('commission_report', OPEN)).pays).toMatchObject({ commission: 'RM 115.95', kpi_items: 'RM 90', total: 'RM 205.95' });
+    const mine = await hr.look('commission_report', { ...OPEN, salesperson: 'Demo Sales' });
+    expect(mine.orders).toContainEqual(expect.objectContaining({ order: '2990-SO-2608-046', kpi_only: 'Upgraded on 2026-11-25', product_sales: 'RM 0', pay: 'RM 50' }));
+    expect((await hr.look('commission_report', { period: '2026-12-20' })).pays).toMatchObject({ kpi_items: 'RM 0' });
+  });
   it('shows the orders and the KPI items behind one person', async () => {
     const boss = await app('boss');
     const r = await boss.look('commission_report', { ...OPEN, salesperson: 'second' });

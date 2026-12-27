@@ -30,7 +30,7 @@ import type { HrFlagType, HrTier, KpiQtyTier } from '@2990s/shared/hr-commission
 import type { OrderBaseline } from '@2990s/shared/hr-commission-carry';
 import type {
   CommissionConfigWire, CommissionKpiItem, CommissionOverrideLevel, CommissionProfile, DeliveryFeeDeduction,
-  LockedState, PayoutPeriod, ShowroomTargetWire,
+  KpiOrderCredit, LockedState, PayoutPeriod, ShowroomTargetWire,
 } from '@2990s/shared/pos/commission-wire';
 import { bearerToken } from './apiClient';
 
@@ -42,7 +42,7 @@ const API_URL = import.meta.env.VITE_API_URL as string | undefined;
 export type { HrFlagType, HrTier } from '@2990s/shared/hr-commission';
 export type {
   CommissionConfigWire, CommissionKpiItem, CommissionOverrideLevel, CommissionProfile, DeliveryFeeDeduction,
-  HrOverrideMode, LockedState, PayoutPeriod, ShowroomTargetWire,
+  HrOverrideMode, KpiOrderCredit, LockedState, PayoutPeriod, ShowroomTargetWire,
 } from '@2990s/shared/pos/commission-wire';
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -175,6 +175,14 @@ export function useClearShowroomTarget() {
  *  screen: orders shown without it would look right and pay too much. */
 export const fetchDeliveryFeeDeductions = (): Promise<DeliveryFeeDeduction[]> =>
   call<{ deductions: DeliveryFeeDeduction[] }>('/delivery-fee-deductions').then((r) => r.deductions);
+
+export function useKpiOrderCredits() {
+  return useQuery({
+    queryKey: ['commission', 'kpi-order-credits'],
+    staleTime: 60_000,
+    queryFn: () => call<{ credits: KpiOrderCredit[] }>('/kpi-order-credits').then((r) => r.credits),
+  });
+}
 
 export function useCommissionKpiItems() {
   return useQuery({

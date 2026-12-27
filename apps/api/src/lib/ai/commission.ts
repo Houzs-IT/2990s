@@ -17,7 +17,7 @@ import type { RevenueSplit } from '@2990s/shared/pos/commission-revenue';
 import { snapshotReport } from '@2990s/shared/pos/commission-snapshot';
 import { KIND_LABEL, closeBody, deliveryFeeCenti, splitsOf, sumReport, type CommissionTotals } from '@2990s/shared/pos/commission-totals';
 import type {
-  CommissionConfigWire, CommissionKpiItem, CommissionOverrideLevel, CommissionProfile, DeliveryFeeDeduction, LockedState, PayoutPeriod, ShowroomTargetWire,
+  CommissionConfigWire, CommissionKpiItem, CommissionOverrideLevel, CommissionProfile, DeliveryFeeDeduction, KpiOrderCredit, LockedState, PayoutPeriod, ShowroomTargetWire,
 } from '@2990s/shared/pos/commission-wire';
 import { draftFromRule, draftProblems, emptyDraft, newTierDraft, parseAmounts, previewRows, type KpiRuleDraft } from '@2990s/shared/pos/kpi-rule-form';
 import { MISSING_WHERE, TYPE_LABEL, TYPE_ORDER, buildKpiTargetOptions, ruleCovering, viewOf, type KpiRuleView, type KpiTargetOptions } from '@2990s/shared/pos/kpi-rule-targets';
@@ -38,6 +38,7 @@ const itemsOf = async (k: Kit): Promise<CommissionKpiItem[]> => (await k.get<{ i
 const levelsOf = async (k: Kit): Promise<CommissionOverrideLevel[]> => (await k.get<{ levels: CommissionOverrideLevel[] }>('/commission/override-levels')).levels;
 const targetsOf = async (k: Kit): Promise<ShowroomTargetWire[]> => (await k.get<{ targets: ShowroomTargetWire[] }>('/commission/showroom-targets')).targets;
 const periodsOf = async (k: Kit, range = ''): Promise<PayoutPeriod[]> => (await k.get<{ periods: PayoutPeriod[] }>(`/commission/payout/periods${range}`)).periods;
+const creditsOf = async (k: Kit): Promise<KpiOrderCredit[]> => (await k.get<{ credits: KpiOrderCredit[] }>('/commission/kpi-order-credits')).credits;
 const lockedOf = (k: Kit): Promise<LockedState> => k.get<LockedState>('/commission/payout/locked');
 const closedOf = async (k: Kit, from: string, to: string): Promise<PayoutPeriod | null> => (await periodsOf(k, `?${new URLSearchParams({ from, to })}`)).find((p) => p.status === 'CLOSED') ?? null;
 
@@ -89,8 +90,8 @@ async function periodOf(k: Kit, from: string, to: string): Promise<Period> {
   const ordersOf = (a: string, b: string) =>
     readCommissionRevenue(k.houzs, async () => (await k.get<{ deductions: DeliveryFeeDeduction[] }>('/commission/delivery-fee-deductions')).deductions, a, b);
   const carry = carryRange(locked, from);
-  const [profiles, items, levels, targets, own, before] = await Promise.all([
-    profilesOf(k), itemsOf(k), levelsOf(k), targetsOf(k), ordersOf(from, to), carry && ordersOf(carry.from, carry.to),
+  const [profiles, items, levels, targets, credits, own, before] = await Promise.all([
+    profilesOf(k), itemsOf(k), levelsOf(k), targetsOf(k), creditsOf(k), ordersOf(from, to), carry && ordersOf(carry.from, carry.to),
   ]);
   const short = shortRead(own, before);
   if (short) throw new Refusal(short.message);
@@ -106,7 +107,7 @@ async function periodOf(k: Kit, from: string, to: string): Promise<Period> {
     chunks.length ? goodsOf(k) : [], chunks.length ? upgradesOf(k) : [], namingOf(k),
   ]);
   const report = commissionReport({
-    from, to, config, profiles, activeItems, levels, targets, orders: own.orders,
+    from, to, config, profiles, activeItems, levels, targets, orders: own.orders, credits,
     locked: carry && { baselines, orders: before?.orders ?? [], changed: changedOrders },
     lines: new Map(lines.flat().map((o) => [o.docNo, o.lines])), catalog, prices, naming,
   });
@@ -169,7 +170,7 @@ function personOf(r: CommissionReportRow, p: Period): Record<string, unknown> {
 /** The orders and the KPI items behind one person's line. */
 const behindOf = (r: CommissionReportRow): Record<string, unknown> => filled({
   orders: r.orders.map((o) => filled({
-    order: o.docNo, date: o.soDate, after_a_close: o.carried && KIND_LABEL[o.carried],
+    order: o.docNo, date: o.soDate, after_a_close: o.carried && KIND_LABEL[o.carried], kpi_only: o.kpiCredit,
     product_sales: rm(o.productsCenti), service_sales: orUnknown(o.serviceCenti), kpi_item_sales: o.kpiItemCenti ? rm(o.kpiItemCenti) : '', total: orUnknown(o.totalCenti),
     delivery_fee_taken_off: o.deliveryFee ? `${signed(-o.deliveryFee.centi)}: ${o.deliveryFee.reason}` : '',
     commission: rm(o.commissionCenti), kpi_items_earned: o.kpiEarnedCenti ? rm(o.kpiEarnedCenti) : '', pay: rm(o.commissionCenti + o.kpiEarnedCenti),

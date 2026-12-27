@@ -3230,6 +3230,19 @@ export const hrDeliveryFeeDeductions = pgTable('hr_delivery_fee_deductions', {
   createdAt:   timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// 0239 — an item KPI credited to one named order its rule does not reach, paid
+// in the period containing creditedOn. Order and staff are Houzs ids (no FK).
+export const hrKpiOrderCredits = pgTable('hr_kpi_order_credits', {
+  soDocNo:    text('so_doc_no').notNull(),
+  kpiItemId:  uuid('kpi_item_id').notNull().references(() => hrItemKpi.id),
+  staffId:    text('staff_id').notNull(),
+  creditedOn: date('credited_on').notNull(),
+  reason:     text('reason').notNull(),
+  createdAt:  timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.soDocNo, t.kpiItemId] }),
+}));
+
 // ════════════════════════════════════════════════════════════════════════════
 // POS Marketing (migrations 0217–0219, owner 2026-10-08) — what is on display
 // in each showroom, each showroom's floor plan, and the Management → Marketing

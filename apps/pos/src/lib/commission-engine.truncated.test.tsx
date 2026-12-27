@@ -26,6 +26,7 @@ vi.mock('./commission-api', () => ({
   useCommissionOverrideLevels: () => ok([]),
   useShowroomTargets: () => ok([]),
   usePayoutPeriod: () => ok(null),
+  useKpiOrderCredits: () => ok([]),
   useLockedState: () => ok({
     landsOn: '2026-12-16', locks: [{ from: '2026-11-16', to: '2026-12-15' }],
     readFrom: '2026-11-16', readTo: '2026-12-15',

@@ -339,6 +339,18 @@ describe('POST /payout/close — v5', () => {
     expect((await send('POST', '/payout/close', { ...body('2026-11-16', '2026-12-15'), rows: row({ deliveryFee: { centi: 25_000 } }) })).status).toBe(201);
   });
 
+  /* 0239: the same for a KPI credited to one order. */
+  it('refuses figures that leave out a KPI credit of the period, and takes them once they show it', async () => {
+    state.list = [{ so_doc_no: 'OLD', kpi_item_id: 'k', staff_id: 's1', credited_on: '2026-11-25', reason: 'r' }];
+    state.single = CLOSED_ROW;
+    const without = await send('POST', '/payout/close', body('2026-11-16', '2026-12-15'));
+    expect(without.status).toBe(409);
+    expect(await without.json()).toMatchObject({ error: 'kpi_credit_missing' });
+    const rows = [{ staffId: 's1', kpiDetail: [{ orders: [{ docNo: 'OLD' }] }] }];
+    expect((await send('POST', '/payout/close', { ...body('2026-11-16', '2026-12-15'), rows })).status).toBe(201);
+    expect((await send('POST', '/payout/close', body('2026-12-16', '2027-01-15'))).status).toBe(201);
+  });
+
   it('locks in order: the next lock starts the day after the last', async () => {
     state.list = [lock('2026-10-16', '2026-11-15')];
     const res = await send('POST', '/payout/close', body('2026-11-20', '2026-12-15'));
