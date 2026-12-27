@@ -4,6 +4,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { bearerToken } from './apiClient';
+import { withLastAnswer } from './last-answer';
 import { refusalMessage } from './marketing-api';
 import { storySeries } from '../components/story/story-model';
 import type { Series, SeriesInfo, StoryContent, StoryMedia, StoryView, SuggestionGroup } from '../components/story/story-model';
@@ -36,7 +37,7 @@ const refuse = async (res: Response): Promise<never> => {
   throw new Error(refusalMessage(res.status, res.statusText, reason));
 };
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+async function call<T>(path: string, init?: RequestInit, asSent?: (text: string) => void): Promise<T> {
   if (!API_URL) throw new Error('VITE_API_URL is not set');
   const token = await bearerToken();
   if (!token) throw new Error('not_authenticated');
@@ -45,7 +46,10 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { authorization: `Bearer ${token}`, ...(typeof init?.body === 'string' ? { 'content-type': 'application/json' } : {}) },
   });
   if (!res.ok) return refuse(res);
-  return (await res.json()) as T;
+  const text = await res.text();
+  const answer = JSON.parse(text) as T;
+  asSent?.(text);
+  return answer;
 }
 
 /** Where a photo or video is served from. Public, so <img> needs no bearer. */
@@ -56,7 +60,7 @@ const KEY = ['product-stories'] as const;
 
 export const useStories = (enabled = true) => useQuery({
   queryKey: KEY, enabled, staleTime: 30_000,
-  queryFn: () => call<StoriesState>(''),
+  ...withLastAnswer((ask) => ask<StoriesState>(''), { server: { name: '2990/product-stories', ask: (path, asSent) => call(path, undefined, asSent) } }),
 });
 
 export const useSaveStory = () => {

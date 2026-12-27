@@ -423,6 +423,30 @@ or signs in: about 1.5 s, once per deploy. `apps/pos/src/lib/app-update.ts`, use
 
 ---
 
+## The POS opens with the last visit's lists (2026-12-27)
+
+Owner 2026-12-27: Catalog and Products were slow to load. Not the database (about 75 ms a request):
+Houzs's program is 20 MB, and one request in thirty waits 1 to 1.5 s for a copy of it to start; and the
+POS asked for everything again at each opening, category and letter typed.
+
+- 🔑 **`withLastAnswer` (`apps/pos/src/lib/last-answer.ts`)** keeps an answer on the device as Houzs sent
+  it. The next opening shows it at once and changes to the new one about a second later. The catalogue,
+  the Models, the categories and the stories stay on the device; SKU Master's list has costs in it, so it is
+  `mine`: it leaves the device when that person signs out. Never customers, orders, staff or permissions.
+- 🔑 **It is for looking at.** What saves back what it shows, or pays by it, waits for the new answer
+  (`isLastAnswer`): SKU Master's Edit Prices, the commission report, an accessory added from its card, a product's
+  own page, Marketing's story list. Keeping one more list means checking every screen that reads it.
+- 🔑 **`useMfgProducts` and `useProductModels` are one download each.** A category or a search is cut from it on
+  the device; don't ask Houzs for `?category=` or `?search=` again.
+- 🔑 **A long table draws only the rows in sight** (`components/products/RowsInSight.tsx`). A row that scrolls
+  away is gone from the page with what it held, except the one being typed in, so what was saved goes into the
+  list at once.
+- 🔑 **A page is a `lazyPage`** (`router.tsx`): the one the POS opens on is fetched before the first draw. React
+  shows a "Loading…" for at least 0.3 s once it appears. No top-level `await` in `main.tsx`: the page's file waits
+  for `main` to finish, and `main` for it.
+- 🔑 **No file for "the rest" in `vite.config.ts`.** It pulled the PDF makers into what the POS loads to start,
+  1.6 MB instead of 0.6. The live build has no Supabase client either (`lib/supabase.ts`).
+
 ## The POS on a phone (2026-12-27)
 
 Owner 2026-12-27: 49 phone screens approved from drawings and built, **below 768px only** (#933 to

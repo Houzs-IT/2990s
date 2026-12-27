@@ -14,8 +14,11 @@ vi.mock('./apiClient', () => ({
   posApiBase: () => 'https://example.test/api/pos',
 }));
 
+const LAST_VISIT = Date.parse('2026-12-26T18:00:00+08:00');
+vi.mock('./last-answer', async (original) => ({ ...await original<typeof import('./last-answer')>(), isLastAnswer: (at: number) => at === LAST_VISIT }));
+
 import {
-  fetchMfgCatalog, useMfgCatalog, useProduct, useSofaCustomizerData,
+  fetchMfgCatalog, useMfgCatalog, useProduct, useProductSizes, useSofaCustomizerData,
   useModelAllowedFabricCodes, useModelAllowedSpecials,
   useSofaCombos, useSofaQuickPicks,
   type MfgCatalogApiRow, type MfgCatalogRow,
@@ -94,6 +97,14 @@ describe('catalog-to-configurator loading', () => {
     expect(api).toHaveBeenCalledWith('/pos-pools/mfg-catalog?id=mfg-sofa');
   });
 
+  it('does not open a product at the price of the last visit', async () => {
+    const { qc, wrapper } = setup();
+    seedCatalog(qc, sku(), LAST_VISIT);
+    api.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useProduct('mfg-sofa'), { wrapper });
+    expect(result.current).toMatchObject({ data: undefined, isLoading: true });
+  });
+
   it('does not seed from an invalidated catalog', async () => {
     const { qc, wrapper } = setup();
     seedCatalog(qc, sku());
@@ -114,6 +125,42 @@ describe('catalog-to-configurator loading', () => {
     const { result } = renderHook(() => useProduct('mfg-sofa'), { wrapper });
     expect(result.current.data?.sell_price_sen).toBe(999900);
     expect(api).not.toHaveBeenCalled();
+  });
+});
+
+describe('the sizes of a product', () => {
+  const size = (code: string, model: string, sen: number) => sku({ id: `mfg-${code}`, code, category: 'MATTRESS', size_code: code, model_id: model, sell_price_sen: sen, product_models: { ...sku().product_models!, id: model, allowed_options: {} } });
+  const serve = (lead: MfgCatalogApiRow) => {
+    const waiting = new Map<string, () => void>();
+    api.mockImplementation((path: string) => new Promise((resolve) => {
+      const model = new URL(path, 'https://x').searchParams.get('modelId');
+      waiting.set(path, () => resolve({ products: model ? [size('K', model, model === 'new' ? 499000 : 399000)] : [lead] }));
+    }));
+    return waiting;
+  };
+
+  it('are asked for together with the SKU, by the Model the catalogue has', async () => {
+    const { qc, wrapper } = setup();
+    const lead = size('K', 'model-sofa', 399000);
+    seedCatalog(qc, lead, LAST_VISIT);
+    const waiting = serve(lead);
+    const { result } = renderHook(() => useProductSizes('mfg-K'), { wrapper });
+    await waitFor(() => expect([...waiting.keys()]).toEqual(['/pos-pools/mfg-catalog?id=mfg-K', '/pos-pools/mfg-catalog?modelId=model-sofa']));
+    await act(async () => waiting.forEach((give) => give()));
+    await waitFor(() => expect(result.current.data?.map((s) => s.price)).toEqual([3990]));
+    expect(api).toHaveBeenCalledTimes(2);
+  });
+
+  it('are those of the Model it is in now, when that has changed', async () => {
+    const { qc, wrapper } = setup();
+    seedCatalog(qc, size('K', 'model-sofa', 399000), LAST_VISIT);
+    const waiting = serve(size('K', 'new', 499000));
+    const { result } = renderHook(() => useProductSizes('mfg-K'), { wrapper });
+    await waitFor(() => expect(waiting.size).toBe(2));
+    await act(async () => waiting.forEach((give) => give()));
+    await waitFor(() => expect(waiting.has('/pos-pools/mfg-catalog?modelId=new')).toBe(true));
+    await act(async () => waiting.get('/pos-pools/mfg-catalog?modelId=new')!());
+    await waitFor(() => expect(result.current.data?.map((s) => s.price)).toEqual([4990]));
   });
 });
 

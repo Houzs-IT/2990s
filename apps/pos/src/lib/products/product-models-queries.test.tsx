@@ -52,7 +52,7 @@ describe('product model catalogue refresh', () => {
 
     rerender({ enabled: true });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(api.authedFetch).toHaveBeenCalledWith('/product-models');
+    expect(api.authedFetch.mock.calls.map(([path]) => path)).toEqual(['/product-models']);
     expect(client.getQueryData(['product-models', 'all'])).toEqual([
       { id: 'model-1', branding: '2990s sofa' },
     ]);

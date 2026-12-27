@@ -44,7 +44,7 @@
 //   [Combo Pricing]   — sofa combo deals (per-customer override prices)
 // ----------------------------------------------------------------------------
 
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
+import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
 import {
   Download,
   Upload,
@@ -78,6 +78,7 @@ import {
   type MaintPoolEntry,
   ORDINARY_SOFA_TIER,
   SOFA_MODULES,
+  SOFA_PRICE_TIERS,
   normalizeCompartmentCode,
   resolveSofaQuickPresets,
   type SofaQuickPreset,
@@ -132,6 +133,7 @@ import { serverWords } from '../lib/server-words';
 import { DrawerShell } from '../components/products/DrawerShell';
 import { ModularBulkDrawer, ModularCategoryMenu } from '../components/products/ModularBulkDrawer';
 import { FabricsTable, SeriesSofaPrice } from '../components/products/FabricsTable';
+import { RowsInSight, rowProps, type RowPlace } from '../components/products/RowsInSight';
 import { groupFabricPricingSeries, groupFabricSeries } from '../lib/fabric-series-groups';
 import { useFabricSeriesNames } from '../lib/fabric-series-queries';
 import { FabricSeriesTierTable } from '../components/products/FabricSeriesTierTable';
@@ -148,6 +150,7 @@ import { CampaignPromosTab } from '../components/products/CampaignPromosTab';
 import { RuleTargetPicker, finalizeRuleTargets } from '../components/products/RuleTargetPicker';
 import { ACCESSORY_COMBO_TARGET_NOTICE, hasUnsupportedComboTargets } from '../lib/sofa-combo-rule-support';
 import { useSofaCombos } from '../lib/products/sofa-combos-queries';
+import { lazyScreen } from '../lib/lazy-page';
 import { formatSizeRich, formatSizeRichWithCfg, resolveSizeInfo } from '../lib/products/size-info';
 import { compareProductCategories, isSingleSkuCategory, productCategoryChips, productCategoryLabel } from '../lib/products/product-categories';
 import { modelActiveAfter, modelShownInPos, offeredOffShelf, skusToShelve, sofasDecide, sofasOffering } from '../lib/products/show-in-pos';
@@ -215,9 +218,8 @@ function productsMode(role: string | undefined): ProductsMode {
  * over edits the server would have accepted. OR, never AND. */
 function useProductsMode(): ProductsMode {
   const { data: staff } = useStaff();
-  const { canMaintain, isLoading } = useMaintainAccess();
-  if (isLoading || !staff) return 'view'; // safest tier until both reads resolve
-  return productsMode(staff.role) === 'full' || canMaintain ? 'full' : 'view';
+  const { canMaintain } = useMaintainAccess();
+  return canMaintain || productsMode(staff?.role) === 'full' ? 'full' : 'view'; // the safest tier until one of them says yes
 }
 
 /* Modal shell shown when a POS user clicks into a flow the POS port
@@ -286,7 +288,15 @@ const ScopeDeferredNotice = ({
 
 const ICON_PROPS = { size: 16, strokeWidth: 1.75 } as const;
 
-const PhoneProducts = lazy(() => import('../components/products/phone/PhoneProducts').then((m) => ({ default: m.PhoneProducts })));
+const loadPhoneProducts = () => import('../components/products/phone/PhoneProducts');
+const PhoneProducts = lazyScreen(async () => ({ default: (await loadPhoneProducts()).PhoneProducts }));
+/** On a phone, its own screens: they are in files of their own, fetched along with this one. */
+export const loadOnPhone = async (): Promise<void> => {
+  if (!window.matchMedia('(max-width: 767px)').matches) return;
+  await PhoneProducts.load();
+  const { loadTab } = await loadPhoneProducts();
+  await loadTab(TOP_TABS.find((t) => window.location.pathname === `/products/${t}`));
+};
 
 export const TOP_TABS = ['sku', 'modular', 'specialAddons', 'fabrics', 'maintenance', 'combos', 'delivery', 'pwp', 'campaignPromos'] as const;
 export type TopTab = (typeof TOP_TABS)[number];
@@ -1811,17 +1821,40 @@ const AccessoryPlacementSection = ({
    SKU Master tab
    ════════════════════════════════════════════════════════════════════════ */
 
-const fmtRm = (sen: number | null): string => {
-  if (sen == null) return '—';
-  return `RM ${(sen / 100).toLocaleString('en-MY', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-};
+// Made once: toLocaleString makes a new one for every price, some 4,000 of them for the sofas.
+const TWO_DECIMALS = new Intl.NumberFormat('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtRm = (sen: number | null): string => (sen == null ? '—' : `RM ${TWO_DECIMALS.format(sen / 100)}`);
 
 const fmtUnit = (milli: number): string =>
   (milli / 1000).toFixed(3);
 
+const skuId = (row: MfgProductRow): string => row.id;
+const skuHeight = (row: MfgProductRow): number => (row.description ? 60 : 47);
+
+/** The longest text and the highest price each column of SKU Master has, as one SKU: it keeps the
+ *  columns' widths while only the rows in sight are in the page. */
+const widestSku = (rows: readonly MfgProductRow[]): MfgProductRow => {
+  const longest = (text: (row: MfgProductRow) => string | null | undefined) =>
+    rows.reduce((most, row) => { const t = text(row) ?? ''; return t.length > most.length ? t : most; }, '');
+  const highest = (sen: (row: MfgProductRow) => number | null) => rows.reduce((most, row) => Math.max(most, sen(row) ?? 0), 0);
+  const seats = new Map<string, number>();
+  for (const row of rows) for (const p of row.seat_height_prices ?? []) seats.set(p.height, Math.max(seats.get(p.height) ?? 0, p.sellingPriceSen ?? 0));
+  return {
+    ...rows[0]!,
+    id: 'widest',
+    code: longest((r) => r.code),
+    name: longest((r) => r.name),
+    description: longest((r) => r.description),
+    model_name: longest((r) => r.model_name || r.base_model),
+    category: longest((r) => r.category),
+    branding: longest((r) => r.branding),
+    size_label: longest((r) => r.size_label),
+    sell_price_sen: highest((r) => r.sell_price_sen ?? r.base_price_sen),
+    pwp_price_sen: highest((r) => r.pwp_price_sen),
+    unit_m3_milli: highest((r) => r.unit_m3_milli),
+    seat_height_prices: [...seats].flatMap(([height, sellingPriceSen]) => SOFA_PRICE_TIERS.map((tier) => ({ height, tier, sellingPriceSen }))),
+  };
+};
 
 export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const [category, setCategory] = useState<MfgCategory | 'all'>('all');
@@ -1837,17 +1870,19 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
      confirming who carries a SKU). They never enter edit mode. */
   const canAdd  = mode !== 'view';
   const canEdit = mode === 'full';
-  const editMode = canEdit ? editModeRaw : false;
   // Keep the SKU's base_model as the filter key; display the saved Model name.
   const [modelFilter, setModelFilter] = useState<string>('all');
   // Which of the sofa's four selling prices the grid shows and edits (owner
   // 2026-12-25: the fabric chosen decides which one a sofa is sold at).
   const [sofaTier, setSofaTier] = useState<SofaPriceTier>(ORDINARY_SOFA_TIER);
 
-  const { data: products, isLoading, error } = useMfgProducts({
+  const { data: products, isLoading, error, old } = useMfgProducts({
     category: category === 'all' ? undefined : category,
     search: search.trim() || undefined,
   });
+  // Pressed on last time's prices, it opens as soon as today's are in, about a second later: a
+  // sofa's prices are saved as a whole, and would put back what someone changed since.
+  const editMode = canEdit && !old ? editModeRaw : false;
   // Chips come off the unfiltered list (lib/products/product-categories.ts), so
   // a search never hides one; it is the All view's own query, no extra request.
   const { data: everyProduct } = useMfgProducts();
@@ -1923,6 +1958,9 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const visibleIds = useMemo(() => rows.map((r) => r.id), [rows]);
   const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
   const someSelected = !allSelected && visibleIds.some((id) => selectedIds.has(id));
+  // Another list starts at its top.
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [category, search, modelFilter]);
   const toggleRow = (id: string) =>
     setSelectedIds((prev) => {
       const n = new Set(prev);
@@ -1952,7 +1990,7 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
     });
   }, [visibleIds]);
   const bulkDelete = async () => {
-    if (selectedIds.size === 0) return;
+    if (selectedIds.size === 0 || old) return;
     // eslint-disable-next-line no-alert
     if (!confirm(`Delete ${selectedIds.size} SKU${selectedIds.size === 1 ? '' : 's'}? This cannot be undone.`)) return;
     setDeleting(true);
@@ -2136,12 +2174,13 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
 
       <div className={styles.tableCard}>
         <div
+          ref={scroller}
           className={styles.skuTableScroll}
           role="region"
           aria-label="SKU products"
           tabIndex={0}
         >
-          <table className={`${styles.table} ${styles.tableCompact}`}>
+          <table className={`${styles.table} ${styles.tableCompact}`} aria-rowcount={rows.length + 1}>
             <thead>
               <tr>
                 {/* PR #82 — leading select-all checkbox. Indeterminate when
@@ -2194,25 +2233,36 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
                   </td>
                 </tr>
               )}
-              {!isLoading && rows.map((row) => (
-                <ProductRow
-                  key={row.id}
-                  row={row}
-                  editMode={editMode}
-                  isSofaView={isSofaView}
-                  isMattressView={isMattressView}
-                  sofaSizes={sofaSizes}
-                  sofaTier={sofaTier}
-                  sofaCharges={sofaCharges}
-                  /* Suppliers drawer + bulk-delete checkbox + truck icon are
-                     admin-only (canEdit). sales_director / view roles see
-                     selling prices but never the supplier purchase-cost data. */
-                  onOpenSuppliers={canEdit ? setSuppliersRow : undefined}
-                  showSelectCol={canEdit}
-                  selected={selectedIds.has(row.id)}
-                  onToggleSelected={() => toggleRow(row.id)}
+              {!isLoading && (
+                <RowsInSight
+                  rows={rows}
+                  idOf={skuId}
+                  height={skuHeight}
+                  scroller={scroller}
+                  columns={colCount}
+                  widest={widestSku}
+                  draw={(row, place) => (
+                    <ProductRow
+                      key={row.id}
+                      {...place}
+                      row={row}
+                      editMode={editMode}
+                      isSofaView={isSofaView}
+                      isMattressView={isMattressView}
+                      sofaSizes={sofaSizes}
+                      sofaTier={sofaTier}
+                      sofaCharges={sofaCharges}
+                      /* Suppliers drawer + bulk-delete checkbox + truck icon are
+                         admin-only (canEdit). sales_director / view roles see
+                         selling prices but never the supplier purchase-cost data. */
+                      onOpenSuppliers={canEdit ? setSuppliersRow : undefined}
+                      showSelectCol={canEdit}
+                      selected={selectedIds.has(row.id)}
+                      onToggleSelected={toggleRow}
+                    />
+                  )}
                 />
-              ))}
+              )}
               {!isLoading && !error && rows.length === 0 && (
                 <tr>
                   <td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--fg-muted)', padding: 'var(--space-7)' }}>
@@ -2261,10 +2311,10 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   );
 };
 
-const ProductRow = ({
+const ProductRow = memo(({
   row, editMode, isSofaView, isMattressView, sofaSizes, sofaTier, sofaCharges, onOpenSuppliers,
-  showSelectCol = true, selected, onToggleSelected,
-}: {
+  showSelectCol = true, selected, onToggleSelected, ...place
+}: RowPlace & {
   row: MfgProductRow;
   editMode: boolean;
   isSofaView: boolean;
@@ -2280,7 +2330,7 @@ const ProductRow = ({
   /** PR #82 — multi-select state lives on SkuMasterTab; row just renders
       the checkbox + reports clicks. */
   selected:         boolean;
-  onToggleSelected: () => void;
+  onToggleSelected: (id: string) => void;
 }) => {
   // Per-SKU catalog visibility is no longer toggled here — it follows the
   // Master Admin's Modular ON/OFF (allowed_options), which the server mirrors
@@ -2317,14 +2367,16 @@ const ProductRow = ({
     update.mutate({ id: row.id, pwpPriceSen: val ?? 0 });
   };
 
+  const { visibility, ...tr } = rowProps(row.id, place);
   return (
     <tr
+      {...tr}
       className={styles.rowCompact}
       onDoubleClick={() => !editMode && onOpenSuppliers?.(row)}
       title={editMode
         ? 'Click the truck icon to see suppliers (double-click is disabled in Edit Prices mode)'
         : 'Double-click row — or click the truck icon — to see suppliers for this product'}
-      style={{ cursor: editMode ? 'default' : 'pointer' }}
+      style={{ cursor: editMode ? 'default' : 'pointer', visibility }}
     >
       {/* PR #82 — row checkbox. stopPropagation so clicking the box
           doesn't bubble into the double-click "open suppliers" handler.
@@ -2335,7 +2387,7 @@ const ProductRow = ({
             type="checkbox"
             aria-label={`Select ${row.code}`}
             checked={selected}
-            onChange={onToggleSelected}
+            onChange={() => onToggleSelected(row.id)}
             style={{ cursor: 'pointer' }}
           />
         </td>
@@ -2518,7 +2570,8 @@ const ProductRow = ({
       <td className={styles.numCell}>{fmtUnit(row.unit_m3_milli)}</td>
     </tr>
   );
-};
+});
+ProductRow.displayName = 'ProductRow';
 
 /* Free-text branding input for Mattress rows. Commits on blur or Enter. */
 const BrandingInput = ({
