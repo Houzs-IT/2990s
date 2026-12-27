@@ -8,6 +8,8 @@
 //
 //  · Made once by Cloudflare Images (the IMAGES binding: 5,000 new ones a month are free, and we make
 //    two of a photo, once) and kept in R2. A new photo has a new name, so one is never out of date.
+//  · Given from Cloudflare's cache in the city the request comes in to: R2 is 0.2 s further, and the
+//    nine photos in sight took twice as long as the originals, which are cached there too.
 //  · Public, as the original is, and only for a Model's photo on Houzs: no other address can be asked for.
 //  · Whatever goes wrong, they are sent to the original: no photo goes missing because of this.
 
@@ -22,6 +24,9 @@ const MODEL_RE = new RegExp(`^${UUID}$`);
 const FILE_RE = new RegExp(`^${UUID}\\.(?:jpe?g|png|webp)$`);
 /** What Cloudflare Images takes. */
 const MAX_BYTES = 20 * 1024 * 1024;
+
+/** Not there in a test, nor on workers.dev. */
+const cacheHere = () => (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
 
 const photo = (body: ReadableStream | ArrayBuffer) => new Response(body as BodyInit, {
   headers: {
@@ -42,9 +47,19 @@ productPhotos.get('/:card/:model/:file', async (c) => {
   if (!CARDS.includes(card) || !MODEL_RE.test(model) || !FILE_RE.test(file)) return c.json({ error: 'not_found' }, 404);
   const original = `${c.env.HOUZS_API_ROOT.replace(/\/+$/, '')}/scm/product-models/${model}/photo/${encodeURIComponent(`product-models/${model}/${file}`)}`;
   try {
+    const here = cacheHere();
+    const address = c.req.url.split('?')[0]!;
+    const near = await here?.match(address);
+    if (near) return near;
+    const give = (body: ReadableStream | ArrayBuffer) => {
+      const res = photo(body);
+      if (here) c.executionCtx.waitUntil(here.put(address, res.clone()));
+      return res;
+    };
+
     const key = `product-photos/${card}/${file}.webp`;
     const kept = await c.env.SO_ITEM_PHOTOS.get(key);
-    if (kept) return photo(kept.body as unknown as ReadableStream);
+    if (kept) return give(kept.body as unknown as ReadableStream);
 
     const { IMAGES } = c.env;
     if (!IMAGES) throw new Error('no IMAGES binding');
@@ -59,7 +74,7 @@ productPhotos.get('/:card/:model/:file', async (c) => {
     const made = await IMAGES.input(stream()).transform({ width: widthFor(card, size), fit: 'scale-down' }).output({ format: 'image/webp', quality: 82 });
     const small = await made.response().arrayBuffer();
     c.executionCtx.waitUntil(c.env.SO_ITEM_PHOTOS.put(key, small, { httpMetadata: { contentType: 'image/webp' } }));
-    return photo(small);
+    return give(small);
   } catch (e) {
     console.error('[product-photos]', card, file, e);
     // Asked for again the next time: it may only have been a moment.
