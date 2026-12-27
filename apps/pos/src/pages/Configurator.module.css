@@ -645,6 +645,14 @@
   }
 }
 
+/* The header has two rows here (.product in Topbar.module.css). The name takes the second
+   row's spare width, and what hangs below the header starts lower. */
+@media (min-width: 768px) and (max-width: 1100px) {
+  .topbarActions { flex: 1; }
+  .topbarChip, .topbarChipWide { flex: 1; max-width: none; text-align: left; }
+  .rail, .notice { top: calc(122px + env(safe-area-inset-top, 0px)); }
+}
+
 /* The second Android selling row has its own name, price and action columns.
    Text grows vertically instead of painting over navigation or neighbouring
    columns. Apple retains the existing single-row presentation above. */
@@ -825,6 +833,10 @@
     grid-template-columns: 280px minmax(0, 1fr);
     height: calc(100vh - 68px - env(safe-area-inset-top, 0px));
   }
+}
+/* Two header rows: 113px, rounded up the same way. */
+@media (min-width: 768px) and (max-width: 1100px) {
+  .sofaShell { height: calc(100vh - 114px - env(safe-area-inset-top, 0px)); min-height: 0; }
 }
 
 /* Left rail */
