@@ -2,7 +2,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Link, useBeforeUnload, useBlocker, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowLeft, Hourglass, X, Plus, Minus, Package, Trash2, FlipHorizontal2, Gift } from 'lucide-react';
 import { Button, IconButton, PriceTag } from '@2990s/design-system';
-import { fmtRM, BUNDLES, analyzeSofa, findModule, moduleFootprint, cellsBbox, buildComboLabel, computeSofaPrice, sofaCompartmentsFromPriceBook, sofaModulePriceBookFromSkus, sofaModulePricesAtTier, mirrorModules, canMirror, fabricTierAddon, resolveFabricTierOverride, matchComboBuild, comboAtPwpPrices, orderSofaCellsLeftToRight, campaignsCoveringLine, type BundleDef, type Cell, type Depth, type SofaProductPricing, type FabricTier } from '@2990s/shared';
+import { fmtRM, BUNDLES, analyzeSofa, findModule, moduleFootprint, cellsBbox, buildComboLabel, computeSofaPrice, sofaCompartmentsFromPriceBook, sofaModulePriceBookFromSkus, sofaModulePricesAtTier, mirrorModules, canMirror, fabricTierAddon, resolveFabricTierOverride, matchComboBuild, comboAtPwpPrices, orderSofaCellsLeftToRight, campaignsCoveringLine, ORDINARY_SOFA_TIER, type BundleDef, type Cell, type Depth, type SofaPriceTier, type SofaProductPricing, type FabricTier } from '@2990s/shared';
+import { sizeAtLevel, type ProductSizeRow } from '@2990s/shared/pos/catalogue';
 import { resolvePwp, type PwpLineInput } from '@2990s/shared/pwp';
 import { usePwpRules, useMyReservedPwpCodes, validatePwpCode } from '../lib/products/pwp-queries';
 import {
@@ -43,9 +44,9 @@ import { useMaintainAccess } from '../lib/houzs-perms';
 import { useMyQuickPicks, useDeletePersonalQuickPick } from '../lib/personal-quick-picks';
 import { cellsFromComboModules } from '../lib/sofa-combo-cells';
 import { planSwapSeed, clampDepth, reflowOnDepthChange, type SwapCellIn } from '../lib/sofa-swap-seed';
-import { priceSofaQuickPickLayout, resolveSofaQuickPickLayout, sofaTierExtras, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
-import { sofaTierOfFabric } from '../lib/sofa-price-tiers';
-import { describeUncharged } from '../lib/sofa-offer';
+import { priceSofaQuickPickLayout, resolveSofaQuickPickLayout, sofaTierExtras, type FabricPriceChange, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
+import { bedframeTierOfFabric, sofaTierOfFabric } from '../lib/sofa-price-tiers';
+import { describeUnsold, whereSold } from '../lib/sofa-offer';
 import {
   useCart,
   sofaAccessoryConfig,
@@ -133,6 +134,8 @@ interface SizeRow {
   lengthCm: number;
   price: number | null;
   pwpPrice: number | null;   // PWP (换购, 0128) base price for this size, whole MYR. null = not set.
+  /** A bedframe's prices in fabrics of other levels than Price 2. */
+  levels?: ProductSizeRow['levels'];
   active: boolean;
 }
 
@@ -599,6 +602,8 @@ export const Configurator = () => {
             `The server priced this item differently — tablet: RM ${clientRm}, server: RM ${serverRm}. `
             + `The server price is authoritative. Hard-refresh the app (or go back and re-enter) to pick up the current pricing.`,
           );
+        } else if (payload.error === 'not_priced' && payload.reason) {
+          setAddToOrderError(payload.reason);
         } else if (payload.error === 'so_has_downstream') {
           setAddToOrderError('This order already has a Delivery Order or Invoice — no more items can be added.');
         } else if (payload.error === 'SO_PROCESSING_LOCKED') {
@@ -1071,12 +1076,11 @@ export const Configurator = () => {
       productFabrics.data, sofaCustomizer.data, fabricLib.data, productId, derivedFabricRows,
       sofaCombosQ.data, product.data]);
 
-  // The Model's module SELLING prices (sen) at the current seat depth, for every
-  // fabric tier. Prefers each SKU's per-(depth,tier) seat_height_prices[]
-  // .sellingPriceSen (what the POS Edit-Price grid writes), falls back to flat
-  // sell_price_sen for Price 1. Built from the SAME raw rows by the SAME function
-  // as the server recompute, so the drift gate can't diverge. Re-derives when the
-  // user toggles seat depth.
+  // The Model's module SELLING prices (sen) at the current seat depth, at every
+  // level: each SKU's per-(depth,tier) seat_height_prices[].sellingPriceSen (what
+  // the POS Edit-Price grid writes). Built from the SAME raw rows by the SAME
+  // function as the server recompute, so the drift gate can't diverge. Re-derives
+  // when the user toggles seat depth.
   const sofaPriceBook = useMemo(
     () => sofaModulePriceBookFromSkus(
       sofaCustomizer.data?.sellingRows ?? [],
@@ -1085,13 +1089,13 @@ export const Configurator = () => {
     ),
     [sofaCustomizer.data?.sellingRows, sofaCustomizer.data?.modelCode, activeDepth],
   );
-  // The Price 1-4 the chosen fabric sells this sofa at (owner 2026-12-25).
+  // The Price 1-6 the chosen fabric sells this sofa at (owner 2026-12-25).
   const sofaFabricTier = sofaTierOfFabric(fabricSel, fabricLib.data, fabricColours.data);
   const depthSellingMap = useMemo(() => sofaModulePricesAtTier(sofaPriceBook, sofaFabricTier), [sofaPriceBook, sofaFabricTier]);
   // The modelCustomizer the Customize palette renders, with each compartment's
   // displayed price overridden to its selling price at this depth and fabric (so
-  // the palette card shows exactly what the live total + server charge). Falls
-  // back to the flat query price when a module isn't in the depth map.
+  // the palette card shows exactly what the live total + server charge). 0 = no
+  // price of its own there.
   const modelCustomizerForDepth = useMemo(() => {
     const base = sofaCustomizer.data;
     if (!base) return null;
@@ -1099,7 +1103,7 @@ export const Configurator = () => {
       ...base,
       compartments: base.compartments.map((cc) => ({
         ...cc,
-        priceSen: depthSellingMap[cc.normalizedCode] ?? cc.priceSen,
+        priceSen: depthSellingMap[cc.normalizedCode] ?? 0,
       })),
     };
   }, [sofaCustomizer.data, depthSellingMap]);
@@ -1110,6 +1114,7 @@ export const Configurator = () => {
   // Backend Sofa Combo, the combo's pricesByHeight[activeDepth] wins over
   // bundle / à la carte. baseModel left empty for now — pickComboPrice
   // treats empty as wildcard until POS product ↔ mfg base_model bridges.
+  const retailRows = (compartments.data?.length ?? 0) > 0;
   const sofaPricing = useMemo<SofaProductPricing>(() => ({
     /* mfg products have no product_compartments rows (UUID FK), so the legacy
        hook returns []. Without this fallback computeSofaPrice would price every
@@ -1125,8 +1130,8 @@ export const Configurator = () => {
          · legacy retail pools (product_compartments / product_bundles /
            recliner_upgrade_price) are whole-MYR int columns → ×100 here.
          · the mfg price book is ALREADY sen → carried through untouched. */
-    compartments: (compartments.data && compartments.data.length > 0)
-      ? compartments.data.map((c) => ({
+    compartments: retailRows
+      ? compartments.data!.map((c) => ({
           compartmentId: c.compartmentId,
           active: c.active,
           priceSen: Math.round(c.price * 100),
@@ -1141,10 +1146,11 @@ export const Configurator = () => {
     seatUpgradeLabel: product.data?.seat_upgrade_label ?? null,
     seatUpgradeFootrest: product.data?.seat_upgrade_footrest ?? true,
     combos: sofaCombosQ.data ?? [],
-    /* Modules and combos are charged at the chosen fabric's tier, else at the
-       nearest cheaper one with a price. The flat fabric add-on (PR #407) goes
-       on top, by levels of its own. */
-    fabricTier: sofaFabricTier,
+    /* Modules and combos are charged at the chosen fabric's own level, and one
+       with no price there is not sold in it (owner 2026-12-27). The legacy retail
+       pool has one price whatever the fabric. The flat fabric add-on (PR #407)
+       goes on top, by levels of its own. */
+    fabricTier: retailRows ? null : sofaFabricTier,
     comboHeight: activeDepth,
     /* Empty = wildcard match. The combos fed in are ALREADY scoped to this
        Model by useSofaCombos(base_model), and the server drift gate
@@ -1152,7 +1158,7 @@ export const Configurator = () => {
        live price and the server recompute never diverge (Phase 5 review). */
     baseModel: '',
   }), [
-    compartments.data, bundles.data, sofaPriceBook, sofaFabricTier,
+    compartments.data, retailRows, bundles.data, sofaPriceBook, sofaFabricTier,
     product.data?.recliner_upgrade_price,
     product.data?.seat_upgrade_label,
     product.data?.seat_upgrade_footrest,
@@ -1184,8 +1190,8 @@ export const Configurator = () => {
   const priceForLayout = useCallback((modules: string[][], layout?: SofaQuickPickLayout | null, savedDepth?: string): number | null => {
     const resolved = resolveSofaQuickPickLayout(modules, layout, activeDepth, false, sofaAccessoryOptions, savedDepth as Depth | undefined);
     if (resolved.cells.length === 0) return null;
-    const { totalSen, uncharged } = priceSofaQuickPickLayout(resolved, activeDepth, effectiveSofaPricing, sofaAccessoryOptions);
-    return totalSen > 0 && uncharged.length === 0 ? totalSen / 100 : null;
+    const { totalSen, unsold } = priceSofaQuickPickLayout(resolved, activeDepth, effectiveSofaPricing, sofaAccessoryOptions);
+    return totalSen > 0 && unsold.length === 0 ? totalSen / 100 : null;
   }, [activeDepth, effectiveSofaPricing, sofaAccessoryOptions]);
 
   // ── Sofa PWP voucher (2026-06-02) — redeem control lifted to the shared top
@@ -1234,7 +1240,7 @@ export const Configurator = () => {
   );
   // A picked layout with a module nothing charges for has no price (owner
   // 2026-12-25, lib/sofa-offer.ts). Said once the prices and combos are in.
-  const qpNoPrice = pickedQP && sofaCustomizer.data && sofaCombosQ.data ? describeUncharged(qpPrice.uncharged, activeDepth) : null;
+  const qpNoPrice = pickedQP && sofaCustomizer.data && sofaCombosQ.data ? describeUnsold(qpPrice.unsold, activeDepth, sofaPricing.fabricTier) : null;
   const qpAccessoriesInvalid = qpLayout.accessories.some((piece) => !sofaAccessoryOptions.has(piece.modelId))
     || unpricedAccessories(qpLayout.accessories, sofaAccessoryOptions).length > 0
     || pruneAccessories(qpLayout.accessories, qpCells, sofaAccessoryOptions, activeDepth).length !== qpLayout.accessories.length;
@@ -1433,7 +1439,7 @@ export const Configurator = () => {
     const price = mode === 'custom'
       ? computeSofaPrice(sofaCells, activeDepth, { ...effectiveSofaPricing, accessories: pricedAccessories(customAccessories, sofaAccessoryOptions) })
       : qpPrice.sofaPrice;
-    return price.groups.flatMap((group) => group.comboId ? [group.comboId] : []);
+    return price.groups.flatMap((group) => group.comboIds);
   }, [mode, sofaCells, activeDepth, effectiveSofaPricing, customAccessories, sofaAccessoryOptions, qpPrice.sofaPrice]);
   const sofaPwpApplied = sofaPwpCode != null && sofaPwpComboIds.some((id) => sofaAppliedComboIds.includes(id));
 
@@ -1563,13 +1569,21 @@ export const Configurator = () => {
           lengthCm: l.lengthCm,
           price: variant.price ?? null,
           pwpPrice: variant.pwpPrice ?? null,
+          ...(variant.levels ? { levels: variant.levels } : {}),
           active: variant.active,
         };
       })
       .filter((r): r is SizeRow => r !== null);
   }, [sizeLib.data, sizes.data]);
 
-  const pickedSize = sizeRows.find((r) => r.id === pickedSizeId) ?? null;
+  // A bedframe sells at its fabric's own level too (owner 2026-12-27): a size with no
+  // price there is not offered, and one picked before says so instead of a price.
+  const bedframeHere = product.data?.pricing_kind === 'bedframe_build';
+  const bedframeTier = bedframeHere ? bedframeTierOfFabric(fabricSel, fabricLib.data, fabricColours.data) : ORDINARY_SOFA_TIER;
+  const sizesHere = useMemo(() => sizeRows.map((r) => sizeAtLevel(r as SizeRow & { price: number }, bedframeTier)), [sizeRows, bedframeTier]);
+  const bedframeSizes = sizesHere.filter((r) => r.price > 0 || r.id === pickedSizeId).map((r) => ({ ...r, price: r.price || null }));
+
+  const pickedSize = sizesHere.find((r) => r.id === pickedSizeId) ?? null;
   const sizeBase = pickedSize?.price ?? 0;
   const canAddSize = pickedSize != null && pickedSize.active && pickedSize.price != null;
 
@@ -1661,6 +1675,18 @@ export const Configurator = () => {
   // Redeemed unit price: a promo with no set price is free (0); else the size's PWP price.
   const redeemedUnitPrice = pwpUnitPrice ?? 0;
   const bedframeBase = pwpActive ? redeemedUnitPrice : sizeBase;
+  /** Why this size can't be sold in this fabric. */
+  const bedframeNoPrice = isBedframe && pickedSize != null && pickedSize.active && sizeBase <= 0
+    ? `${p.name} · ${pickedSize.label} has no price${whereSold('', bedframeTier)}. Choose another fabric or size.` : null;
+  /** What the size costs more in a fabric of each level than in an ordinary one. */
+  const bedframeLevelExtra = (tier: SofaPriceTier): FabricPriceChange => {
+    const paid = (r: { price: number | null; pwpPrice: number | null }) => (pwpActive && r.pwpPrice ? r.pwpPrice : r.price) ?? 0;
+    const at = sizeRows.filter((r) => pickedSizeId == null || r.id === pickedSizeId)
+      .map((r) => ({ usual: paid(r), here: paid(sizeAtLevel(r as SizeRow & { price: number }, tier)) }));
+    if (!at.some((r) => r.here > 0)) return 'unsold';
+    if (tier === ORDINARY_SOFA_TIER) return 0;
+    return pickedSizeId != null && at[0]!.usual > 0 ? at[0]!.here - at[0]!.usual : 'varies';
+  };
   const bedframeTotal = bedframeBase + bedframeSurcharge(bfSel) + bedframeFabricDelta + effectiveExtraRm;
   // Mattress (size) line total — PWP base when redeemed, else the size price.
   const sizeTotal = (pwpActive ? redeemedUnitPrice : sizeBase) + extrasTotal
@@ -1883,7 +1909,7 @@ export const Configurator = () => {
      rule). The LIVE TOTAL and the hint below show qty × the per-unit total;
      the cart snapshot total stays per-unit. */
   const qtyEffective = pwpActive ? 1 : lineQty;
-  const qtyUnitRm = isBedframe ? bedframeTotal : sizeTotal;
+  const qtyUnitRm = isBedframe ? (bedframeNoPrice ? 0 : bedframeTotal) : sizeTotal;
   const quantityRailSection = (
     <RailSection title="Quantity" sub={pwpActive ? 'PWP — one unit per code' : undefined}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', paddingTop: 'var(--space-2)' }}>
@@ -1916,7 +1942,7 @@ export const Configurator = () => {
       </div>
     </RailSection>
   );
-  // Required: size (active+priced) only — it picks the SKU itself. Fabric +
+  // Required: size (active, and priced in this fabric) only — it picks the SKU itself. Fabric +
   // colour, gap, leg height and divan height are ALL optional at Add-to-Cart
   // (Loo 2026-06-11) — the customer may confirm them later. The SO-side
   // so-variant-rule still demands gap + legHeight + divanHeight + fabricCode
@@ -1924,10 +1950,10 @@ export const Configurator = () => {
   // unconfirmed spec. Unpicked options add RM0 on both client and server
   // (lookupSelling(null) = 0), so the drift gate stays aligned.
   const canAddBedframe =
-    isBedframe && pickedSize != null && pickedSize.active && pickedSize.price != null;
+    isBedframe && pickedSize != null && pickedSize.active && sizeBase > 0;
 
   const handleAddBedframe = () => {
-    if (!canAddBedframe || pickedSize == null || pickedSize.price == null) return;
+    if (!canAddBedframe || pickedSize == null) return;
     const parts = [pickedSize.label];
     if (fabricSel?.fabricLabel) parts.push(fabricSel.fabricLabel);
     if (fabricSel?.colourLabel) parts.push(fabricSel.colourLabel);
@@ -2173,7 +2199,7 @@ export const Configurator = () => {
     // PWP (换购) — stamp the line when this layout matches the applied reward
     // combo; total already reflects the PWP price (effectiveSofaPricing). The
     // server re-validates the code + locks the combo PWP price at Confirm.
-    const isPwp = !!sofaPwpCode && qpPrice.sofaPrice.groups.some((group) => !!group.comboId && sofaPwpComboIds.includes(group.comboId));
+    const isPwp = !!sofaPwpCode && qpPrice.sofaPrice.groups.some((group) => group.comboIds.some((id) => sofaPwpComboIds.includes(id)));
     const snapshot: SofaConfigSnapshot = {
       kind: 'sofa',
       productId: p.id,
@@ -2285,7 +2311,7 @@ export const Configurator = () => {
         <span className={styles.topbarTotalLbl}>LIVE TOTAL{qtyEffective > 1 ? ` × ${qtyEffective}` : ''}</span>
         <span className={styles.topbarTotalAmt}>
           <sup>RM</sup>
-          {bedframeTotal > 0 ? (bedframeTotal * qtyEffective).toLocaleString('en-MY') : '—'}
+          {bedframeTotal > 0 && !bedframeNoPrice ? (bedframeTotal * qtyEffective).toLocaleString('en-MY') : '—'}
         </span>
         <span className={styles.topbarTotalNote}>Delivery &amp; assembly included</span>
       </span>
@@ -2537,12 +2563,26 @@ export const Configurator = () => {
           ? 'This Quick Pick includes sofa accessories. Add the complete set through a new order.'
           : qpAccessoriesInvalid
             ? 'Some saved sofa accessories are unavailable, unpriced or no longer fit. Open Customize to review this layout.'
-            : !qpStillNeeded ? `${qpNoPrice?.full} Pick another layout or seat size.`
+            : !qpStillNeeded ? `${qpNoPrice?.full} Pick another layout, fabric or seat size.`
             : <>{qpStillNeeded.full}{isSwapMode
               ? ' — this order doesn’t have them, and pieces can only be added on a new order.'
               : isAddToOrderMode
                 ? ' — pieces can only be added on a new order.'
                 : ' — switch to Customize to add them.'}</>}
+      </div>
+    )}
+    {bedframeNoPrice && (
+      <div
+        role="status"
+        className={noticeClass}
+        style={{
+          position: 'fixed', left: '50%', transform: 'translateX(-50%)',
+          zIndex: 60, maxWidth: 620, padding: '10px 16px', borderRadius: 12,
+          background: '#fff', border: '1px solid #b3261e', color: '#b3261e',
+          fontFamily: 'var(--font-sans)', fontSize: 13, boxShadow: '0 4px 14px rgba(34,31,32,0.12)',
+        }}
+      >
+        {bedframeNoPrice}
       </div>
     )}
     {/* Add-to-placed-SO — eligibility notice (not eligible) + error surface. */}
@@ -2642,7 +2682,7 @@ export const Configurator = () => {
               : 'Pick a size to set footprint'}
           </span>
           <span className={styles.mobilePreviewPrice}>
-            {pickedSize ? fmtRM((isBedframe ? bedframeTotal : sizeTotal) * qtyEffective) : 'Select a size for price'}
+            {bedframeNoPrice ? 'No price in this fabric' : pickedSize ? fmtRM((isBedframe ? bedframeTotal : sizeTotal) * qtyEffective) : 'Select a size for price'}
           </span>
         </header>
       )}
@@ -2709,7 +2749,7 @@ export const Configurator = () => {
                 category="SOFA"
                 addonConfig={addonCfgQ.data ?? null}
                 modelOverride={sofaModelFabricOverride}
-                sofaTierExtraRM={qpTierExtraRM}
+                levelExtraRM={qpTierExtraRM}
                 enabledColourIds={productId?.startsWith('mfg-') ? sofaFabricCodes : null}
                 optional
                 onClear={() => setFabricSel(null)}
@@ -2890,7 +2930,9 @@ export const Configurator = () => {
           </div>
           <aside className={styles.rail}>
             <RailSection title="Size" sub={pickedSize ? `${pickedSize.label} · ${pickedSize.widthCm}×${pickedSize.lengthCm} cm` : undefined}>
-              <SizeGrid rows={sizeRows} pickedId={pickedSizeId} onPick={setPickedSizeId} />
+              {bedframeSizes.length > 0 ? <SizeGrid rows={bedframeSizes} pickedId={pickedSizeId} onPick={setPickedSizeId} /> : sizeRows.length > 0 && (
+                <p className={styles.sizeNone}>No size has a price{whereSold('', bedframeTier)}. Choose another fabric.</p>
+              )}
             </RailSection>
 
             {/* Line quantity (Loo 2026-06-12) — shown once a size is picked. */}
@@ -2919,6 +2961,7 @@ export const Configurator = () => {
                     category="BEDFRAME"
                     addonConfig={addonCfgQ.data ?? null}
                     modelOverride={modelFabricOverride}
+                    levelExtraRM={bedframeLevelExtra}
                     enabledColourIds={bedframeFabricCodes}
                     optional
                     onClear={() => setFabricSel(null)}
@@ -3230,7 +3273,7 @@ const SizeGrid = ({ rows, pickedId, onPick }: SizeGridProps) => (
             {r.widthCm}×{r.lengthCm} cm
           </span>
           <span className={styles.sizeCardPrice}>
-            {inactive ? 'Not on this Model' : fmtRM(r.price ?? 0)}
+            {!r.active ? 'Not on this Model' : r.price == null ? 'No price in this fabric' : fmtRM(r.price)}
           </span>
         </button>
       );

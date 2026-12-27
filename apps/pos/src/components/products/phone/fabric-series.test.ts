@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FabricTrackingRow } from '../../../lib/products/fabric-queries';
-import { fabricName, fabricSeries, idsBy, sofaTiers } from './fabric-series';
+import { fabricLevels, fabricName, fabricSeries, idsBy } from './fabric-series';
 
 vi.mock('../../../lib/apiClient', () => ({}));
 
@@ -38,12 +38,16 @@ describe('one fabric', () => {
   });
 });
 
-describe('the price of a sofa in them', () => {
-  it('is one tier, or all that there are', () => {
-    expect(sofaTiers([fabric('A', null), fabric('B', null, 'PRICE_2', 'PRICE_1')])).toEqual({ words: 'P2', ordinary: true });
-    expect(sofaTiers([fabric('A', null, 'PRICE_4'), fabric('B', null, 'PRICE_3'), fabric('C', null, 'PRICE_4')])).toEqual({ words: 'P3, P4', ordinary: false });
+describe('the price they sell at', () => {
+  it('is one level, or all that there are, cheapest first', () => {
+    expect(fabricLevels([fabric('A', null), fabric('B', null, 'PRICE_2', 'PRICE_1')])).toEqual({ words: 'P2', ordinary: true });
+    expect(fabricLevels([fabric('A', null, 'PRICE_4'), fabric('B', null, 'PRICE_3'), fabric('C', null, 'PRICE_HTL')])).toEqual({ words: 'P3, P4, P5', ordinary: false });
     // Nobody chose one on the POS: it follows Houzs's.
-    expect(sofaTiers([fabric('A', null, null, 'PRICE_1')])).toEqual({ words: 'P1', ordinary: false });
+    expect(fabricLevels([fabric('A', null, null, 'PRICE_1')])).toEqual({ words: 'P1', ordinary: false });
+  });
+
+  it('names a bedframe’s where it is another than a sofa’s', () => {
+    expect(fabricLevels([{ ...fabric('BF-15', null, 'PRICE_1'), pos_bedframe_price_tier: 'PRICE_2' }])).toEqual({ words: 'Sofa P1 · Bed P2', ordinary: false });
   });
 
   it('can be put back for each as it was', () => {

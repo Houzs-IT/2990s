@@ -43,28 +43,29 @@ describe('a change of its prices', () => {
   });
   it('sends back what this page does not show: the cost, the label and the notes', () => {
     const rule = combo('now');
+    const blank = { sellingPricesByHeight: {}, pwpPricesByHeight: {} };
     expect(comboSave(rule, withPrices(rule, 'PRICE_2', ['28'], { selling: null }), '2027-01-01')).toEqual({
       id: 'now', pricesByHeight: { 24: 111_100 }, sellingPricesByHeight: { 24: 299_000, 28: null }, pwpPricesByHeight: { 24: 199_000 },
-      tierPrices: rule.tierPrices, label: 'Family set', notes: 'from the fair', effectiveFrom: '2027-01-01',
+      // Every level by name: Houzs keeps the prices of one that is not named.
+      tierPrices: { PRICE_1: blank, PRICE_3: blank, PRICE_HTL: blank, PRICE_4: rule.tierPrices!.PRICE_4, PRICE_FTL: blank },
+      label: 'Family set', notes: 'from the fair', effectiveFrom: '2027-01-01',
     });
     expect(comboSave(rule, rule).effectiveFrom).toBe('2026-12-01');
   });
 });
 
 describe('deleting one tier’s price', () => {
-  const skus = [['2A(LHF)', 200_000], ['L(RHF)', 150_000]].map(([code, sen]) => ({
-    code: `TANNAH-${code}`, base_model: 'TANNAH', sell_price_sen: null, seat_height_prices: [{ height: '24', tier: 'PRICE_2', sellingPriceSen: sen as number }],
-  })) as never;
-  it('says what its fabrics sell at then', () => {
-    const dear = deletingAt(combo('now'), 'PRICE_4', skus);
-    expect(dear.words).toBe('Its Price 2 stays. Price 4 (FL) fabrics then sell at its Price 2.');
+  it('says what its fabrics pay then', () => {
+    const dear = deletingAt(combo('now'), 'PRICE_4');
+    expect(dear.words).toBe('Its Price 2 stays. Price 5 (FL) fabrics then pay for each piece on its own. A piece with no price there is then not sold.');
     expect(dear.without.tierPrices).toEqual({});
-    expect(deletingAt(combo('now'), 'PRICE_2', skus).words)
-      .toBe('Its Price 4 (FL) stays. Price 2 fabrics then pay for each piece on its own, and so does a sofa with no fabric chosen yet.');
+    expect(deletingAt(combo('now'), 'PRICE_2').words)
+      .toBe('Its Price 5 (FL) stays. Price 2 fabrics then pay for each piece on its own, and so does a sofa with no fabric chosen yet. A piece with no price there is then not sold.');
   });
   it('and that the combo goes when it is the only one', () => {
-    expect(deletingAt(combo('now', { tierPrices: {} }), 'PRICE_2', skus)).toMatchObject({
-      others: [], words: 'Price 2 is the only price this combo has, so the combo goes with it. Its modules then sell at their own prices.',
+    expect(deletingAt(combo('now', { tierPrices: {} }), 'PRICE_4').others).toEqual(['PRICE_2']);
+    expect(deletingAt(combo('now', { tierPrices: {} }), 'PRICE_2')).toMatchObject({
+      others: [], words: 'Price 2 is the only price this combo has, so the combo goes with it. Its fabrics then pay for each piece on its own, and so does a sofa with no fabric chosen yet. A piece with no price there is then not sold.',
     });
   });
 });

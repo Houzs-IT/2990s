@@ -1,20 +1,20 @@
 // New combo (screen 30), in two steps of one window: which modules and accessories, then a
-// price for each seat size and Price 1-4. Its modules cannot be changed once it is saved.
+// price for each seat size and Price 1-6. Its modules cannot be changed once it is saved.
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, buildComboLabel, comboSlotsKey, findDuplicateCombo, maintValues, mirrorModules, normalizeCompartmentCode, type SofaPriceTier,
 } from '@2990s/shared';
-import { byHeight, eitherWayRound, hasPrice, sellsFrom, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
+import { byHeight, eitherWayRound, hasPrice, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
 import { useMaintenanceConfig } from '../../../lib/products/mfg-products-queries';
 import { seatLabel } from '../../../lib/products/seat-sizes';
 import { moduleCodeOf } from '../../../lib/products/sku-prices';
 import { fetchComboVersions, useCreateSofaCombo, type SofaComboRule } from '../../../lib/products/sofa-combos-queries';
-import { sofaComboCharges, sofaModuleCharges } from '../../../lib/products/sofa-tier-charges';
+import { sofaModuleCharges } from '../../../lib/products/sofa-tier-charges';
 import { serverWords } from '../../../lib/server-words';
 import { comboAccessoryChoices, fmtAccessoryPrice, isPriced, listAnd } from '../../../lib/sofa-accessories';
 import { splitHand, type Hand } from '../../../lib/sofa-module-words';
-import { SOFA_TIER_NAME, SOFA_TIER_SHORT } from '../../../lib/sofa-price-tiers';
+import { comboTierPricesToSave, SOFA_TIER_NAME, SOFA_TIER_SHORT } from '../../../lib/sofa-price-tiers';
 import { shortDay } from '../../phone/days';
 import { useMessage } from '../../phone/Message';
 import { PhoneButton } from '../../phone/PhoneButton';
@@ -33,12 +33,12 @@ import styles from './Combos.module.css';
 
 /** A module the sofa has SKUs of: "1A", with the code of each hand. */
 interface Kind { base: string; codes: { code: string; hand: Hand | null }[]; /** Its lowest Price 2, in sen. */ sen: number | null; off: boolean }
-/** In sen, by Price 1-4 and seat size. */
+/** In sen, by Price 1-6 and seat size. */
 type Grid = Partial<Record<SofaPriceTier, HeightPrices>>;
 
 export function ComboNew({ sofa, onSaved, onClose }: {
   sofa: ComboSofaData;
-  /** The Price 1-4 it has a price at. */
+  /** The Price 1-6 it has a price at. */
   onSaved: (tiers: SofaPriceTier[]) => void;
   onClose: () => void;
 }) {
@@ -110,10 +110,6 @@ export function ComboNew({ sofa, onSaved, onClose }: {
 
   const tiers = SOFA_PRICE_TIERS.filter((t) => hasPrice(grid[t]));
   const count = tiers.flatMap((t) => Object.values(grid[t]!).filter((sen) => sen !== null)).length;
-  const prices = {
-    sellingPricesByHeight: grid[ORDINARY_SOFA_TIER] ?? {},
-    tierPrices: Object.fromEntries(tiers.filter((t) => t !== ORDINARY_SOFA_TIER).map((t) => [t, { sellingPricesByHeight: grid[t]!, pwpPricesByHeight: {} }])),
-  };
   const save = async () => {
     setSaving(true);
     setProblem(null);
@@ -130,7 +126,8 @@ export function ComboNew({ sofa, onSaved, onClose }: {
         ...(accessories.length ? { accessories } : {}),
         tier: ORDINARY_SOFA_TIER,
         customerId: null,
-        ...prices,
+        sellingPricesByHeight: grid[ORDINARY_SOFA_TIER] ?? {},
+        tierPrices: comboTierPricesToSave(Object.fromEntries(tiers.map((t) => [t, { sellingPricesByHeight: grid[t]!, pwpPricesByHeight: {} }])), ORDINARY_SOFA_TIER),
         // The PWP picker and Sales analysis know a combo by its label, so one with
         // accessories is never left to be named after its modules alone.
         label: pieceCodes ? `${buildComboLabel(modules)} + ${pieceCodes}` : null,
@@ -211,9 +208,6 @@ export function ComboNew({ sofa, onSaved, onClose }: {
     );
   }
 
-  // What a blank box sells at, asked of the pricing engine, once the set has a price there.
-  const draft = { id: 'new', baseModel, modules, accessories, tier: ORDINARY_SOFA_TIER, customerId: null, effectiveFrom: '2000-01-01', deletedAt: null, ...prices };
-  const charged = sofaComboCharges(product.skus, [...combos, draft]);
   const [first = '', ...rest] = sizes;
   const firstRow = SOFA_PRICE_TIERS.map((t) => [t, grid[t]?.[first] ?? null] as const);
   return (
@@ -233,7 +227,7 @@ export function ComboNew({ sofa, onSaved, onClose }: {
         </div>
       )}
     >
-      <div className={styles.tiers} aria-hidden>{SOFA_PRICE_TIERS.map((t) => <span key={t}>{SOFA_TIER_SHORT[t]}</span>)}</div>
+      <p className={styles.note}>Blank = not sold as a set in those fabrics.</p>
       {sizes.map((h) => {
         const parts = partsSen(h, ORDINARY_SOFA_TIER);
         return (
@@ -247,9 +241,9 @@ export function ComboNew({ sofa, onSaved, onClose }: {
                 return (
                   <GridPrice
                     key={t}
+                    level={SOFA_TIER_SHORT[t]}
                     label={`Seat ${seatLabel(h)}, ${SOFA_TIER_NAME[t]}, RM`}
                     sen={sen}
-                    hint={sellsFrom(t).slice(1).some((x) => grid[x]?.[h] != null) ? charged(draft, h, t) : null}
                     gap={own === null ? '' : gap > 0 ? `saves ${writeSen(gap)}` : gap < 0 ? `${writeSen(-gap)} above` : 'saves 0'}
                     look={gap > 0 ? 'saves' : gap < 0 ? 'above' : undefined}
                     onChange={(next) => { setGrid((now) => ({ ...now, [t]: { ...now[t], [h]: next } })); setProblem(null); }}
@@ -270,16 +264,17 @@ export function ComboNew({ sofa, onSaved, onClose }: {
 }
 
 /** One box of the grid. While it has the focus it shows what was typed. */
-function GridPrice({ label, sen, hint, gap, look, onChange }: { label: string; sen: number | null; hint: number | null; gap: string; look?: 'saves' | 'above'; onChange: (sen: number | null) => void }) {
+function GridPrice({ level, label, sen, gap, look, onChange }: { level: string; label: string; sen: number | null; gap: string; look?: 'saves' | 'above'; onChange: (sen: number | null) => void }) {
   const [typed, setTyped] = useState<string | null>(null);
   return (
     <label>
+      <span aria-hidden>{level}</span>
       <input
         type="text"
         inputMode="decimal"
         autoComplete="off"
         aria-label={label}
-        placeholder={hint === null ? '–' : writeSen(hint)}
+        placeholder="–"
         value={typed ?? (sen === null ? '' : writeSen(sen))}
         data-set={sen === null ? undefined : ''}
         onFocus={() => setTyped(sen === null ? '' : writeSen(sen).replace(/,/g, ''))}

@@ -29,8 +29,16 @@ describe('looking at products and prices', () => {
     expect(leather).toMatchObject({ prices_are_for: 'NAPPA-FL, its dearest colour', colours: ['LFL-01 Pearl', 'LFL-02 Sand'] });
     expect(leather.compartments.find((c: any) => c.code === '1NA')).toEqual({ code: '1NA', 'seat 28″': 'RM 2,490' });
 
+    // Half leather has no price here, so nothing of it is sold in it.
+    const half = await boss.look('product_details', { product: 'BOOQIT', fabric: 'NAPPA-HL', seat_size: '28' });
+    expect(half.compartments).toBeUndefined();
+    expect(half.layouts[0].price).toEqual({ 'seat 28″': 'no price, not sold' });
+
     const bed = await boss.look('product_details', { product: 'ARIA' });
+    expect(bed).toMatchObject({ prices_are_for: 'an ordinary fabric' });
     expect(bed.sizes).toContainEqual({ size: 'Queen', price: 'RM 2,990', price_with_a_pwp_voucher: 'RM 1,490' });
+    const inLeather = await boss.look('product_details', { product: 'ARIA', fabric: 'NAPPA-FL' });
+    expect(inLeather.sizes).toEqual([{ size: 'King', price: 'RM 4,590', price_with_a_pwp_voucher: 'RM 2,490' }, { size: 'Queen', price: 'no price, not sold' }]);
     expect((await boss.look('product_details', { product: 'AKKA-FIRM' })).comes_with_free).toContain('2 × Contour pillow');
     expect((await boss.look('product_details', { product: 'Sofa X' })).refused).toMatch(/No product in the Catalog matches/);
   });
@@ -51,6 +59,23 @@ describe('looking at products and prices', () => {
     // A voucher the customer brings.
     expect(await boss.look('price_check', { items: [{ product: 'ARIA', size: 'King', pwp_code: 'pwp-demo-bed' }] })).toMatchObject({ products: 'RM 1,490' });
     expect((await boss.look('price_check', { items: [{ product: 'AKKA-FIRM', size: 'King', pwp_code: 'PWP-DEMO-BED' }] })).refused).toBe('That voucher cannot be used for this item.');
+  });
+
+  // Owner 2026-12-27: a price nobody has set is not another level's price.
+  it('sells a sofa and a bedframe at the price of their own fabric, or not at all', async () => {
+    const boss = await app('boss');
+    const check = (item: object) => boss.look('price_check', { items: [item] });
+    const bed = (fabric: string, more: object = {}) => ({ product: 'ARIA', size: 'King', fabric, ...more });
+    expect(await check(bed('NAPPA-FL'))).toMatchObject({ products: 'RM 4,590' });
+    expect(await check(bed('NAPPA-FL', { pwp_code: 'PWP-DEMO-BED' }))).toMatchObject({ products: 'RM 2,490' });
+    expect((await check(bed('NAPPA-HL'))).refused).toBe('ARIA King has no price in this fabric (Price 3 HL), so it is not sold in it. Choose another fabric, or set the price in SKU Master.');
+    expect((await check(bed('NAPPA-FL', { size: 'Queen' }))).refused).toMatch(/^ARIA Queen has no price in this fabric \(Price 5 FL\)/);
+    expect((await check({ ...SOFA, fabric: 'NAPPA-HL', colour: undefined })).refused).toBe('1A(LHF) and 1A(RHF) have no price at 28″ in this fabric (Price 3 HL).');
+    expect(await check({ ...SOFA, fabric: 'NAPPA-FL', colour: undefined })).toMatchObject({ products: 'RM 5,980' });
+    // A set of a sofa sells in the set only.
+    const norda = { product: 'NORDA', seat_size: '26', fabric: 'CG' };
+    expect(await check({ ...norda, layout: '1A(LHF) + 2A(RHF)' })).toMatchObject({ products: 'RM 3,490' });
+    expect((await check({ ...norda, layout: '1A(LHF) + 1A(RHF)' })).refused).toBe('1A(LHF) and 1A(RHF) are only sold in a set. Add 2A for 1A + 2A.');
   });
 
   it('takes one voucher for one item', async () => {

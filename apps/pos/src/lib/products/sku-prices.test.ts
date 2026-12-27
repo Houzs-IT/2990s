@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MfgProductRow } from './mfg-products-queries';
-import { bodyOf, changedSen, changesSku, moduleRows, notOnPos, skuAfter, soldWhenBlank, undoOf, type SkuChange } from './sku-prices';
+import { atLevel, bodyOf, changedSen, changesSku, moduleRows, notOnPos, offeredSizes, skuAfter, soldWhenBlank, undoOf, type SkuChange } from './sku-prices';
 import type { SeatHeightPrice } from './seat-height-selling';
 
 const sku = (module: string, seat_height_prices: SeatHeightPrice[] | null = [], more: Partial<MfgProductRow> = {}) => ({
@@ -20,12 +20,12 @@ describe('moduleRows', () => {
     ]);
   });
 
-  it('gives each a row of its own once one price differs, at any seat size or Price 1-4', () => {
+  it('gives each a row of its own once one price differs, at any seat size or Price 1-6', () => {
     const other: SeatHeightPrice = { height: '28', tier: 'PRICE_4', sellingPriceSen: 299_000 };
     expect(moduleRows([sku('1A(LHF)', [p2('24', 149_000)]), sku('1A(RHF)', [p2('24', 149_000), other])]).map((r) => [r.name, r.hands])).toEqual([['1A', ['LHF']], ['1A', ['RHF']]]);
   });
 
-  it('reads an old price without a Price 1-4 as Price 2, and a blank one as none', () => {
+  it('reads an old price without a level as Price 2, and a blank one as none', () => {
     expect(moduleRows([sku('1A(LHF)', [{ height: '24', sellingPriceSen: 149_000 }]), sku('1A(RHF)', [p2('24', 149_000), p2('28', null)])])).toHaveLength(1);
   });
 });
@@ -70,23 +70,53 @@ describe('a changed price', () => {
   });
 });
 
-describe('soldWhenBlank', () => {
-  const skus = [sku('1A(LHF)', [p2('24', 149_000)]), sku('1A(RHF)', [p2('24', 159_000)]), sku('1NA')];
+describe('a bedframe’s price at a level of its own', () => {
+  const king = sku('K', null, { category: 'BEDFRAME', sell_price_sen: 169_000, pwp_price_sen: 149_000, pos_tier_prices: { PRICE_4: { sellingPriceSen: 299_000, pwpPriceSen: 249_000 } } });
+  const to = (over: Partial<SkuChange>): SkuChange => ({ id: 'K', name: 'King', ...over });
 
-  it('is the price of a cheaper Price 1-4, and never the one being changed', () => {
-    expect(soldWhenBlank(skus, ['1A(LHF)'], ['24'], 'PRICE_4')).toEqual({ low: 149_000, high: 149_000, tier: 'PRICE_2' });
-    expect(soldWhenBlank(skus, ['1A(LHF)', '1A(RHF)'], ['24'], 'PRICE_3')).toEqual({ low: 149_000, high: 159_000, tier: 'PRICE_2' });
+  it('is the SKU’s own two prices at Price 2, and is named by its level at the others', () => {
+    expect(atLevel('PRICE_2', { price: 179_000 })).toEqual({ price: 179_000 });
+    expect(bodyOf(to(atLevel('PRICE_2', { price: 179_000 })), king)).toEqual({ sellPriceSen: 179_000 });
+    expect(bodyOf(to(atLevel('PRICE_HTL', { price: 259_000, pwp: null })), king)).toEqual({ posTierPrices: { PRICE_HTL: { sellingPriceSen: 259_000, pwpPriceSen: null } } });
+  });
+
+  it('leaves its other price and the other levels as they were, and can be put back', () => {
+    const change = to({ levels: [{ tier: 'PRICE_4', price: 319_000 }, { tier: 'PRICE_FTL', price: 399_000 }] });
+    const after = skuAfter(king, bodyOf(change, king));
+    expect(after.pos_tier_prices).toEqual({ PRICE_4: { sellingPriceSen: 319_000, pwpPriceSen: 249_000 }, PRICE_FTL: { sellingPriceSen: 399_000 } });
+    expect(undoOf(change, king).levels).toEqual([{ tier: 'PRICE_4', price: 299_000 }, { tier: 'PRICE_FTL', price: null }]);
+    expect(after.sell_price_sen).toBe(169_000);
+  });
+
+  it('is only worth saving when it is another price', () => {
+    const differs = (tier: 'PRICE_4' | 'PRICE_3', price: number | null) => changesSku(to({ levels: [{ tier, price }] }), king);
+    expect([differs('PRICE_4', 299_000), differs('PRICE_4', 300_000), differs('PRICE_3', null), differs('PRICE_3', 1)]).toEqual([false, true, false, true]);
+  });
+});
+
+describe('soldWhenBlank', () => {
+  const skus = [sku('1A(LHF)', [p2('24', 149_000)]), sku('1A(RHF)', [p2('24', 159_000)]), sku('1NA', [p2('24', 99_000)])];
+
+  it('is the other hand’s price, which a module without one sells at', () => {
+    expect(soldWhenBlank(skus, ['1A(LHF)'], ['24'], 'PRICE_2')).toEqual({ low: 159_000, high: 159_000 });
+  });
+
+  it('is never another level’s, nor the one being changed', () => {
+    expect(soldWhenBlank(skus, ['1A(LHF)'], ['24'], 'PRICE_4')).toBeNull();
     expect(soldWhenBlank(skus, ['1A(LHF)', '1A(RHF)'], ['24'], 'PRICE_2')).toBeNull();
   });
 
-  it('is the other hand’s, which a module without a price sells at', () => {
-    expect(soldWhenBlank(skus, ['1A(LHF)'], ['24'], 'PRICE_2')).toEqual({ low: 159_000, high: 159_000, tier: 'PRICE_2' });
-  });
-
   it('is nothing as soon as one of them has no other price', () => {
-    expect(soldWhenBlank(skus, ['1A(LHF)', '1NA'], ['24'], 'PRICE_4')).toBeNull();
-    expect(soldWhenBlank(skus, ['1A(LHF)'], ['24', '28'], 'PRICE_4')).toBeNull();
+    expect(soldWhenBlank(skus, ['1A(LHF)', '1NA'], ['24'], 'PRICE_2')).toBeNull();
+    expect(soldWhenBlank(skus, ['1A(LHF)'], ['24', '28'], 'PRICE_2')).toBeNull();
   });
+});
+
+it('offeredSizes: a sofa module is on the POS at the seat sizes its Model sells, and at none while it is off in Modular', () => {
+  const model = { active: true, allowed_options: { sizes: ['24', '28'], compartments: ['1A(LHF)'] } } as never;
+  const product = { id: 'm', name: 'Booqit', code: null, category: 'SOFA', photoUrl: null, model, skus: [sku('1A(LHF)', [p2('35', 1)]), sku('CNR', [p2('24', 1)])] };
+  const at = offeredSizes([product, { ...product, id: 'b', category: 'BEDFRAME' }]);
+  expect([[...at.get('1A(LHF)')!], [...at.get('CNR')!]]).toEqual([['24', '28'], []]);
 });
 
 describe('changedSen', () => {

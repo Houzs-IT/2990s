@@ -1,21 +1,23 @@
-// SKU Master, one product (screen 25): a sofa's modules at each seat size and Price 1-4, or a
-// table of sizes with their price and PWP price.
+// SKU Master, one product (screen 25): a sofa's modules at each seat size and Price 1-6, or a
+// table of sizes with their price and PWP price, a bedframe's at each of Price 1-6 as well.
 import { useMemo, useState } from 'react';
-import { ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, type SofaPriceTier } from '@2990s/shared';
+import { bedframePriceAt, ORDINARY_SOFA_TIER, type SofaPriceTier } from '@2990s/shared';
 import { productCategoryLabel } from '../../../lib/products/product-categories';
 import type { Product } from '../../../lib/products/products-list';
 import { pricedAtSize, seatLabel, seatSizesOf } from '../../../lib/products/seat-sizes';
-import { changesSku, moduleRows, notOnPos, ownPrice, soldWhenBlank, type ModuleRow } from '../../../lib/products/sku-prices';
-import { sofaModuleSoldAt } from '../../../lib/products/sofa-tier-charges';
+import { atLevel, changesSku, moduleRows, notOnPos, ownPrice, soldWhenBlank, type ModuleRow } from '../../../lib/products/sku-prices';
+import { useSofaCombos, type SofaComboRule } from '../../../lib/products/sofa-combos-queries';
+import { setsSelling, whenBlank } from '../../../lib/products/sofa-tier-charges';
 import { serverWords } from '../../../lib/server-words';
 import { MODULE_GROUPS, moduleNote } from '../../../lib/sofa-module-words';
-import { SOFA_TIER_NAME, SOFA_TIER_SHORT } from '../../../lib/sofa-price-tiers';
+import { hasLevels, SOFA_TIER_NAME } from '../../../lib/sofa-price-tiers';
 import { PhoneHeader, phoneHeaderPill } from '../../phone/PhoneHeader';
 import { ListTitle } from '../../phone/RowList';
 import { Segment } from '../../phone/Segment';
 import { writeRm } from './BigPrice';
 import { ChangeAllWindow, type PriceCell } from './ChangeAllWindow';
 import { ChipsRow } from './ChipsRow';
+import { LevelSegment } from './LevelSegment';
 import { ListNote, ModulePicture, Page, ProductHeader, ViewOnly, useBack } from './parts';
 import { PriceWindow } from './PriceWindow';
 import { useProducts } from './products-to-check';
@@ -41,6 +43,7 @@ export function SkuProduct({ id, readonly }: { id: string; readonly: boolean }) 
   return <Prices product={product} readonly={readonly} />;
 }
 
+const NO_COMBOS: readonly SofaComboRule[] = [];
 const handsOf = (row: ModuleRow) => row.hands.join(' + ');
 /** "1A LHF": one SKU of a row. */
 const skuName = (row: ModuleRow, i: number) => [row.name, row.hands[i]].filter(Boolean).join(' ');
@@ -62,11 +65,12 @@ function SofaPrices({ product, readonly }: { product: Product; readonly: boolean
   const saver = useSaver();
   const at = sizes.find((s) => s.size === chosen) ?? sizes[0];
 
+  const { data: combos = NO_COMBOS } = useSofaCombos({ customerId: null });
   const rows = useMemo(() => moduleRows(product.skus), [product]);
-  const soldAt = useMemo(() => sofaModuleSoldAt(product.skus), [product]);
+  const blankPrice = useMemo(() => whenBlank(product.skus, combos), [product, combos]);
   const off = useMemo(() => new Set(notOnPos(product, product.skus).map((s) => s.id)), [product]);
 
-  // Every price of its own at this Price 1-4, for "Change all".
+  // Every price of its own at this Price 1-6, for "Change all".
   const cells = rows.flatMap((row) => sizes.flatMap(({ size }): PriceCell[] => {
     const sen = ownPrice(row.skus[0]!, size, tier);
     if (sen === null) return [];
@@ -86,17 +90,18 @@ function SofaPrices({ product, readonly }: { product: Product; readonly: boolean
   const lines = rows.map((row) => {
     const sku = row.skus[0]!;
     const own = ownPrice(sku, at.size, tier);
-    const sen = own ?? soldAt(sku, at.size, tier)?.sen ?? null;
+    const blank = own === null ? blankPrice(sku, at.size, tier) : null;
+    const sen = own ?? (blank && 'sen' in blank ? blank.sen : null);
     const away = row.skus.filter((s) => off.has(s.id));
     const note = [
       moduleNote(row.code), handsOf(row),
       !away.length ? '' : away.length === row.skus.length ? 'not on the POS' : `${row.hands[row.skus.indexOf(away[0]!)]} not on the POS`,
     ].filter(Boolean).join(' · ');
-    return { row, own, sen, note };
+    return { row, own, sen, note, says: sen !== null ? null : blank ? 'Only sold in a set' : 'No price, not sold' };
   });
   const groups = [
     ...MODULE_GROUPS.map((group) => ({ name: group as string, lines: lines.filter((l) => l.sen !== null && l.row.group === group) })),
-    { name: 'No price yet', lines: lines.filter((l) => l.sen === null) },
+    ...['Only sold in a set', 'No price, not sold'].map((says) => ({ name: says, lines: lines.filter((l) => l.says === says) })),
   ].filter((g) => g.lines.length);
   const asked = asking ? rows.find((r) => r.skus.some((s) => s.id === asking)) : undefined;
 
@@ -113,14 +118,14 @@ function SofaPrices({ product, readonly }: { product: Product; readonly: boolean
           )}
           <div>
             <span aria-hidden>Price</span>
-            <Segment label="Price" value={tier} onChange={setTier} options={SOFA_PRICE_TIERS.map((t) => ({ value: t, label: SOFA_TIER_SHORT[t], spoken: SOFA_TIER_NAME[t] }))} />
+            <LevelSegment value={tier} onChange={setTier} />
           </div>
           {!at.sold && <p>Seat {seatLabel(at.size)} is not sold by {product.name}: these prices are used once it is on in Modular.</p>}
         </div>
         {groups.map((g) => (
           <section key={g.name}>
             <ListTitle>{g.name}</ListTitle>
-            {g.lines.map(({ row, own, sen, note }) => {
+            {g.lines.map(({ row, own, sen, note, says }) => {
               const inside = (
                 <>
                   <ModulePicture code={row.code} />
@@ -136,7 +141,7 @@ function SofaPrices({ product, readonly }: { product: Product; readonly: boolean
                   key={row.code}
                   type="button"
                   className={styles.row}
-                  aria-label={`${said}, ${sen === null ? 'no price yet' : `${writeRm(sen)}${own === null ? ', blank here' : ''}`}. Change price`}
+                  aria-label={`${said}, ${sen === null ? says : `${writeRm(sen)}${own === null ? ', its other hand’s price' : ''}`}. Change price`}
                   onClick={() => setAsking(row.skus[0]!.id)}
                 >
                   {inside}
@@ -146,7 +151,7 @@ function SofaPrices({ product, readonly }: { product: Product; readonly: boolean
           </section>
         ))}
       </Page>
-      {asked && <ModulePriceWindow product={product} row={asked} size={at.size} sizes={sizes.map((s) => s.size)} tier={tier} save={saver.save} onClose={() => setAsking(null)} />}
+      {asked && <ModulePriceWindow product={product} combos={combos} row={asked} size={at.size} sizes={sizes.map((s) => s.size)} tier={tier} save={saver.save} onClose={() => setAsking(null)} />}
       {all && (
         <ChangeAllWindow
           sub={`${product.name} · ${SOFA_TIER_NAME[tier]}`}
@@ -164,8 +169,9 @@ function SofaPrices({ product, readonly }: { product: Product; readonly: boolean
 }
 
 /** Screen 26 for a sofa's module: which hands and seat sizes the price goes to. */
-function ModulePriceWindow({ product, row, size, sizes, tier, save, onClose }: {
+function ModulePriceWindow({ product, combos, row, size, sizes, tier, save, onClose }: {
   product: Product;
+  combos: readonly SofaComboRule[];
   row: ModuleRow;
   size: string;
   sizes: readonly string[];
@@ -179,7 +185,8 @@ function ModulePriceWindow({ product, row, size, sizes, tier, save, onClose }: {
   const on = [...ticked].sort((a, b) => Number(b === size) - Number(a === size));
   const picked = row.skus.map((sku, i) => ({ sku, name: skuName(row, i) })).filter((_, i) => row.hands.length < 2 || hands.includes(row.hands[i]!));
   const blank = soldWhenBlank(product.skus, picked.map((p) => p.sku.id), on, tier);
-  const from = blank && (blank.tier === tier ? 'as its other hand' : `from ${SOFA_TIER_NAME[blank.tier]}`);
+  const sets = setsSelling(combos);
+  const inSets = picked.every(({ sku }) => on.every((s) => sets(sku, s, tier).length > 0));
   return (
     <PriceWindow
       title={[row.name, handsOf(row)].filter(Boolean).join(' · ')}
@@ -189,8 +196,9 @@ function ModulePriceWindow({ product, row, size, sizes, tier, save, onClose }: {
         label: SOFA_TIER_NAME[tier],
         saved: picked.flatMap(({ sku }) => on.map((s) => ownPrice(sku, s, tier))),
         from: blank?.low,
-        whenBlank: blank ? `Blank: sells at ${writeRm(blank.low)}${blank.high > blank.low ? ` to ${writeRm(blank.high)}` : ''}, ${from}` : 'No price yet',
-        clear: blank && blank.tier !== tier ? `Leave blank and use ${SOFA_TIER_NAME[blank.tier]}` : 'Leave it blank',
+        whenBlank: blank ? `Blank: sells at ${writeRm(blank.low)}${blank.high > blank.low ? ` to ${writeRm(blank.high)}` : ''}, as its other hand`
+          : inSets ? 'No price: only sold in a set' : 'No price: not sold in these fabrics',
+        clear: 'Leave it blank',
       }]}
       onSave={({ price: sen = null }) => save(
         picked.map(({ sku, name }) => ({ id: sku.id, name, seats: on.map((s) => ({ size: s, tier, sen })) })).filter((c) => changesSku(c, picked.find((p) => p.sku.id === c.id)!.sku)),
@@ -209,21 +217,26 @@ function SizePrices({ product, readonly }: { product: Product; readonly: boolean
   const saver = useSaver();
   const [asking, setAsking] = useState<{ id: string; field: 'price' | 'pwp' } | null>(null);
   const [all, setAll] = useState(false);
+  const levels = hasLevels(product.category);
+  const [tier, setTier] = useState<SofaPriceTier>(ORDINARY_SOFA_TIER);
   const off = new Set(notOnPos(product, product.skus).map((s) => s.id));
   const cells = product.skus.flatMap((sku): PriceCell[] => {
     const name = words.name(sku);
-    return sku.sell_price_sen ? [{ name, group: name, size: '', sen: sku.sell_price_sen, change: (price) => [{ id: sku.id, name, price }] }] : [];
+    const { sellSen } = bedframePriceAt(sku, tier);
+    return sellSen ? [{ name, group: name, size: '', sen: sellSen, change: (price) => [{ id: sku.id, name, ...atLevel(tier, { price }) }] }] : [];
   });
   const asked = asking && product.skus.find((s) => s.id === asking.id);
   return (
     <>
       <Header product={product} readonly={readonly} any={cells.length > 0} onAll={() => setAll(true)} />
       <Page>
+        {levels && <div className={styles.which}><div><span aria-hidden>Price</span><LevelSegment value={tier} onChange={setTier} /></div></div>}
         <div className={styles.columns} aria-hidden><span>Size</span><span>Price</span><span>PWP</span></div>
         <div className={styles.table}>
           {product.skus.map((sku) => {
             const name = words.name(sku);
-            const [price, pwp] = [sku.sell_price_sen || null, sku.pwp_price_sen || null];
+            const at = bedframePriceAt(sku, tier);
+            const [price, pwp] = [at.sellSen || null, at.pwpSen || null];
             const cell = (field: 'price' | 'pwp', sen: number | null, says: string) => {
               const look = `${styles.price} ${sen !== null ? '' : field === 'price' ? styles.none : styles.inherited}`;
               const shown = sen !== null ? writeRm(sen) : field === 'price' && !readonly ? 'Set price' : '–';
@@ -237,6 +250,7 @@ function SizePrices({ product, readonly }: { product: Product; readonly: boolean
                   {name}
                   <small>{words.measure(sku)}</small>
                   {off.has(sku.id) && <small className={styles.away}>Not on the POS</small>}
+                  {levels && price === null && <small className={styles.away}>No price, not sold</small>}
                   {price !== null && pwp !== null && pwp > price && <small className={styles.wrong}>PWP is {writeRm(pwp - price)} above the price</small>}
                 </span>
                 {cell('price', price, 'price')}
@@ -249,8 +263,9 @@ function SizePrices({ product, readonly }: { product: Product; readonly: boolean
       {asking && asked && (
         <SkuPriceWindow
           sku={asked}
+          tier={tier}
           title={`${product.name} · ${words.name(asked)}`}
-          sub={[words.measure(asked), asked.code].filter(Boolean).join(' · ')}
+          sub={[words.measure(asked), levels ? SOFA_TIER_NAME[tier] : asked.code].filter(Boolean).join(' · ')}
           name={`${product.name} ${words.name(asked)}`}
           start={asking.field}
           save={saver.save}
@@ -259,7 +274,7 @@ function SizePrices({ product, readonly }: { product: Product; readonly: boolean
       )}
       {all && (
         <ChangeAllWindow
-          sub={`${product.name} · ${productCategoryLabel(product.category)}`}
+          sub={`${product.name} · ${levels ? SOFA_TIER_NAME[tier] : productCategoryLabel(product.category)}`}
           name={product.name}
           cells={cells}
           groupName="Sizes"

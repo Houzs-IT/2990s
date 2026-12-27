@@ -34,7 +34,6 @@
 }
 .prices [data-blank] { border: 1px dashed rgba(166, 71, 30, 0.55); }
 .prices strong { color: var(--c-burnt); font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.prices [data-look='inherited'] { color: var(--fg-muted); }
 .prices small { font-size: 12px; }
 .prices [data-gap='saves'], .cells [data-gap='saves'] { color: var(--c-success); }
 .prices [data-gap='above'], .cells [data-gap='above'] { color: var(--c-burnt); }
@@ -66,13 +65,13 @@
 .mirror small, .sum small { display: block; color: var(--fg-muted); font-size: 12px; font-weight: 400; }
 .starts { margin: -12px -16px 0; }
 
-/* And its prices: seat sizes down, Price 1-4 across. */
-.tiers, .cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; text-align: center; }
-.tiers { position: sticky; top: 0; z-index: 1; padding: 8px 16px; background: var(--c-paper); font-size: 13px; font-weight: 600; }
+/* And its prices: seat sizes down, Price 1-6 in two rows of three. */
+.cells { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; text-align: center; }
 .seat { padding: 12px 16px 8px; border-bottom: 1px solid var(--line); }
 .seat > h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 6px; font: 700 15px/1.4 var(--font-sans); letter-spacing: 0; }
 .seat > h3 small { color: var(--fg-muted); font-size: 12px; font-weight: 400; }
 .cells label { min-width: 0; }
+.cells label > span { display: block; padding-bottom: 3px; color: var(--fg-muted); font-size: 12px; font-weight: 600; line-height: 1.4; }
 .cells input { width: 100%; height: 48px; padding: 0 4px; border: 1px solid rgba(34, 31, 32, 0.24); border-radius: 12px; background: #fff; color: var(--c-burnt); font: 700 16px/1.2 var(--font-sans); font-variant-numeric: tabular-nums; text-align: center; }
 .cells input[data-set], .cells input:focus { outline: none; border-color: var(--c-burnt); }
 .cells input::placeholder { color: var(--fg-muted); opacity: 1; }

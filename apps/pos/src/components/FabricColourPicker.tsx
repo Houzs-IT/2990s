@@ -3,7 +3,8 @@ import { fmtRM, fabricTierAddon, type FabricTier, type FabricTierAddonConfig, ty
 import { useFabricLibrary, useFabricColours, type ProductFabricRow } from '../lib/queries';
 import { colourCardText, groupFabricSeries } from '../lib/fabric-series-groups';
 import { useFabricSeriesNames } from '../lib/fabric-series-queries';
-import { sofaTierOfFabric } from '../lib/sofa-price-tiers';
+import { bedframeTierOfFabric, sofaTierOfFabric } from '../lib/sofa-price-tiers';
+import type { FabricPriceChange } from '../lib/sofa-quick-pick-layout';
 import styles from './FabricColourPicker.module.css';
 
 // Chips show code + colour name, e.g. "CG-015 Mint" (Chairman 2026-06-03).
@@ -19,8 +20,8 @@ export interface FabricSelection {
   colourLabel: string | null;
   colourHex: string | null;
   surcharge: number;
-  // The fabric add-on's level (migration 0124). The Price 1-4 a sofa sells at in
-  // this fabric is read live: sofaTierOfFabric.
+  // The fabric add-on's level (migration 0124). The Price 1-6 a sofa or a bedframe
+  // sells at in this fabric is read live: sofaTierOfFabric, bedframeTierOfFabric.
   sofaTier: string | null;
   bedframeTier: string | null;
 }
@@ -42,11 +43,11 @@ export interface FabricColourPickerProps {
    *  parent from useModelFabricTierOverrides() by the configured model_id. When
    *  set, each chip's "+RM" reflects the Model's special. null = global. */
   modelOverride?: FabricTierModelOverride | null;
-  /** What this sofa costs more, in RM, in a fabric of each Price 1-4 (owner
-   *  2026-12-25), so a chip's "+RM" is everything the fabric changes. null = the
-   *  Model has its own price there and there is no sofa laid out to work it on.
-   *  Left out = the sofa is one price in every fabric. */
-  sofaTierExtraRM?: (tier: SofaPriceTier) => number | null;
+  /** What this sofa or bedframe costs more, in RM, in a fabric of each Price 1-6
+   *  (owner 2026-12-25), so a chip's "+RM" is everything the fabric changes.
+   *  'varies' = nothing laid out or no size chosen to work it on; 'unsold' = no price
+   *  in it (owner 2026-12-27). Left out = one price in every fabric. */
+  levelExtraRM?: (tier: SofaPriceTier) => FabricPriceChange;
   /** Per-Model enabled colour codes (allowed_options.fabrics). When provided,
    *  only these colours render under each series. null/undefined = no filter. */
   enabledColourIds?: string[] | null;
@@ -68,7 +69,7 @@ export interface FabricColourPickerProps {
 // "+RM" surcharge (or "Included"); colour swatches belong to the chosen
 // fabric (spec 2026-05-24, G3). Controlled — the Configurator owns the state
 // so the topbar LIVE TOTAL + Add-to-Cart gate can read it.
-export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colourId, onChange, category = 'SOFA', addonConfig = null, modelOverride = null, sofaTierExtraRM, enabledColourIds = null, optional = false, onClear, grid = false, stepped = false }: FabricColourPickerProps) => {
+export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colourId, onChange, category = 'SOFA', addonConfig = null, modelOverride = null, levelExtraRM, enabledColourIds = null, optional = false, onClear, grid = false, stepped = false }: FabricColourPickerProps) => {
   const lib = useFabricLibrary();
   const colours = useFabricColours();
   const savedNames = useFabricSeriesNames();
@@ -117,14 +118,23 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
     return addonConfig ? fabricTierAddon(category, tier, addonConfig, modelOverride) : 0;
   };
   // Everything one colour (null = its series, colour open) adds to the price.
-  const priceChange = (fId: string, cId: string | null): number | null => {
-    const extra = sofaTierExtraRM
-      ? sofaTierExtraRM(sofaTierOfFabric({ fabricId: fId, colourId: cId }, lib.data, colours.data))
-      : 0;
-    return extra == null ? null : tierDelta(fId) + extra;
+  const priceChange = (fId: string, cId: string | null): FabricPriceChange => {
+    const levelOf = category === 'BEDFRAME' ? bedframeTierOfFabric : sofaTierOfFabric;
+    const extra = levelExtraRM ? levelExtraRM(levelOf({ fabricId: fId, colourId: cId }, lib.data, colours.data)) : 0;
+    return typeof extra === 'number' ? tierDelta(fId) + extra : extra;
   };
-  const changeLabel = (change: number | null) => change == null ? 'Changes the sofa price'
-    : change > 0 ? `+${fmtRM(change)}` : change < 0 ? `−${fmtRM(-change)}` : 'Included';
+  const changeLabel = (change: FabricPriceChange) => change === 'unsold' ? 'No price'
+    : change === 'varies' ? `Changes the ${category === 'BEDFRAME' ? 'bedframe' : 'sofa'} price`
+      : change > 0 ? `+${fmtRM(change)}` : change < 0 ? `−${fmtRM(-change)}` : 'Included';
+  /** What a series of several colours does: the range over those it is sold in. */
+  const seriesLabel = (changes: FabricPriceChange[]) => {
+    const sold = changes.filter((change) => change !== 'unsold');
+    if (sold.length === 0) return changeLabel('unsold');
+    const known = sold.filter((change) => typeof change === 'number');
+    if (known.length < sold.length) return changeLabel('varies');
+    const [min, max] = [Math.min(...known), Math.max(...known)];
+    return min === max ? changeLabel(min) : `${changeLabel(min)} – ${changeLabel(max)}`;
+  };
   const mixedColourPrices = new Set(coloursForSeries.map((c) => priceChange(c.fabricId, c.colourId))).size > 1;
 
   const pick = (fId: string, cId: string, seriesLabel: string) => {
@@ -165,13 +175,8 @@ export const FabricColourPicker = ({ productFabrics, fabricId, fabricLabel, colo
           {series.map((s) => {
             const on = s.id === selectedSeries?.id;
             const members = grouped.coloursBySeries.get(s.id)!;
-            const changes = members.map((c) => priceChange(c.fabricId, c.colourId));
-            const known = changes.filter((change) => change != null);
-            const min = Math.min(...known);
-            const max = Math.max(...known);
             const priceLabel = on && fabricId ? changeLabel(priceChange(fabricId, colourId))
-              : known.length < changes.length ? changeLabel(null)
-                : min === max ? changeLabel(min) : `${changeLabel(min)} – ${changeLabel(max)}`;
+              : seriesLabel(members.map((c) => priceChange(c.fabricId, c.colourId)));
             return (
               <button
                 key={s.id}

@@ -9,11 +9,14 @@
 // here can fall back to, or leak, a cost.
 // ----------------------------------------------------------------------------
 
-import { normalizeCompartmentCode, sofaModulePricesFromSkus, type MfgSeatHeightPrice, type SofaPriceTier } from '../index';
+import {
+  ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, bedframePriceAt, normalizeCompartmentCode, sofaModulePricesFromSkus, type PosTierPrices, type SofaPriceTier,
+} from '../index';
 import {
   DEFAULT_ARM_WIDTH_CM, guessAccessoryRole, readAccessoryOnSofa, readAccessoryPlacement, readSofaAccessoriesNeeded, type SofaAccessoryOption,
 } from './sofa-accessories';
 import { readArmsOptional } from './sofa-arms-optional';
+import type { SeatHeightPrice } from './seat-height-selling';
 
 /* ── the rows ─────────────────────────────────────────────────────────────── */
 
@@ -42,7 +45,9 @@ export interface MfgCatalogApiRow {
   size_code:          string | null;
   sell_price_sen:     number | null;
   pwp_price_sen:      number | null;
-  seat_height_prices: MfgSeatHeightPrice[] | null;
+  /** A bedframe's prices at the levels besides Price 2 (owner 2026-12-27). */
+  pos_tier_prices?:   PosTierPrices | null;
+  seat_height_prices: SeatHeightPrice[] | null;
   included_addons:    { addonId: string; qty: number }[] | null;
   base_model:         string | null;
   model_id:           string | null;
@@ -74,9 +79,11 @@ export interface FabricLibraryRow {
   // Distinct from the display `tier` ('standard'/'premium').
   sofaTier: string | null;
   bedframeTier: string | null;
-  /** The Price 1-4 a sofa in this series sells at while its colour is open
+  /** The Price 1-6 a sofa in this series sells at while its colour is open
    *  (owner 2026-12-25). null = the ordinary one, Price 2. */
   sofaPriceTier?: SofaPriceTier | null;
+  /** The same for a bedframe, set apart from the sofa's (owner 2026-12-27). */
+  bedframePriceTier?: SofaPriceTier | null;
 }
 export interface FabricColourRow {
   fabricId: string;
@@ -88,9 +95,10 @@ export interface FabricColourRow {
    *  from a Houzs that does not send it yet. */
   cardName?: string | null;
   swatchHex: string | null;
-  /** The Price 1-4 a sofa in this colour sells at (owner 2026-12-25). null =
+  /** The Price 1-6 a sofa in this colour sells at (owner 2026-12-25). null =
    *  the ordinary one, Price 2. */
   sofaPriceTier?: SofaPriceTier | null;
+  bedframePriceTier?: SofaPriceTier | null;
   active: boolean;
   sortOrder: number;
 }
@@ -114,9 +122,24 @@ export const POS_PICKABLE_SIZE_CODES: ReadonlySet<string> = new Set(Object.keys(
 
 /** One size of a product, at its SELLING price in whole MYR. A size with no selling price
  *  shows RM 0, never its cost. pwpPrice null / 0 = not eligible as a PWP reward. */
-export interface ProductSizeRow { sizeId: string; active: boolean; price: number; pwpPrice: number | null }
+export interface ProductSizeRow {
+  sizeId: string; active: boolean; price: number; pwpPrice: number | null;
+  /** A bedframe's prices in fabrics of other levels than Price 2, whose prices are the two
+   *  above. A level it has none at is not here, and it is not sold in those fabrics. */
+  levels?: Partial<Record<SofaPriceTier, { price: number; pwpPrice: number | null }>>;
+}
+
+/** A bedframe size as a fabric of one level sells it (owner 2026-12-27). price 0 = not sold in it. */
+export const sizeAtLevel = <S extends Pick<ProductSizeRow, 'price' | 'pwpPrice' | 'levels'>>(size: S, tier: SofaPriceTier): S =>
+  (tier === ORDINARY_SOFA_TIER ? size : { ...size, price: size.levels?.[tier]?.price ?? 0, pwpPrice: size.levels?.[tier]?.pwpPrice ?? null });
 
 const wholeRM = (sen: number): number => Math.round(sen / 100);
+/** A bedframe SKU's prices at the levels besides Price 2, in whole MYR. */
+export const levelsOf = (sku: Pick<MfgCatalogApiRow, 'pos_tier_prices'>): ProductSizeRow['levels'] =>
+  Object.fromEntries(SOFA_PRICE_TIERS.flatMap((tier) => {
+    const { sellSen, pwpSen } = tier === ORDINARY_SOFA_TIER ? { sellSen: 0, pwpSen: 0 } : bedframePriceAt(sku, tier);
+    return sellSen > 0 ? [[tier, { price: wholeRM(sellSen), pwpPrice: pwpSen > 0 ? wholeRM(pwpSen) : null }]] : [];
+  }));
 /** The sizes on offer among a Model's SKUs: on the POS, and ticked in Modular when any are. */
 export function sizesOf(siblings: readonly MfgCatalogApiRow[], allowed: MfgAllowedOptions | null): ProductSizeRow[] {
   const ticked = allowed?.sizes?.length ? new Set(allowed.sizes.map((s) => s.toUpperCase())) : null;
@@ -126,6 +149,7 @@ export function sizesOf(siblings: readonly MfgCatalogApiRow[], allowed: MfgAllow
     return [{
       sizeId: MFG_SIZE_CODE_TO_LIB[code]!, active: s.status === 'ACTIVE',
       price: s.sell_price_sen != null ? wholeRM(s.sell_price_sen) : 0, pwpPrice: s.pwp_price_sen ? wholeRM(s.pwp_price_sen) : null,
+      ...(s.category === 'BEDFRAME' ? { levels: levelsOf(s) } : {}),
     }];
   });
 }
@@ -199,7 +223,7 @@ export interface SofaModelData {
   sellingRows: Array<{
     code: string;
     sellPriceSen: number | null;
-    seatHeightPrices: MfgSeatHeightPrice[] | null;
+    seatHeightPrices: SeatHeightPrice[] | null;
   }>;
   /** Seat-size inches commander ticked (24/26/28/30/32/35). */
   sizes:        string[];

@@ -3,7 +3,7 @@
 //
 // The product, its layout, fabric, sizes and add-ons are looked up in the live catalogue, and
 // the price is worked out by the tablet's own rules (packages/shared: computeSofaPrice, the
-// fabric add-on, Special Add-ons, combos and Price 1-4). Houzs works it out once more when an
+// fabric add-on, Special Add-ons, combos and Price 1-6). Houzs works it out once more when an
 // order is saved, and refuses one that differs.
 //
 // What the tablet would not let a salesperson add is refused here in the same way: a sofa that
@@ -18,15 +18,15 @@ import {
 import {
   sofaAccessoryConfig, sofaAccessoryLine, type BedframeConfigSnapshot, type CartConfig, type CartLine, type SizeConfigSnapshot, type SofaConfigSnapshot,
 } from '@2990s/shared/pos/cart';
-import { sizeIdToMfgCode, type SpecialAddonRow } from '@2990s/shared/pos/catalogue';
+import { sizeAtLevel, sizeIdToMfgCode, type SpecialAddonRow } from '@2990s/shared/pos/catalogue';
 import {
   accessoriesStillNeeded, accessoryLines, extraArmsOf, isPriced, nextSlotFor, orderHave, orderPiecesByModel, pruneAccessories, remapAccessories, unpricedAccessories, type PlacedAccessory, type SofaAccessoryOption,
 } from '@2990s/shared/pos/sofa-accessories';
 import { completeWithoutArms } from '@2990s/shared/pos/sofa-arms-optional';
 import { canonicalConversion } from '@2990s/shared/pos/sofa-canonical';
 import { comboName } from '@2990s/shared/pos/sofa-combo-rule';
-import { describeUncharged, seatInches, sofaOffer, unchargedModules } from '@2990s/shared/pos/sofa-offer';
-import { sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
+import { describeUnsold, seatInches, sofaOffer, unsoldModules, whereSold } from '@2990s/shared/pos/sofa-offer';
+import { bedframeTierOfFabric, sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { priceSofaQuickPickLayout, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
 import { sofaBuildCompartments, specialSelSurchargeRM, specialSelsSurcharge, type SpecialSel } from '@2990s/shared/pos/special-addons';
 import { z } from 'zod';
@@ -271,12 +271,12 @@ export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code
     // The custom build writes a known sofa in its standard compartments, where that is the same sofa.
     const bundle = detectBundle(layout.cells.map((c) => c.moduleId));
     const cells = bundle && canonicalConversion(layout.cells, bundle, depth, newId);
-    if (cells && !unchargedModules(computeSofaPrice(cells, depth, pricing).groups, cells, depth, pricing).length) layout = { cells, accessories: remapAccessories(layout.accessories, layout.cells, cells, options, depth) };
+    if (cells && !computeSofaPrice(cells, depth, pricing).unpricedCellIds.length) layout = { cells, accessories: remapAccessories(layout.accessories, layout.cells, cells, options, depth) };
   }
   let price = priceSofaQuickPickLayout(layout, depth, pricing, options);
   let pwp = false;
   if (voucher) {
-    const covered = price.sofaPrice.groups.flatMap((g) => (g.comboId ? [g.comboId] : []));
+    const covered = price.sofaPrice.groups.flatMap((g) => g.comboIds ?? []);
     let reason: string | undefined;
     for (const rewardComboId of covered) {
       const r = await voucher.covers({ rewardCategory: 'SOFA', rewardComboId });
@@ -285,9 +285,10 @@ export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code
     }
     if (!pwp && !voucher.ifItFits) throw new Refusal(covered.length ? pwpNo(reason) : 'A PWP voucher pays for a combo, and this layout is not one.');
   }
-  if (price.uncharged.length) {
+  if (price.unsold.length) {
     const offer = sofaOffer(p.model.compartments.map((c) => c.normalizedCode), depth, pricing, (id) => { const o = options.get(id); return !!o && isPriced(o); });
-    throw new Refusal(describeUncharged(price.uncharged, depth, offer, (id) => options.get(id)?.code ?? id)?.full ?? 'Part of this sofa has no price.');
+    const unsold = unsoldModules(price.sofaPrice, layout.cells, offer, layout.accessories, (id) => options.get(id)?.code ?? id);
+    throw new Refusal(describeUnsold(unsold, depth, tier)?.full ?? 'Part of this sofa has no price.');
   }
   const unpriced = unpricedAccessories(layout.accessories, options);
   if (unpriced.length) throw new Refusal(`${unpriced.map((o) => o.name).join(', ')} ${unpriced.length === 1 ? 'has' : 'have'} no selling price yet.`);
@@ -340,21 +341,26 @@ async function sizedItem(k: Kit, p: Extract<Product, { kind: 'mattress' | 'bedfr
   const names = sold.map((s) => SIZE_NAME[s.sizeId]!).join(', ');
   if (!sold.length) throw new Refusal(`${p.card.name} has no size on sale.`);
   if (!a.size && sold.length > 1) throw new Refusal(`${p.card.name} comes in ${names}. Say which size.`);
-  const size = a.size ? sold.find((s) => SIZE_NAME[s.sizeId] === a.size) : sold[0];
-  if (!size) throw new Refusal(`${p.card.name} does not come in ${a.size}. It comes in ${names}.`);
-  const sizeLabel = SIZE_NAME[size.sizeId]!;
+  const found = a.size ? sold.find((s) => SIZE_NAME[s.sizeId] === a.size) : sold[0];
+  if (!found) throw new Refusal(`${p.card.name} does not come in ${a.size}. It comes in ${names}.`);
+  const sizeLabel = SIZE_NAME[found.sizeId]!;
+  // A bedframe sells at the price of the fabric it is made in, and has none of its own there: not sold.
+  const fabric = bed ? pickFabric(bed.series, a) : null;
+  const all = fabric ? await fabrics(k) : null;
+  const tier = bedframeTierOfFabric(fabric, all?.library, all?.colours);
+  const size = bed ? sizeAtLevel(found, tier) : found;
+  if (bed && !size.price && found.price) throw new Refusal(`${p.card.name} ${sizeLabel} has no price${whereSold('', tier)}, so it is not sold in it. Choose another fabric, or set the price in SKU Master.`);
   let base = size.price;
   let pwp: PwpCheck | null = null;
   if (voucher) {
     pwp = await voucher.covers({ rewardCategory: p.card.category, rewardModelId: p.card.modelId, sizeCode: sizeIdToMfgCode(size.sizeId) });
-    const why = !pwp.valid ? pwpNo(pwp.reason) : !size.pwpPrice && pwp.type !== 'promo' ? `${p.card.name} ${sizeLabel} has no PWP price yet. Set it in SKU Master first.` : '';
+    const why = !pwp.valid ? pwpNo(pwp.reason) : !size.pwpPrice && pwp.type !== 'promo' ? `${p.card.name} ${sizeLabel} has no PWP price yet${bed ? whereSold('', tier) : ''}. Set it in SKU Master first.` : '';
     if (why && !voucher.ifItFits) throw new Refusal(why);
     if (why) pwp = null; else base = size.pwpPrice ?? 0;
   }
   // The product's own price is whole ringgit on the tablet, as it is here.
   if (!base && !pwp) throw new Refusal(`${p.card.name} ${sizeLabel} has no selling price yet.`);
   const specials = specialsFor(a.special_add_ons, p.specials, null);
-  const fabric = bed ? pickFabric(bed.series, a) : null;
   let delta = 0;
   if (fabric) { const f = await fabricAddons(k); delta = fabricTierAddon('BEDFRAME', fabric.bedframeTier as FabricTier | null, f.config, overrideFor(f, p.card.modelId, [])); }
   const option = (kind: string, asked: string | undefined, what: string) => (bed && asked ? pick(bed.options.filter((o) => o.kind === kind), asked, (o) => [o.value], `${what} of ${p.card.name}`) : null);

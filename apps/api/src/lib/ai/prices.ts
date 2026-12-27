@@ -3,24 +3,25 @@
 //
 // These are 2990's SELLING prices. Houzs keeps its cost on the same SKU and the same fabric;
 // nothing here touches it, but for "bedframe cost", a column of the Fabrics screen too. A sofa's
-// prices are one list on each SKU, a slot for each seat size at each Price 1-4, and the whole
-// list is what is saved: @2990s/shared/pos/seat-height-selling says why.
+// prices are one list on each SKU, a slot for each seat size at each Price 1-6, and the whole
+// list is what is saved: @2990s/shared/pos/seat-height-selling says why. A bedframe has a price
+// at each Price 1-6 too, saved one level at a time.
 //
-// A Price 1-4 left blank sells at the nearest cheaper one's (packages/shared: sofaTierWalk), so a
-// look-up always says whose price a blank one is sold at.
+// A Price 1-6 left blank is not sold (owner 2026-12-27), so a look-up always says what a blank
+// one means: not sold, sold only in a set, or sold at its other hand's price.
 // ----------------------------------------------------------------------------
 
-import { ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, maintActiveValues, maintValues, moduleCodeFromSku, normalizeCompartmentCode, type FabricTier, type MaintPoolEntry, type SofaPriceTier } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, bedframePriceAt, maintActiveValues, maintValues, moduleCodeFromSku, normalizeCompartmentCode, type FabricTier, type MaintPoolEntry, type PosTierPrices, type SofaPriceTier } from '@2990s/shared';
 import { MFG_SIZE_CODE_TO_LIB, type FabricLibraryRow } from '@2990s/shared/pos/catalogue';
 import { groupFabricPricingSeries, type FabricPricingSeries } from '@2990s/shared/pos/fabric-series-groups';
 import { readMoney } from '@2990s/shared/pos/houzs-money-keys';
 import { productCategoryLabel } from '@2990s/shared/pos/product-categories';
 import { sellingForHeightTier, upsertHeightTierSelling, type SeatHeightPrice } from '@2990s/shared/pos/seat-height-selling';
-import { FABRIC_ADDON_LEVEL, SOFA_TIER_NAME, SOFA_TIER_SHORT } from '@2990s/shared/pos/sofa-price-tiers';
-import { sofaModuleSoldAt } from '@2990s/shared/pos/sofa-tier-charges';
+import { FABRIC_ADDON_LEVEL, FABRIC_USES, SOFA_TIER_NAME, SOFA_TIER_SHORT, fabricLevel, hasLevels, type FabricLevels } from '@2990s/shared/pos/sofa-price-tiers';
+import { whenBlank, type ComboPriceRow } from '@2990s/shared/pos/sofa-tier-charges';
 import { upgradePricesOn, type DatedUpgradePrices } from '@2990s/shared/pos/upgrade-price-days';
 import { z } from 'zod';
-import { SIZE_NAME, fabrics as fabricLists, maintenance, specialAddons } from './catalogue';
+import { SIZE_NAME, comboRows, fabrics as fabricLists, maintenance, specialAddons } from './catalogue';
 import { atSeat, seatName } from './configure';
 import { MAINTAIN, Refusal, change, changed, day, filled, mustChange, myr, name, opensMaintain, pick, read, ringgit, rm, rmOr, same, sen, sent, today, words, type Call, type Doing, type Kit, type Line, type Tool } from './kit';
 
@@ -28,18 +29,19 @@ import { MAINTAIN, Refusal, change, changed, day, filled, mustChange, myr, name,
 
 interface Sku {
   id: string; code: string; name: string; category: string; base_model: string | null; model_id: string | null; size_code: string | null; size_label: string | null;
-  sell_price_sen: number | null; pwp_price_sen: number | null; pos_active: boolean; branding: string | null; seat_height_prices: SeatHeightPrice[] | null;
+  sell_price_sen: number | null; pwp_price_sen: number | null; pos_tier_prices?: PosTierPrices | null; pos_active: boolean; branding: string | null; seat_height_prices: SeatHeightPrice[] | null;
 }
 interface Model { id: string; model_code: string; name: string; category: string; allowed_options: { sizes?: string[] } | null }
 const skusOf = async (k: Kit): Promise<Sku[]> => (await k.houzs<{ products?: Sku[] }>('/mfg-products')).products ?? [];
 const modelsOf = async (k: Kit): Promise<Model[]> => (await k.houzs<{ models?: Model[] }>('/product-models')).models ?? [];
 
-type SoldAt = ReturnType<typeof sofaModuleSoldAt>;
-interface Shop { skus: Sku[]; modelOf: (s: Sku) => Model | undefined; seats: string[]; soldAt: SoldAt }
+type Blank = ReturnType<typeof whenBlank>;
+interface Shop { skus: Sku[]; modelOf: (s: Sku) => Model | undefined; seats: string[]; combos: ComboPriceRow[]; blank: Blank }
 async function shop(k: Kit): Promise<Shop> {
-  const [skus, models, config] = await Promise.all([skusOf(k), modelsOf(k), maintenance(k)]);
+  const [skus, models, config, rules] = await Promise.all([skusOf(k), modelsOf(k), maintenance(k), comboRows(k)]);
+  const combos = rules as ComboPriceRow[];
   const [byId, byCode] = [new Map(models.map((m) => [m.id, m])), new Map(models.map((m) => [m.model_code, m]))];
-  return { skus, modelOf: (s) => (s.model_id ? byId.get(s.model_id) : undefined) ?? byCode.get(s.base_model ?? ''), seats: maintValues(config.sofaSizes as MaintPoolEntry[] | undefined), soldAt: sofaModuleSoldAt(skus) };
+  return { skus, modelOf: (s) => (s.model_id ? byId.get(s.model_id) : undefined) ?? byCode.get(s.base_model ?? ''), seats: maintValues(config.sofaSizes as MaintPoolEntry[] | undefined), combos, blank: whenBlank(skus, combos) };
 }
 const isSofa = (s: Sku): boolean => s.category === 'SOFA';
 const moduleOf = (s: Sku): string => normalizeCompartmentCode(moduleCodeFromSku(s.code, s.base_model));
@@ -49,38 +51,38 @@ const modelName = (sh: Shop, s: Sku): string => sh.modelOf(s)?.name ?? s.base_mo
 const called = (sh: Shop, s: Sku): string => (isSofa(s) ? `${modelName(sh, s)} ${moduleOf(s)}` : s.size_code && sh.modelOf(s) ? `${modelName(sh, s)} ${sizeOf(s)}` : s.name);
 const seatsSold = (sh: Shop, s: Sku): string[] => sh.modelOf(s)?.allowed_options?.sizes ?? [];
 
-/* ── Price 1-4 ────────────────────────────────────────────────────────────── */
+/* ── Price 1-6 ────────────────────────────────────────────────────────────── */
 
 const TIER_NAMES = SOFA_PRICE_TIERS.map((t) => SOFA_TIER_NAME[t]) as [string, ...string[]];
 const tierCalled = (n: string): SofaPriceTier => SOFA_PRICE_TIERS.find((t) => SOFA_TIER_NAME[t] === n)!;
-const TIER = 'Price 2 is for ordinary fabrics, Price 3 half leather, Price 4 full leather';
-/** Whose price a blank one is sold at. */
-function whose(s: Sku, seat: string, at: { sen: number; tier: SofaPriceTier }): string {
-  if (sellingForHeightTier(s.seat_height_prices, seat, at.tier) === at.sen) return `the price of ${SOFA_TIER_SHORT[at.tier]}`;
-  return s.sell_price_sen === at.sen ? 'the price of the SKU itself' : 'the price of its other hand';
+const TIER = 'Price 1 is for fabrics cheaper than the ordinary, Price 2 ordinary fabrics, Price 3 half leather (HL), Price 4 half thick (HTL), Price 5 full (FL), Price 6 full thick leather (FTL). A blank price is not sold in those fabrics';
+const NOT_SOLD = 'no price, not sold';
+/** What a blank price of the sofa grid means there. */
+function blankSays(s: Sku, seat: string, tier: SofaPriceTier, blank: Blank): string {
+  const at = blank(s, seat, tier);
+  return !at ? NOT_SOLD : 'sets' in at ? 'no price, only sold in a set' : `blank, sells at ${rm(at.sen)} (its other hand's price)`;
 }
 /** One price of the sofa grid. */
-function cell(s: Sku, seat: string, tier: SofaPriceTier, soldAt: SoldAt): string {
+function cell(s: Sku, seat: string, tier: SofaPriceTier, blank: Blank): string {
   const own = sellingForHeightTier(s.seat_height_prices, seat, tier);
-  if (own) return rm(own);
-  const at = soldAt(s, seat, tier);
-  return at ? `blank, sells at ${rm(at.sen)} (${whose(s, seat, at)})` : 'no price';
+  return own ? rm(own) : blankSays(s, seat, tier, blank);
 }
-/** A SKU at one seat size, at each Price 1-4: its own prices, then what the blank ones sell at. */
-function seatLine(s: Sku, seat: string, tiers: readonly SofaPriceTier[], soldAt: SoldAt): string {
+/** A SKU at one seat size, at each Price 1-6: its own prices, then what the blank ones mean. */
+function seatLine(s: Sku, seat: string, tiers: readonly SofaPriceTier[], blank: Blank): string {
   const own = tiers.filter((t) => sellingForHeightTier(s.seat_height_prices, seat, t));
-  const blank = new Map<string, string[]>();
-  for (const t of tiers.filter((x) => !own.includes(x))) {
-    const at = soldAt(s, seat, t);
-    const says = at ? `at ${rm(at.sen)}, ${whose(s, seat, at)}` : '';
-    blank.set(says, [...(blank.get(says) ?? []), SOFA_TIER_SHORT[t]]);
-  }
-  if (!own.length && blank.size === 1 && blank.has('')) return 'no price';
+  const others = new Map<string, string[]>();
+  for (const t of tiers.filter((x) => !own.includes(x))) { const says = blankSays(s, seat, t, blank); others.set(says, [...(others.get(says) ?? []), SOFA_TIER_SHORT[t]]); }
+  if (!own.length && others.size === 1 && others.has(NOT_SOLD)) return NOT_SOLD;
   return [
     ...own.map((t) => `${SOFA_TIER_SHORT[t]} ${rm(sellingForHeightTier(s.seat_height_prices, seat, t))}`),
-    ...[...blank].map(([says, ts]) => (says ? `${ts.join(', ')} blank, sells ${says}` : `${ts.join(', ')} no price`)),
+    ...[...others].map(([says, ts]) => `${ts.join(', ')} ${says}`),
   ].join('; ');
 }
+/** The price and the PWP price of a bedframe, or of a product that has one price, which is Price 2's. */
+const bedPrices = (s: Sku, tiers: readonly SofaPriceTier[]): Record<string, string> => Object.fromEntries(tiers.map((t) => {
+  const { sellSen, pwpSen } = bedframePriceAt(s, t);
+  return [SOFA_TIER_NAME[t], sellSen ? `${rm(sellSen)}${pwpSen ? `, with a PWP voucher ${rm(pwpSen)}` : ''}` : NOT_SOLD];
+}));
 
 /* ── which SKUs are meant ─────────────────────────────────────────────────── */
 
@@ -127,10 +129,10 @@ function seatsMeant(sh: Shop, s: Sku, asked: string | undefined): string[] {
 
 /* ── fabrics ──────────────────────────────────────────────────────────────── */
 
-interface FabricRow { id: string; fabric_code: string; fabric_description: string | null; series: string | null; supplier_code: string | null; price_tier: SofaPriceTier | null; sofa_price_tier: SofaPriceTier | null; pos_sofa_price_tier?: SofaPriceTier | null; bedframe_price_tier: SofaPriceTier | null }
+interface FabricRow extends FabricLevels { id: string; fabric_code: string; fabric_description: string | null; series: string | null; supplier_code: string | null; price_tier: SofaPriceTier | null; bedframe_price_tier: SofaPriceTier | null }
 const fabricRows = async (k: Kit): Promise<FabricRow[]> => (await k.houzs<{ fabrics?: FabricRow[] }>('/fabric-tracking')).fabrics ?? [];
-/** The Price 1-4 sofas in it sell at. A fabric nobody set on the POS follows the tier Houzs costs it at. */
-const sellsAt = (f: FabricRow): SofaPriceTier => f.pos_sofa_price_tier ?? f.sofa_price_tier ?? ORDINARY_SOFA_TIER;
+/** What the level of each is asked for and shown as. */
+const SELL_AT = { SOFA: 'sofas_sell_at', BEDFRAME: 'bedframes_sell_at' } as const;
 const costTier = (f: FabricRow): string => { const t = f.bedframe_price_tier ?? f.price_tier; return t ? `Price ${t.replace('PRICE_', '')}` : ''; };
 const NO_SERIES = 'No series';
 /** "Price 2", or "Price 2 (10), Price 3 (HL) (3)" when they differ. */
@@ -214,10 +216,10 @@ function paged<T>(list: T[], page = 1): { on: T[]; note?: string } {
 export const PRICE_TOOLS: Tool[] = [
   read({
     name: 'sku_prices', title: 'See SKU prices', area: 'Prices', who: MAINTAIN, may: opensMaintain,
-    about: 'SKU Master: every SKU with its selling price, PWP price, branding and whether it is on the POS. A sofa has a price for each seat size at Price 1 to 4; a blank one says whose price it sells at.',
+    about: 'SKU Master: every SKU with its selling price, PWP price, branding and whether it is on the POS. A sofa has a price for each seat size at Price 1 to 6, a bedframe one at each; a blank one is not sold in those fabrics.',
     hint: `${TIER}. To export them all, read every page.`,
     args: {
-      search: words(100, 'Part of a code, a name or a product').optional(), category: words(40, 'e.g. Sofa, Mattress, Accessory').optional(), seat_size: words(20, 'Sofa: only this seat size').optional(), fabric_price: z.enum(TIER_NAMES).optional().describe('Sofa: only this one'),
+      search: words(100, 'Part of a code, a name or a product').optional(), category: words(40, 'e.g. Sofa, Mattress, Accessory').optional(), seat_size: words(20, 'Sofa: only this seat size').optional(), fabric_price: z.enum(TIER_NAMES).optional().describe('Sofa and bedframe: only this one'),
       without_price: z.boolean().optional().describe('true: only SKUs with nothing to sell at'), suppliers: z.boolean().optional().describe('true: also who supplies each, for five SKUs or fewer'), page: pageArg,
     },
     run: async (k, a) => {
@@ -230,7 +232,10 @@ export const PRICE_TOOLS: Tool[] = [
         const all = [...new Set([...seatsSold(sh, s), ...sh.seats.filter((x) => priced.includes(x)), ...priced])];
         return a.seat_size ? all.filter((x) => seatsMeant(sh, s, a.seat_size).includes(x)) : all;
       };
-      const sellsAtNothing = (s: Sku): boolean => (isSofa(s) ? seatsOf(s).some((seat) => !sh.soldAt(s, seat, a.fabric_price ? tiers[0]! : ORDINARY_SOFA_TIER)) : !s.sell_price_sen);
+      const sellsAtNothing = (s: Sku): boolean => {
+        const tier = a.fabric_price ? tiers[0]! : ORDINARY_SOFA_TIER;
+        return isSofa(s) ? seatsOf(s).some((seat) => !sh.blank(s, seat, tier)) : !bedframePriceAt(s, hasLevels(s.category) ? tier : ORDINARY_SOFA_TIER).sellSen;
+      };
       const found = sh.skus.filter((s) => (!q || `${s.code} ${s.name} ${modelName(sh, s)}`.toLowerCase().includes(q)) && (!category || s.category === category) && (!a.without_price || sellsAtNothing(s)));
       if (a.suppliers && found.length > 5) throw new Refusal(`That is ${found.length} SKUs. Ask for the suppliers of five or fewer.`);
       const { on: shown, note } = paged(found, a.page);
@@ -242,8 +247,8 @@ export const PRICE_TOOLS: Tool[] = [
           return filled({
             code: s.code, name: s.name, category: productCategoryLabel(s.category), size: isSofa(s) ? '' : sizeOf(s), on_the_pos: s.pos_active ? 'Yes' : 'No', branding: s.branding,
             ...(isSofa(s) ? {
-              prices: Object.fromEntries(seatsOf(s).map((seat) => [`${atSeat(seat)}${sold.length && !sold.includes(seat) ? ', not sold' : ''}`, seatLine(s, seat, tiers, sh.soldAt)])),
-            } : { selling_price: rmOr(s.sell_price_sen || null, 'no price yet'), pwp_price: s.pwp_price_sen ? rm(s.pwp_price_sen) : '' }),
+              prices: Object.fromEntries(seatsOf(s).map((seat) => [`${atSeat(seat)}${sold.length && !sold.includes(seat) ? ', not sold' : ''}`, seatLine(s, seat, tiers, sh.blank)])),
+            } : hasLevels(s.category) ? { prices: bedPrices(s, tiers) } : { selling_price: rmOr(s.sell_price_sen || null, 'no price yet'), pwp_price: s.pwp_price_sen ? rm(s.pwp_price_sen) : '' }),
             suppliers: (who?.get(s.id) ?? []).map((x) => filled({
               supplier: x.suppliers?.name, main: x.is_main_supplier ? 'Yes' : '', their_code: x.supplier_sku, phone: x.suppliers?.phone, lead_days: x.lead_time_days, smallest_order: x.moq,
               price: `${rm(readMoney(x, 'unit_price'))}${x.currency && x.currency !== 'MYR' ? ` ${String(x.currency)}` : ''}`,
@@ -256,10 +261,10 @@ export const PRICE_TOOLS: Tool[] = [
   change({
     name: 'edit_skus', title: 'Set prices and edit SKUs', area: 'Prices', who: MAINTAIN, may: opensMaintain,
     about: 'Sets selling and PWP prices, and changes the name, code or branding, of up to 60 SKUs at once.',
-    hint: `A price of 0 takes the price away. A sofa price is for one seat size, or "all", at one Price 1 to 4: ${TIER}. Look at sku_prices first.`,
+    hint: `A price of 0 takes the price away. A sofa's or a bedframe's price is at one Price 1 to 6: ${TIER}. A sofa's is also for one seat size, or "all". Look at sku_prices first.`,
     args: {
       items: z.array(z.object({
-        ...skuShape, seat_size: words(20, 'Sofa: the seat size, or "all" for every one it sells').optional(), fabric_price: z.enum(TIER_NAMES).optional().describe('Sofa: Price 2 if left out'),
+        ...skuShape, seat_size: words(20, 'Sofa: the seat size, or "all" for every one it sells').optional(), fabric_price: z.enum(TIER_NAMES).optional().describe('Sofa and bedframe: Price 2 if left out'),
         selling_price_rm: ringgit('What it sells at, in RM. 0 = no price').optional(), pwp_price_rm: ringgit('Its price with a PWP voucher. 0 = none. Not for a sofa').optional(),
         new_name: name('The new name').optional(), new_code: name('The new code', 80).optional(), branding: words(80, 'Send "" for none').optional(),
       }).strict()).min(1).max(60),
@@ -278,27 +283,34 @@ export const PRICE_TOOLS: Tool[] = [
         const first = list[0]!;
         if ([it.selling_price_rm, it.pwp_price_rm, it.new_name, it.new_code, it.branding].every((x) => x === undefined)) throw new Refusal(`Say what to change on ${called(sh, first)}: a price, its name, code or branding.`);
         if ((it.new_name || it.new_code) && list.length > 1) throw new Refusal(`That is ${list.length} SKUs of ${modelName(sh, first)}. A name or a code is for one: say which.`);
-        if (!isSofa(first) && (it.seat_size || it.fabric_price)) throw new Refusal(`${called(sh, first)} is not a sofa, so it has one selling price.`);
+        if (!isSofa(first) && it.seat_size) throw new Refusal(`${called(sh, first)} is not a sofa, so it has no seat size.`);
+        if (!hasLevels(first.category) && it.fabric_price) throw new Refusal(`${called(sh, first)} has one selling price, whatever the fabric.`);
+        const tier = it.fabric_price ? tierCalled(it.fabric_price) : ORDINARY_SOFA_TIER;
+        /** A price that is not a sofa's: Price 2 has columns of its own, the others are named by their level. */
+        const putPrice = (s: Sku, field: 'sellingPriceSen' | 'pwpPriceSen', to: number | null): void => {
+          const of = (n: Sku): number => bedframePriceAt(n, tier)[field === 'pwpPriceSen' ? 'pwpSen' : 'sellSen'];
+          if (tier === ORDINARY_SOFA_TIER) put(s, field === 'pwpPriceSen' ? { pwp_price_sen: to ?? 0 } : { sell_price_sen: to }, field === 'pwpPriceSen' ? { pwpPriceSen: to ?? 0 } : { sellPriceSen: to });
+          else {
+            const [now, sent] = [(next.get(s.id) ?? s).pos_tier_prices, bodies.get(s.id)?.posTierPrices as PosTierPrices | undefined];
+            put(s, { pos_tier_prices: { ...now, [tier]: { ...now?.[tier], [field]: to } } }, { posTierPrices: { ...sent, [tier]: { ...sent?.[tier], [field]: to } } });
+          }
+          const none = field === 'pwpPriceSen' ? 'none' : hasLevels(s.category) ? NOT_SOLD : 'no price';
+          say(s, `${field === 'pwpPriceSen' ? 'PWP price' : 'selling price'}${hasLevels(s.category) ? `, ${SOFA_TIER_NAME[tier]}` : ''}`, rmOr(of(s) || null, none), (n) => rmOr(of(n) || null, none));
+        };
         for (const s of list) {
           if (it.selling_price_rm !== undefined) {
             if (isSofa(s)) {
-              const tier = it.fabric_price ? tierCalled(it.fabric_price) : ORDINARY_SOFA_TIER;
               for (const seat of seatsMeant(sh, s, it.seat_size)) {
                 const slots = upsertHeightTierSelling((next.get(s.id) ?? s).seat_height_prices, seat, tier, sen(it.selling_price_rm) || null);
                 put(s, { seat_height_prices: slots }, { seatHeightPrices: slots });
                 if (!cells.some((c) => c.s.id === s.id && c.seat === seat && c.tier === tier)) cells.push({ s, seat, tier });
                 if (seatsSold(sh, s).length && !seatsSold(sh, s).includes(seat)) notSold.add(`${modelName(sh, s)} at ${atSeat(seat)}`);
               }
-            } else {
-              const to = sen(it.selling_price_rm) || null;
-              put(s, { sell_price_sen: to }, { sellPriceSen: to });
-              say(s, 'selling price', rmOr(s.sell_price_sen || null, 'no price'), (n) => rmOr(n.sell_price_sen, 'no price'));
-            }
+            } else putPrice(s, 'sellingPriceSen', sen(it.selling_price_rm) || null);
           }
           if (it.pwp_price_rm !== undefined) {
             if (isSofa(s)) throw new Refusal(`${modelName(sh, s)} is a sofa: its PWP price is on its combos.`);
-            put(s, { pwp_price_sen: sen(it.pwp_price_rm) }, { pwpPriceSen: sen(it.pwp_price_rm) });
-            say(s, 'PWP price', rmOr(s.pwp_price_sen || null, 'none'), (n) => rmOr(n.pwp_price_sen || null, 'none'));
+            putPrice(s, 'pwpPriceSen', sen(it.pwp_price_rm) || null);
           }
           if (it.new_name) { put(s, { name: it.new_name }, { name: it.new_name }); say(s, 'name', s.name, (n) => n.name); }
           if (it.new_code) {
@@ -310,10 +322,10 @@ export const PRICE_TOOLS: Tool[] = [
           if (it.branding !== undefined) { put(s, { branding: it.branding || null }, { branding: it.branding || null }); say(s, 'branding', s.branding ?? '', (n) => n.branding ?? ''); }
         }
       }
-      // A blank price may sell at another one that changes here too, so what it sells at is worked out with every change in place.
-      const after = sofaModuleSoldAt(sh.skus.map((s) => next.get(s.id) ?? s));
+      // A blank price sells at its other hand's, which may change here too: worked out with every change in place.
+      const after = whenBlank(sh.skus.map((s) => next.get(s.id) ?? s), sh.combos);
       const all = [
-        ...cells.map(({ s, seat, tier }) => ({ s, what: `${called(sh, s)}, ${atSeat(seat)}, ${SOFA_TIER_NAME[tier]}`, from: cell(s, seat, tier, sh.soldAt), to: cell(next.get(s.id)!, seat, tier, after) })),
+        ...cells.map(({ s, seat, tier }) => ({ s, what: `${called(sh, s)}, ${atSeat(seat)}, ${SOFA_TIER_NAME[tier]}`, from: cell(s, seat, tier, sh.blank), to: cell(next.get(s.id)!, seat, tier, after) })),
         ...texts.map((w) => ({ s: w.s, what: `${called(sh, w.s)}, ${w.what}`, from: w.from, to: w.to(next.get(w.s.id)!) })),
       ].filter((l) => l.from !== l.to);
       // A SKU that nothing changes on is not saved.
@@ -322,7 +334,8 @@ export const PRICE_TOOLS: Tool[] = [
       return {
         title: `Change ${touched.length === 1 ? called(sh, touched[0]!) : `${touched.length} SKUs`} in SKU Master`, lines: mustChange(all.map(({ s: _, ...l }) => l)),
         note: [
-          all.some((l) => !/, (name|code|branding)$/.test(l.what)) ? 'The tablets sell at the new price within half a minute. Orders already placed keep theirs.' : '', notSold.size ? `Not sold yet: ${[...notSold].join(', ')}. That price waits until the seat size is switched on in Modular.` : '',
+          all.some((l) => !/, (name|code|branding)$/.test(l.what)) ? 'The tablets sell at the new price within half a minute. Orders already placed keep theirs.' : '',
+          all.some((l) => l.to === NOT_SOLD) ? 'What has no price is not sold in those fabrics, and does not show on the tablets.' : '', notSold.size ? `Not sold yet: ${[...notSold].join(', ')}. That price waits until the seat size is switched on in Modular.` : '',
           recoded.length ? 'Houzs puts a new code on its orders, stock and documents too.' : '',
           recoded.some((s) => isSofa(s) && !next.get(s.id)!.code.toUpperCase().startsWith(`${(s.base_model ?? '').toUpperCase()}-`)) ? 'The parts of a sofa are found by a code made of its product and its compartment, so with this code the tablet no longer finds this one.' : '',
         ].filter(Boolean).join(' ') || undefined,
@@ -348,7 +361,7 @@ export const PRICE_TOOLS: Tool[] = [
 
   read({
     name: 'fabric_prices', title: 'See fabrics and their prices', area: 'Prices', who: MAINTAIN, may: opensMaintain,
-    about: 'Which Price 1 to 4 sofas sell at in each fabric, and the Fabric Add-on: its amounts, the series that carry one, products and compartments with amounts of their own, and changes that start on a later day.',
+    about: 'Which Price 1 to 6 sofas and bedframes sell at in each fabric, and the Fabric Add-on: its amounts, the series that carry one, products and compartments with amounts of their own, and changes that start on a later day.',
     hint: 'Name a series, search, or ask for a page to see the fabrics one by one.',
     args: { search: words(100, 'Part of a fabric code, a description or a series').optional(), page: pageArg },
     run: async (k, a) => {
@@ -360,9 +373,9 @@ export const PRICE_TOOLS: Tool[] = [
       const coming = changes.filter((c) => c.startsOn > today());
       const one = q || a.page ? paged(found, a.page) : null;
       return filled({
-        series: names.map((s) => { const of = found.filter((f) => (f.series ?? NO_SERIES) === s); return { series: s, fabrics: of.length, sofas_sell_at: counted(of.map((f) => SOFA_TIER_NAME[sellsAt(f)])) }; }),
+        series: names.map((s) => { const of = found.filter((f) => (f.series ?? NO_SERIES) === s); return { series: s, fabrics: of.length, ...Object.fromEntries(FABRIC_USES.map((use) => [SELL_AT[use], counted(of.map((f) => SOFA_TIER_NAME[fabricLevel(f, use)]))])) }; }),
         note: one?.note,
-        fabrics: one ? one.on.map((f) => filled({ code: f.fabric_code, description: f.fabric_description, series: f.series, supplier_code: f.supplier_code, sofas_sell_at: SOFA_TIER_NAME[sellsAt(f)], bedframe_cost: costTier(f) })) : [],
+        fabrics: one ? one.on.map((f) => filled({ code: f.fabric_code, description: f.fabric_description, series: f.series, supplier_code: f.supplier_code, ...Object.fromEntries(FABRIC_USES.map((use) => [SELL_AT[use], SOFA_TIER_NAME[fabricLevel(f, use)]])), bedframe_cost: costTier(f) })) : [],
         add_on_amounts: Object.fromEntries((Object.keys(AMOUNT) as Array<keyof Amounts>).map((f) => [AMOUNT[f], `+${myr(amounts[f])}`])),
         series_add_on: series.filter((g) => !q || g.label.toLowerCase().includes(q) || g.fabrics.some((f) => f.id.toLowerCase().includes(q))).map((g) => ({ series: g.label, sofa: level(g, 'sofaTier'), bedframe: level(g, 'bedframeTier') })),
         products_with_their_own: byModel.map((m) => ({ product: m.modelName ?? m.modelId, add_on_a: ownAmount(m.tier2Delta), add_on_b: ownAmount(m.tier3Delta) })), compartments_with_their_own: byCompartment.map((c) => ({ compartment: c.compartmentId, add_on_a: ownAmount(c.tier2Delta), add_on_b: ownAmount(c.tier3Delta) })),
@@ -372,11 +385,11 @@ export const PRICE_TOOLS: Tool[] = [
   }),
   change({
     name: 'edit_fabrics', title: 'Edit fabrics', area: 'Prices', who: MAINTAIN, may: opensMaintain,
-    about: 'Sets which Price 1 to 4 sofas in a fabric, or in a whole series, sell at, and changes a fabric\'s series, description or supplier code.',
+    about: 'Sets which Price 1 to 6 sofas, and which one bedframes, in a fabric or in a whole series sell at, and changes a fabric\'s series, description or supplier code.',
     hint: `${TIER}. Give a fabric or a whole series for each item. The description is the swatch card's name, e.g. "EM-01 Pearl".`,
     args: {
       items: z.array(z.object({
-        fabric: words(120, 'One fabric, by its code').optional(), series: words(120, 'Or every fabric of this series').optional(), sofas_sell_at: z.enum(TIER_NAMES).optional(),
+        fabric: words(120, 'One fabric, by its code').optional(), series: words(120, 'Or every fabric of this series').optional(), sofas_sell_at: z.enum(TIER_NAMES).optional(), bedframes_sell_at: z.enum(TIER_NAMES).optional(),
         new_series: words(120, 'The series it belongs to. "" for none').optional(), description: words(300, 'One fabric only').optional(), supplier_code: words(120, 'One fabric only: the supplier\'s own code').optional(),
         bedframe_cost: z.enum(['Price 1', 'Price 2']).optional().describe('Houzs\'s cost for bedframes in it, not a selling price'),
       }).strict()).min(1).max(40),
@@ -398,13 +411,17 @@ export const PRICE_TOOLS: Tool[] = [
           calls.push(...moving.map((f) => ({ call: call(f), said: `${f.fabric_code}, ${label}` })));
         };
         const patch = (f: FabricRow, part: string, body: Record<string, unknown>): Call => ({ to: 'houzs', method: 'PATCH', path: `/fabric-tracking/${encodeURIComponent(f.id)}/${part}`, body });
-        if (it.sofas_sell_at) {
-          const tier = tierCalled(it.sofas_sell_at);
-          const moving = list.filter((f) => sellsAt(f) !== tier);
-          if (moving.length) {
-            lines.push({ what: `${what}, sofas sell at`, from: counted(list.map((f) => SOFA_TIER_NAME[sellsAt(f)])), to: SOFA_TIER_NAME[tier] });
-            calls.push({ call: { to: 'houzs', method: 'PATCH', path: '/fabric-tracking/pos-sofa-tier', body: { ids: list.map((f) => f.id), tier } }, said: `the sofa price of ${what}` });
-          }
+        for (const use of FABRIC_USES) {
+          const asked = it[SELL_AT[use]];
+          if (!asked) continue;
+          const tier = tierCalled(asked);
+          // A bedframe's level follows the sofa's until it is set, so it is saved as asked even where it is that already.
+          if (list.every((f) => fabricLevel(f, use) === tier) && !(use === 'BEDFRAME' && it.sofas_sell_at)) continue;
+          const kind = use === 'SOFA' ? 'sofa' : 'bedframe';
+          const following = use === 'SOFA' && !it.bedframes_sell_at && list.some((f) => !f.pos_bedframe_price_tier);
+          lines.push({ what: `${what}, ${kind}s sell at`, from: counted(list.map((f) => SOFA_TIER_NAME[fabricLevel(f, use)])), to: SOFA_TIER_NAME[tier] });
+          if (following) lines.push({ what: `${what}, bedframes sell at`, from: counted(list.map((f) => SOFA_TIER_NAME[fabricLevel(f, 'BEDFRAME')])), to: counted(list.map((f) => SOFA_TIER_NAME[fabricLevel({ ...f, pos_sofa_price_tier: tier }, 'BEDFRAME')])) });
+          calls.push({ call: { to: 'houzs', method: 'PATCH', path: '/fabric-tracking/pos-sofa-tier', body: { ids: list.map((f) => f.id), tier, ...(use === 'BEDFRAME' ? { category: use } : {}) } }, said: `the ${kind} price of ${what}` });
         }
         if (it.new_series !== undefined) each('series', (f) => f.series ?? '', it.new_series, (f) => patch(f, 'series', { series: it.new_series || null }));
         if (it.description !== undefined) each('description', (f) => f.fabric_description ?? '', it.description, (f) => patch(f, 'description', { description: it.description || null }));
@@ -413,7 +430,7 @@ export const PRICE_TOOLS: Tool[] = [
       }
       return {
         title: a.items.length === 1 ? `Edit ${a.items[0]!.series ?? a.items[0]!.fabric}` : `Edit ${a.items.length} fabrics or series`, lines: mustChange(lines),
-        note: a.items.some((i) => i.sofas_sell_at) ? 'Sofas in it sell at that price at once. A sofa with no price there sells at the nearest cheaper one. Orders already placed keep theirs.' : undefined,
+        note: a.items.some((i) => i.sofas_sell_at || i.bedframes_sell_at) ? 'They sell at that price at once. What has no price there is not sold in it. Orders already placed keep theirs.' : undefined,
         run: async (d) => { for (const { call, said } of calls) { await d.send(call); d.did(`${said}, is saved`); } },
       };
     },

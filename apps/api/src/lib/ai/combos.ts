@@ -3,7 +3,7 @@
 // Combo Pricing, Special Add-ons, order add-ons and Delivery fees (owner 2026-12-25). Each
 // save is the one the POS's own form makes.
 //
-// A combo is one row with a price for each seat size at each fabric price (Price 1 to 4). A
+// A combo is one row with a price for each seat size at each fabric price (Price 1 to 6). A
 // save adds a version of it and never rewrites one, so deleting a combo retires every version,
 // or the one before would sell again.
 // ----------------------------------------------------------------------------
@@ -12,11 +12,10 @@ import {
   ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, buildComboLabel, comboSlotsKey, findDuplicateCombo, maintActiveValues, mirrorModules, normalizeCompartmentCode, parseRuleTargets, type RuleTarget, type SofaPriceTier,
 } from '@2990s/shared';
 import { comboAccessoryChoices, isPriced } from '@2990s/shared/pos/sofa-accessories';
-import { byHeight, comboName, eitherWayRound, hasPrice, ownTier, pricedTiers, pricesAt, sellsInstead, withoutTier, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
+import { byHeight, comboName, eitherWayRound, hasPrice, ownTier, pricedTiers, pricesAt, withoutTier, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
 import { seatInches } from '@2990s/shared/pos/sofa-offer';
 import { orderAddonAmount as rateOf, orderAddonCharge } from '@2990s/shared/pos/order-addons';
-import { SOFA_TIER_NAME } from '@2990s/shared/pos/sofa-price-tiers';
-import { sofaComboCharges, type ComboPriceRow, type SkuPriceRow } from '@2990s/shared/pos/sofa-tier-charges';
+import { SOFA_TIER_NAME, comboTierPricesToSave } from '@2990s/shared/pos/sofa-price-tiers';
 import type { SpecialAddonRow } from '@2990s/shared/pos/catalogue';
 import { z } from 'zod';
 import { COMBOS, comboRows, comboVersions, maintenance, specialAddons, type ComboWire } from './catalogue';
@@ -28,7 +27,7 @@ import { comboAmong, compartmentIn, pickCombo, productModels, readTargets, sayTa
 
 /* ── sofas and their combos ───────────────────────────────────────────────── */
 
-interface Sku extends SkuPriceRow { id: string; name: string; model_id: string | null; status: string }
+interface Sku { id: string; code: string; name: string; base_model: string | null; model_id: string | null; status: string; sell_price_sen: number | null }
 const skusOf = async (k: Kit, category: string): Promise<Sku[]> => (await k.houzs<{ products?: Sku[] }>(`/mfg-products?category=${category}`)).products ?? [];
 interface Sofa { base: string; name: string; sizes: string[]; model: Model | undefined }
 interface Combos { sofas: Sofa[]; skus: Sku[]; models: Model[]; combos: ComboWire[]; pieces: Sku[] }
@@ -65,10 +64,10 @@ function ownLabel(all: Combos, modules: string[][], pieces: Pieces): string | nu
 
 /* ── its prices ───────────────────────────────────────────────────────────── */
 
-const LEVEL = { 'Price 1': 'PRICE_1', 'Price 2': 'PRICE_2', 'Price 3': 'PRICE_3', 'Price 4': 'PRICE_4' } as const satisfies Record<string, SofaPriceTier>;
-const levelArg = z.enum(['Price 1', 'Price 2', 'Price 3', 'Price 4']).optional()
-  .describe('Which fabrics it is for: Price 2 ordinary fabrics, Price 3 half leather (HL), Price 4 full leather (FL). Price 2 if left out');
-type Level = keyof typeof LEVEL;
+const LEVELS = SOFA_PRICE_TIERS.map((t) => SOFA_TIER_NAME[t]) as [string, ...string[]];
+const levelCalled = (n: string | undefined): SofaPriceTier => SOFA_PRICE_TIERS.find((t) => SOFA_TIER_NAME[t] === n) ?? ORDINARY_SOFA_TIER;
+const WHICH = 'Price 1 cheaper than ordinary fabrics, Price 2 ordinary fabrics, Price 3 half leather (HL), Price 4 half thick (HTL), Price 5 full (FL), Price 6 full thick leather (FTL)';
+const levelArg = z.enum(LEVELS).optional().describe(`Which fabrics it is for: ${WHICH}. Price 2 if left out`);
 const priceArg = z.object({
   seat_size: words(20, 'e.g. "28". Every size the sofa comes in if left out').optional(), price_level: levelArg,
   price_rm: ringgit('The selling price of the set').min(1).optional(), pwp_price_rm: ringgit('Its price with a PWP voucher').optional(),
@@ -93,7 +92,7 @@ function sizesMeant(sofa: Sofa, asked: string | undefined, grid: Grid): string[]
 function setPrices(sofa: Sofa, grid: Grid, asked: Array<z.infer<typeof priceArg>>): void {
   for (const p of asked) {
     if (p.price_rm === undefined && p.pwp_price_rm === undefined) throw new Refusal('Each entry of prices needs a price_rm, a pwp_price_rm, or both.');
-    const at = grid[LEVEL[p.price_level ?? 'Price 2']];
+    const at = grid[levelCalled(p.price_level)];
     for (const h of sizesMeant(sofa, p.seat_size, grid)) {
       if (p.price_rm !== undefined) at.selling[h] = sen(p.price_rm);
       if (p.pwp_price_rm !== undefined) at.pwp[h] = sen(p.pwp_price_rm);
@@ -107,20 +106,17 @@ const priceLines = (was: Grid | null, now: Grid): Line[] => SOFA_PRICE_TIERS.fla
 /** Prices as a save sends them: the row's own tier by itself, the others beside it. */
 const priceBody = (own: SofaPriceTier, g: Grid) => ({
   sellingPricesByHeight: g[own].selling, pwpPricesByHeight: g[own].pwp,
-  tierPrices: Object.fromEntries(SOFA_PRICE_TIERS.filter((t) => t !== own).map((t) => [t, { sellingPricesByHeight: g[t].selling, pwpPricesByHeight: g[t].pwp }])),
+  tierPrices: comboTierPricesToSave(Object.fromEntries(SOFA_PRICE_TIERS.map((t) => [t, { sellingPricesByHeight: g[t].selling, pwpPricesByHeight: g[t].pwp }])), own),
 });
 const sellsAnywhere = (g: Grid): boolean => SOFA_PRICE_TIERS.some((t) => hasPrice(g[t].selling));
 
-/** A combo's facts for a person: its prices, and where asked for, what it sells at in fabrics it has no price for. */
-function comboFacts(all: Combos, sofa: Sofa, c: ComboWire, charged?: (c: ComboPriceRow, h: string, t: SofaPriceTier) => number | null): Record<string, unknown> {
-  const sizes = [...new Set([...sofa.sizes, ...SOFA_PRICE_TIERS.flatMap((t) => Object.entries(pricesAt(c, t).selling ?? {}).flatMap(([h, v]) => (v == null ? [] : [h])))])].sort(byHeight);
+/** A combo's facts for a person: its prices, and the fabrics it is not sold in as a set. */
+function comboFacts(all: Combos, c: ComboWire): Record<string, unknown> {
   const grid = (of: 'selling' | 'pwp') => filled(Object.fromEntries(pricedTiers(c).map((t) => [SOFA_TIER_NAME[t], sayPrices(pricesAt(c, t)[of])])));
-  const other = charged && filled(Object.fromEntries(SOFA_PRICE_TIERS.filter((t) => !hasPrice(pricesAt(c, t).selling))
-    .map((t) => [SOFA_TIER_NAME[t], sayPrices(Object.fromEntries(sizes.map((h) => [h, charged(c as ComboPriceRow, h, t)])))])));
   const pwp = grid('pwp');
   return filled({
     name: comboName(c), compartments: comboName(c) === buildComboLabel(c.modules) ? '' : buildComboLabel(c.modules), includes: sayPieces(all, c.accessories), prices: grid('selling'),
-    prices_with_a_pwp_voucher: Object.keys(pwp).length ? pwp : '', without_a_price_of_its_own_it_sells_at: other && Object.keys(other).length ? other : '', starts_on: c.effectiveFrom, notes: c.notes,
+    prices_with_a_pwp_voucher: Object.keys(pwp).length ? pwp : '', no_price_so_not_sold_as_a_set_at: SOFA_PRICE_TIERS.filter((t) => !hasPrice(pricesAt(c, t).selling)).map((t) => SOFA_TIER_NAME[t]).join(', '), starts_on: c.effectiveFrom, notes: c.notes,
   });
 }
 /** Rules that name a combo hold on to the version it had: they stop covering it once it is saved again or deleted. */
@@ -136,8 +132,8 @@ const LATER = 'It does not show in Combo Pricing before that day.';
 const SETS: Tool[] = [
   read({
     name: 'combo_prices', title: 'See combo prices', area: 'Prices', who: MAINTAIN, may: opensMaintain,
-    about: 'The sofa combos: what each is made of and its price at each seat size, for each kind of fabric (Price 1 to 4) and with a PWP voucher.',
-    hint: 'Name a sofa to see what its combos sell at in fabrics they have no price for. Name one combo too for its history.',
+    about: 'The sofa combos: what each is made of and its price at each seat size, for each kind of fabric (Price 1 to 6) and with a PWP voucher.',
+    hint: 'In fabrics it has no price for, a combo is not a set: each piece is charged by itself. Name one combo too for its history.',
     args: { product: name('Only this sofa').optional(), combo: name('Only this combo, by its name').optional() },
     run: async (k, a) => {
       const all = await combosOf(k);
@@ -147,14 +143,13 @@ const SETS: Tool[] = [
         const { c } = comboOf(all, sofa, a.combo);
         const versions = await comboVersions(k, c);
         return {
-          sofa: sofa.name, ...comboFacts(all, sofa, c, sofaComboCharges(all.skus, all.combos as ComboPriceRow[])),
+          sofa: sofa.name, ...comboFacts(all, c),
           history: versions.map((v) => filled({ starts_on: v.effectiveFrom, saved_on: v.createdAt && dayOf(v.createdAt), deleted: v.deletedAt ? 'Deleted' : '', ...Object.fromEntries(pricedTiers(v).map((t) => [SOFA_TIER_NAME[t], sayPrices(pricesAt(v, t).selling)])), notes: v.notes })),
         };
       }
-      const charged = sofa ? sofaComboCharges(all.skus, all.combos as ComboPriceRow[]) : undefined;
       return {
         total: all.combos.filter((c) => !sofa || c.baseModel === sofa.base).length,
-        sofas: (sofa ? [sofa] : all.sofas).map((s) => ({ sofa: s.name, combos: all.combos.filter((c) => c.baseModel === s.base).map((c) => comboFacts(all, s, c, charged)) })).filter((s) => sofa || s.combos.length),
+        sofas: (sofa ? [sofa] : all.sofas).map((s) => ({ sofa: s.name, combos: all.combos.filter((c) => c.baseModel === s.base).map((c) => comboFacts(all, c)) })).filter((s) => sofa || s.combos.length),
       };
     },
   }),
@@ -217,7 +212,7 @@ const SETS: Tool[] = [
   change({
     name: 'edit_combo', title: 'Change a combo\'s prices', area: 'Prices', who: MAINTAIN, may: opensMaintain,
     about: 'Changes a combo\'s prices, name, notes or the day it starts. What is not named stays as it is.',
-    hint: 'In a fabric it has no price for, a combo sells at its nearest cheaper price: see combo_prices.',
+    hint: 'In fabrics it has no price for, a combo is not sold as a set: see combo_prices.',
     args: {
       product: name('The sofa, by its name'), combo: name('The combo, by its name'), prices: z.array(priceArg).max(60).optional(), take_off: z.array(blankArg).max(60).optional().describe('Prices to leave blank'),
       new_name: words(200, 'Send "" for its compartments').optional(), notes: words(2000).optional(), starts_on: day('The first day these prices sell').optional(),
@@ -230,7 +225,7 @@ const SETS: Tool[] = [
       const was = gridOf(c);
       const now = gridOf(c);
       for (const b of a.take_off ?? []) {
-        const at = now[LEVEL[b.price_level ?? 'Price 2']];
+        const at = now[levelCalled(b.price_level)];
         const sizes = b.seat_size ? sizesMeant(sofa, b.seat_size, was) : [...new Set([...Object.keys(at.selling), ...Object.keys(at.pwp)])];
         for (const h of sizes) { if (b.what !== 'the PWP price') at.selling[h] = null; if (b.what !== 'the price') at.pwp[h] = null; }
       }
@@ -254,7 +249,7 @@ const SETS: Tool[] = [
     name: 'delete_combo', title: 'Delete a combo or one of its prices', area: 'Prices', who: MAINTAIN, may: opensMaintain, removes: true,
     about: 'Stops selling a combo, or takes away only its price for one kind of fabric, or takes back the prices set to start on a later day.',
     args: {
-      product: name('The sofa, by its name'), combo: name('The combo, by its name'), only_price_level: levelArg.describe('Take away only this price: Price 2 for ordinary fabrics, Price 3 half leather, Price 4 full leather. The whole combo if left out'),
+      product: name('The sofa, by its name'), combo: name('The combo, by its name'), only_price_level: levelArg.describe(`Take away only this price: ${WHICH}. The whole combo if left out`),
       only_prices_from: day('Take back only the prices set to start on this later day. The combo goes on selling as it does now').optional(),
     },
     plan: async (k, a) => {
@@ -262,7 +257,7 @@ const SETS: Tool[] = [
       const sofa = pickSofa(all, a.product);
       const { c, called } = comboOf(all, sofa, a.combo);
       const tiers = pricedTiers(c);
-      const tier = a.only_price_level && LEVEL[a.only_price_level as Level];
+      const tier = a.only_price_level && levelCalled(a.only_price_level);
       const says = (t: SofaPriceTier, of = c): string => [sayPrices(pricesAt(of, t).selling), sayPrices(pricesAt(of, t).pwp) && `with a PWP voucher ${sayPrices(pricesAt(of, t).pwp)}`].filter(Boolean).join('; ');
       if (a.only_prices_from) {
         if (tier) throw new Refusal('Prices that wait for a later day are taken back whole. Leave only_price_level out.');
@@ -282,11 +277,10 @@ const SETS: Tool[] = [
         canBeSaved(c, called);
         const left = withoutTier(c, tier);
         if (!tiers.some((t) => t !== tier && hasPrice(pricesAt(left, t).selling))) throw new Refusal(`${SOFA_TIER_NAME[tier]} is the only price it sells at, so the combo goes with it. Leave only_price_level out to delete the combo.`);
-        const next = sellsInstead(left as ComboPriceRow, tier, sofaComboCharges(all.skus, [left as ComboPriceRow]));
         return {
           title: `Delete a price of the combo ${called} of ${sofa.name}`, lines: [{ what: SOFA_TIER_NAME[tier], from: says(tier), to: '' }],
-          note: notes(`Its ${tiers.filter((t) => t !== tier).map((t) => SOFA_TIER_NAME[t]).join(' and ')} ${tiers.length > 2 ? 'stay' : 'stays'}.`, next ? `${SOFA_TIER_NAME[tier]} fabrics then sell at its ${SOFA_TIER_NAME[next]}.` : `${SOFA_TIER_NAME[tier]} fabrics then pay for each piece by itself${tier === ORDINARY_SOFA_TIER ? ', and so does a sofa with no fabric chosen yet' : ''}.`, await comingAfter(k, c, c.effectiveFrom), rules),
-          calls: [{ to: 'houzs', method: 'PUT', path: `${COMBOS}/${c.id}`, body: { pricesByHeight: c.pricesByHeight ?? {}, sellingPricesByHeight: left.sellingPricesByHeight, pwpPricesByHeight: left.pwpPricesByHeight ?? {}, tierPrices: left.tierPrices, label: c.label, effectiveFrom: c.effectiveFrom, notes: c.notes || null } }],
+          note: notes(`Its ${tiers.filter((t) => t !== tier).map((t) => SOFA_TIER_NAME[t]).join(' and ')} ${tiers.length > 2 ? 'stay' : 'stays'}.`, `${SOFA_TIER_NAME[tier]} fabrics then pay for each piece by itself${tier === ORDINARY_SOFA_TIER ? ', and so does a sofa with no fabric chosen yet' : ''}. A piece with no price there is then not sold.`, await comingAfter(k, c, c.effectiveFrom), rules),
+          calls: [{ to: 'houzs', method: 'PUT', path: `${COMBOS}/${c.id}`, body: { pricesByHeight: c.pricesByHeight ?? {}, sellingPricesByHeight: left.sellingPricesByHeight, pwpPricesByHeight: left.pwpPricesByHeight ?? {}, tierPrices: comboTierPricesToSave(left.tierPrices, c.tier), label: c.label, effectiveFrom: c.effectiveFrom, notes: c.notes || null } }],
         };
       }
       return {

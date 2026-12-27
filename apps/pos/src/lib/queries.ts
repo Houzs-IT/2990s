@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { representativeArtCode } from '@2990s/shared/sofa-build';
 import {
-  MFG_SIZE_CODE_TO_LIB, bedframeOptionsOf, modelOf, sizesOf, sofaLegsOf, sofaModelOf,
+  MFG_SIZE_CODE_TO_LIB, bedframeOptionsOf, levelsOf, modelOf, sizesOf, sofaLegsOf, sofaModelOf,
   type BedframeOptionRow, type FabricColourRow, type FabricLibraryRow, type MfgAllowedOptions, type MfgCatalogApiRow, type MfgCatalogCategory, type ProductSizeRow,
   type SofaCompartmentRow, type SofaLegOption, type SofaModelData, type SpecialAddonCompartmentPrice, type SpecialAddonGroup, type SpecialAddonRow,
 } from '@2990s/shared/pos/catalogue';
@@ -491,6 +491,10 @@ export interface ProductFabricRow {
   surcharge: number;
 }
 
+/** Tells Houzs this page knows all six levels. Without it, thick leather is sent as the
+ *  thin one's level, which is what a page from before there were six can price. */
+const SIX_LEVELS = '?priceLevels=6';
+
 // Global fabric collection (active only) — drives the POS swatch palette.
 export const useFabricLibrary = () =>
   useQuery({
@@ -498,7 +502,7 @@ export const useFabricLibrary = () =>
     queryFn: async (): Promise<FabricLibraryRow[]> => {
       // Houzs GET /fabric-library → { fabrics: FabricLibraryRow[] } (camelCase).
       // Endpoint returns the full library; keep the active-only + sorted slice.
-      const { fabrics } = await authedFetch<{ fabrics: FabricLibraryRow[] }>('/fabric-library');
+      const { fabrics } = await authedFetch<{ fabrics: FabricLibraryRow[] }>(`/fabric-library${SIX_LEVELS}`);
       return (fabrics ?? [])
         .filter((r) => r.active)
         .sort((a, b) => a.sortOrder - b.sortOrder)
@@ -506,7 +510,7 @@ export const useFabricLibrary = () =>
           id: r.id, label: r.label, tier: r.tier, defaultSurcharge: r.defaultSurcharge,
           active: r.active, sortOrder: r.sortOrder,
           sofaTier: r.sofaTier ?? null, bedframeTier: r.bedframeTier ?? null,
-          sofaPriceTier: r.sofaPriceTier ?? null,
+          sofaPriceTier: r.sofaPriceTier ?? null, bedframePriceTier: r.bedframePriceTier ?? null,
         }));
     },
   });
@@ -518,13 +522,13 @@ export const useFabricColours = () =>
     queryFn: async (): Promise<FabricColourRow[]> => {
       // Houzs GET /fabric-colours → { colours: FabricColourRow[] } (camelCase).
       // Keep the active-only + sorted slice the picker expects.
-      const { colours } = await authedFetch<{ colours: FabricColourRow[] }>('/fabric-colours');
+      const { colours } = await authedFetch<{ colours: FabricColourRow[] }>(`/fabric-colours${SIX_LEVELS}`);
       return (colours ?? [])
         .filter((r) => r.active)
         .sort((a, b) => a.sortOrder - b.sortOrder)
         .map((r) => ({
           fabricId: r.fabricId, colourId: r.colourId, label: r.label,
-          cardName: r.cardName ?? null, sofaPriceTier: r.sofaPriceTier ?? null,
+          cardName: r.cardName ?? null, sofaPriceTier: r.sofaPriceTier ?? null, bedframePriceTier: r.bedframePriceTier ?? null,
           swatchHex: r.swatchHex, active: r.active, sortOrder: r.sortOrder,
         }));
     },
@@ -798,6 +802,7 @@ export const useProductSizes = (productId: string | undefined) => {
             // SELLING price only (#625 cost strip — no base_price_sen fallback).
             price: mfgRow.sell_price_sen != null ? Math.round(mfgRow.sell_price_sen / 100) : 0,
             pwpPrice: mfgRow.pwp_price_sen ? Math.round(mfgRow.pwp_price_sen / 100) : null,
+            ...(mfgRow.category === 'BEDFRAME' ? { levels: levelsOf(mfgRow) } : {}),
           }];
         }
 

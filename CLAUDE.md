@@ -1173,47 +1173,72 @@ RM 800 on a sofa with a corner. Products › Special Add-ons › an add-on with 
   Houzs's office SO editor (`SoLineCard`) previews a split module line at the base — the
   server's figure for that line too; office users type their price anyway.
 
-## Sofa price by fabric — Price 1–4 (2026-12-25)
+## Price levels P1 to P6 — sofas and bedframes, by the fabric (2026-12-27)
 
-Owner 2026-12-25: a sofa has a selling price of its own for each fabric tier (ordinary
-fabric, HL half leather, FL full leather), and the fabric chosen decides which one the
-whole sofa sells at. What was called Fabric Pricing is now the **Fabric Add-on**: an amount
-on top of that price, with levels of its own (No add-on / Add-on A / Add-on B).
+Owner 2026-12-25, and 12-27 for the thick leathers and the bedframes: a sofa and a bedframe
+have a selling price for each level of fabric, and the fabric chosen decides which one the
+whole piece sells at. The **Fabric Add-on** is an amount on top of that price, with levels
+of its own (No add-on / Add-on A / Add-on B).
 
-- 🔑 **Price 2 is the ordinary price** (owner 2026-12-25, `ORDINARY_SOFA_TIER`): ordinary
-  fabrics are P2, so every usual price is entered there. They were at P1 until that evening,
-  when Houzs's migration `20261225T2100` moved 2990's modules and combos over; no price
-  changed. P1 is only for a fabric set to Price 1 that sells for less.
-- 🔑 **Three fields on a fabric look alike.** `scm.fabric_trackings.pos_sofa_price_tier` =
-  the price it SELLS at, set in Products › Fabrics › Sofa price (one colour or a whole
-  series). `sofa_price_tier` beside it is Houzs's COST tier: neither side may move the
-  other's price (ruling 2026-09-26); a fabric nobody set on the POS follows it.
-  `fabric_library.sofa_tier` is only the add-on's level, still stored as `PRICE_1`–`3`.
-- The prices: modules in SKU Master under the TIER toggle (`seat_height_prices`
-  `sellingPriceSen` per height + tier); combos in Combo Pricing (`tier_prices` on the
-  combo's own row: vouchers, gifts and delivery rules name a combo by its id, so a tier is
-  never a second row).
-- **Combo Pricing keeps the tiers apart** (owner 2026-12-25: with 8212's set priced at P2
-  only, its card was on P1 too, and deleting it there took the P2 price). A tier lists the
-  combos it sells, at their own price or, in grey, the one they sell at there; the others get
-  one line. The bin shows only where the tier has a price of its own, and deletes that price,
+| Shown | For | Stored as |
+|---|---|---|
+| P1 | a fabric that sells for less than the ordinary ones | `PRICE_1` |
+| P2 | ordinary fabric, and a line with no fabric yet (`ORDINARY_SOFA_TIER`) | `PRICE_2` |
+| P3 (HL) | half leather | `PRICE_3` |
+| P4 (HTL) | half thick leather | `PRICE_HTL` |
+| P5 (FL) | full leather | `PRICE_4` |
+| P6 (FTL) | full thick leather | `PRICE_FTL` |
+
+- 🔑 **`PRICE_4` is P5.** Full leather was P4 for two days, until half thick came in between.
+  Prices, fabrics and orders already carried the code, so it stayed and only the name moved:
+  an old order can't turn into half thick. Take the order and the names from
+  `SOFA_PRICE_TIERS` and `SOFA_TIER_NAME`, never from the number in the code. "P4" in Houzs
+  ERP is its COST tier for full leather, another thing.
+- 🔑 **A blank price is not for sale** (owner 2026-12-27; until then it was the next cheaper
+  level's). A level reads its own prices only: modules, sets and bedframes alike. What has
+  none is not offered. The one exception is a compartment of a set that has a price at that
+  level and seat size: it shows "Only sold in a set", and can be added once the set is
+  complete (`pos/sofa-offer.ts`). A module priced on its other hand counts as priced. When
+  the fabric changes after the pieces were laid out, the screen names the ones with no price.
+  Houzs refuses the order by the same rule (409 `not_priced`; its `reason` is what the
+  salesperson reads), never at RM 0.
+- 🔑 **Four fields on a fabric look alike.** `scm.fabric_trackings.pos_sofa_price_tier` and
+  `pos_bedframe_price_tier` are the levels it SELLS at, set in Products › Fabrics (one colour
+  or a whole series). They are apart because the two are sometimes sold at different ones; a
+  bedframe level nobody set follows the sofa's. `sofa_price_tier` and `bedframe_price_tier`
+  beside them are Houzs's COST tiers: neither side may move the other's price (ruling
+  2026-09-26). `fabric_library.sofa_tier` is only the add-on's level.
+- **Where a price is kept.** A module: `seat_height_prices[].sellingPriceSen` per height and
+  level. A combo: its own row's `tier_prices` (vouchers, gifts and delivery rules name a combo
+  by its id, so a level is never a second row). A bedframe: `sell_price_sen` and
+  `pwp_price_sen` are P2, the other levels are in `mfg_products.pos_tier_prices`. Not in
+  `seat_height_prices`: Houzs's cost is in there too, and a cost writer erased 193 of our
+  prices from it on 2026-09-16.
+- **Combo Pricing keeps the levels apart** (owner 2026-12-25: with 8212's set priced at P2
+  only, its card was on P1 too, and deleting it there took the P2 price). A level lists the
+  combos it has a price for, and the others in one line. The bin deletes that level's price,
   saved as an edit is. The whole combo goes with its last price or on request, and then EVERY
   version is retired (`useDeleteSofaCombo`): Houzs's DELETE retires one, and the one before
   it went back on sale.
-- 🔑 **The rule** (`sofaTierWalk` + `groupPrice`, the same in Houzs's copies): the fabric's
-  own tier, else each cheaper one, never a dearer one. A blank P1 has nothing cheaper, so it
-  is P2's, module by module and height by height. A module with a price at a nearer tier
-  can't join a cheaper tier's combo, so a leather sofa is never sold at the ordinary combo
-  price. Colour KIV = the series' dearest colour. No fabric yet ("Confirm later" included),
-  or one with no tier = P2.
-- The grey figures in SKU Master and Combo Pricing are the engine's answer for a blank cell
-  (`lib/products/sofa-tier-charges.ts`), not a guess: keep them that way.
-- An order line keeps the tier it was sold at (`variants.sofaPriceTier`, written by Houzs;
-  absent = Price 2, or a line from before the move). A new fabric in My Orders moves the sofa
-  by the difference between today's prices at the two tiers, and not at all within one tier
-  (`lib/sofa-fabric-change.ts` shows what Houzs's `tbc-update` books). Read the tier of a
-  chosen fabric live (`sofaTierOfFabric`); never store it in the cart.
-- Bedframes have no price per tier: only the add-on.
+- **Import prices** (SKU Master) reads back what Export SKUs writes (`lib/products/skus-csv.ts`):
+  a blank cell stays as it is, 0 takes the price away. A file from before, with a "P4" column,
+  is refused whole.
+- Colour KIV = the dearest level among the series' colours. An order line keeps the level it
+  was sold at (`variants.sofaPriceTier` / `bedframePriceTier`, written by Houzs; absent = P2).
+  A new fabric in My Orders moves the line by the difference between today's prices at the two
+  levels, and not at all within one; with no price at either it is refused
+  (`pos/sofa-fabric-change.ts` shows what Houzs's `tbc-update` books). Read the level of a
+  chosen fabric live (`sofaTierOfFabric`, `bedframeTierOfFabric`); never store it in the cart.
+- 🔑 **The POS asks for the fabric lists with `?priceLevels=6`** (`/fabric-library`, `/fabric-colours`). A page
+  that does not ask is one from before 2026-12-27, which knows four levels: Houzs tells it half leather for half
+  thick and full leather for full thick. The order is priced at the real level all the same, so without the flag a
+  thick leather shows the thinner one's price and Houzs answers with drift.
+- **Houzs's retail-price lock and its sentinel do not watch `pos_tier_prices`.** No cost writer touches that
+  column; each change is in `scm.master_price_history` as `pos_tier_selling:<level>` or `pos_tier_pwp:<level>`.
+- ⚠️ **A reward bedframe** moves between its PWP prices when its fabric changes level, and one redeemed free under
+  a promo code stays free. Two gaps, left because every bedframe fabric was at P2 on 2026-12-27: Houzs takes "free"
+  to mean the SKU has no PWP price today at the level it was sold at, and the tablet does not know a promo code from
+  a PWP one, so it says "no PWP price" for the free one and does not send the change.
 
 ## Sofa combos — the POS's own table inside Houzs (since 2026-09-26)
 
@@ -1244,7 +1269,7 @@ so selling = cost) overrode ours on the tablet, because the newest
   `00000000-0000-4000-8000-000000000001` ("Houzs ERP") for EVERY writer since
   late July, POS included. It cannot answer "who did it" — use the audit table.
 - A combo row is always `tier = PRICE_2`; its other prices are in `tier_prices` on the same
-  row (since 2026-12-25, see "Sofa price by fabric"). A list read without
+  row (since 2026-12-25, see "Price levels"). A list read without
   `ordinaryTier=PRICE_2` is a POS build from before that, and gets them under Price 1 too.
 - **One form, two places** (owner 2026-12-25): New combo and the canvas's Add to Combo
   Price are both `ComposerModal` (`SofaComboTab.tsx`); the canvas passes its sofa as `draft`.
@@ -1304,9 +1329,8 @@ cost-only entries. Hence "the schedule row saved, the catalogue kept serving
 null": both halves were true and there was no contradiction to explain.
 
 **So: to price an unpriced module, use OUR POS `/products` grid, not the Houzs
-one.** Write it under P2, which every other tier falls back to while its own is blank
-(`sofaModulePriceBookFromSkus`); it is live to the catalogue within the 30s refetch. Untested end-to-end at the time of
-writing — price one module and read it back before doing all 62.
+one.** Write it under P2 for ordinary fabrics, and at every other level its fabrics are on:
+since 2026-12-27 no level falls back to another (see "Price levels").
 
 (We also DO have Houzs repo access now; the clone is at `Desktop/HouzsERP/Houzs-ERP`.
 See the `sofa-build.ts` section for the diff hazard that comes with it.)
@@ -1333,10 +1357,10 @@ trustworthy. Don't rebuild the table without deciding who owns retiring it.
 module went out at RM 0 for it, an accepted defect since 2026-08-14: a custom
 Telluc really booked two sofas at RM 0 plus delivery. Owner's rule: a compartment
 on in Modular shows in the Custom build only when it has a selling price at the
-chosen **seat size**, or is part of a combo priced there; then it reads TBC.
+chosen **seat size**, or is part of a combo priced there; then it reads "Only sold in a set".
 - 🔑 **By seat size, not by compartment.** 9081 has 30" and 36" on with everything
-  ticked; at 36" only its 2S is priced, so 36" offers only the 2S. And in the chosen
-  fabric: its own Price 1-4, else the nearest cheaper, as the total is priced.
+  ticked; at 36" only its 2S is priced, so 36" offers only the 2S. And at the level of
+  the chosen fabric only.
 - 🔑 **Every question goes to the engine** (`computeSofaPrice`, `pickComboMatch`),
   never to a second set of rules, so what shows and what is charged cannot differ: a
   price on the other hand counts, a deleted or future combo does not. A combo counts
@@ -1344,15 +1368,15 @@ chosen **seat size**, or is part of a combo priced there; then it reads TBC.
   the canvas can draw, and its accessories can be added (an exchange and Add to this
   order cannot add any).
 - **A build with a module nothing charges for cannot be added**, from the Custom
-  build or a Quick Pick, and says which one. That stops TBC pieces laid out as no
-  combo, and modules left on the canvas after a change of seat size. The
-  auto-convert never rewrites a sofa into such a module.
+  build or a Quick Pick, and says which one, or what the set still needs. That stops
+  set-only pieces laid out as no combo, and modules left on the canvas after a change of
+  seat size or fabric. The auto-convert never rewrites a sofa into such a module.
 - **To bring a hidden compartment back**, price it at that seat size in SKU Master, or
   make the combo in Products › Combo Pricing › New combo. The canvas's own Add to
   Combo Price only has what the canvas offers.
 - Marketing's Build components is not filtered: it buys, it does not sell.
-- ⚠️ The tablet only. For a client price of 0 Houzs still keeps its own (also zero)
-  recompute, so an order sent another way can book at RM 0.
+- Since 2026-12-27 Houzs refuses such a sofa too (409 `not_priced`), and a bedframe with no
+  price at its fabric's level. An order sent another way can't book them at RM 0 any more.
 
 ⚠️ **We still don't know WHY Houzs values those builds higher.** 2990's own
 `loadModelSofaModulePrices` (`mfg-pricing-recompute.ts:651`) reads the *same*

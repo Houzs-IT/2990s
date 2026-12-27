@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeSofaQuickPickLayout, priceSofaQuickPickLayout, resolveSofaQuickPickLayout, sofaTierExtras } from './sofa-quick-pick-layout';
 import type { PlacedAccessory, SofaAccessoryOption } from './sofa-accessories';
-import { groupSofas, type Cell, type SofaProductPricing } from '@2990s/shared';
+import { groupSofas, SOFA_PRICE_TIERS, type Cell, type SofaProductPricing } from '@2990s/shared';
 import { accessoryLines } from './sofa-accessories';
 import { cellsFromComboModules } from './sofa-combo-cells';
 
@@ -113,9 +113,9 @@ describe('saved Quick Pick accessory layout', () => {
     const priced = (codes: string[]): SofaProductPricing => ({
       compartments: codes.map((compartmentId) => ({ compartmentId, active: true, priceSen: 99_000 })), bundles: [], reclinerUpgradeSen: 0, combos: [],
     });
-    expect(priceSofaQuickPickLayout(pick, '24', priced(['1NA']), options)).toMatchObject({ totalSen: 99_000, uncharged: ['1A(LHF)', '1A(RHF)'] });
+    expect(priceSofaQuickPickLayout(pick, '24', priced(['1NA']), options)).toMatchObject({ totalSen: 99_000, unsold: [{ code: '1A(LHF)' }, { code: '1A(RHF)' }] });
     // One hand priced prices the other.
-    expect(priceSofaQuickPickLayout(pick, '24', priced(['1NA', '1A(LHF)']), options)).toMatchObject({ totalSen: 297_000, uncharged: [] });
+    expect(priceSofaQuickPickLayout(pick, '24', priced(['1NA', '1A(LHF)']), options)).toMatchObject({ totalSen: 297_000, unsold: [] });
   });
 
   it('does not grant an accessory-inclusive combo when the saved pick is missing a required piece', () => {
@@ -123,7 +123,7 @@ describe('saved Quick Pick accessory layout', () => {
       { id: 'only-one', modelId: 'back', cellId: 'sofa', slot: 0 },
     ]);
     const price = priceSofaQuickPickLayout(saved, '24', {
-      compartments: [{ compartmentId: '2NA', active: true, priceSen: 100000 }],
+      compartments: [{ compartmentId: '2NA', active: true, priceSen: 100000, tierPricesSen: { PRICE_1: 100000 } }],
       bundles: [], reclinerUpgradeSen: 0, seatUpgradeLabel: null, baseModel: 'SOFA', fabricTier: 'PRICE_1', comboHeight: '24',
       combos: [{ id: 'combo', baseModel: 'SOFA', modules: [['2NA']], accessories: [{ modelId: 'back', qty: 2 }], tier: 'PRICE_1', customerId: null, pricesByHeight: { '24': 90000 }, effectiveFrom: '2020-01-01' }],
     }, options);
@@ -132,29 +132,27 @@ describe('saved Quick Pick accessory layout', () => {
   });
 });
 
-describe('what a dearer fabric adds to a layout (owner 2026-12-25)', () => {
-  // As the price book gives it: a blank Price 1 is the module's Price 2.
-  const pricing = (dearer: Partial<Record<'PRICE_4', number>> = {}, price1 = 100_050): SofaProductPricing => ({
-    compartments: [{ compartmentId: '1NA', active: true, priceSen: price1, tierPricesSen: { PRICE_2: 100_050, ...dearer } }],
-    bundles: [], reclinerUpgradeSen: 0,
+describe('what a fabric of another level does to the price of a layout (owner 2026-12-25)', () => {
+  const pricing = (own: NonNullable<SofaProductPricing['compartments'][number]['tierPricesSen']>): SofaProductPricing => ({
+    compartments: [{ compartmentId: '1NA', active: true, priceSen: 0, tierPricesSen: own }], bundles: [], reclinerUpgradeSen: 0,
   });
-  const each = (layout: Parameters<typeof sofaTierExtras>[0], at: SofaProductPricing) =>
-    (['PRICE_1', 'PRICE_2', 'PRICE_3', 'PRICE_4'] as const).map(sofaTierExtras(layout, '24', at, options));
+  const each = (layout: Parameters<typeof sofaTierExtras>[0], at: SofaProductPricing) => SOFA_PRICE_TIERS.map(sofaTierExtras(layout, '24', at, options));
 
-  it('is the difference from an ordinary one, and nothing at a tier with no price of its own', () => {
-    expect(each({ cells, accessories: [] }, pricing({ PRICE_4: 250_000 }))).toEqual([0, 0, 0, 2_999]);
-    expect(each({ cells, accessories: [] }, pricing({}, 80_050))).toEqual([-400, 0, 0, 0]);
+  it('is the difference from an ordinary one, and no price at a level that has none', () => {
+    expect(each({ cells, accessories: [] }, pricing({ PRICE_1: 80_050, PRICE_2: 100_050, PRICE_4: 250_000 }))).toEqual([-400, 0, 'unsold', 'unsold', 2_999, 'unsold']);
   });
 
-  it('is unknown without a layout only where the Model has its own price', () => {
+  it('cannot be worked out where an ordinary fabric has no price', () => {
+    expect(each({ cells, accessories: [] }, pricing({ PRICE_4: 250_000 }))).toEqual(['unsold', 'unsold', 'unsold', 'unsold', 'varies', 'unsold']);
+  });
+
+  it('without a layout says only which levels the Model sells at', () => {
     const none = { cells: [], accessories: [] };
-    expect(each(none, pricing())).toEqual([0, 0, 0, 0]);
-    expect(each(none, pricing({ PRICE_4: 250_000 }))).toEqual([0, 0, 0, null]);
-    expect(each(none, pricing({}, 80_050))).toEqual([null, 0, 0, 0]);
-    const set = (tierPrices: NonNullable<NonNullable<SofaProductPricing['combos']>[number]['tierPrices']>): SofaProductPricing => ({
-      ...pricing(), combos: [{ id: 'c', baseModel: '', modules: [['1NA']], tier: 'PRICE_2', customerId: null, pricesByHeight: { '24': 90_000 }, tierPrices, effectiveFrom: '2020-01-01' }],
-    });
-    expect(each(none, set({}))).toEqual([0, 0, 0, 0]);
-    expect(each(none, set({ PRICE_1: { pricesByHeight: { '24': 80_000 } }, PRICE_3: { pricesByHeight: { '24': 190_000 } } }))).toEqual([null, 0, null, null]);
+    expect(each(none, pricing({ PRICE_2: 100_050, PRICE_4: 250_000 }))).toEqual(['unsold', 0, 'unsold', 'unsold', 'varies', 'unsold']);
+    const set: SofaProductPricing = {
+      ...pricing({ PRICE_2: 100_050 }),
+      combos: [{ id: 'c', baseModel: '', modules: [['1NA']], tier: 'PRICE_2', customerId: null, pricesByHeight: { '24': 90_000 }, tierPrices: { PRICE_HTL: { pricesByHeight: { '24': 190_000 } } }, effectiveFrom: '2020-01-01' }],
+    };
+    expect(each(none, set)).toEqual(['unsold', 0, 'unsold', 'varies', 'unsold', 'unsold']);
   });
 });

@@ -10,6 +10,7 @@ afterEach(cleanup);
 
 import type { SofaPriceTier } from '@2990s/shared';
 import type { FabricLibraryRow, FabricColourRow, ProductFabricRow } from '../lib/queries';
+import type { FabricPriceChange } from '../lib/sofa-quick-pick-layout';
 
 const LIB: FabricLibraryRow[] = [
   { id: 'fab-cg', label: 'CG', tier: 'standard', defaultSurcharge: 0, active: true, sortOrder: 1, sofaTier: 'PRICE_1', bedframeTier: 'PRICE_1' },
@@ -41,7 +42,7 @@ const ADDON_CFG = { sofaTier2Delta: 125, sofaTier3Delta: 250, bedframeTier2Delta
 
 /* Controlled like the Configurator: the host owns fabricSel so chip taps
    round-trip through onChange / onClear. */
-const Host = ({ onSel, sofaTierExtraRM, grid, stepped }: { onSel?: (s: FabricSelection | null) => void; sofaTierExtraRM?: (tier: SofaPriceTier) => number | null; grid?: boolean; stepped?: boolean }) => {
+const Host = ({ onSel, levelExtraRM, category = 'SOFA', grid, stepped }: { onSel?: (s: FabricSelection | null) => void; levelExtraRM?: (tier: SofaPriceTier) => FabricPriceChange; category?: 'SOFA' | 'BEDFRAME'; grid?: boolean; stepped?: boolean }) => {
   const [sel, setSel] = useState<FabricSelection | null>(null);
   const update = (next: FabricSelection | null) => { setSel(next); onSel?.(next); };
   return (
@@ -51,9 +52,9 @@ const Host = ({ onSel, sofaTierExtraRM, grid, stepped }: { onSel?: (s: FabricSel
       fabricLabel={sel?.fabricLabel ?? null}
       colourId={sel?.colourId ?? null}
       onChange={update}
-      category="SOFA"
+      category={category}
       addonConfig={ADDON_CFG}
-      {...(sofaTierExtraRM ? { sofaTierExtraRM } : {})}
+      {...(levelExtraRM ? { levelExtraRM } : {})}
       optional
       onClear={() => update(null)}
       grid={grid}
@@ -127,18 +128,18 @@ describe('FabricColourPicker — swatch-card names (owner 2026-12-03)', () => {
   });
 });
 
-describe('FabricColourPicker — a sofa priced by its fabric (owner 2026-12-25)', () => {
-  const EXTRA: Record<SofaPriceTier, number | null> = { PRICE_1: 0, PRICE_2: 0, PRICE_3: -200, PRICE_4: 1000 };
+describe('FabricColourPicker — a sofa or a bedframe priced by its fabric (owner 2026-12-25)', () => {
+  const EXTRA: Record<SofaPriceTier, FabricPriceChange> = { PRICE_1: 0, PRICE_2: 0, PRICE_3: -200, PRICE_HTL: 'unsold', PRICE_4: 1000, PRICE_FTL: 'unsold' };
   const chip = (name: RegExp) => screen.getByRole('button', { name });
   const withTiers = (cg: SofaPriceTier | null, ez: Array<SofaPriceTier | null>, run: () => void) => {
     const [cg1, ez3, ez7] = COLOURS;
     Object.assign(cg1!, { sofaPriceTier: cg }); Object.assign(ez3!, { sofaPriceTier: ez[0] }); Object.assign(ez7!, { sofaPriceTier: ez[1] });
-    try { run(); } finally { for (const c of COLOURS) delete c.sofaPriceTier; }
+    try { run(); } finally { for (const c of COLOURS) { delete c.sofaPriceTier; delete c.bedframePriceTier; } }
   };
 
   it('says everything a fabric adds: the add-on and what the sofa itself costs more', () => {
     withTiers('PRICE_4', ['PRICE_4', 'PRICE_3'], () => {
-      render(<Host sofaTierExtraRM={(tier) => EXTRA[tier]} />);
+      render(<Host levelExtraRM={(tier) => EXTRA[tier]} />);
       expect(chip(/^CG/)).toHaveTextContent('+RM 1,000');
       // EZ is a +RM125 add-on; one of its colours is leather, one half leather.
       expect(chip(/^EZ/)).toHaveTextContent('−RM 75 – +RM 1,125');
@@ -149,9 +150,27 @@ describe('FabricColourPicker — a sofa priced by its fabric (owner 2026-12-25)'
 
   it('promises no amount before there is a sofa to work it on', () => {
     withTiers('PRICE_4', ['PRICE_2', 'PRICE_2'], () => {
-      render(<Host sofaTierExtraRM={(tier) => (tier === 'PRICE_4' ? null : 0)} />);
+      render(<Host levelExtraRM={(tier) => (tier === 'PRICE_4' ? 'varies' : 0)} />);
       expect(chip(/^CG/)).toHaveTextContent('Changes the sofa price');
       expect(chip(/^EZ/)).toHaveTextContent('+RM 125');
+    });
+  });
+
+  // Owner 2026-12-27: a blank price is not sold, so the chip says so before it is picked.
+  it('says a fabric has no price, and leaves such a colour out of its series’ range', () => {
+    withTiers('PRICE_HTL', ['PRICE_4', 'PRICE_FTL'], () => {
+      render(<Host levelExtraRM={(tier) => EXTRA[tier]} />);
+      expect(chip(/^CG/)).toHaveTextContent('No price');
+      expect(chip(/^EZ/)).toHaveTextContent('+RM 1,125');
+      expect(chip(/^EZ/)).not.toHaveTextContent('–');
+    });
+  });
+
+  it('goes by the bedframe’s own level of the fabric on a bedframe', () => {
+    withTiers('PRICE_HTL', ['PRICE_2', 'PRICE_2'], () => {
+      Object.assign(COLOURS[0]!, { bedframePriceTier: 'PRICE_4' });
+      render(<Host category="BEDFRAME" levelExtraRM={(tier) => EXTRA[tier]} />);
+      expect(chip(/^CG/)).toHaveTextContent('+RM 1,000');
     });
   });
 });

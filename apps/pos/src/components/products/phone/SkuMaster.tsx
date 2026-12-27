@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { MoreHorizontal } from 'lucide-react';
 import { ORDINARY_SOFA_TIER } from '@2990s/shared';
-import { exportSkusCsv, skusCsvFile } from '../../../lib/products/export-skus';
+import { exportSkusCsv, skusCsvFile } from '../../../lib/products/skus-csv';
 import { isSingleSkuCategory, productCategoryLabel } from '../../../lib/products/product-categories';
 import { findSkus, shownProducts, type Product } from '../../../lib/products/products-list';
 import { seatSizesOf } from '../../../lib/products/seat-sizes';
@@ -12,11 +12,13 @@ import { moduleCodeOf } from '../../../lib/products/sku-prices';
 import { sofaModuleCharges } from '../../../lib/products/sofa-tier-charges';
 import { useAllAddons } from '../../../lib/queries';
 import { serverWords } from '../../../lib/server-words';
+import { hasLevels } from '../../../lib/sofa-price-tiers';
 import { HeaderButton } from '../../phone/HeaderButton';
 import { MessageProvider, useMessage } from '../../phone/Message';
 import { PhoneHeader } from '../../phone/PhoneHeader';
 import { ListTitle } from '../../phone/RowList';
 import { Window } from '../../phone/Window';
+import { ImportPrices } from '../ImportPrices';
 import { writeRm, writeSen } from './BigPrice';
 import { ListHead, ListNote, MenuNote, MenuRow, Page, ProductLine, ViewOnly, productAddress, useBack, useListFilter, type FilterChip, type PhonePageProps } from './parts';
 import { useProducts } from './products-to-check';
@@ -39,11 +41,11 @@ function SkuList({ readonly }: PhonePageProps) {
   const navigate = useNavigate();
   const back = useBack('/products');
   const filter = useListFilter();
-  const { products, prices, error } = useProducts();
+  const { products, prices, old, error } = useProducts();
   const addons = useAllAddons().data;
   const sizes = useSizeWords();
   const saver = useSaver();
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState<'menu' | 'import' | 'saving' | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
 
   // A Model whose SKUs were never made has no price to show.
@@ -61,8 +63,8 @@ function SkuList({ readonly }: PhonePageProps) {
     ...categories.map((c) => ({ value: c, label: productCategoryLabel(c), count: list!.filter((p) => p.category === c).length })),
   ];
 
-  /** Only a sofa has more to its price than one window shows. */
-  const oneSku = (p: Product) => (p.category !== 'SOFA' && p.skus.length === 1 ? p.skus[0]! : null);
+  /** Only a sofa and a bedframe have more to their price than one window shows. */
+  const oneSku = (p: Product) => (!hasLevels(p.category) && p.skus.length === 1 ? p.skus[0]! : null);
 
   const productLine = (p: Product) => {
     const price = prices?.get(p.id);
@@ -96,7 +98,7 @@ function SkuList({ readonly }: PhonePageProps) {
         sub={sku.code}
         value={sen.length ? writeRange([Math.min(...sen), Math.max(...sen)]) : readonly ? 'No price' : 'Set price'}
         tone={sen.length ? 'ink' : readonly ? 'muted' : 'burnt'}
-        onClick={p.category === 'SOFA' || readonly ? () => void navigate(productAddress('sku', p.id)) : () => setAsking(sku.id)}
+        onClick={hasLevels(p.category) || readonly ? () => void navigate(productAddress('sku', p.id)) : () => setAsking(sku.id)}
       />
     );
   };
@@ -106,7 +108,7 @@ function SkuList({ readonly }: PhonePageProps) {
     <>
       <PhoneHeader title="SKU Master" back={back} backLabel="Back to Products">
         {readonly && <ViewOnly />}
-        <HeaderButton label="More" icon={<MoreHorizontal size={22} strokeWidth={1.75} />} onClick={() => setMore(true)} />
+        <HeaderButton label="More" icon={<MoreHorizontal size={22} strokeWidth={1.75} />} disabled={old} onClick={() => setMore('menu')} />
       </PhoneHeader>
       <Page>
         <ListHead filter={filter} chips={list && chips} />
@@ -125,7 +127,12 @@ function SkuList({ readonly }: PhonePageProps) {
               </section>
             )) : shown.map(productLine)}
       </Page>
-      {more && <MoreWindow products={list ?? []} onClose={() => setMore(false)} />}
+      {more === 'menu' && <MoreWindow products={list ?? []} onImport={readonly || !products ? undefined : () => setMore('import')} onClose={() => setMore(null)} />}
+      {(more === 'import' || more === 'saving') && (
+        <Window title="Import prices" sub="SKU Master" onClose={() => { if (more !== 'saving') setMore(null); }}>
+          <ImportPrices phone products={products!} onBusy={(busy) => setMore(busy ? 'saving' : 'import')} />
+        </Window>
+      )}
       {asked && (
         <SkuPriceWindow
           sku={asked.sku}
@@ -141,28 +148,28 @@ function SkuList({ readonly }: PhonePageProps) {
   );
 }
 
-function MoreWindow({ products, onClose }: { products: readonly Product[]; onClose: () => void }) {
+function MoreWindow({ products, onImport, onClose }: { products: readonly Product[]; /** Left out for someone who may only look. */ onImport?: () => void; onClose: () => void }) {
   const say = useMessage();
   const give = async () => {
-    const skus = products.flatMap((p) => p.skus);
-    const file = skusCsvFile(skus);
+    const file = skusCsvFile(products);
     onClose();
     // An installed iPhone app cannot download: there the phone's own share list saves or sends it.
     if (!navigator.canShare?.({ files: [file] })) {
-      exportSkusCsv(skus);
-      return say(`Price list saved: ${skus.length} SKUs`);
+      exportSkusCsv(products);
+      return say(`Price list saved: ${products.reduce((n, p) => n + p.skus.length, 0)} SKUs`);
     }
     try {
       await navigator.share({ files: [file], title: 'Price list' });
     } catch (problem) {
-      if (!(problem instanceof DOMException && problem.name === 'AbortError')) exportSkusCsv(skus);
+      if (!(problem instanceof DOMException && problem.name === 'AbortError')) exportSkusCsv(products);
     }
   };
   return (
     <Window title="More" sub="SKU Master" onClose={onClose}>
       <MenuRow onClick={() => void give()}>Export the price list (CSV)</MenuRow>
+      {onImport && <MenuRow onClick={onImport}>Import prices (CSV)</MenuRow>}
       <MenuNote title="Only on the computer">
-        Deleting, suppliers, unit (m³), branding, code and name. New SKUs and import are in Houzs ERP.
+        Deleting, suppliers, unit (m³), branding, code and name. New SKUs are in Houzs ERP.
       </MenuNote>
     </Window>
   );

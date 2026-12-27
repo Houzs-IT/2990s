@@ -16,12 +16,13 @@ import { cartLinesToSoItems, resolveItemCodes, soMoneyPayload, soProcessingDateP
 import { SOFA_ACCESSORY_ROLE_LABEL, isPriced } from '@2990s/shared/pos/sofa-accessories';
 import { comboName } from '@2990s/shared/pos/sofa-combo-rule';
 import { sofaOffer } from '@2990s/shared/pos/sofa-offer';
-import { sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
+import { bedframeTierOfFabric, sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
+import { sizeAtLevel } from '@2990s/shared/pos/catalogue';
 import { makeSofaQuickPickLayout, priceSofaQuickPickLayout, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
 import { z } from 'zod';
 import { SO_FOR_OTHERS, callerHas } from '../houzs-identity';
 import { addonArg, basketOf, billOf, earliestDelivery, fill, giveBack, lineArg, newOnes, openPicks, pwpRules, sayAll, sayLine, saySpare, spentOn, titleOf, vouchersHold, withCodes, type AskedLine, type Basket } from './basket';
-import { CATEGORY_NAME, SIZE_NAME, baseOf, cards, fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, rowsOf, type Product, type QuickPick } from './catalogue';
+import { CATEGORY_NAME, SIZE_NAME, baseOf, cards, fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, rowsOf, type Fabric, type Product, type QuickPick } from './catalogue';
 import { atSeat, comboLaid, comesWith, depthOf, depthsOf, itemShape, laidOut, pricingOf, seatName, sumOf, waysOf, type Sofa } from './configure';
 import {
   EVERYONE, MAINTAIN, Refusal, SELLERS, anyone, but, change, changed, day, dayOf, filled, mustChange, myr, name, opensMaintain, pick, read, rm, rmOr, same, sells, sen, today, words,
@@ -37,6 +38,7 @@ const link = (doc: string): string => `https://pos.2990shome.com/print/sales-ord
 
 /* ── one product ──────────────────────────────────────────────────────────── */
 
+const pricesAreFor = (f: Fabric | null): string => (f ? `${f.fabricLabel}${f.colourLabel ? ` / ${f.colourLabel}` : ', its dearest colour'}` : 'an ordinary fabric');
 const LAYOUTS_SHOWN = 80;
 /** A sofa: its layouts, compartments and pieces, with what each costs at each seat size. */
 async function sofaFacts(k: Kit, p: Sofa, a: { seat_size?: string; fabric?: string; colour?: string }): Promise<Record<string, unknown>> {
@@ -55,7 +57,7 @@ async function sofaFacts(k: Kit, p: Sofa, a: { seat_size?: string; fabric?: stri
     const layout = build(d);
     if (!layout) return null;
     const r = priceSofaQuickPickLayout(layout, d, pricingOf(p, d, tier), options);
-    return r.uncharged.length ? 'not sold at this size' : rm(r.totalSen + more(layout.cells.map((c) => c.moduleId)));
+    return r.unsold.length ? 'no price, not sold' : rm(r.totalSen + more(layout.cells.map((c) => c.moduleId)));
   });
   const saved = [
     ...p.quickPicks.map((q) => {
@@ -68,10 +70,10 @@ async function sofaFacts(k: Kit, p: Sofa, a: { seat_size?: string; fabric?: stri
     })),
   ];
   const layouts = saved.slice(0, LAYOUTS_SHOWN).map((s) => { const price = costs(s.build); return filled({ name: s.name, kind: s.kind, compartments: s.compartments === s.name ? '' : s.compartments, includes: s.includes, price: Object.keys(price).length ? price : 'only laid out by hand on the tablet' }); });
-  const compartments = p.model.compartments.map((c) => ({ code: c.normalizedCode, ...at((d) => { const offer = offers.get(d)!; const own = offer.prices.get(c.normalizedCode); return own === undefined ? null : own === null ? 'only as part of a combo' : rm(own); }) })).filter((c) => Object.keys(c).length > 1);
+  const compartments = p.model.compartments.map((c) => ({ code: c.normalizedCode, ...at((d) => { const offer = offers.get(d)!; const own = offer.prices.get(c.normalizedCode); return own === undefined ? null : own === null ? 'no price, only sold in a set' : rm(own); }) })).filter((c) => Object.keys(c).length > 1);
   return {
     seat_sizes: depthsOf(p).map(seatName), layouts, ...(saved.length > LAYOUTS_SHOWN ? { more_layouts: saved.length - LAYOUTS_SHOWN } : {}), compartments,
-    prices_are_for: fabric ? `${fabric.fabricLabel}${fabric.colourLabel ? ` / ${fabric.colourLabel}` : ', its dearest colour'}` : 'an ordinary fabric',
+    prices_are_for: pricesAreFor(fabric),
     leg_heights: p.legs.map((l) => `${l.value}${l.surcharge ? ` (+${myr(l.surcharge)})` : ''}`),
     sofa_accessories: p.model.accessories.map((o) => ({ name: o.name, goes: SOFA_ACCESSORY_ROLE_LABEL[o.role], price: rmOr(o.priceSen, 'no price yet') })),
     needed_on_every_one: p.model.accessoriesNeeded.map((o) => SOFA_ACCESSORY_ROLE_LABEL[o.role]).filter((x, i, xs) => xs.indexOf(x) === i),
@@ -82,9 +84,13 @@ async function factsOf(k: Kit, p: Product, a: { seat_size?: string; fabric?: str
   if (p.kind === 'sofa') return sofaFacts(k, p, a);
   if (a.seat_size) throw new Refusal(`${p.card.name} has no seat size.`);
   if (p.kind === 'flat' || p.kind === 'accessory') return { price: rmOr(p.priceSen, 'no price yet') };
+  const fabric = p.kind === 'bedframe' ? pickFabric(p.series, a) : null;
+  const all = fabric ? await fabrics(k) : null;
+  const tier = bedframeTierOfFabric(fabric, all?.library, all?.colours);
   const extra = (kind: string) => (p.kind === 'bedframe' ? p.options.filter((o) => o.kind === kind).map((o) => `${o.value}${o.surcharge ? ` (+${myr(o.surcharge)})` : ''}`) : []);
   return {
-    sizes: p.sizes.filter((s) => s.active).map((s) => filled({ size: SIZE_NAME[s.sizeId], price: s.price ? myr(s.price) : 'no price yet', price_with_a_pwp_voucher: s.pwpPrice ? myr(s.pwpPrice) : '' })),
+    sizes: p.sizes.filter((s) => s.active).map((s) => (p.kind === 'bedframe' ? sizeAtLevel(s, tier) : s)).map((s) => filled({ size: SIZE_NAME[s.sizeId], price: s.price ? myr(s.price) : p.kind === 'bedframe' ? 'no price, not sold' : 'no price yet', price_with_a_pwp_voucher: s.pwpPrice ? myr(s.pwpPrice) : '' })),
+    prices_are_for: p.kind === 'bedframe' ? pricesAreFor(fabric) : '',
     mattress_gaps: extra('gap'), leg_heights: extra('leg_height'), divan_heights: extra('divan_height'),
   };
 }

@@ -63,7 +63,7 @@ export function lowestCombo({ product, combos }: SofaCombos): number | null {
   return all.length ? Math.min(...all) : null;
 }
 
-/** Every seat size a combo has a price at, at any Price 1-4. */
+/** Every seat size a combo has a price at, at any Price 1-6. */
 export const pricedHeights = (rule: SofaComboRule): string[] => SOFA_PRICE_TIERS
   .flatMap((t) => { const at = pricesAt(rule, t); return [...Object.entries(at.selling ?? {}), ...Object.entries(at.pwp ?? {})]; })
   .flatMap(([height, sen]) => (sen == null ? [] : [height]));

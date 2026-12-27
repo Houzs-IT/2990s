@@ -857,6 +857,11 @@ describe('describePosHandoffError — variant_not_allowed legibility', () => {
     expect(msg).not.toContain('undefined');
   });
 
+  it('gives the reason alone when an item has no price in its fabric', () => {
+    expect(describePosHandoffError({ error: 'not_priced', reason: 'Uborr 1A(LHF) has no price in this fabric.', itemCode: 'UBORR-1A(LHF)' }))
+      .toBe('Uborr 1A(LHF) has no price in this fabric.');
+  });
+
   it('leaves non-variant errors untouched', () => {
     expect(describePosHandoffError({ error: 'customer_name_required' }))
       .toBe('Order placement failed: customer_name_required');

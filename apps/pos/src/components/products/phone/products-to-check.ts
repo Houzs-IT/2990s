@@ -5,14 +5,15 @@ import { productsOf } from '../../../lib/products/products-list';
 import { productPrices } from '../../../lib/products/products-to-check';
 import { useSofaCombos } from '../../../lib/products/sofa-combos-queries';
 
-/** Every product with its SKUs, and what each sells at. undefined while the lists load. */
+/** Every product with its SKUs, and what each sells at. undefined while the lists load.
+ *  `old`: the prices are still those of the last visit. */
 export function useProducts() {
   const skus = useMfgProducts();
   const models = useProductModels();
   const combos = useSofaCombos({ customerId: null });
   const products = useMemo(() => (skus.data && models.data ? productsOf(skus.data, models.data) : undefined), [skus.data, models.data]);
   const prices = useMemo(() => (products && combos.data ? productPrices(products, combos.data) : undefined), [products, combos.data]);
-  return { products, prices, error: skus.error ?? models.error ?? null };
+  return { products, prices, old: skus.old, error: skus.error ?? models.error ?? null };
 }
 
 /** The products under "To check", with the reasons. undefined while loading: no number then. */

@@ -39,8 +39,8 @@ const READS: Record<string, unknown> = {
   '/fabric-tier-addon': { sofaTier2Delta: 100, sofaTier3Delta: 200, bedframeTier2Delta: 0, bedframeTier3Delta: 0 },
   '/fabric-tier-addon/special': [],
   '/fabric-tier-addon/compartment-special': [{ compartmentId: 'CNR', tier2Delta: 300, tier3Delta: null }],
-  '/fabric-library': { fabrics: [{ id: 'EM', label: 'EM', tier: '', defaultSurcharge: 0, active: true, sortOrder: 1, sofaTier: 'PRICE_1', bedframeTier: null }] },
-  '/fabric-colours': { colours: [{ fabricId: 'EM', colourId: 'EM-01', label: 'Sand', swatchHex: null, active: true, sortOrder: 1 }] },
+  '/fabric-library?priceLevels=6': { fabrics: [{ id: 'EM', label: 'EM', tier: '', defaultSurcharge: 0, active: true, sortOrder: 1, sofaTier: 'PRICE_1', bedframeTier: null }] },
+  '/fabric-colours?priceLevels=6': { colours: [{ fabricId: 'EM', colourId: 'EM-01', label: 'Sand', swatchHex: null, active: true, sortOrder: 1 }] },
   '/fabric-tracking/lite': { fabrics: [{ fabric_code: 'EM-01', series: 'EMBRACE' }] },
   '/special-addons': { addons: [{
     ...latex(40_000, 80_000), id: 'a1', label: 'Latex Seat', soDescription: 'Latex', categories: ['SOFA'], costPriceSen: 0, active: true, sortOrder: 1,

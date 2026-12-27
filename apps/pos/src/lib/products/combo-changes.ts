@@ -5,11 +5,10 @@
 // that has started is the one that sells. The server's list holds only that one: prices that
 // wait for a later day are in the combo's history.
 import { ORDINARY_SOFA_TIER, type SofaPriceTier } from '@2990s/shared';
-import { ownTier, pricedTiers, pricesAt, sellsInstead, withoutTier, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
-import { SOFA_TIER_NAME } from '../sofa-price-tiers';
+import { ownTier, pricedTiers, pricesAt, withoutTier, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
+import { comboTierPricesToSave, SOFA_TIER_NAME } from '../sofa-price-tiers';
 import type { ProductModelRow } from './product-models-queries';
 import type { SofaComboRule } from './sofa-combos-queries';
-import { sofaComboCharges, type SkuPriceRow } from './sofa-tier-charges';
 
 type Dated = Pick<SofaComboRule, 'effectiveFrom' | 'createdAt' | 'deletedAt'>;
 
@@ -44,7 +43,7 @@ export const comboSave = (rule: SofaComboRule, prices: ComboPrices, effectiveFro
   pricesByHeight: rule.pricesByHeight ?? {},
   sellingPricesByHeight: prices.sellingPricesByHeight,
   pwpPricesByHeight: prices.pwpPricesByHeight ?? {},
-  tierPrices: prices.tierPrices ?? {},
+  tierPrices: comboTierPricesToSave(prices.tierPrices, rule.tier),
   label: rule.label,
   effectiveFrom,
   notes: rule.notes || null,
@@ -52,18 +51,13 @@ export const comboSave = (rule: SofaComboRule, prices: ComboPrices, effectiveFro
 
 /** Deleting a combo's price at one tier: the tiers that stay, the combo without it, and what
  *  someone should know first. */
-export function deletingAt(rule: SofaComboRule, tier: SofaPriceTier, skus: readonly SkuPriceRow[]) {
+export function deletingAt(rule: SofaComboRule, tier: SofaPriceTier) {
   const others = pricedTiers(rule).filter((t) => t !== tier);
-  const without = withoutTier(rule, tier);
-  // The tier its fabrics sell at then, asked of the pricing engine: modules with a
-  // price of their own at this tier don't join a cheaper tier's combo.
-  const next = sellsInstead(without, tier, sofaComboCharges(skus, [without]));
+  const then = `pay for each piece on its own${tier === ORDINARY_SOFA_TIER ? ', and so does a sofa with no fabric chosen yet' : ''}. A piece with no price there is then not sold.`;
   const words = others.length === 0
-    ? `${SOFA_TIER_NAME[tier]} is the only price this combo has, so the combo goes with it. Its modules then sell at their own prices.`
-    : `Its ${others.map((t) => SOFA_TIER_NAME[t]).join(', ')} ${others.length === 1 ? 'stays' : 'stay'}. ${next
-      ? `${SOFA_TIER_NAME[tier]} fabrics then sell at its ${SOFA_TIER_NAME[next]}.`
-      : `${SOFA_TIER_NAME[tier]} fabrics then pay for each piece on its own${tier === ORDINARY_SOFA_TIER ? ', and so does a sofa with no fabric chosen yet' : ''}.`}`;
-  return { others, without, words };
+    ? `${SOFA_TIER_NAME[tier]} is the only price this combo has, so the combo goes with it. Its fabrics then ${then}`
+    : `Its ${others.map((t) => SOFA_TIER_NAME[t]).join(', ')} ${others.length === 1 ? 'stays' : 'stay'}. ${SOFA_TIER_NAME[tier]} fabrics then ${then}`;
+  return { others, without: withoutTier(rule, tier), words };
 }
 
 export type AccessoryText = (pieces: SofaComboRule['accessories'], by?: 'code' | 'name') => string;

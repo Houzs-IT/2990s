@@ -1,6 +1,6 @@
 // ----------------------------------------------------------------------------
 // The POS SKU Master sofa grid's read/write pair for the RETAIL price, at the
-// Price 1-4 the grid is showing (owner 2026-12-25).
+// Price 1-6 the grid is showing (owner 2026-12-25).
 //
 // Lifted out of pages/Products.tsx on 2026-09-20 so it can be unit-tested on its
 // own: these two functions are the client half of a contract the DATABASE now
@@ -42,7 +42,7 @@
 
 import type { SofaPriceTier } from '../index';
 
-/** One slot of `seat_height_prices`: a seat size at one Price 1-4. */
+/** One slot of `seat_height_prices`: a seat size at one Price 1-6. */
 export type SeatHeightPrice = {
   height: string;
   /** COST (Backend-owned). Optional: an entry may be selling-only (a POS grid

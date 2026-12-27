@@ -122,7 +122,7 @@ describe('New combo with sofa accessories', () => {
     addModule('6FT');
     fireEvent.click(screen.getByRole('button', { name: 'Add Sofa Accessory' }));
     fireEvent.click(accessoryCard().getByRole('button', { name: 'One more SB03' }));
-    fireEvent.click(screen.getAllByRole('button', { name: 'P4 (FL)' }).at(-1)!); // the form's own toggle
+    fireEvent.click(screen.getAllByRole('button', { name: 'P5 (FL)' }).at(-1)!); // the form's own toggle
     fireEvent.change(screen.getByLabelText('Selling price at DEFAULT'), { target: { value: '5990' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create combo' }));
     await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));

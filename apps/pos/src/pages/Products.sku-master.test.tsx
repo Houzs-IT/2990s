@@ -151,6 +151,28 @@ describe('a price in SKU Master', () => {
     expect(cells('annsa').map((c) => (c as HTMLInputElement).value)).toEqual(['2190.00', '2590.00']);
   });
 
+  it('of a bedframe is its own at each level, and with none there it is not sold', async () => {
+    patch = () => new Promise(() => {});
+    await show('cody', 'Bedframe', [sku('cody', 'BEDFRAME', { pwp_price_sen: 80_000, pos_tier_prices: { PRICE_4: { sellingPriceSen: 299_000 } } })]);
+    const shown = () => cells('cody').map((c) => (c as HTMLInputElement).value);
+    expect(row('cody')).toHaveTextContent('RM 1,000.00');
+    chip('P4 (HTL)');
+    expect(row('cody')).toHaveTextContent('No price, not sold');
+    chip('Edit Prices');
+    type(cells('cody')[0]!, '2490');
+    type(cells('cody')[1]!, '1490');
+    await waitFor(() => expect(patches()).toEqual([
+      ['/mfg-products/cody', { posTierPrices: { PRICE_HTL: { sellingPriceSen: 249_000 } } }],
+      ['/mfg-products/cody', { posTierPrices: { PRICE_HTL: { pwpPriceSen: 149_000 } } }],
+    ]));
+    // Both stand while they are on their way, and neither shows at another level.
+    expect(shown()).toEqual(['2490.00', '1490.00']);
+    chip('P5 (FL)');
+    expect(shown()).toEqual(['2990.00', '']);
+    chip('P2');
+    expect(shown()).toEqual(['1000.00', '800.00']);
+  });
+
   it('that Houzs refuses is not left standing in its cell', async () => {
     patch = async () => { throw new Error('403 forbidden'); };
     await show('cody', 'Bedframe', PRODUCTS);

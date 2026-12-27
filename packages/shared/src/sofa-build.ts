@@ -6,7 +6,7 @@
 // pricing flow through arguments. Same code runs on POS, Backend preview,
 // and Cloudflare Workers when /orders does the server-side recompute.
 
-import { ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, combosAtTier, pickComboMatch, sofaTierWalk, type ComboMatch, type SofaComboRow, type SofaPriceTier } from './sofa-combo-pricing';
+import { SOFA_PRICE_TIERS, combosAtTier, rankComboMatches, type ComboMatch, type SofaComboRow, type SofaPriceTier } from './sofa-combo-pricing';
 export type { SofaComboRow } from './sofa-combo-pricing';
 export { comboChargedPrices } from './sofa-combo-pricing';
 // One-way edge: mfg-pricing.ts imports nothing (fully self-contained), so this
@@ -69,10 +69,10 @@ export interface SofaProductPricingRow {
    *  missed call site fails to compile instead of being silently 100x off.
    *  Ported from Houzs (their 2026-08-14 change) — both repos hold a copy of
    *  this file and the drift gate only works while the two agree.
-   *  The module's Price 1, which every fabric tier falls back to. */
+   *  What the module sells at where sofas are not priced by fabric. */
   priceSen: number;
-  /** The prices this module has of its own at dearer fabric tiers, SEN (owner
-   *  2026-12-25). Absent = Price 1 whatever the fabric. */
+  /** Its own price at each level it has one, SEN. A level that is absent is one it
+   *  is not sold at on its own (owner 2026-12-27). */
   tierPricesSen?: Partial<Record<SofaPriceTier, number>>;
 }
 export interface SofaProductPricingBundle {
@@ -108,8 +108,8 @@ export interface SofaProductPricing {
   /** Pieces placed on this build. Covered pieces are included in the combo
    *  total; callers charge only pieces outside comboMatchedAccessoryIds. */
   accessories?: import('./sofa-combo-pricing').SofaPricedAccessory[];
-  /** The tier the chosen fabric sells at. Modules and combos are charged at that
-   *  tier, falling back to each cheaper one (`sofaTierWalk`). */
+  /** The level the chosen fabric sells at. Only prices of that level count, for
+   *  modules and combos alike (owner 2026-12-27). Absent = not priced by fabric. */
   fabricTier?: import('./sofa-combo-pricing').SofaPriceTier | null;
   /** Seat height as combos store it (e.g. '24'). Defaults to the depth param
    *  cast as string when omitted. */
@@ -175,16 +175,19 @@ export interface SofaGroupPrice {
   comboMatchedAccessoryIds?: string[];
   /** The rule that actually supplied this group's selling price. */
   comboId?: string | null;
-  /** The dearest tier whose prices this group was charged: the fabric's tier, or
-   *  a cheaper one when nothing here is priced at the fabric's own. */
-  priceTier: SofaPriceTier;
+  /** Every rule that did, comboId first. A second one covers modules with no price
+   *  of their own. */
+  comboIds: string[];
+  /** Cells nothing charges for: no price of their own at the fabric's level, and no
+   *  combo that covers them. A sofa with any cannot be sold (owner 2026-12-27). */
+  unpricedCellIds: string[];
 }
 
 export interface SofaPriceResult {
   groups: SofaGroupPrice[];
   total: number;
-  /** The dearest `priceTier` of the groups. */
-  priceTier: SofaPriceTier;
+  /** The groups' `unpricedCellIds`: with any, `total` is short and is not a price. */
+  unpricedCellIds: string[];
 }
 
 /* ─── Module catalogue ─────────────────────────────────────────────── */
@@ -509,7 +512,7 @@ export const sofaModuleSellingPricesFromSkus = (
   }>,
   baseModel: string | null | undefined,
   depth: string | null | undefined,
-  tier: SofaPriceTier | null | undefined,
+  tier: MfgFabricTier | null | undefined,
 ): SofaModulePriceSen => {
   const map: SofaModulePriceSen = {};
   for (const r of rows) {
@@ -521,10 +524,9 @@ export const sofaModuleSellingPricesFromSkus = (
   return map;
 };
 
-/** A Model's module SELLING prices at one seat size, for every fabric tier
- *  (owner 2026-12-25). `base` is Price 1, or Price 2 where that is blank, which
- *  every tier falls back to; `tiers` holds only the prices a module has of its
- *  own at a dearer tier. */
+/** A Model's module SELLING prices at one seat size. `tiers`: what each module has
+ *  of its own at each level, all a 2990 sofa is priced from (owner 2026-12-27).
+ *  `base`: its one price where sofas are not priced by fabric. */
 export interface SofaModulePriceBook {
   base: SofaModulePriceSen;
   tiers: Partial<Record<SofaPriceTier, SofaModulePriceSen>>;
@@ -533,34 +535,33 @@ export interface SofaModulePriceBook {
 /** Build the price book from the Model's sofa SKU rows. The POS and the server
  *  both price from this one function, so the drift gate compares like with like. */
 export const sofaModulePriceBookFromSkus = (
-  rows: Parameters<typeof sofaModuleSellingPricesFromSkus>[0],
+  rows: Array<{
+    code: string;
+    sellPriceSen: number | null;
+    seatHeightPrices?: Array<Pick<MfgSeatHeightPrice, 'height' | 'priceSen'> & { tier?: SofaPriceTier; sellingPriceSen?: number | null }> | null;
+  }>,
   baseModel: string | null | undefined,
   depth: string | null | undefined,
 ): SofaModulePriceBook => {
   const tiers: SofaModulePriceBook['tiers'] = {};
   for (const tier of SOFA_PRICE_TIERS) {
-    if (tier === 'PRICE_1') continue;
     const own: SofaModulePriceSen = {};
     for (const r of rows) {
-      const seat = resolveSeatHeightSelling(r.seatHeightPrices, depth, tier);
-      if (!seat || seat.matchedTier !== tier || seat.sellingPriceSen <= 0) continue;
-      own[normalizeCompartmentCode(moduleCodeFromSku(r.code, baseModel))] = seat.sellingPriceSen;
+      const slot = (r.seatHeightPrices ?? []).find((p) => p.height === depth && (p.tier ?? 'PRICE_2') === tier && p.sellingPriceSen != null);
+      const sen = slot?.sellingPriceSen ?? 0;
+      if (sen > 0) own[normalizeCompartmentCode(moduleCodeFromSku(r.code, baseModel))] = sen;
     }
     if (Object.keys(own).length > 0) tiers[tier] = own;
   }
-  return { base: sofaModuleSellingPricesFromSkus(rows, baseModel, depth, 'PRICE_1'), tiers };
+  return { base: sofaModuleSellingPricesFromSkus(rows as Parameters<typeof sofaModuleSellingPricesFromSkus>[0], baseModel, depth, 'PRICE_1'), tiers };
 };
 
-/** The module→price map one fabric tier sells at: each module's price at that
- *  tier, else at the nearest cheaper tier it is priced at. */
+/** The module→price map of one level: only its own prices. `tier` null = each
+ *  module's one price, where sofas are not priced by fabric. */
 export const sofaModulePricesAtTier = (
   book: SofaModulePriceBook,
-  tier: SofaPriceTier,
-): SofaModulePriceSen => {
-  const out: SofaModulePriceSen = { ...book.base };
-  for (const t of sofaTierWalk(tier).reverse()) Object.assign(out, book.tiers[t]);
-  return out;
-};
+  tier: SofaPriceTier | null,
+): SofaModulePriceSen => (tier ? book.tiers[tier] ?? {} : book.base);
 
 /** Build the per-Model module→COST map (sen) for the chosen seat size + fabric
  *  tier. COST sibling of {@link sofaModuleSellingPricesFromSkus} (audit
@@ -615,8 +616,7 @@ export const sofaCompartmentsFromModulePrices = (
   }));
 };
 
-/** `sofaCompartmentsFromModulePrices` with every fabric tier's own prices. A
- *  module priced at a dearer tier only gets a row with no Price 1. */
+/** `sofaCompartmentsFromModulePrices` with each module's own price at every level. */
 export const sofaCompartmentsFromPriceBook = (book: SofaModulePriceBook): SofaProductPricingRow[] => {
   const base = new Map(sofaCompartmentsFromModulePrices(book.base).map((r) => [r.compartmentId, r]));
   for (const tier of SOFA_PRICE_TIERS) {
@@ -630,7 +630,7 @@ export const sofaCompartmentsFromPriceBook = (book: SofaModulePriceBook): SofaPr
 };
 
 /** Authoritative SELLING total (in sen) for a configured sofa in a fabric of one
- *  tier. Reuses the same `computeSofaPrice` the POS uses, fed compartments from
+ *  level (null = where sofas are not priced by fabric). Reuses the same `computeSofaPrice` the POS uses, fed compartments from
  *  the Model's price book + combos (sofa_combo_pricing). mfg sofas carry no
  *  bundles and `reclinerUpgradeSen` 0 at pilot, so those are fixed here. Returns
  *  whole-build SEN — the engine carries sen throughout now, so there is no ×100. */
@@ -639,7 +639,7 @@ export const computeSofaSellingAtTier = (
   depth: Depth,
   book: SofaModulePriceBook,
   combos: SofaComboRow[],
-  tier: SofaPriceTier,
+  tier: SofaPriceTier | null,
   accessories: import('./sofa-combo-pricing').SofaPricedAccessory[] = [],
 ): SofaPriceResult => computeSofaPrice(cells, depth, {
   compartments: sofaCompartmentsFromPriceBook(book),
@@ -652,7 +652,7 @@ export const computeSofaSellingAtTier = (
   baseModel: '',
 });
 
-/** The same total at Price 1, from a plain module→price map. */
+/** The same total not priced by fabric, from a plain module→price map. */
 export const computeSofaSellingResult = (
   cells: Cell[],
   depth: Depth,
@@ -660,7 +660,7 @@ export const computeSofaSellingResult = (
   combos: SofaComboRow[],
   accessories: import('./sofa-combo-pricing').SofaPricedAccessory[] = [],
 ): SofaPriceResult =>
-  computeSofaSellingAtTier(cells, depth, { base: modulePrices ?? {}, tiers: {} }, combos, 'PRICE_1', accessories);
+  computeSofaSellingAtTier(cells, depth, { base: modulePrices ?? {}, tiers: {} }, combos, null, accessories);
 
 /** Total-only compatibility wrapper; use the result when consuming included pieces. */
 export const computeSofaSellingSen = (
@@ -1439,29 +1439,68 @@ export const orderSofaCellsLeftToRight = (cells: Cell[], depth: Depth): Cell[] =
 const compRow = (pricing: SofaProductPricing, compartmentId: string): SofaProductPricingRow | undefined =>
   pricing.compartments.find((c) => c.compartmentId === compartmentId);
 
-/** What one module is charged in a fabric of `tier`, and the tier that price came
- *  from. Both hands are read at each tier before a cheaper one: a flipped Quick
- *  Pick swaps LHF↔RHF, and a Model may price only one hand, so a mirrored sofa
- *  never prices to RM 0 or differs from its un-flipped twin (2026-06-01). An
- *  unpriced module is RM 0. */
-const modulePriceAt = (
-  pricing: SofaProductPricing,
-  moduleId: string,
-  tier: SofaPriceTier,
-): { sen: number; tier: SofaPriceTier } => {
-  const rows = [compRow(pricing, moduleId), compRow(pricing, mirrorCode(moduleId))];
-  for (const t of sofaTierWalk(tier)) {
-    for (const row of rows) {
-      const sen = (t === 'PRICE_1' ? row?.priceSen : row?.tierPricesSen?.[t]) ?? 0;
-      if (sen > 0) return { sen, tier: t };
-    }
+/** What one module sells at on its own, SEN: its price at `tier`, or its one price
+ *  where sofas are not priced by fabric. 0 = none, so it is not sold on its own.
+ *  Either hand's price does: a flipped Quick Pick swaps LHF↔RHF, and a Model may
+ *  price only one hand, so a mirrored sofa costs what its twin does (2026-06-01). */
+const moduleSenAt = (pricing: SofaProductPricing, moduleId: string, tier: SofaPriceTier | null): number => {
+  for (const row of [compRow(pricing, moduleId), compRow(pricing, mirrorCode(moduleId))]) {
+    const sen = (tier ? row?.tierPricesSen?.[tier] : row?.priceSen) ?? 0;
+    if (sen > 0) return sen;
   }
-  return { sen: 0, tier: 'PRICE_1' };
+  return 0;
 };
 
-const tierRank = (tier: SofaPriceTier): number => SOFA_PRICE_TIERS.indexOf(tier);
-const dearestTier = (tiers: SofaPriceTier[]): SofaPriceTier =>
-  tiers.reduce((a, b) => (tierRank(b) > tierRank(a) ? b : a), 'PRICE_1');
+/** The combos one sofa is sold with, the usual pick first, and the modules left with
+ *  no price (as indices). A sofa takes one combo and the rest at prices of their own,
+ *  as it always has. Only a module left with no price brings in another combo (owner
+ *  2026-12-27), so a sofa that could be sold before costs what it did. */
+const combosOf = (
+  args: { modules: string[]; cellIds: string[]; ownSen: number[]; height: string; tier: SofaPriceTier | null },
+  pricing: SofaProductPricing,
+): { sets: ComboMatch[]; unpriced: number[] } => {
+  const all = args.modules.map((_, i) => i);
+  const bare = (left: number[]): number[] => left.filter((i) => args.ownSen[i]! <= 0);
+  const priced = (c: SofaComboRow): boolean => !args.tier || (c.pricesByHeight[args.height] ?? 0) > 0;
+  const rows = combosAtTier(pricing.combos ?? [], args.tier).filter(priced);
+  if (rows.length === 0) return { sets: [], unpriced: bare(all) };
+  // A combo on what is `left`; `cover` = a module it has to include.
+  const matches = (left: number[], used: ComboMatch[], cover?: number): ComboMatch[] => {
+    const taken = new Set(used.flatMap((m) => m.matchedAccessoryIds));
+    return rankComboMatches({
+      baseModel: pricing.baseModel ?? '',
+      modules: left.map((i) => args.modules[i]!),
+      cellIds: left.map((i) => args.cellIds[i]!),
+      accessories: (pricing.accessories ?? []).filter((p) => !taken.has(p.id)),
+      customerId: null,        // 2990 B2C — only default-scope rows in play
+      tier: args.tier ?? 'PRICE_1',
+      height: args.height,
+    }, rows, cover == null ? undefined : left.indexOf(cover))
+      .map((m) => ({ ...m, matchedIndices: m.matchedIndices.map((i) => left[i]!) }));
+  };
+  const without = (left: number[], m: ComboMatch): number[] => left.filter((i) => !m.matchedIndices.includes(i));
+  // Combos for every module with no price among `left`, or null when some can't be.
+  const dead = new Set<string>();
+  const cover = (left: number[], used: ComboMatch[]): ComboMatch[] | null => {
+    const [next] = bare(left);
+    if (next === undefined) return used;
+    const pieces = pricing.accessories?.length ? [left, used.flatMap((m) => m.matchedAccessoryIds)] : left.map((i) => args.modules[i]).sort();
+    const key = JSON.stringify(pieces);
+    if (dead.has(key)) return null;
+    for (const m of matches(left, used, next)) {
+      const found = cover(without(left, m), [...used, m]);
+      if (found) return found;
+    }
+    dead.add(key);
+    return null;
+  };
+  const usual = matches(all, [])[0];
+  const sets = usual && usual.comboPriceCenti > 0 ? [usual] : [];
+  const left = sets.reduce(without, all);
+  if (!args.tier || bare(left).length === 0) return { sets, unpriced: bare(left) };
+  const found = cover(left, sets) ?? cover(all, []);
+  return found ? { sets: found, unpriced: [] } : { sets, unpriced: bare(left) };
+};
 
 const bundleRow = (pricing: SofaProductPricing, bundleId: string): SofaProductPricingBundle | undefined =>
   pricing.bundles.find((b) => b.bundleId === bundleId);
@@ -1489,13 +1528,13 @@ const groupPrice = (group: Cell[], depth: Depth, pricing: SofaProductPricing): S
   const cellIds = group.map((c, i) => c.id ?? `__cell_${i}`);
   const modIds = group.map((c) => c.moduleId);
   const signature = familySignature(modIds);
-  const fabricTier = pricing.fabricTier ?? 'PRICE_2';
+  const tier = pricing.fabricTier ?? null;
 
   // À la carte total — sum compartment prices for every cell (active + inactive count;
   // an inactive comp shouldn't be in the cart in the first place, but if present we still
   // price it via its row's `price` so the customer-facing total never blows up).
-  const modulePrices = modIds.map((id) => modulePriceAt(pricing, id, fabricTier));
-  const aLaCarteTotal = modulePrices.reduce((sum, m) => sum + m.sen, 0);
+  const ownSen = modIds.map((id) => moduleSenAt(pricing, id, tier));
+  const aLaCarteTotal = ownSen.reduce((sum, sen) => sum + sen, 0);
 
   // Bundle candidate — if the assembled shape matches a known bundle AND the
   // bundle row is active AND the group is closed (proper arm at each end),
@@ -1511,7 +1550,6 @@ const groupPrice = (group: Cell[], depth: Depth, pricing: SofaProductPricing): S
   let bundle: BundleDef | null = null;
   let bundlePrice: number | null = null;
   let basis: 'combo' | 'bundle' | 'a_la_carte' = 'a_la_carte';
-  let priceTier = dearestTier(modulePrices.map((m) => m.tier));
 
   if (candidate) {
     const row = bundleRow(pricing, candidate.id);
@@ -1524,7 +1562,6 @@ const groupPrice = (group: Cell[], depth: Depth, pricing: SofaProductPricing): S
       bundle = candidate;
       bundlePrice = row.priceSen;
       basis = 'bundle';
-      priceTier = 'PRICE_1';
     }
   }
 
@@ -1537,91 +1574,43 @@ const groupPrice = (group: Cell[], depth: Depth, pricing: SofaProductPricing): S
   // EXTRA cells outside the matched subset keep their full master price.
   // Recliner extras still add on top.
   //
-  // Fabric tiers (owner 2026-12-25): the fabric's own tier is tried first, then
-  // each cheaper one. A module priced at a dearer tier than the one being tried
-  // can't join that tier's combo — a leather sofa whose modules have leather
-  // prices is never sold at the ordinary fabric's combo price.
+  // Only combos priced at the fabric's own level are in play (owner 2026-12-27).
   let comboPrice: number | null = null;
   let comboSubsetALaCarte: number | null = null;
   let comboExtrasALaCarte: number | null = null;
   let comboMatchedCellIds: string[] | null = null;
   let comboMatchedAccessoryIds: string[] = [];
-  let comboId: string | null = null;
-  if (pricing.combos && pricing.combos.length > 0) {
-    const heightStr = pricing.comboHeight ?? String(depth);
-    let match: ComboMatch | null = null;
-    let matchTier: SofaPriceTier = fabricTier;
-    for (const tier of sofaTierWalk(fabricTier)) {
-      const open = modulePrices.flatMap((m, i) => (tierRank(m.tier) <= tierRank(tier) ? [i] : []));
-      const found = pickComboMatch(
-        {
-          baseModel: pricing.baseModel ?? '',
-          modules: open.map((i) => modIds[i]!),
-          cellIds: open.map((i) => cellIds[i]!),
-          accessories: pricing.accessories,
-          customerId: null,        // 2990 B2C — only default-scope rows in play
-          tier,
-          height: heightStr,
-        },
-        combosAtTier(pricing.combos, tier),
-      );
-      if (!found || found.comboPriceCenti <= 0) continue;
-      match = { ...found, matchedIndices: found.matchedIndices.map((i) => open[i]!) };
-      matchTier = tier;
-      break;
-    }
-    if (match) {
-      // `match.comboPriceCenti` is CENTI, which IS sen — the combo dialog
-      // stores `Math.round(rm * 100)`. Everything in groupPrice is sen now, so
-      // it is carried straight through.
-      //
-      // This line used to read `Math.round(match.comboPriceCenti / 100)`,
-      // converting the combo total DOWN to whole MYR because the rest of the
-      // object was whole-MYR. That is the defect: production carries 23
-      // part-ringgit combo prices out of 163, so RM3152.63 billed as RM3153.00
-      // and RM5712.11 as RM5712.00 — over- and under-charging, with margin
-      // computed against a rounded revenue while cost stayed exact.
-      // Found 2026-08-17 by diffing this file against Houzs's copy, which
-      // fixed it on 2026-08-14 (their Ledger B4).
-      const comboPriceSen = match.comboPriceCenti;
-      // À-la-carte sum of the matched subset (the cells the combo replaces).
-      // SEN — sums compartment `.priceSen`.
-      // Read from the same per-module prices as the total: a matched cell
-      // counted there but not here would be charged again ON TOP of the combo
-      // as an "extra" (audit 2026-06-11 C1).
-      const matchedSet = new Set(match.matchedIndices);
-      const subsetSum = match.matchedIndices.reduce((sum, i) => sum + modulePrices[i]!.sen, 0);
-      // Q2 (Chairman 2026-05-30): the Master Account combo price is the
-      // canonical price for a matched set — apply it whenever it matches and is
-      // priced (> 0), even if the matched subset's à-la-carte sum is lower. The
-      // former cheaper-only guard ("ignore equal / dearer combos") was removed
-      // per the always-use-combo ruling. `comboSubsetALaCarte` is still recorded
-      // for display, but no longer gates whether the combo applies.
-      basis = 'combo';
-      comboPrice = comboPriceSen;
-      const includedIds = new Set(match.matchedAccessoryIds);
-      // Pieces are not part of aLaCarteTotal: add their value to the savings
-      // comparison only, never subtract it from the extra MODULES' total.
-      const seenPieces = new Set<string>();
-      const includedAccessoriesSen = (pricing.accessories ?? []).reduce((sum, p) => {
-        if (!includedIds.has(p.id) || seenPieces.has(p.id)) return sum;
-        seenPieces.add(p.id);
-        return sum + (Number.isFinite(p.priceSen) && p.priceSen > 0 ? p.priceSen : 0);
-      }, 0);
-      comboSubsetALaCarte = subsetSum + includedAccessoriesSen;
-      comboExtrasALaCarte = Math.max(0, aLaCarteTotal - subsetSum);
-      comboMatchedCellIds = match.matchedIndices.map((i) => cellIds[i]!);
-      comboMatchedAccessoryIds = match.matchedAccessoryIds;
-      comboId = match.row.id;
-      priceTier = dearestTier([
-        matchTier,
-        ...modulePrices.flatMap((m, i) => (matchedSet.has(i) ? [] : [m.tier])),
-      ]);
-      // A combo match overrides the bundle path — clear bundle so
-      // SofaGroupPrice.basis reads cleanly as 'combo'.
-      bundle = null;
-      bundlePrice = null;
-    }
+  const { sets, unpriced } = combosOf(
+    { modules: modIds, cellIds, ownSen, height: pricing.comboHeight ?? String(depth), tier }, pricing,
+  );
+  if (sets.length > 0) {
+    // `comboPriceCenti` is CENTI, which IS sen — the combo dialog stores
+    // `Math.round(rm * 100)` — so it is carried straight through. It was once
+    // rounded down to whole MYR here, and RM3152.63 billed as RM3153.00 (found
+    // 2026-08-17 by diffing this file against Houzs's copy, their Ledger B4).
+    //
+    // Q2 (Chairman 2026-05-30): the Master Account combo price is the canonical
+    // price for a matched set, even if the matched subset's à-la-carte sum is
+    // lower. `comboSubsetALaCarte` is recorded for display only.
+    basis = 'combo';
+    comboPrice = sets.reduce((sum, m) => sum + m.comboPriceCenti, 0);
+    // Read from the same per-module prices as the total: a matched cell counted
+    // there but not here would be charged again ON TOP of the combo as an
+    // "extra" (audit 2026-06-11 C1).
+    const covered = sets.flatMap((m) => m.matchedIndices).sort((a, b) => a - b);
+    const subsetSum = covered.reduce((sum, i) => sum + ownSen[i]!, 0);
+    comboMatchedCellIds = covered.map((i) => cellIds[i]!);
+    comboMatchedAccessoryIds = sets.flatMap((m) => m.matchedAccessoryIds);
+    // Pieces are not part of aLaCarteTotal: add their value to the savings
+    // comparison only, never subtract it from the extra MODULES' total.
+    const included = new Map((pricing.accessories ?? []).filter((p) => comboMatchedAccessoryIds.includes(p.id)).map((p) => [p.id, p.priceSen]));
+    const includedAccessoriesSen = [...included.values()].reduce((sum, sen) => sum + (Number.isFinite(sen) && sen > 0 ? sen : 0), 0);
+    comboSubsetALaCarte = subsetSum + includedAccessoriesSen;
+    comboExtrasALaCarte = Math.max(0, aLaCarteTotal - subsetSum);
+    // A combo match overrides the bundle path — clear bundle so
+    // SofaGroupPrice.basis reads cleanly as 'combo'.
+    bundle = null;
+    bundlePrice = null;
   }
 
   // Recliner extras add on top regardless of basis.
@@ -1660,8 +1649,10 @@ const groupPrice = (group: Cell[], depth: Depth, pricing: SofaProductPricing): S
     comboExtrasALaCarte,
     comboMatchedCellIds,
     comboMatchedAccessoryIds,
-    comboId,
-    priceTier,
+    comboId: sets[0]?.row.id ?? null,
+    comboIds: sets.map((m) => m.row.id),
+    // A bundle is one price for the whole shape.
+    unpricedCellIds: basis === 'bundle' ? [] : unpriced.map((i) => cellIds[i]!),
   };
 };
 
@@ -1685,39 +1676,28 @@ export const computeSofaPrice = (
   const groups = groupSofas(cells, depth);
   const groupPrices = groups.map((g) => groupPrice(g, depth, pricing));
   const total = groupPrices.reduce((sum, g) => sum + g.finalPrice, 0);
-  return { groups: groupPrices, total, priceTier: dearestTier(groupPrices.map((g) => g.priceTier)) };
+  return { groups: groupPrices, total, unpricedCellIds: groupPrices.flatMap((g) => g.unpricedCellIds) };
 };
 
-/** The tier whose prices a sofa in a fabric of `tier` is sold at. `priceTier`,
- *  except that a Price 1 fabric with no prices of its own pays Price 2's: a
- *  Price 1 set later was never what that sofa was sold at. */
-export const sofaSoldTier = (
-  tier: SofaPriceTier,
-  priceAt: (tier: SofaPriceTier) => SofaPriceResult,
-): SofaPriceTier => {
-  const sold = priceAt(tier);
-  return sold.priceTier === 'PRICE_1' && sold.total === priceAt(ORDINARY_SOFA_TIER).total
-    ? ORDINARY_SOFA_TIER
-    : sold.priceTier;
-};
-
-/** What a new fabric does to a sofa already on an order (owner 2026-12-25).
- *  `soldAt` is the tier whose prices the sofa was sold at (`sofaSoldTier` when it
- *  was ordered), `from` / `to` the tiers its present and new fabric sell at
- *  today. Two fabrics of one tier cost the same, whatever either is priced at
- *  now; otherwise the sofa moves by the difference between today's price in the
- *  new fabric and today's price at the tier it was sold at. */
-export const sofaFabricTierChange = (args: {
+/** What a new fabric does to a sofa or a bedframe already on an order (owner
+ *  2026-12-25). `soldAt` is the level it was sold at, `from` / `to` the levels its
+ *  present and new fabric sell at today. Two fabrics of one level cost the same,
+ *  whatever that level is priced at now; otherwise it moves by the difference
+ *  between today's prices at the two levels. When either has no price (owner
+ *  2026-12-27) there is no difference to charge, so the fabric cannot be changed:
+ *  `unpriced` names what lacks one, and at which level. */
+export const fabricTierChange = (args: {
   soldAt: SofaPriceTier;
   from: SofaPriceTier;
   to: SofaPriceTier;
-  priceAt: (tier: SofaPriceTier) => SofaPriceResult;
-}): { deltaSen: number; soldAt: SofaPriceTier } => {
+  priceAt: (tier: SofaPriceTier) => Pick<SofaPriceResult, 'total' | 'unpricedCellIds'>;
+}): { deltaSen: number; soldAt: SofaPriceTier; unpriced?: undefined } | { unpriced: { tier: SofaPriceTier; cellIds: string[] } } => {
   if (args.from === args.to) return { deltaSen: 0, soldAt: args.soldAt };
-  return {
-    deltaSen: args.priceAt(args.to).total - args.priceAt(args.soldAt).total,
-    soldAt: sofaSoldTier(args.to, args.priceAt),
-  };
+  for (const tier of [args.to, args.soldAt]) {
+    const { total, unpricedCellIds } = args.priceAt(tier);
+    if (unpricedCellIds.length > 0 || total <= 0) return { unpriced: { tier, cellIds: unpricedCellIds } };
+  }
+  return { deltaSen: args.priceAt(args.to).total - args.priceAt(args.soldAt).total, soldAt: args.to };
 };
 
 /* ─── Snap math (drag UI) ──────────────────────────────────────────── */

@@ -13,9 +13,9 @@ import { readMoney, readPaidTotal } from '@2990s/shared/pos/houzs-money-keys';
 import { placeLabel, placeParams, placeTitle, placeValue, type SalesPlaceEntry } from '@2990s/shared/pos/sales-place';
 import { cartLinesToSoItems, resolveItemCodes, soMoneyPayload, soProcessingDatePayload, type PosHandoffItem } from '@2990s/shared/pos/so-items';
 import { getSoEditScope } from '@2990s/shared/pos/so-edit-scope';
-import { orderedSofaPrices } from '@2990s/shared/pos/sofa-fabric-change';
+import { orderedBedframePrices, orderedSofaPrices } from '@2990s/shared/pos/sofa-fabric-change';
 import { seatInches } from '@2990s/shared/pos/sofa-offer';
-import { sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
+import { bedframeTierOfFabric, sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { sofaBuildCompartments, specialSelSurchargeRM } from '@2990s/shared/pos/special-addons';
 import { groupSoLinesForDisplay, sortSoLinesByGroupRank } from '@2990s/shared/so-line-display';
 import { z } from 'zod';
@@ -501,10 +501,13 @@ export const ORDER_TOOLS: Tool[] = [
             return fabricId ? fabricTierAddon(category, (p.kind === 'sofa' ? row?.sofaTier : row?.bedframeTier) as FabricTier | null, add.config, own) : 0;
           };
           more += addon(f.fabricId) - addon(v.fabricId as string | undefined);
-          if (p.kind === 'sofa') {
-            const prices = orderedSofaPrices({ itemCode: i.line.item_code, variants: v, buildCells: cells, isPwp: !!v.pwp }, p.model, p.combos);
-            more += prices.changeRM(sofaTierOfFabric({ fabricId: v.fabricId as string, colourId: v.colourId as string }, all.library, all.colours), sofaTierOfFabric(f, all.library, all.colours));
-          }
+          const size = p.kind === 'bedframe' ? p.rows.find((r) => r.code === i.line.item_code) : undefined;
+          const prices = p.kind === 'sofa' ? orderedSofaPrices({ itemCode: i.line.item_code, variants: v, buildCells: cells, isPwp: !!v.pwp }, p.model, p.combos)
+            : size && orderedBedframePrices({ variants: v, isPwp: !!v.pwp }, size);
+          const levelOf = p.kind === 'sofa' ? sofaTierOfFabric : bedframeTierOfFabric;
+          const moved = prices?.change(levelOf({ fabricId: v.fabricId as string, colourId: v.colourId as string }, all.library, all.colours), levelOf(f, all.library, all.colours));
+          if (moved?.no !== undefined) throw new Refusal(moved.no);
+          more += moved?.rm ?? 0;
         }
         const had = f.colourId && f.colourId === v.colourId ? said(f.fabricLabel, f.colourLabel) : said(v.fabricLabel, v.colourLabel);
         put('fabric', had, said(f.fabricLabel, f.colourLabel), { fabricId: f.fabricId, fabricLabel: f.fabricLabel, colourId: f.colourId, colourLabel: f.colourLabel, colourHex: f.colourHex, fabricCode: f.colourId }, more);

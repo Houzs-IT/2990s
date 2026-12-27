@@ -15,7 +15,6 @@ import {
   groupSofas,
   analyzeSofa,
   computeSofaPrice,
-  sofaSoldTier,
   detectBundle,
   findSnap,
   hasArmConflict,
@@ -73,7 +72,7 @@ import {
 } from '../lib/sofa-accessories';
 import { completeWithoutArms } from '../lib/sofa-arms-optional';
 import { splitHand, moduleNote } from '../lib/sofa-module-words';
-import { describeUncharged, seatInches, sofaOffer, unchargedModules } from '../lib/sofa-offer';
+import { describeUnsold, sofaOffer, unsoldModules, whereSold } from '../lib/sofa-offer';
 import { ROOM_H_CM, ROOM_W_CM, TV_BOTTOM_MARGIN, TV_H, TV_W, addModule, moveSofa, roomOf, takeOff, turnSofa } from '../lib/sofa-room';
 import { AddModuleWindow, type Tile, type TileTab } from '../components/configure/AddModuleWindow';
 import { FabricOptionsWindow, Options, type OptionsTab } from '../components/configure/FabricOptionsWindow';
@@ -443,6 +442,9 @@ const ACCESSORY_PLACE: Record<SofaAccessoryRole, string> = {
   lumbar: 'On the seat',
   arm: 'On an open end',
 };
+
+/** In place of a price for a module that has none of its own but is in a priced combo. */
+const SET_ONLY = 'Only sold in a set';
 
 /** What a module is, in the few words of its tile: "Left hand", "Right, wide arm", "213 cm base". */
 const moduleWords = (m: SofaModuleSpec): string => {
@@ -983,8 +985,8 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     ...pricing, accessories: pricedAccessories(accessories, accessoryById),
   }), [cells, depth, pricing, accessories, accessoryById]);
   const includedAccessoryIds = useMemo(() => new Set(priceResultSen.groups.flatMap((g) => g.comboMatchedAccessoryIds ?? [])), [priceResultSen]);
-  // What can be picked at this seat size, and what on the canvas nothing charges
-  // for (owner 2026-12-25, lib/sofa-offer.ts). Marketing lays out a sofa to buy,
+  // What can be picked at this seat size in this fabric, and what on the canvas
+  // nothing charges for (owner 2026-12-25, lib/sofa-offer.ts). Marketing lays out a sofa to buy,
   // so everything on in Modular shows there. Until the combos have loaded, a
   // module priced only in a combo looks the same as one with no price at all.
   const offer = useMemo(
@@ -995,11 +997,11 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     [layoutOnly, modelCustomizer, depth, pricing, accessoryById],
   );
   const noPrice = useMemo(
-    () => (!offer || !sellingDataReady ? null : describeUncharged(
-      unchargedModules(priceResultSen.groups, cells, depth, pricing), depth, offer,
-      (modelId) => accessoryById.get(modelId)?.code ?? modelId,
+    () => (!offer || !sellingDataReady ? null : describeUnsold(
+      unsoldModules(priceResultSen, cells, offer, accessories, (modelId) => accessoryById.get(modelId)?.code ?? modelId),
+      depth, pricing.fabricTier,
     )),
-    [offer, sellingDataReady, priceResultSen, cells, depth, pricing, accessoryById],
+    [offer, sellingDataReady, priceResultSen, cells, accessories, depth, pricing.fabricTier, accessoryById],
   );
   /* PR — Commander 2026-05-28: when the parent passed a
    * modelCustomizer, use its compartment list (Backend allowed
@@ -1016,8 +1018,8 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
    * migrations (commander mid-edit) don't blank every cell.
    *
    * When selling, ticked is not enough (owner 2026-12-25): `offer`
-   * keeps the ones with a price at this seat size, and as TBC the
-   * ones a combo prices together. */
+   * keeps the ones with a price at this seat size in this fabric,
+   * and the ones sold only in a combo that has one. */
   const palette = useMemo(() => {
     const customizerByNormId = new Map(
       (modelCustomizer?.compartments ?? []).map((cc) => [cc.normalizedCode, cc] as const),
@@ -1071,7 +1073,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     </div>
   ) : offer && palette.length === 0 ? (
     <p className={styles.hint} role="status">
-      No module has a price{seatInches(depth) ? ` at ${seatInches(depth)}` : ''} yet.{(modelCustomizer?.sizes.length ?? 0) > 1 ? ' Try another seat size.' : ''}
+      No module has a price{whereSold(depth, pricing.fabricTier)} yet. Try another fabric{(modelCustomizer?.sizes.length ?? 0) > 1 ? ' or seat size' : ''}.
     </p>
   ) : null;
   // The tiles of Add module crop their art like the canvas does, once it is measured.
@@ -1217,7 +1219,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
       if (!addCells) return;
       // Never into modules nothing charges for at this seat size: the sofa as
       // laid out may have a price where the rewritten one has none.
-      if (offer && unchargedModules(computeSofaPrice(addCells, depth, pricing).groups, addCells, depth, pricing).length > 0) return;
+      if (offer && computeSofaPrice(addCells, depth, pricing).unpricedCellIds.length > 0) return;
       ops.push({ removeIds: groupIds, addCells });
     });
 
@@ -1434,7 +1436,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
       // PWP (换购, Phase 2) — flag the line whose build matches the applied reward
       // combo; its `total` already reflects the combo's PWP price (the parent
       // passes PWP-effective `pricing`). `pwpCode`/`pwpComboIds` are props.
-      const isPwpGroup = !!pwpCode && !!g.comboId && pwpComboIds.includes(g.comboId);
+      const isPwpGroup = !!pwpCode && g.comboIds.some((id) => pwpComboIds.includes(id));
       // This sofa's Sofa Accessory pieces: kept on the line for Edit, sold as
       // their own lines below — never in `total`.
       const groupCellIds = new Set(groupCells.map((c) => c.id).filter((id): id is string => id != null));
@@ -1704,7 +1706,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
       id: m.id,
       name: m.id,
       note: custom && label ? label : moduleWords(m),
-      price: layoutOnly ? undefined : priceRm != null ? fmtRM(priceRm) : 'TBC',
+      price: layoutOnly ? undefined : priceRm != null ? fmtRM(priceRm) : SET_ONLY,
       picture: (
         <span className={styles.tileArt} style={{ width: m.w * k, height: m.d * k }}>
           <img src={src} style={fillBox(src, m.w * k, m.d * k)} alt="" draggable={false} />
@@ -1826,7 +1828,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
       category="SOFA"
       addonConfig={addonCfgQ.data ?? null}
       modelOverride={modelFabricOverride}
-      sofaTierExtraRM={tierExtraRM}
+      levelExtraRM={tierExtraRM}
       enabledColourIds={productId?.startsWith('mfg-') ? fabricCodes : null}
       optional
       onClear={() => { setFabricSel(null); onFabricChange?.(null); }}
@@ -1842,7 +1844,9 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
       {/* extraAmountRm and the add-ons are per-unit on the LEAD group only
           (see handleAdd), so they're added ONCE here — not × groups.length
           like fabric/leg. */}
-      <PriceTag className={styles.footerPrice} amount={Math.round(priceResult.total + (sofaFabricDelta + legSurchargeRm) * priceResult.groups.length + extraAmountRm + specialsRm + accessoriesRm)} size="lg" />
+      {noPrice ? <span className={styles.footerPrice}>—</span> : (
+        <PriceTag className={styles.footerPrice} amount={Math.round(priceResult.total + (sofaFabricDelta + legSurchargeRm) * priceResult.groups.length + extraAmountRm + specialsRm + accessoriesRm)} size="lg" />
+      )}
       {/* Combo cue (HOOKKA parity) — when any group priced via a combo,
           show the savings the combo gave over the matched subset's own
           à-la-carte sum. Extra modules outside the combo subset stay at
@@ -1932,7 +1936,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                     <div className={styles.paletteInfo}>
                       <div className={styles.paletteCode}>{m.id}</div>
                       <div className={styles.paletteSub}>{label ?? m.label.replace(`${m.id} · `, '')}</div>
-                      {!layoutOnly && <div className={styles.palettePrice}>{priceRm != null ? fmtRM(priceRm) : 'TBC'}</div>}
+                      {!layoutOnly && <div className={styles.palettePrice}>{priceRm != null ? fmtRM(priceRm) : SET_ONLY}</div>}
                     </div>
                     <span className={styles.paletteAdd} aria-hidden>+</span>
                   </button>
@@ -1994,7 +1998,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
         {!layoutOnly && (
           <div className={styles.mobilePreviewPrice}>
             {allClosed && cells.length > 0 && !noPrice ? 'Total ' : 'Provisional '}
-            {fmtRM(priceResult.total + (sofaFabricDelta + legSurchargeRm) * priceResult.groups.length + extraAmountRm + specialsRm + accessoriesRm)}
+            {noPrice ? '—' : fmtRM(priceResult.total + (sofaFabricDelta + legSurchargeRm) * priceResult.groups.length + extraAmountRm + specialsRm + accessoriesRm)}
           </div>
         )}
         <header className={styles.canvasHead}>
@@ -2743,14 +2747,14 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
               modules: orderSofaCellsLeftToRight(cells, depth).map((c) => [c.moduleId]),
               accessories: comboAccessories(accessories),
               height: String(depth),
-              // SEN, without the upgrades charged separately.
-              priceSen: priceResultSen.total + Math.round(accessoriesRm * 100) - priceResultSen.groups.reduce((sum, group) => sum + group.reclinerExtra, 0),
+              // SEN, without the upgrades charged separately. 0 while a module has no
+              // price: what the others add up to is not what this sofa sells at.
+              priceSen: priceResultSen.unpricedCellIds.length > 0 ? 0
+                : priceResultSen.total + Math.round(accessoriesRm * 100) - priceResultSen.groups.reduce((sum, group) => sum + group.reclinerExtra, 0),
             }}
-            /* The Price 1-4 that price is: the combo is saved at the same one, so
-               a leather sofa's price never becomes the ordinary fabric's. */
-            startTier={sofaSoldTier(pricing.fabricTier ?? ORDINARY_SOFA_TIER, (fabricTier) => (
-              computeSofaPrice(cells, depth, { ...pricing, fabricTier, accessories: pricedAccessories(accessories, accessoryById) })
-            ))}
+            /* The level that price is: the combo is saved at the same one, so a
+               leather sofa's price never becomes the ordinary fabric's. */
+            startTier={pricing.fabricTier ?? ORDINARY_SOFA_TIER}
             modelName={(code) => modelCustomizer?.modelName || code}
             heightsOf={() => modelCustomizer?.sizes}
             accessoryText={accessoryCodes}

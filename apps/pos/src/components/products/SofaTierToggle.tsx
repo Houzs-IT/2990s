@@ -2,8 +2,8 @@ import { ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, type SofaPriceTier } from '@2990s
 import { SOFA_TIER_NAME, SOFA_TIER_SHORT } from '../../lib/sofa-price-tiers';
 import styles from './SofaTierToggle.module.css';
 
-/** Which Price 1-4 the sofa prices beside it are for (owner 2026-12-25), laid out
- *  as the Houzs ERP SKU Master has it. */
+/** Which Price 1-6 the prices beside it are for (owner 2026-12-25, sofas and
+ *  bedframes alike since 2026-12-27). */
 export function SofaTierToggle({ value, onChange }: {
   value: SofaPriceTier;
   onChange: (tier: SofaPriceTier) => void;
@@ -29,12 +29,11 @@ export function SofaTierToggle({ value, onChange }: {
 }
 
 /** When the tier picked is used. */
-export function SofaTierHint({ value }: { value: SofaPriceTier }) {
+export function SofaTierHint({ value, what = 'sofa' }: { value: SofaPriceTier; what?: 'sofa' | 'bedframe' }) {
   return (
     <span className={styles.hint}>
-      {value === ORDINARY_SOFA_TIER
-        ? 'Used for every fabric, until you set a price in the fabric’s own tier. A sofa with no fabric chosen yet sells at it too.'
-        : `Used when the fabric is set to ${SOFA_TIER_NAME[value]} in Fabrics. Grey = no price here yet, so it sells at the one shown.`}
+      Used when the fabric is set to {SOFA_TIER_NAME[value]} in Fabrics
+      {value === ORDINARY_SOFA_TIER ? `, and while a ${what} has no fabric yet` : ''}. No price here = not sold in those fabrics.
     </span>
   );
 }

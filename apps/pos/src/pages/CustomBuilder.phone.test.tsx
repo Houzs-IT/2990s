@@ -46,8 +46,8 @@ const COMBO: SofaComboRow = {
   pricesByHeight: { 24: 150_000 }, effectiveFrom: '2026-01-01', createdAt: '2026-01-01T00:00:00Z', deletedAt: null, label: null,
 };
 const pricing = (combos: SofaComboRow[] = []): SofaProductPricing => ({
-  compartments: CODES.map((compartmentId) => ({ compartmentId, active: true, priceSen: PRICE })),
-  bundles: [], reclinerUpgradeSen: 0, seatUpgradeLabel: null, combos, comboHeight: '24', baseModel: 'TANNAH',
+  compartments: CODES.map((compartmentId) => ({ compartmentId, active: true, priceSen: PRICE, tierPricesSen: { PRICE_2: PRICE } })),
+  bundles: [], reclinerUpgradeSen: 0, seatUpgradeLabel: null, combos, fabricTier: 'PRICE_2', comboHeight: '24', baseModel: 'TANNAH',
 });
 
 let cells: Cell[] = [];
@@ -159,7 +159,7 @@ describe('Add module on a phone', () => {
   });
 
   it('shows a sofa sold by its length under Others and Sofa accessory', () => {
-    open({ modelCustomizer: customizer(['4FT', '7FT']), pricing: { ...pricing(), compartments: ['4FT', '7FT'].map((compartmentId) => ({ compartmentId, active: true, priceSen: PRICE })) } });
+    open({ modelCustomizer: customizer(['4FT', '7FT']), pricing: { ...pricing(), compartments: ['4FT', '7FT'].map((compartmentId) => ({ compartmentId, active: true, priceSen: PRICE, tierPricesSen: { PRICE_2: PRICE } })) } });
     addModule();
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Others', 'Sofa accessory']);
     expect(screen.getByText('213 cm base')).toBeInTheDocument();

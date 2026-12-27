@@ -9,7 +9,7 @@ vi.mock('../../../lib/queries', () => ({}));
 const sofa = (name: string, sizes: string[] = [], over: Partial<Product> = {}): Product => ({
   id: name.toLowerCase(), name, code: null, category: 'SOFA', photoUrl: null,
   model: { id: name.toLowerCase(), model_code: name.toUpperCase(), allowed_options: { sizes } } as unknown as Product['model'],
-  skus: [{ id: `${name}-1`, code: `${name.toUpperCase()}-1A(LHF)`, base_model: name.toUpperCase(), sell_price_sen: 100_000, seat_height_prices: null }] as unknown as Product['skus'], ...over,
+  skus: [{ id: `${name}-1`, code: `${name.toUpperCase()}-1A(LHF)`, base_model: name.toUpperCase(), sell_price_sen: null, seat_height_prices: [{ height: '24', tier: 'PRICE_2', sellingPriceSen: 100_000 }] }] as unknown as Product['skus'], ...over,
 });
 const combo = (id: string, baseModel: string, prices: Record<string, number | null>, over: Partial<SofaComboRule> = {}) => ({
   id, baseModel, modules: [['1A(LHF)']], tier: 'PRICE_2', sellingPricesByHeight: prices, tierPrices: {}, ...over,

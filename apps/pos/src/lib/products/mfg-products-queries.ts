@@ -10,7 +10,7 @@
 
 import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { MaintPoolEntry, SofaPriceTier } from '@2990s/shared';
+import type { MaintPoolEntry, PosTierPrices, SofaPriceTier } from '@2990s/shared';
 import type { SeatHeightPrice } from '@2990s/shared/pos/seat-height-selling';
 import type { MaintenanceConfig, MaintenanceHistoryRow, PricedOption } from '@2990s/shared/pos/product-models';
 import { authedFetch } from '../apiClient';
@@ -52,6 +52,9 @@ export type MfgProductRow = {
   price1_sen: number | null;       // COST (Price 1, cheaper tier)
   sell_price_sen: number | null;   // SELLING (POS customer-facing). Master Account edits this.
   pwp_price_sen: number | null;    // PWP (换购) SELLING base price (0128). Used instead of sell_price_sen on a valid PWP reward line.
+  /** A bedframe's two prices at the levels besides Price 2, whose prices are the two above
+   *  (owner 2026-12-27). A level that is not here has none, and is not sold. */
+  pos_tier_prices?: PosTierPrices | null;
   unit_m3_milli: number;
   status: 'ACTIVE' | 'INACTIVE';   // COST/PO side — NOT showroom visibility (use pos_active)
   pos_active: boolean;             // D5 — selling-only POS catalog visibility (Master Account writes)
@@ -71,7 +74,7 @@ export type MfgProductRow = {
   sub_assemblies: unknown;
   pieces: unknown;
   /** Sofa-only: flat array of `{ height, priceSen, tier? }` from seat_height_prices
-      JSONB. A sofa SKU can carry up to (sizes × 3 tiers) entries. */
+      JSONB. A sofa SKU can carry up to (sizes × 6 tiers) entries. */
   seat_height_prices: SeatHeightPrice[] | null;
   default_variants: unknown;
   updated_at: string;
@@ -142,6 +145,8 @@ export function useUpdateMfgProductPrices() {
       sellPriceSen?: number | null;
       pwpPriceSen?: number | null;
       seatHeightPrices?: SeatHeightPrice[];
+      /** Only the levels and prices named change; null clears one. */
+      posTierPrices?: PosTierPrices;
       branding?: string | null;
       subAssemblies?: string[];
       pieces?: { count: number; names: string[] } | null;
@@ -158,11 +163,11 @@ export function useUpdateMfgProductPrices() {
         body: JSON.stringify(body),
       });
     },
-    onSuccess: (_, { id, code, name, branding, seatHeightPrices, sellPriceSen, pwpPriceSen }) => {
+    onSuccess: (_, { id, code, name, branding, seatHeightPrices, sellPriceSen, pwpPriceSen, posTierPrices }) => {
       // The row shows what was saved from now on: scrolled out of sight and back, it is drawn
       // from the list again, which Houzs answers a moment later.
       qc.setQueryData<MfgProductRow[]>(skusQuery.queryKey, (all) => all?.map((r) => (r.id === id ? {
-        ...skuAfter(r, { seatHeightPrices, sellPriceSen, pwpPriceSen: pwpPriceSen ?? undefined }),
+        ...skuAfter(r, { seatHeightPrices, sellPriceSen, pwpPriceSen: pwpPriceSen ?? undefined, posTierPrices }),
         ...(code !== undefined ? { code } : {}), ...(name !== undefined ? { name } : {}), ...(branding !== undefined ? { branding } : {}),
       } : r)));
       void qc.invalidateQueries({ queryKey: ['mfg-products'] });
@@ -171,14 +176,15 @@ export function useUpdateMfgProductPrices() {
 }
 
 /**
- * Several selling prices in one go, for the phone's SKU Master: one request per SKU, one
- * after the other, up to the first that is refused. The answer is what puts the saved ones
- * back, and the error that stopped it. When nothing was saved the error is thrown.
+ * Several selling prices in one go, for the phone's SKU Master and Import prices: one request
+ * per SKU, one after the other, up to the first that is refused. The answer is what puts the
+ * saved ones back, and the error that stopped it. When nothing was saved the error is thrown.
+ * `onSaved`: how many SKUs are saved so far.
  *
  * The list is read again first. A sofa's prices go back whole, so a price someone else
  * changed meanwhile would otherwise be put back to what this phone still shows.
  */
-export function useSaveSkuPrices() {
+export function useSaveSkuPrices(onSaved?: (done: number) => void) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (changes: readonly SkuChange[]): Promise<{ undo: SkuChange[]; error: Error | null }> => {
@@ -191,6 +197,7 @@ export function useSaveSkuPrices() {
           const body = bodyOf(change, sku);
           await authedFetch<{ ok: boolean; changed: number }>(`/mfg-products/${sku.id}`, { method: 'PATCH', body: JSON.stringify(body) });
           undo.push(undoOf(change, sku));
+          onSaved?.(undo.length);
           const after = skuAfter(sku, body);
           rows.set(sku.id, after);
           qc.setQueryData<MfgProductRow[]>(skusQuery.queryKey, (old) => old?.map((r) => (r.id === sku.id ? after : r)));

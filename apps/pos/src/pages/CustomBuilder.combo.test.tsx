@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ComponentProps } from 'react';
-import { matchComboSubset, type Cell, type SofaPriceTier, type SofaProductPricing } from '@2990s/shared';
+import { matchComboSubset, type Cell, type SofaProductPricing } from '@2990s/shared';
 import { useCart } from '../state/cart';
 import type { SofaAccessoryOption, PlacedAccessory } from '../lib/sofa-accessories';
 import type { SofaComboRule } from '../lib/products/sofa-combos-queries';
@@ -214,38 +214,32 @@ describe('Customize · Add to Combo Price', () => {
       },
     }).open();
     let dialog = leather({});
-    expect(tierOf(dialog)).toBe('P4 (FL)');
+    expect(tierOf(dialog)).toBe('P5 (FL)');
     expect(selling(dialog)).toHaveValue('8,000.00');
     press(dialog, 'Create combo');
     await waitFor(() => expect(state.create).toHaveBeenCalledOnce());
     const none = { sellingPricesByHeight: { 24: null, 28: null } };
     expect(state.create.mock.calls[0]![0]).toMatchObject({
       tier: 'PRICE_2', ...none,
-      tierPrices: { PRICE_1: none, PRICE_3: none, PRICE_4: { sellingPricesByHeight: { 24: 800_000, 28: null } } },
+      tierPrices: { PRICE_1: none, PRICE_3: none, PRICE_HTL: none, PRICE_4: { sellingPricesByHeight: { 24: 800_000, 28: null } }, PRICE_FTL: none },
     });
     cleanup();
-    // The same fabric on a Model with no leather price sells at Price 2, so that is what is saved.
-    dialog = leather({ compartments: PRICING.compartments });
-    expect(tierOf(dialog)).toBe('P2');
+    // Where a module has no price in that fabric, what the others add up to is no price for
+    // the sofa: it starts blank, and still at the fabric's own level.
+    dialog = leather({ compartments: PRICING.compartments.map((row, i) => ({ ...row, tierPricesSen: { PRICE_2: 200_000, ...(i ? {} : { PRICE_4: 400_000 }) } })) });
+    expect(tierOf(dialog)).toBe('P5 (FL)');
+    expect(selling(dialog)).toHaveValue('');
+    type(dialog, '5990');
     press(dialog, 'Create combo');
     await waitFor(() => expect(state.create).toHaveBeenCalledTimes(2));
-    expect(state.create.mock.calls[1]![0]).toMatchObject({ sellingPricesByHeight: { 24: 315_263 }, tierPrices: { PRICE_4: none } });
+    expect(state.create.mock.calls[1]![0]).toMatchObject({ ...none, tierPrices: { PRICE_4: { sellingPricesByHeight: { 24: 599_000, 28: null } } } });
   });
 
-  it('saves a Price 1 fabric’s sofa at Price 2 unless Price 1 has prices of its own', () => {
-    const at = (tierPricesSen: Partial<Record<SofaPriceTier, number>>) => mount({
-      pricing: { ...PRICING, fabricTier: 'PRICE_1', compartments: PRICING.compartments.map((row) => ({ ...row, tierPricesSen })) },
-    }).open();
-    expect(tierOf(at({}))).toBe('P2');
-    cleanup();
-    expect(tierOf(at({ PRICE_2: 400_000 }))).toBe('P1');
-  });
-
-  it('sets Price 1 to 4 and the PWP price together (owner 2026-12-25)', async () => {
+  it('sets Price 1 to 6 and the PWP price together (owner 2026-12-25)', async () => {
     const dialog = mount().open();
     type(dialog, '2,990');
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'PWP price at 24"' }), { target: { value: '1990' } });
-    for (const [tier, value] of [['P1', '2790'], ['P3 (HL)', '4990'], ['P4 (FL)', '5990']] as const) {
+    for (const [tier, value] of [['P1', '2790'], ['P3 (HL)', '4990'], ['P4 (HTL)', '5490'], ['P5 (FL)', '5990'], ['P6 (FTL)', '6490']] as const) {
       press(dialog, tier);
       expect(selling(dialog)).toHaveValue('');
       type(dialog, value);
@@ -257,7 +251,9 @@ describe('Customize · Add to Combo Price', () => {
       tierPrices: {
         PRICE_1: { sellingPricesByHeight: { 24: 279_000 } },
         PRICE_3: { sellingPricesByHeight: { 24: 499_000 } },
+        PRICE_HTL: { sellingPricesByHeight: { 24: 549_000 } },
         PRICE_4: { sellingPricesByHeight: { 24: 599_000 } },
+        PRICE_FTL: { sellingPricesByHeight: { 24: 649_000 } },
       },
     });
   });

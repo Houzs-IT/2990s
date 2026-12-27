@@ -27,15 +27,22 @@ const booqit = async (code: string): Promise<any> => (await screen('GET', '/mfg-
 const patches = () => writes().map((w) => [w.method, w.path, w.body]);
 
 describe('looking at SKU prices', () => {
-  it('says which prices are a SKU\'s own and whose a blank one sells at', async () => {
+  it('says each price of a SKU, and what a blank one means', async () => {
     const boss = await app('boss');
     const { total, skus } = await boss.look('sku_prices', { search: 'booqit-1na' });
     expect(total).toBe(1);
     expect(skus[0]).toEqual({
       code: 'BOOQIT-1NA', name: 'BOOQIT 1NA', category: 'Sofa', on_the_pos: 'Yes', branding: '2990',
-      prices: Object.fromEntries(['24″', '28″'].map((x) => [`seat ${x}`, 'P2 RM 1,490; P4 (FL) RM 2,490; P1, P3 (HL) blank, sells at RM 1,490, the price of P2'])),
+      prices: Object.fromEntries(['24″', '28″'].map((x) => [`seat ${x}`, 'P2 RM 1,490; P5 (FL) RM 2,490; P1, P3 (HL), P4 (HTL), P6 (FTL) no price, not sold'])),
     });
-    expect((await boss.look('sku_prices', { search: 'booqit-1na', seat_size: '28', fabric_price: 'Price 3 (HL)' })).skus[0].prices).toEqual({ 'seat 28″': 'P3 (HL) blank, sells at RM 1,490, the price of P2' });
+    expect((await boss.look('sku_prices', { search: 'booqit-1na', seat_size: '28', fabric_price: 'Price 3 (HL)' })).skus[0].prices).toEqual({ 'seat 28″': 'no price, not sold' });
+    // At 26" the 1A and the 2A are priced together only.
+    expect((await boss.look('sku_prices', { search: 'NORDA-1A(LHF)', seat_size: '26', fabric_price: 'Price 2' })).skus[0].prices).toEqual({ 'seat 26″': 'P2 no price, only sold in a set' });
+    // A bedframe has one at each level, not at each seat size.
+    expect((await boss.look('sku_prices', { search: 'ARIA-(K)' })).skus[0]).toEqual({
+      code: 'ARIA-(K)', name: 'ARIA BEDFRAME KING', category: 'Bedframe', size: 'King', on_the_pos: 'Yes', branding: '2990',
+      prices: { 'Price 1': 'no price, not sold', 'Price 2': 'RM 2,990, with a PWP voucher RM 1,490', 'Price 3 (HL)': 'no price, not sold', 'Price 4 (HTL)': 'no price, not sold', 'Price 5 (FL)': 'RM 4,590, with a PWP voucher RM 2,490', 'Price 6 (FTL)': 'no price, not sold' },
+    });
   });
 
   it('finds what has no price, and never a cost', async () => {
@@ -45,7 +52,8 @@ describe('looking at SKU prices', () => {
     expect(skus.some((s: any) => s.code.startsWith('BOOQIT'))).toBe(false);
     const flat = await boss.look('sku_prices', { category: 'Mattress' });
     expect(flat.skus[0]).toEqual({ code: 'AKKA-FIRM MATT (K)', name: '2990 AKKA-FIRM MATTRESS (183X190X31CM)', category: 'Mattress', size: 'King', on_the_pos: 'Yes', branding: '2990', selling_price: 'RM 2,990' });
-    expect((await boss.look('sku_prices', { search: 'ARIA' })).skus[0]).toMatchObject({ pwp_price: 'RM 1,490' });
+    // In full leather only the King bedframe has a price.
+    expect((await boss.look('sku_prices', { category: 'Bedframe', without_price: true, fabric_price: 'Price 5 (FL)' })).skus.map((s: any) => s.code)).toEqual(['ARIA-(Q)']);
     expect((await boss.look('sku_prices', { category: 'Rockets' })).refused).toMatch(/No category matches "Rockets".*Mattress/);
   });
 
@@ -84,13 +92,13 @@ describe('setting prices', () => {
     const ask = await boss.propose('edit_skus', { items: [
       { sku: 'BOOQIT', compartment: '1a', seat_size: 'all', selling_price_rm: 2090 },
       { sku: 'BOOQIT', compartment: '1A LHF', seat_size: '28', fabric_price: 'Price 3 (HL)', selling_price_rm: 2490.5 },
-      { sku: 'BOOQIT-1NA', compartment: '1NA', seat_size: '24"', fabric_price: 'Price 4 (FL)', selling_price_rm: 0 },
+      { sku: 'BOOQIT-1NA', compartment: '1NA', seat_size: '24"', fabric_price: 'Price 5 (FL)', selling_price_rm: 0 },
     ] });
     expect(ask.shown).toContain('BOOQIT 1A(LHF), seat 24″, Price 2: RM 1,990 → RM 2,090');
     expect(ask.shown).toContain('BOOQIT 1A(RHF), seat 28″, Price 2: RM 1,990 → RM 2,090');
-    // What a blank one sells at moves with the price it comes from, and that is what the person is shown.
-    expect(ask.shown).toContain('BOOQIT 1A(LHF), seat 28″, Price 3 (HL): blank, sells at RM 1,990 (the price of P2) → RM 2,490.50');
-    expect(ask.shown).toContain('BOOQIT 1NA, seat 24″, Price 4 (FL): RM 2,490 → blank, sells at RM 1,490 (the price of P2)');
+    expect(ask.shown).toContain('BOOQIT 1A(LHF), seat 28″, Price 3 (HL): no price, not sold → RM 2,490.50');
+    expect(ask.shown).toContain('BOOQIT 1NA, seat 24″, Price 5 (FL): RM 2,490 → no price, not sold');
+    expect(ask.shown).toContain('What has no price is not sold in those fabrics, and does not show on the tablets.');
     expect(writes()).toEqual([]);
     expect(await ask.yes()).toMatch(/^Done/);
     expect(writes().map((w) => w.path)).toEqual([was.id, (await booqit('1A(RHF)')).id, (await booqit('1NA')).id].map((id) => `/mfg-products/${id}`));
@@ -101,14 +109,14 @@ describe('setting prices', () => {
     ]);
     // A price taken away stays as a slot that says so: Houzs would put a missing one back.
     expect(last).toContainEqual({ height: '24', tier: 'PRICE_4', sellingPriceSen: null });
-    expect((await boss.look('sku_prices', { search: 'booqit-1a(lhf)', seat_size: '28' })).skus[0].prices).toEqual({ 'seat 28″': 'P2 RM 2,090; P3 (HL) RM 2,490.50; P4 (FL) RM 2,990; P1 blank, sells at RM 2,090, the price of P2' });
+    expect((await boss.look('sku_prices', { search: 'booqit-1a(lhf)', seat_size: '28' })).skus[0].prices).toEqual({ 'seat 28″': 'P2 RM 2,090; P3 (HL) RM 2,490.50; P5 (FL) RM 2,990; P1, P4 (HTL), P6 (FTL) no price, not sold' });
   });
 
   it('says it when a blank price is really the other hand\'s', async () => {
     const boss = await app('boss');
     const ask = await boss.propose('edit_skus', { items: [{ sku: 'NORDA', compartment: '1A(RHF)', seat_size: '30', selling_price_rm: 0 }] });
-    expect(ask.shown).toContain('RM 1,590 → blank, sells at RM 1,590 (the price of its other hand)');
-    expect((await boss.look('sku_prices', { search: 'NORDA-1NA', seat_size: '36' })).skus[0].prices).toEqual({ 'seat 36″': 'no price' });
+    expect(ask.shown).toContain('RM 1,590 → blank, sells at RM 1,590 (its other hand\'s price)');
+    expect((await boss.look('sku_prices', { search: 'NORDA-1NA', seat_size: '36' })).skus[0].prices).toEqual({ 'seat 36″': 'no price, not sold' });
   });
 
   it('sets a price, a PWP price, a name and a branding on a SKU with one price', async () => {
@@ -116,14 +124,26 @@ describe('setting prices', () => {
     instead['PATCH /mfg-products/mfg-demo-aria-k'] = () => ({ ok: true, changed: 1 });
     instead['PATCH /mfg-products/mfg-demo-aria-q'] = () => ({ ok: true, changed: 1 });
     const ask = await boss.propose('edit_skus', { items: [{ sku: 'ARIA', size: 'All sizes', selling_price_rm: 3190, pwp_price_rm: 0, branding: '' }, { sku: 'ARIA-(Q)', new_name: 'ARIA BEDFRAME (Q)' }] });
-    expect(ask.shown).toContain('ARIA King, selling price: RM 2,990 → RM 3,190');
-    expect(ask.shown).toContain('ARIA King, PWP price: RM 1,490 → none');
+    expect(ask.shown).toContain('ARIA King, selling price, Price 2: RM 2,990 → RM 3,190');
+    expect(ask.shown).toContain('ARIA King, PWP price, Price 2: RM 1,490 → none');
     expect(ask.shown).toContain('ARIA Queen, name: ARIA BEDFRAME QUEEN → ARIA BEDFRAME (Q)');
     await ask.yes();
     expect(patches()).toEqual([
       ['PATCH', '/mfg-products/mfg-demo-aria-k', { sellPriceSen: 319000, pwpPriceSen: 0, branding: null }],
       ['PATCH', '/mfg-products/mfg-demo-aria-q', { sellPriceSen: 319000, pwpPriceSen: 0, branding: null, name: 'ARIA BEDFRAME (Q)' }],
     ]);
+  });
+
+  it('sets a bedframe\'s price at each level by its name, in one save', async () => {
+    const boss = await app('boss');
+    const ask = await boss.propose('edit_skus', { items: [
+      { sku: 'ARIA', size: 'King', fabric_price: 'Price 4 (HTL)', selling_price_rm: 3990, pwp_price_rm: 1990 }, { sku: 'ARIA', size: 'King', fabric_price: 'Price 5 (FL)', pwp_price_rm: 0 },
+    ] });
+    expect(ask.shown).toContain('ARIA King, selling price, Price 4 (HTL): no price, not sold → RM 3,990');
+    expect(ask.shown).toContain('ARIA King, PWP price, Price 5 (FL): RM 2,490 → none');
+    await ask.yes();
+    expect(patches()).toEqual([['PATCH', '/mfg-products/mfg-demo-aria-k', { posTierPrices: { PRICE_HTL: { sellingPriceSen: 399000, pwpPriceSen: 199000 }, PRICE_4: { pwpPriceSen: null } } }]]);
+    expect((await boss.look('sku_prices', { search: 'ARIA-(K)' })).skus[0].prices).toMatchObject({ 'Price 4 (HTL)': 'RM 3,990, with a PWP voucher RM 1,990', 'Price 5 (FL)': 'RM 4,590' });
   });
 
   it('asks which one is meant, and refuses what the screen has no cell for', async () => {
@@ -136,6 +156,7 @@ describe('setting prices', () => {
     expect(await why({ sku: 'BOOQIT', compartment: 'CNR', pwp_price_rm: 1 })).toMatch(/its PWP price is on its combos/);
     expect(await why({ sku: 'ARIA', selling_price_rm: 1 })).toMatch(/ARIA comes in King, Queen. Say which size/);
     expect(await why({ sku: 'ARIA', size: 'King', seat_size: '24', selling_price_rm: 1 })).toMatch(/is not a sofa/);
+    expect(await why({ sku: 'AKKA-FIRM', size: 'King', fabric_price: 'Price 5 (FL)', selling_price_rm: 1 })).toBe('AKKA-FIRM King has one selling price, whatever the fabric.');
     expect(await why({ sku: 'ARIA', size: 'All sizes', new_code: 'X' })).toMatch(/A name or a code is for one/);
     expect(await why({ sku: 'ARIA', size: 'King', new_code: 'aria-(q)' })).toMatch(/ARIA BEDFRAME QUEEN has the code ARIA-\(Q\) already/);
     expect(await why({ sku: 'ARIA', size: 'King' })).toMatch(/Say what to change on ARIA King/);
@@ -176,7 +197,7 @@ describe('fabrics', () => {
   it('shows a series, its fabrics and the add-on, with what is to come', async () => {
     const boss = await app('boss');
     const all = await boss.look('fabric_prices');
-    expect(all.series).toContainEqual({ series: 'NAPPA-FL', fabrics: 2, sofas_sell_at: 'Price 4 (FL)' });
+    expect(all.series).toContainEqual({ series: 'NAPPA-FL', fabrics: 2, sofas_sell_at: 'Price 5 (FL)', bedframes_sell_at: 'Price 5 (FL)' });
     expect(all.fabrics).toBeUndefined();
     expect(all.add_on_amounts).toEqual({ 'Sofa, Add-on A': '+RM 125', 'Sofa, Add-on B': '+RM 250', 'Bedframe, Add-on A': '+RM 125', 'Bedframe, Add-on B': '+RM 250' });
     expect(all.series_add_on).toContainEqual({ series: 'EZ', sofa: 'Add-on A', bedframe: 'Add-on A' });
@@ -185,19 +206,34 @@ describe('fabrics', () => {
       { starts_on: inDays(10), what: 'CG', change: 'Sofa: No add-on → Add-on A' }, { starts_on: inDays(10), what: 'Standard amounts', change: 'Sofa, Add-on A: +RM 125 → +RM 150' },
     ]);
     expect(all.changes_already_made).toHaveLength(1);
-    expect((await boss.look('fabric_prices', { search: 'lhl' })).fabrics[0]).toEqual({ code: 'LHL-01', description: 'LHL-01 Pearl', series: 'NAPPA-HL', sofas_sell_at: 'Price 3 (HL)', bedframe_cost: 'Price 2' });
+    expect((await boss.look('fabric_prices', { search: 'lhl' })).fabrics[0]).toEqual({ code: 'LHL-01', description: 'LHL-01 Pearl', series: 'NAPPA-HL', sofas_sell_at: 'Price 3 (HL)', bedframes_sell_at: 'Price 3 (HL)', bedframe_cost: 'Price 2' });
   });
 
   it('moves a whole series to another price, and only when it differs', async () => {
     const boss = await app('boss');
-    const ask = await boss.propose('edit_fabrics', { items: [{ series: 'NAPPA-HL', sofas_sell_at: 'Price 4 (FL)' }] });
-    expect(ask.shown).toContain('NAPPA-HL (2 fabrics), sofas sell at: Price 3 (HL) → Price 4 (FL)');
+    const ask = await boss.propose('edit_fabrics', { items: [{ series: 'NAPPA-HL', sofas_sell_at: 'Price 5 (FL)' }] });
+    expect(ask.shown).toContain('NAPPA-HL (2 fabrics), sofas sell at: Price 3 (HL) → Price 5 (FL)');
+    // Nobody has set a bedframe's level on it, so that one goes along.
+    expect(ask.shown).toContain('NAPPA-HL (2 fabrics), bedframes sell at: Price 3 (HL) → Price 5 (FL)');
     await ask.yes();
     expect(patches()).toEqual([['PATCH', '/fabric-tracking/pos-sofa-tier', { ids: ['demo-fabric-LHL-01', 'demo-fabric-LHL-02'], tier: 'PRICE_4' }]]);
-    expect(await boss.look('fabric_prices', { search: 'NAPPA-HL' })).toMatchObject({ series: [{ sofas_sell_at: 'Price 4 (FL)' }] });
-    expect(await boss.refused('edit_fabrics', { items: [{ series: 'NAPPA-HL', sofas_sell_at: 'Price 4 (FL)' }] })).toBe('Nothing to change: it already says this.');
+    expect(await boss.look('fabric_prices', { search: 'NAPPA-HL' })).toMatchObject({ series: [{ sofas_sell_at: 'Price 5 (FL)' }] });
+    expect(await boss.refused('edit_fabrics', { items: [{ series: 'NAPPA-HL', sofas_sell_at: 'Price 5 (FL)' }] })).toBe('Nothing to change: it already says this.');
     // The sofa in it now sells at the leather price.
     expect((await boss.look('product_details', { product: 'BOOQIT', fabric: 'NAPPA-HL', colour: 'LHL-01', seat_size: '28' })).compartments.find((c: any) => c.code === '1NA')['seat 28″']).toBe('RM 2,490');
+  });
+
+  it('keeps what a bedframe in a fabric sells at apart from what a sofa does', async () => {
+    const boss = await app('boss');
+    const ask = await boss.propose('edit_fabrics', { items: [{ series: 'NAPPA-HL', sofas_sell_at: 'Price 4 (HTL)', bedframes_sell_at: 'Price 3 (HL)' }] });
+    expect(ask.shown).toContain('sofas sell at: Price 3 (HL) → Price 4 (HTL)');
+    expect(ask.shown).not.toContain('bedframes sell at'); // as it is already
+    await ask.yes();
+    // Saved all the same: left out, it would follow the sofa's.
+    expect(patches().map(([, , body]) => body)).toEqual([
+      { ids: ['demo-fabric-LHL-01', 'demo-fabric-LHL-02'], tier: 'PRICE_HTL' }, { ids: ['demo-fabric-LHL-01', 'demo-fabric-LHL-02'], tier: 'PRICE_3', category: 'BEDFRAME' },
+    ]);
+    expect((await boss.look('fabric_prices', { search: 'LHL-01' })).fabrics[0]).toMatchObject({ sofas_sell_at: 'Price 4 (HTL)', bedframes_sell_at: 'Price 3 (HL)' });
   });
 
   it('edits the words of a fabric, one save each', async () => {
