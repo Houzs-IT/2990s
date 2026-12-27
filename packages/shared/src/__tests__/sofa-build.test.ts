@@ -564,8 +564,12 @@ describe('computeSofaPrice basis selection', () => {
    2A + L pair = RM 2400 + RM 1900 = RM 4300; combo 380000 centi = RM 3800
    (< 4300 → applies). Assertions use RM() so they stay readable in ringgit. */
 describe('computeSofaPrice combo override (HOOKKA subset 1:1)', () => {
+  // Every module at Price 2, the level these builds are sold at.
+  const atPrice2 = (p: SofaProductPricing): SofaProductPricing => ({
+    ...p, compartments: p.compartments.map((c) => ({ ...c, tierPricesSen: { PRICE_2: c.priceSen } })),
+  });
   const comboPricing = (over: Partial<SofaProductPricing> = {}) =>
-    pricing({
+    atPrice2(pricing({
       baseModel: '',
       fabricTier: 'PRICE_2',
       comboHeight: '24',
@@ -583,7 +587,7 @@ describe('computeSofaPrice combo override (HOOKKA subset 1:1)', () => {
         },
       ],
       ...over,
-    });
+    }));
 
   it('applies combo to the matched subset and keeps extras at full price', () => {
     // 2A + L cover the combo (subset à-la-carte 4300 MYR, combo RM 3800). An
@@ -654,7 +658,7 @@ describe('computeSofaPrice combo override (HOOKKA subset 1:1)', () => {
      Uses the same 2A(LHF) + L(RHF) geometry at height '24' the other combo cases
      prove forms one connected group. */
   it('carries combo centi straight through (RM 990 + RM 990 vs RM 1800 combo)', () => {
-    const p = pricing({
+    const p = atPrice2(pricing({
       baseModel: '',
       fabricTier: 'PRICE_2',
       comboHeight: '24',
@@ -680,7 +684,7 @@ describe('computeSofaPrice combo override (HOOKKA subset 1:1)', () => {
           deletedAt: null,
         },
       ],
-    });
+    }));
     const g = computeSofaPrice(
       [
         { id: 'a', moduleId: '2A(LHF)', x: 0,   y: 0, rot: 0 },
