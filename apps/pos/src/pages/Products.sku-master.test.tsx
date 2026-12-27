@@ -29,14 +29,18 @@ const asked = () => api.fetch.mock.calls.flatMap(([path, init]) => (init?.method
 const patches = () => api.fetch.mock.calls.flatMap(([path, init]) => (init?.method === 'PATCH' ? [[path, JSON.parse(init.body)]] : []));
 const names = () => screen.getAllByText(/^The /).map((e) => e.textContent);
 let products: () => Promise<unknown>;
+let patch: () => Promise<unknown>;
+let seats: string[];
 
 beforeEach(() => {
   products = async () => ({ products: PRODUCTS });
+  patch = async () => ({ ok: true, changed: 1 });
+  seats = ['24'];
   api.fetch.mockReset().mockImplementation(async (path: string, init?: { method?: string }) => {
-    if (init?.method === 'PATCH') return { ok: true, changed: 1 };
+    if (init?.method === 'PATCH') return patch();
     if (path.startsWith('/mfg-products')) return products();
     if (path.startsWith('/product-models')) return { models: [] };
-    if (path.startsWith('/maintenance-config')) return { data: { sofaSizes: ['24'] } };
+    if (path.startsWith('/maintenance-config')) return { data: { sofaSizes: seats } };
     throw new Error(`unexpected read ${path}`);
   });
 });
@@ -92,5 +96,67 @@ describe('SKU Master’s list', () => {
     await waitFor(() => expect(patches()).toEqual([['/mfg-products/cody', { sellPriceSen: 249_000 }]]));
     // Out of the list and back in: the row starts afresh, from the list.
     await waitFor(() => { chip('Mattress'); chip('Bedframe'); expect(cell()).toHaveValue(2490); });
+  });
+});
+
+/* Until 2026-12-27 a product without a price showed its cost there, looking like a price, and a tap
+   in and out of the cell saved it as one. */
+describe('a price in SKU Master', () => {
+  const row = (name: string) => screen.getByText(`The ${name}`).closest('tr')!;
+  const cells = (name: string) => within(row(name)).getAllByRole('spinbutton');
+  const type = (cell: HTMLElement, value: string) => { fireEvent.focus(cell); fireEvent.change(cell, { target: { value } }); fireEvent.blur(cell); };
+  const show = async (name: string, list: string, all: unknown[]) => {
+    products = async () => ({ products: all });
+    open();
+    await screen.findByText(`The ${name}`);
+    chip(list);
+  };
+
+  it.each([['MATTRESS', 'Mattress'], ['ACCESSORY', 'Accessory']])('is blank for a %s that has none, whatever it costs', async (category, list) => {
+    await show('carres', list, [sku('carres', category, { sell_price_sen: null, base_price_sen: 140_000 })]);
+    expect(row('carres')).not.toHaveTextContent('1,400');
+    chip('Edit Prices');
+    for (const cell of cells('carres')) {
+      expect(cell).toHaveValue(null);
+      fireEvent.focus(cell);
+      fireEvent.blur(cell);
+    }
+    expect(patches()).toEqual([]);
+    type(cells('carres')[0]!, '2990');
+    await waitFor(() => expect(patches()).toEqual([['/mfg-products/carres', { sellPriceSen: 299_000 }]]));
+  });
+
+  it('is saved only when it was changed', async () => {
+    await show('annsa', 'Sofa', [annsa]);
+    chip('Edit Prices');
+    fireEvent.focus(cells('annsa')[0]!);
+    fireEvent.blur(cells('annsa')[0]!);
+    type(cells('annsa')[0]!, '1990');
+    expect(patches()).toEqual([]);
+    type(cells('annsa')[0]!, '');
+    await waitFor(() => expect(patches()).toEqual([
+      ['/mfg-products/annsa', { seatHeightPrices: [{ height: '24', tier: 'PRICE_2', sellingPriceSen: null, priceSen: 80_000 }] }],
+    ]));
+  });
+
+  it('of one seat size is saved together with the one typed just before it', async () => {
+    seats = ['24', '30'];
+    patch = () => new Promise(() => {});
+    await show('annsa', 'Sofa', [annsa]);
+    chip('Edit Prices');
+    type(cells('annsa')[0]!, '2190');
+    type(cells('annsa')[1]!, '2590');
+    await waitFor(() => expect(patches()).toHaveLength(2));
+    expect(patches()[1]![1].seatHeightPrices.map((p: { height: string; sellingPriceSen: number }) => [p.height, p.sellingPriceSen])).toEqual([['24', 219_000], ['30', 259_000]]);
+    expect(cells('annsa').map((c) => (c as HTMLInputElement).value)).toEqual(['2190.00', '2590.00']);
+  });
+
+  it('that Houzs refuses is not left standing in its cell', async () => {
+    patch = async () => { throw new Error('403 forbidden'); };
+    await show('cody', 'Bedframe', PRODUCTS);
+    chip('Edit Prices');
+    type(cells('cody')[0]!, '2490');
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    await waitFor(() => expect(cells('cody')[0]).toHaveValue(1000));
   });
 });

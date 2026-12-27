@@ -81,8 +81,11 @@ export interface SkuChange {
   pwp?: number | null;
 }
 
+/** Selling prices as they are sent. Left out = not touched. */
+export interface SkuPrices { seatHeightPrices?: SeatHeightPrice[]; sellPriceSen?: number | null; pwpPriceSen?: number }
+
 /** What is sent for it. A sofa's list goes back whole, with its costs. */
-export const bodyOf = (change: SkuChange, sku: Sku): { seatHeightPrices?: SeatHeightPrice[]; sellPriceSen?: number | null; pwpPriceSen?: number } => ({
+export const bodyOf = (change: SkuChange, sku: Sku): SkuPrices => ({
   ...(change.seats ? { seatHeightPrices: change.seats.reduce<SeatHeightPrice[]>((list, s) => upsertHeightTierSelling(list, s.size, s.tier, s.sen), sku.seat_height_prices ?? []) } : {}),
   ...(change.price !== undefined ? { sellPriceSen: change.price } : {}),
   // The column cannot be empty: 0 is no PWP price.
@@ -90,7 +93,7 @@ export const bodyOf = (change: SkuChange, sku: Sku): { seatHeightPrices?: SeatHe
 });
 
 /** The SKU as it is once that was saved. */
-export const skuAfter = (sku: Sku, body: ReturnType<typeof bodyOf>): Sku => ({
+export const skuAfter = (sku: Sku, body: SkuPrices): Sku => ({
   ...sku,
   ...(body.seatHeightPrices ? { seat_height_prices: body.seatHeightPrices } : {}),
   ...(body.sellPriceSen !== undefined ? { sell_price_sen: body.sellPriceSen } : {}),
