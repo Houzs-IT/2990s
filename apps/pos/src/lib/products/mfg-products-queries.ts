@@ -11,7 +11,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MaintPoolEntry, SofaPriceTier } from '@2990s/shared';
 import type { SeatHeightPrice } from '@2990s/shared/pos/seat-height-selling';
-import type { MaintenanceConfig, PricedOption } from '@2990s/shared/pos/product-models';
+import type { MaintenanceConfig, MaintenanceHistoryRow, PricedOption } from '@2990s/shared/pos/product-models';
 import { authedFetch } from '../apiClient';
 import { bodyOf, skuAfter, undoOf, type SkuChange } from './sku-prices';
 
@@ -84,24 +84,13 @@ export type MfgProductRow = {
  * @2990s/shared. */
 export type { MaintPoolEntry } from '@2990s/shared';
 
-export type { MaintenanceConfig, PricedOption };
+export type { MaintenanceConfig, MaintenanceHistoryRow, PricedOption };
 
 export type MaintenanceResolved = {
   data: MaintenanceConfig | null;
   effectiveFrom: string | null;
   hasPendingPriceChange: boolean;
   pendingEffectiveFrom: string | null;
-};
-
-export type MaintenanceHistoryRow = {
-  id: string;
-  scope: string;
-  config: MaintenanceConfig;
-  effectiveFrom: string;
-  notes: string;
-  createdAt: string;
-  createdBy: string | null;
-  isPending: boolean;
 };
 
 /* ────────────────────────── Hooks ────────────────────────────────────── */

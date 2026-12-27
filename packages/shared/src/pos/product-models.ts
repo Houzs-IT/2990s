@@ -83,6 +83,18 @@ export type PricedOption = {
   active?: boolean;
 };
 
+/** One saved version of the lists. It counts from its day on, and waits (isPending) until then. */
+export type MaintenanceHistoryRow = {
+  id: string;
+  scope: string;
+  config: MaintenanceConfig;
+  effectiveFrom: string;
+  notes: string;
+  createdAt: string;
+  createdBy: string | null;
+  isPending: boolean;
+};
+
 export type MaintenanceConfig = {
   divanHeights:    PricedOption[];
   legHeights:      PricedOption[];

@@ -17,8 +17,10 @@ import {
   type BulkChipPool, type BulkContext, type BulkEditKey, type BulkEdits, type BulkPlan, type BulkSku,
 } from '@2990s/shared/pos/modular-bulk';
 import { modularChipPools, seedModularOptions } from '@2990s/shared/pos/modular-options';
+import { laterSaves, listsOn, renameOption, versionsOf, type ListSave, type ListVersions, type Renamed } from '@2990s/shared/pos/option-list-changes';
+import type { OptionListKey } from '@2990s/shared/pos/option-lists';
 import { isSingleSkuCategory, productCategoryLabel } from '@2990s/shared/pos/product-categories';
-import type { AllowedOptions, MaintenanceConfig, PricedOption, ProductModelRow } from '@2990s/shared/pos/product-models';
+import type { AllowedOptions, MaintenanceConfig, MaintenanceHistoryRow, PricedOption, ProductModelRow } from '@2990s/shared/pos/product-models';
 import { modelShownInPos, sofasDecide, sofasOffering } from '@2990s/shared/pos/show-in-pos';
 import { resolveSizeInfo } from '@2990s/shared/pos/size-info';
 import {
@@ -180,7 +182,7 @@ const SHARED_ROLES = Object.values(SOFA_ACCESSORY_ROLE_LABEL) as [string, ...str
 
 /* ── the lists the switches come from ─────────────────────────────────────── */
 
-interface ListInfo { key: keyof MaintenanceConfig; priced?: true; sized?: true; /** The switch it feeds, and whose. */ feeds?: { set: ListedSet; of: string } }
+interface ListInfo { key: OptionListKey; priced?: true; sized?: true; /** The switch it feeds, and whose. */ feeds?: { set: ListedSet; of: string } }
 const LISTS = {
   'Sofa seat sizes': { key: 'sofaSizes', feeds: { set: 'sizes', of: 'SOFA' } }, 'Sofa compartments': { key: 'sofaCompartments', feeds: { set: 'compartments', of: 'SOFA' } }, 'Sofa leg heights': { key: 'sofaLegHeights', priced: true, feeds: { set: 'leg_heights', of: 'SOFA' } },
   'Bedframe sizes': { key: 'bedframeSizes', sized: true, feeds: { set: 'sizes', of: 'BEDFRAME' } }, 'Bedframe leg heights': { key: 'legHeights', priced: true, feeds: { set: 'leg_heights', of: 'BEDFRAME' } }, 'Divan heights': { key: 'divanHeights', priced: true, feeds: { set: 'divan_heights', of: 'BEDFRAME' } },
@@ -191,12 +193,13 @@ type ListName = keyof typeof LISTS;
 const LIST_NAMES = Object.keys(LISTS) as [ListName, ...ListName[]];
 const listArg = z.enum(LIST_NAMES);
 const infoOf = (l: ListName): ListInfo => LISTS[l];
-interface InForce { data: MaintenanceConfig | null; effectiveFrom: string | null; pendingEffectiveFrom: string | null }
-/** The lists as they stand on a day, a change that is waiting for that day included. */
-async function listsOn(k: Kit, date: string): Promise<InForce & { data: MaintenanceConfig }> {
-  const r = await k.houzs<InForce>(`/maintenance-config/resolved?scope=master${date > today() ? `&asOf=${date}` : ''}`);
+/** Every version there has been of the lists, the newest day first. */
+const historyOf = async (k: Kit): Promise<MaintenanceHistoryRow[]> => (await k.houzs<{ history?: MaintenanceHistoryRow[] }>('/maintenance-config/history?scope=master')).history ?? [];
+/** The lists as they stand today, and the versions of them that wait for a later day. */
+async function versionsNow(k: Kit): Promise<ListVersions & { since: string | null; next: string | null }> {
+  const r = await k.houzs<{ data: MaintenanceConfig | null; effectiveFrom: string | null; pendingEffectiveFrom: string | null }>('/maintenance-config/resolved?scope=master');
   if (!r.data) throw new Refusal('Houzs has no option lists yet.');
-  return { ...r, data: structuredClone(r.data) };
+  return { now: r.data, waiting: r.pendingEffectiveFrom ? versionsOf(await historyOf(k)).filter((v) => v.waiting) : [], since: r.effectiveFrom, next: r.pendingEffectiveFrom };
 }
 const PHOTOS = 'sofa-compartments/';
 type Entry = MaintPoolEntry | PricedOption;
@@ -219,9 +222,40 @@ async function usedBy(k: Kit, l: ListName, value: string): Promise<number> {
   const feeds = infoOf(l).feeds;
   return feeds ? (await modelsOf(k, feeds.of)).filter((m) => m.active && ticked(m.allowed_options ?? {}, feeds.set).includes(value)).length : 0;
 }
-const later = (r: InForce, date: string): string => (r.pendingEffectiveFrom && r.pendingEffectiveFrom > date
-  ? `Another change to these lists is waiting for ${r.pendingEffectiveFrom}. It was made from the lists as they were, and takes their place that day: make this change for that day too, with starts_on.` : '');
-const saveLists = (config: MaintenanceConfig, date: string) => ({ to: 'houzs' as const, method: 'POST' as const, path: '/maintenance-config/changes', body: { scope: 'master', config, effectiveFrom: date } });
+
+/* A version that waits has every list as it was when it was made, and takes the place of the others on its day. So a change goes
+   into the ones that wait after it as well, but for what one of them already says otherwise (option-list-changes.ts). */
+
+const daysOf = (saves: ListSave[]): string[] => saves.map((s) => s.effectiveFrom).sort();
+/** That the versions of those days get a change too. */
+function alsoIn(days: string[]): string {
+  const [one, last] = [days.length === 1, days.at(-1)];
+  return last ? `It also goes into the ${one ? 'change that waits' : 'changes that wait'} for ${one ? last : `${days.slice(0, -1).join(', ')} and ${last}`}, so it still counts from ${one ? 'that day' : 'those days'} on.` : '';
+}
+/** A change of one list as Houzs has to save it, and what the person is told of the versions that wait after it.
+ *  `touched`: each option it is about, by its name before and after. `there`: what Houzs changes in every version by itself. */
+function savesFor(l: ListName, all: ListVersions, date: string, is: MaintenanceConfig, touched: Renamed[], renamed: Renamed[] = [], there = (cfg: MaintenanceConfig): MaintenanceConfig => cfg): { saves: ListSave[]; lines: Line[]; notes: string[] } {
+  const waiting = all.waiting.filter((w) => w.day > date);
+  const saves = laterSaves({ now: there(all.now), waiting: waiting.map((w) => ({ ...w, config: there(w.config) })) }, date, infoOf(l).key, there(listsOn(all, date)), is, renamed);
+  const says = (cfg: MaintenanceConfig, v: string): string => { const e = entriesOf(cfg, l).find((x) => valueOf(x) === v); return e ? sayEntry(cfg, l, e) : ''; };
+  const [lines, own, days]: [Line[], string[], string[]] = [[], [], []];
+  for (const { day: on, config } of waiting) {
+    const saved = saves.find((s) => s.effectiveFrom === on);
+    const words = touched.map(({ from: old, to }) => ({ to, planned: says(config, old), then: says(saved?.config ?? there(config), to) }));
+    if (saved || words.some((w) => w.planned !== w.then)) days.push(on);
+    for (const { to, planned, then } of words.filter((w) => w.then !== says(is, w.to))) {
+      if (planned !== then) lines.push({ what: `${l} from ${on}`, from: planned, to: then });
+      else own.push(then ? `But from ${on} it is ${then}, as already planned.` : `But from ${on} there is no ${to}, as already planned.`);
+    }
+  }
+  return { saves: [...saves, { effectiveFrom: date, config: is }], lines, notes: [alsoIn(days), ...own] };
+}
+const saveLists = async (d: Doing, saves: ListSave[], date: string): Promise<void> => {
+  for (const { config, effectiveFrom } of saves) {
+    await d.send({ to: 'houzs', method: 'POST', path: '/maintenance-config/changes', body: { scope: 'master', config, effectiveFrom } });
+    if (effectiveFrom !== date) d.did(`the change that waits for ${effectiveFrom} has it`);
+  }
+};
 const startArg = day('When it starts to count. Today if left out').optional();
 const startOf = (asked: string | undefined): string => { if (asked && asked < today()) throw new Refusal('That day has passed. Leave starts_on out to change it now.'); return asked ?? today(); };
 const from = (date: string): string => (date > today() ? ` from ${date}` : '');
@@ -249,20 +283,32 @@ function hang(cfg: MaintenanceConfig, l: ListName, e: Entry, w: EntryWords): Ent
   return w.price_rm === undefined ? e : { ...(e as PricedOption), sellingPriceSen: sen(w.price_rm) };
 }
 const switched = (l: ListName, e: Entry, on: boolean): Entry => (infoOf(l).priced ? (({ active: _, ...rest }) => (on ? rest : { ...rest, active: false }))(e as PricedOption) : maintEntryWithActive(e as MaintPoolEntry, on));
+/** What Houzs's own rename of a compartment leaves in each version of the lists: its words go with it, but a photo is kept under the old code, and is only shown for it. */
+function renamedThere(cfg: MaintenanceConfig, r: Renamed): MaintenanceConfig {
+  const { [r.from]: own, ...others } = cfg.sofaCompartmentMeta ?? {};
+  const { imageKey, ...rest } = own ?? {};
+  return { ...renameOption(cfg, 'sofaCompartments', r), ...(own ? { sofaCompartmentMeta: { ...others, [r.to]: imageKey?.startsWith(PHOTOS) ? rest : own } } : {}) };
+}
 const moveTo = <T>(xs: T[], at: number, to: number): T[] => { const out = [...xs]; const [x] = out.splice(at, 1); out.splice(Math.min(to - 1, out.length), 0, x!); return out; };
 
 /* ── photos ───────────────────────────────────────────────────────────────── */
 
 const MOST = 2 * 1024 * 1024;
 const photoShape = { product: words(200, 'The product whose photo it is').optional(), compartment: words(60, 'Or the sofa compartment, by its code').optional() };
-/** Whose photo: a product's, or a sofa compartment's. `now`: the one there, when it was sent by a person. */
-async function photoOf(k: Kit, asked: { product?: string; compartment?: string }): Promise<{ called: string; path: string; now: boolean; drawn: boolean }> {
+/** Whose photo: a product's, or a sofa compartment's. `now`: the one there, when it was sent by a person.
+ *  `later`: a compartment's is kept in the option lists. Houzs changes it in those of today only, and deletes the old file, so the versions that wait need the new one too. */
+interface Photo { called: string; path: string; now: boolean; drawn: boolean; later: (imageKey?: string) => ListSave[] }
+async function photoOf(k: Kit, asked: { product?: string; compartment?: string }): Promise<Photo> {
   if (!!asked.product === !!asked.compartment) throw new Refusal('Say whose photo it is: a product or a sofa compartment.');
-  if (asked.product) { const m = pickModel(await cardsOf(k), asked.product); return { called: m.name, path: `/product-models/${encodeURIComponent(m.id)}/photo`, now: !!m.photo_url, drawn: false }; }
-  const { data } = await listsOn(k, today());
-  const code = valueOf(pickEntry(entriesOf(data, 'Sofa compartments'), 'Sofa compartments', asked.compartment!));
-  const now = !!data.sofaCompartmentMeta?.[code]?.imageKey?.startsWith(PHOTOS);
-  return { called: `the compartment ${code}`, path: `/maintenance-config/sofa-compartments/${encodeURIComponent(code)}/photo`, now, drawn: !now };
+  if (asked.product) { const m = pickModel(await cardsOf(k), asked.product); return { called: m.name, path: `/product-models/${encodeURIComponent(m.id)}/photo`, now: !!m.photo_url, drawn: false, later: () => [] }; }
+  const all = await versionsNow(k);
+  const code = valueOf(pickEntry(entriesOf(all.now, 'Sofa compartments'), 'Sofa compartments', asked.compartment!));
+  const { imageKey: had, ...rest } = all.now.sofaCompartmentMeta?.[code] ?? {};
+  const now = !!had?.startsWith(PHOTOS);
+  return {
+    called: `the compartment ${code}`, path: `/maintenance-config/sofa-compartments/${encodeURIComponent(code)}/photo`, now, drawn: !now,
+    later: (imageKey) => laterSaves(all, today(), 'sofaCompartments', all.now, { ...all.now, sofaCompartmentMeta: { ...all.now.sofaCompartmentMeta, [code]: imageKey ? { ...rest, imageKey } : rest } }),
+  };
 }
 function fitsHouzs(f: SentFile): void {
   if (!f.type.startsWith('image/')) throw new Refusal('That file is not a photo. Send a JPG, PNG or WebP.');
@@ -411,12 +457,11 @@ export const OPTION_TOOLS: Tool[] = [
     args: { list: listArg.optional(), history: z.boolean().optional() },
     run: async (k, q) => {
       if (q.history && !q.list) throw new Refusal('Say which list\'s history.');
-      const now = await listsOn(k, today());
+      const { now, since, next } = await versionsNow(k);
       const shown = (cfg: MaintenanceConfig, l: ListName): string[] => entriesOf(cfg, l).map((e) => sayEntry(cfg, l, e));
-      const when = { in_force_since: now.effectiveFrom, a_change_waits_for: now.pendingEffectiveFrom };
-      if (!q.history) return filled({ ...when, ...Object.fromEntries((q.list ? [q.list] : LIST_NAMES).map((l) => [l, shown(now.data, l)])) });
-      const { history } = await k.houzs<{ history?: Array<{ config: MaintenanceConfig; effectiveFrom: string; createdAt: string; notes: string; isPending: boolean }> }>('/maintenance-config/history?scope=master');
-      const versions = (history ?? []).map((h) => ({ from: h.effectiveFrom, saved: dayOf(h.createdAt), waiting: h.isPending ? 'Yes' : '', note: h.notes, entries: shown(h.config, q.list!) }));
+      const when = { in_force_since: since, a_change_waits_for: next };
+      if (!q.history) return filled({ ...when, ...Object.fromEntries((q.list ? [q.list] : LIST_NAMES).map((l) => [l, shown(now, l)])) });
+      const versions = (await historyOf(k)).map((h) => ({ from: h.effectiveFrom, saved: dayOf(h.createdAt), waiting: h.isPending ? 'Yes' : '', note: h.notes, entries: shown(h.config, q.list!) }));
       // Every save keeps all the lists: only the ones where this list became different.
       const own = versions.filter((v, i) => i === versions.length - 1 || JSON.stringify(v.entries) !== JSON.stringify(versions[i + 1]!.entries));
       return filled({ list: q.list, ...when, versions: own.slice(0, 40).map(filled), ...(own.length > 40 ? { older_versions: own.length - 40 } : {}) });
@@ -425,7 +470,7 @@ export const OPTION_TOOLS: Tool[] = [
   change({
     name: 'edit_option_list', title: 'Change an option list', area: 'Product options', who: MAINTAIN, may: opensMaintain,
     about: 'Adds options to one of the option lists, renames or moves them, changes what they add to the price, or switches them on or off. It can start on a later day.',
-    hint: 'A new option is offered only by products it is turned on for (edit_product_options). To take one off the list use remove_from_option_list.',
+    hint: 'A new option is offered only by products it is turned on for (edit_product_options). To take one off the list use remove_from_option_list. A change that waits for a later day gets it too, so ask for it once.',
     args: {
       list: listArg, add: z.array(z.object({ name: name('The new option, e.g. "6" or "1A(LHF)"', 60), ...entry }).strict()).min(1).max(40).optional(),
       change: z.array(z.object({ name: name('The option as it is now', 60), new_name: name('What it is called from then on', 60).optional(), ...entry, on: z.boolean().optional() }).strict()).min(1).max(60).optional(), starts_on: startArg,
@@ -433,18 +478,20 @@ export const OPTION_TOOLS: Tool[] = [
     plan: async (k, q) => {
       if (!q.add && !q.change) throw new Refusal('Say what to add or change.');
       const date = startOf(q.starts_on);
-      const r = await listsOn(k, date);
-      const cfg = r.data;
+      const all = await versionsNow(k);
+      const was = listsOn(all, date);
+      const cfg = structuredClone(was);
       const l = q.list;
       const { key, priced, sized } = infoOf(l);
-      const was = structuredClone(cfg);
       const unlisted = l === 'Brandings' && !maintValues(cfg.brandings).some((b) => b.trim());
       if (unlisted) cfg.brandings = await brandsInUse(k);
       let xs = [...entriesOf(cfg, l)];
       const free = (v: string): void => { const twin = xs.find((e) => same(valueOf(e), v)); if (twin) throw new Refusal(`${l} already has ${valueOf(twin)}${maintEntryActive(twin as MaintPoolEntry) ? '' : ', switched off: switch it on instead'}.`); };
       const lines: Line[] = [];
       const notes: string[] = unlisted && xs.length ? [`The list was empty, so the brands that products have go into it first: ${xs.map(valueOf).join(', ')}.`] : [];
-      const renames: Array<{ from: string; to: string }> = [];
+      const touched: Renamed[] = [];
+      const touch = (was: string, is: string): void => { const before = touched.find((t) => t.to === was); if (before) before.to = is; else touched.push({ from: was, to: is }); };
+      const renames: Renamed[] = [];
       const measured: string[] = [];
 
       for (const c of q.change ?? []) {
@@ -460,19 +507,17 @@ export const OPTION_TOOLS: Tool[] = [
             if (date > today()) throw new Refusal('A compartment\'s code changes at once, everywhere. Leave starts_on out.');
             const used = (await skusOf(k, 'SOFA')).filter((s) => (s.code ?? '').toUpperCase().endsWith(`-${old.toUpperCase()}`)).length;
             if (used) throw new Refusal(`${old} is part of the code of ${used} SKU${used === 1 ? '' : 's'}, so its own code cannot change. Houzs renames only a compartment nothing uses yet. Its description can change.`);
-            renames.push({ from: old, to: v });
-            const meta = { ...cfg.sofaCompartmentMeta };
-            // A photo is kept under the old code, and is only shown for it.
-            if (meta[old]) { const { imageKey, ...rest } = meta[old]!; meta[v] = imageKey?.startsWith(PHOTOS) ? rest : { imageKey, ...rest }; if (imageKey?.startsWith(PHOTOS)) notes.push(`The photo of ${old} has to be sent again for ${v}.`); }
-            delete meta[old];
-            cfg.sofaCompartmentMeta = meta;
+            if (cfg.sofaCompartmentMeta?.[old]?.imageKey?.startsWith(PHOTOS)) notes.push(`The photo of ${old} has to be sent again for ${v}.`);
+            cfg.sofaCompartmentMeta = renamedThere(cfg, { from: old, to: v }).sofaCompartmentMeta;
           } else {
             if (sized && cfg.sizeLabels?.[old] && !cfg.sizeLabels[v]) cfg.sizeLabels = { ...cfg.sizeLabels, [v]: cfg.sizeLabels[old]! };
             const used = await usedBy(k, l, old);
             if (used) notes.push(`${used} product${used === 1 ? ' has' : 's have'} ${old} on, and stop${used === 1 ? 's' : ''} offering it until ${v} is turned on for ${used === 1 ? 'it' : 'them'} (edit_product_options).`);
           }
+          renames.push({ from: old, to: v });
           xs[i] = priced ? { ...(xs[i] as PricedOption), value: v } : maintEntryWithValue(xs[i] as MaintPoolEntry, v);
         }
+        touch(old, v);
         xs[i] = hang(cfg, l, xs[i]!, c);
         if (c.size_name !== undefined || c.dimensions !== undefined) measured.push(v);
         if (c.on !== undefined) xs[i] = switched(l, xs[i]!, c.on);
@@ -487,6 +532,7 @@ export const OPTION_TOOLS: Tool[] = [
         const e = hang(cfg, l, fresh, { ...n, price_rm: n.price_rm || undefined });
         if (n.size_name !== undefined || n.dimensions !== undefined) measured.push(n.name);
         xs.push(e);
+        touch(n.name, n.name);
         if (n.position !== undefined) xs = moveTo(xs, xs.length - 1, n.position);
         lines.push({ what: `New in ${l}`, from: '', to: sayEntry(cfg, l, e) });
         if (l === 'Sofa compartments' && !findModule(normalizeCompartmentCode(n.name))) notes.push(`The tablet has no drawing for ${n.name}, so nobody can put it on the canvas of a sofa yet.`);
@@ -497,12 +543,15 @@ export const OPTION_TOOLS: Tool[] = [
       const both = measured.filter((v) => entriesOf(cfg, other).some((e) => valueOf(e) === v));
       if (both.length) notes.push(`${other} show the same name and dimensions for ${both.join(', ')}.`);
       if (q.add && infoOf(l).feeds) notes.push('A product offers it once it is turned on for that product (edit_product_options).');
-      const renamedOnly = renames.length > 0 && !q.add && (q.change ?? []).every((c) => c.new_name && Object.keys(c).length === 2);
+      // A compartment is renamed by Houzs itself, in every version of the lists at once.
+      const byHouzs = l === 'Sofa compartments' ? renames : [];
+      const renamedOnly = byHouzs.length > 0 && !q.add && (q.change ?? []).every((c) => c.new_name && Object.keys(c).length === 2);
+      const { saves, ...then } = savesFor(l, all, date, cfg, touched, byHouzs.length ? [] : renames, (c) => byHouzs.reduce(renamedThere, c));
       return {
-        title: `Change ${l}${from(date)}`, lines: real, note: [...notes, later(r, date)].filter(Boolean).join(' ') || undefined,
+        title: `Change ${l}${from(date)}`, lines: [...real, ...then.lines], note: [...notes, ...then.notes].filter(Boolean).join(' ') || undefined,
         run: async (d) => {
-          for (const x of renames) { await d.send({ to: 'houzs', method: 'POST', path: '/maintenance-config/sofa-compartments/rename', body: { ...x, apply: true } }); d.did(`${x.from} is called ${x.to}`); }
-          if (!renamedOnly) await d.send(saveLists(cfg, date));
+          for (const x of byHouzs) { await d.send({ to: 'houzs', method: 'POST', path: '/maintenance-config/sofa-compartments/rename', body: { ...x, apply: true } }); d.did(`${x.from} is called ${x.to}`); }
+          if (!renamedOnly) await saveLists(d, saves, date);
         },
       };
     },
@@ -513,15 +562,17 @@ export const OPTION_TOOLS: Tool[] = [
     args: { list: listArg, names: z.array(name('The option', 60)).min(1).max(40), starts_on: startArg },
     plan: async (k, q) => {
       const date = startOf(q.starts_on);
-      const r = await listsOn(k, date);
-      const xs = entriesOf(r.data, q.list);
+      const all = await versionsNow(k);
+      const was = listsOn(all, date);
+      const xs = entriesOf(was, q.list);
       const gone = [...new Set(q.names.map((x) => pickEntry(xs, q.list, x)))];
-      const lines = gone.map((e) => ({ what: q.list, from: sayEntry(r.data, q.list, e), to: '' }));
+      const lines = gone.map((e) => ({ what: q.list, from: sayEntry(was, q.list, e), to: '' }));
       const used = await Promise.all(gone.map(async (e) => ({ v: valueOf(e), n: await usedBy(k, q.list, valueOf(e)) })));
-      (r.data as unknown as Record<string, unknown>)[infoOf(q.list).key] = xs.filter((e) => !gone.includes(e));
+      const { saves, ...then } = savesFor(q.list, all, date, { ...was, [infoOf(q.list).key]: xs.filter((e) => !gone.includes(e)) }, gone.map((e) => ({ from: valueOf(e), to: valueOf(e) })));
       return {
-        title: `Take ${gone.length === 1 ? valueOf(gone[0]!) : `${gone.length} options`} off ${q.list}${from(date)}`, lines,
-        note: [...used.filter((u) => u.n).map((u) => `${u.n} product${u.n === 1 ? '' : 's'} offer${u.n === 1 ? 's' : ''} ${u.v} now, and stop${u.n === 1 ? 's' : ''}.`), later(r, date)].filter(Boolean).join(' ') || undefined, calls: [saveLists(r.data, date)],
+        title: `Take ${gone.length === 1 ? valueOf(gone[0]!) : `${gone.length} options`} off ${q.list}${from(date)}`, lines: [...lines, ...then.lines],
+        note: [...used.filter((u) => u.n).map((u) => `${u.n} product${u.n === 1 ? '' : 's'} offer${u.n === 1 ? 's' : ''} ${u.v} now, and stop${u.n === 1 ? 's' : ''}.`), ...then.notes].filter(Boolean).join(' ') || undefined,
+        run: async (d) => saveLists(d, saves, date),
       };
     },
   }),
@@ -536,8 +587,13 @@ export const OPTION_TOOLS: Tool[] = [
       const f = await k.file(q.photo_file);
       fitsHouzs(f);
       return {
-        title: `Put a photo on ${p.called}`, lines: [{ what: 'Photo', from: p.now ? 'The one there now' : p.drawn ? 'Its drawing' : '', to: `"${f.name}"` }], note: 'It shows on every tablet.',
-        run: async (d) => { await d.send({ to: 'houzs', method: 'POST', path: p.path, body: await asForm(f) }); },
+        title: `Put a photo on ${p.called}`, lines: [{ what: 'Photo', from: p.now ? 'The one there now' : p.drawn ? 'Its drawing' : '', to: `"${f.name}"` }], note: ['It shows on every tablet.', alsoIn(daysOf(p.later('new')))].filter(Boolean).join(' '),
+        run: async (d) => {
+          const { photoKey } = await d.send<{ photoKey?: string }>({ to: 'houzs', method: 'POST', path: p.path, body: await asForm(f) });
+          d.did('the photo is there today');
+          if (!photoKey && p.later('new').length) throw new Error('Houzs did not say what it calls the photo');
+          await saveLists(d, photoKey ? p.later(photoKey) : [], today());
+        },
       };
     },
   }),
@@ -548,7 +604,14 @@ export const OPTION_TOOLS: Tool[] = [
     plan: async (k, q) => {
       const p = await photoOf(k, q);
       if (!p.now) throw new Refusal(p.drawn ? 'That compartment has no photo: it shows its drawing.' : `${p.called} has no photo.`);
-      return { title: `Take the photo off ${p.called}`, lines: [{ what: 'Photo', from: 'The one there now', to: p.path.startsWith('/maintenance-config') ? 'Its drawing' : '' }], calls: [{ to: 'houzs', method: 'DELETE', path: p.path }] };
+      return {
+        title: `Take the photo off ${p.called}`, lines: [{ what: 'Photo', from: 'The one there now', to: p.path.startsWith('/maintenance-config') ? 'Its drawing' : '' }], note: alsoIn(daysOf(p.later())) || undefined,
+        run: async (d) => {
+          await d.send({ to: 'houzs', method: 'DELETE', path: p.path });
+          d.did('the photo is off today');
+          await saveLists(d, p.later(), today());
+        },
+      };
     },
   }),
 ];

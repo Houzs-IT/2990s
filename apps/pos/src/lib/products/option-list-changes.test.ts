@@ -101,6 +101,24 @@ describe('a change to an option list', () => {
     expect(other!.config.gaps).toEqual(['4.5"', { value: '5"', active: false }, '6"']);
   });
 
+  it('switches one off, and on again, in versions that have more in the list', () => {
+    const first = (entry: MaintenanceConfig['gaps'][number]) => (c: MaintenanceConfig) => ({ ...c, gaps: [entry, ...c.gaps.slice(1)] });
+    const off = { value: '4"', active: false };
+    expect(savesOf(twoWait, TODAY, 'gaps', first(off)).map((s) => s.config.gaps)).toEqual([
+      [off, ...LISTS.gaps.slice(1), '7"'], [off, ...LISTS.gaps.slice(1), '7"'], [off, ...LISTS.gaps.slice(1)],
+    ]);
+    const isOff: ListVersions = { now: first(off)(LISTS), waiting: twoWait.waiting.map((w) => ({ ...w, config: first(off)(w.config) })) };
+    expect(savesOf(isOff, TODAY, 'gaps', first('4"')).map((s) => s.config.gaps)).toEqual([january.gaps, january.gaps, LISTS.gaps]);
+  });
+
+  it('gives an entry under its new name the words each version had for it', () => {
+    const planned: ListVersions = { now: LISTS, waiting: [{ day: '2027-01-01', config: { ...LISTS, sizeLabels: { K: { label: '6FT', dimensions: '183X200CM' } } }, waiting: true, ids: ['a'] }] };
+    const [later, today] = savesOf(planned, TODAY, 'bedframeSizes', (c) => editOption(c, 'bedframeSizes', 'K', { name: 'KING', words: { label: '6FT', dimensions: '183X190CM' } }), { from: 'K', to: 'KING' });
+    expect(later!.config.bedframeSizes).toEqual(['KING', 'Q']);
+    expect(later!.config.sizeLabels).toEqual({ K: { label: '6FT', dimensions: '183X200CM' }, KING: { label: '6FT', dimensions: '183X200CM' } });
+    expect(today!.config.sizeLabels).toEqual({ K: { label: '6FT' }, KING: { label: '6FT', dimensions: '183X190CM' } });
+  });
+
   it('writes the words beside a list and leaves what the phone does not show', () => {
     const [size] = savesOf(nothingWaits, TODAY, 'bedframeSizes', (c) => editOption(c, 'bedframeSizes', 'K', { words: { dimensions: '183X200CM' } }));
     expect(size!.config.sizeLabels).toEqual({ K: { label: '6FT', dimensions: '183X200CM' } });
