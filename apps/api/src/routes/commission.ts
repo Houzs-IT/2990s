@@ -447,21 +447,32 @@ commission.get('/item-kpi', async (c) => {
    out of goods. It must use THESE rules, the ones OPEX Commission pays on. Houzs
    calls this server to server, replaying the salesperson's own bearer, so the
    gate is "a signed-in Houzs member", not scm.hr.read — a salesperson has no HR
-   permission. It therefore returns only what the carve-out needs: no amounts,
-   no tiers, no labels. */
+   permission. It therefore returns only what the carve-out needs: no bonus
+   amounts, no tiers, no labels.
+   `deliveryFeesNotCollected` (owner 2026-12-30: My orders must say what the
+   Commission report says) goes in the same answer, so the tile still costs Houzs
+   one call: what comes off which order's product sales, without the reason. */
 commission.get('/item-kpi/tile', async (c) => {
   const r = await callerOf(c);
   if (!r.ok) return c.json({ error: 'unauthenticated', reason: r.reason }, r.status);
-  const { data, error } = await admin(c)
-    .from('hr_item_kpi').select('flag_type, ref, refs, counts_as_revenue, effective_from')
-    .eq('active', true).order('created_at');
-  if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
+  const sb = admin(c);
+  const [{ data, error }, fees] = await Promise.all([
+    sb.from('hr_item_kpi').select('flag_type, ref, refs, counts_as_revenue, effective_from')
+      .eq('active', true).order('created_at'),
+    sb.from('hr_delivery_fee_deductions').select('so_doc_no, amount_centi').order('so_doc_no'),
+  ]);
+  const failed = error ?? fees.error;
+  if (failed) return c.json({ error: 'fetch_failed', reason: failed.message }, 500);
   return c.json({
     rules: ((data ?? []) as unknown as Record<string, unknown>[]).map((k) => ({
       flagType: String(k.flag_type),
       refs: Array.isArray(k.refs) && k.refs.length > 0 ? (k.refs as unknown[]).map(String) : [String(k.ref)],
       countsAsRevenue: Boolean(k.counts_as_revenue),
       effectiveFrom: (k.effective_from as string | null) ?? null,
+    })),
+    deliveryFeesNotCollected: ((fees.data ?? []) as unknown as Record<string, unknown>[]).map((f) => ({
+      docNo: String(f.so_doc_no),
+      amountCenti: Number(f.amount_centi),
     })),
   });
 });
