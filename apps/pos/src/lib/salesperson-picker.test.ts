@@ -15,4 +15,12 @@ describe('salespersonPicker', () => {
     expect(salespersonPicker(false, staff, [])).toBeNull();
     expect(salespersonPicker(false, staff, undefined)).toBeNull();
   });
+  it('lists inactive people with orders after the active ones, for view-all callers only', () => {
+    const gone = [{ id: 's-9', name: 'Scarlett', inactive: true }];
+    expect(salespersonPicker(true, staff, reports, gone)?.options).toEqual([...staff, ...gone]);
+    expect(salespersonPicker(false, staff, reports, gone)?.options).toEqual(reports);
+  });
+  it('lists nobody twice', () => {
+    expect(salespersonPicker(true, staff, reports, staff)?.options).toEqual(staff);
+  });
 });
