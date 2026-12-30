@@ -69,7 +69,8 @@ import {
 } from '../lib/so-maintenance/so-dropdown-options-queries';
 import { useStaff, useSalesStaff } from '../lib/staff';
 import { SO_REMOVE_PROCESSING_DATE, useCanViewAllSales, useHasPerm } from '../lib/houzs-perms';
-import { salespersonPicker } from '../lib/salesperson-picker';
+import { salespersonPicker, type SalespersonOption } from '../lib/salesperson-picker';
+import { useInactiveSellers } from '../lib/inactive-sellers';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { launchHouzsSso, canLaunchHouzs } from '../lib/houzs-sso';
 import { lockScopeOf, loginFailureMessage, tooManyMessage } from '../lib/houzs-login';
@@ -894,7 +895,7 @@ const OrderToolbar = ({
             <option value="all">{picker.allLabel}</option>
             {picker.options.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
+                {s.name}{s.inactive ? ' (Inactive)' : ''}
               </option>
             ))}
           </select>
@@ -1006,6 +1007,13 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
      checks the pick, and the picker only shows when it lists someone. */
   const effectiveSalesperson = canSeeAll || salesperson !== 'all' ? salesperson : null;
   const salesStaff = useSalesStaff(canSeeAll);
+  const inactive = useInactiveSellers(periodToWindow(period), canSeeAll).data ?? [];
+  // A picked one stays in the list in a period without their orders, or the picker would go blank.
+  const [pickedInactive, setPickedInactive] = useState<SalespersonOption | null>(null);
+  const pickSalesperson = (id: string) => {
+    setPickedInactive((was) => [...inactive, ...(was ? [was] : [])].find((s) => s.id === id) ?? null);
+    setSalesperson(id);
+  };
 
   // Showroom or roadshow event — narrows the cards and the board alike.
   const [place, setPlace] = useState<SalesPlacePick | null>(null);
@@ -1020,7 +1028,8 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
   /* The cards' own answer — not the previous one, kept while it loads so the
      place picker keeps its list. */
   const statsNow = stats.isPlaceholderData ? undefined : stats.data;
-  const picker = salespersonPicker(canSeeAll, salesStaff.data ?? [], stats.data?.reports);
+  const picker = salespersonPicker(canSeeAll, salesStaff.data ?? [], stats.data?.reports,
+    pickedInactive ? [...inactive.filter((s) => s.id !== pickedInactive.id), pickedInactive] : inactive);
   /* An API without the pick ignores it: drop the pick rather than label every
      place's figures with one place's name. */
   useEffect(() => {
@@ -1152,7 +1161,7 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
         setPeriod={setPeriod}
         picker={picker}
         salesperson={salesperson}
-        setSalesperson={setSalesperson}
+        setSalesperson={pickSalesperson}
         places={stats.data?.places}
         place={place}
         setPlace={pickPlace}

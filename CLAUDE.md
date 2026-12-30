@@ -811,6 +811,9 @@ roadshow, "difficult to manage" — pick a showroom, or a roadshow and which eve
 - The POS (`lib/sales-place.ts`, `PlacePicker` in `OrderStatus.tsx`) shows the
   picker only when the stats answer `places`: an API without the pick ignores it,
   and the cards would show every place under one place's name.
+- The salesperson picker also lists people whose account is off, marked "(Inactive)", when they have an
+  order in the period (`lib/inactive-sellers.ts`, owner 2026-12-30: a salesperson resigned). View-all
+  callers only; a new order's Salesperson list stays active people.
 - Picking an event moves the period to the event's own days (Range). Event dates
   are written day first on the POS ("3 – 12 Oct"): Houzs's house shape is MM/DD.
 - ⚠️ **Only as right as the order's venue.** The handover's Venue fills itself from
