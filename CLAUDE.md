@@ -930,6 +930,8 @@ report stops when the list cannot be read). A row changes by migration; there is
 
 - Taken off where the orders are read (`commission-revenue-queries.ts`), so commission, every
   target, the override and what a close records all follow. A cancelled order deducts nothing.
+- My orders' cards take it off too (owner 2026-12-30): Houzs works them out (`/api/pos/sales-stats`) and gets
+  the list with the KPI rules, from `GET /commission/item-kpi/tile`. Without that answer it takes nothing off.
 - `POST /commission/payout/close` refuses rows that do not show a listed order's deduction. The
   Houzs ERP has its own copy of this tab, which does not know the list until it is ported.
 - ⚠️ If one of these orders is later charged its fee in Houzs, remove its row, or it is deducted twice.

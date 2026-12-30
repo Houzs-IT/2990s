@@ -12,6 +12,8 @@ const state = vi.hoisted(() => ({
   maybe: null as Record<string, unknown> | null,
   single: null as Record<string, unknown> | null,
   list: [] as Record<string, unknown>[],
+  /** A table's own rows, where a route reads two; the others answer `list`. */
+  byTable: {} as Record<string, Record<string, unknown>[]>,
   error: null as { message: string; code?: string } | null,
   inserted: null as Record<string, unknown> | null,
   updated: null as Record<string, unknown> | null,
@@ -20,7 +22,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
-    from: () => {
+    from: (table: string) => {
       const obj: any = {};
       obj.select = (cols: string) => { state.selects.push(cols); return obj; };
       for (const m of ['order', 'eq', 'limit', 'delete']) obj[m] = () => obj;
@@ -29,7 +31,7 @@ vi.mock('@supabase/supabase-js', () => ({
       obj.upsert = (p: Record<string, unknown>) => { state.inserted = p; return obj; };
       obj.single = async () => ({ data: state.single, error: state.error });
       obj.maybeSingle = async () => ({ data: state.maybe, error: state.error });
-      obj.then = (resolve: any) => resolve({ data: state.list, error: state.error });
+      obj.then = (resolve: any) => resolve({ data: state.byTable[table] ?? state.list, error: state.error });
       return obj;
     },
   }),
@@ -71,7 +73,7 @@ const STORED = {
 };
 
 beforeEach(() => {
-  state.maybe = null; state.single = STORED; state.list = []; state.error = null;
+  state.maybe = null; state.single = STORED; state.list = []; state.byTable = {}; state.error = null;
   state.inserted = null; state.updated = null; state.selects = [];
   meIs(MANAGER);
 });
@@ -213,6 +215,7 @@ describe('GET /item-kpi/tile (2990-0075)', () => {
       { flag_type: 'special', ref: 'Latex Seat', refs: [], counts_as_revenue: false, effective_from: null },
       STORED,
     ];
+    state.byTable.hr_delivery_fee_deductions = [{ so_doc_no: '2990-SO-2612-089', amount_centi: 25_000, reason: 'dropped' }];
     const res = await get();
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
@@ -220,8 +223,9 @@ describe('GET /item-kpi/tile (2990-0075)', () => {
         { flagType: 'special', refs: ['Latex Seat'], countsAsRevenue: false, effectiveFrom: null },
         { flagType: 'fabric', refs: ['MONZA-HL', 'MONZA-FL'], countsAsRevenue: false, effectiveFrom: '2026-11-01' },
       ],
+      deliveryFeesNotCollected: [{ docNo: '2990-SO-2612-089', amountCenti: 25_000 }],
     });
-    expect(state.selects.at(-1)).not.toMatch(/bonus|tier|label/);
+    expect(state.selects.join()).not.toMatch(/bonus|tier|label|reason/);
   });
 
   it('refuses a caller Houzs does not recognise', async () => {
