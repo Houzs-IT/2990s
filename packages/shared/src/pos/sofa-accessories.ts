@@ -47,6 +47,7 @@
 
 import {
   cellBbox,
+  cellDepth,
   cellEdges,
   edgeContacts,
   findModule,
@@ -369,7 +370,7 @@ function seatStrip(cell: Cell, slot: number, columns: number, depth: Depth, from
   const m = findModule(cell.moduleId);
   const b = cellBbox(cell, depth);
   if (!m || !b || usualBackCushions(cell) === 0 || slot < 0 || slot >= columns) return null;
-  const fp0 = moduleFootprint(m, 0, depth); // unrotated: w along the seats, h deep
+  const fp0 = moduleFootprint(m, 0, cellDepth(cell, depth)); // unrotated: w along the seats, h deep
   const [x0, x1] = placeSpan(cell, slot, columns, fp0.w);
   const trim = Math.max(0, x1 - x0 - maxLen) / 2;
   const lx0 = x0 + trim;

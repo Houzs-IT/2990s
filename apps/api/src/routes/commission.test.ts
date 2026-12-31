@@ -325,7 +325,7 @@ describe('POST /payout/close — v5', () => {
     state.single = CLOSED_ROW;
     const res = await send('POST', '/payout/close', body('2026-10-16', '2026-11-15'));
     expect(res.status).toBe(201);
-    expect(state.inserted).toMatchObject({ engine_version: 'v6', revision: 1, orders_json: [baseline('A', 's1', 100_000)] });
+    expect(state.inserted).toMatchObject({ engine_version: 'v7', revision: 1, orders_json: [baseline('A', 's1', 100_000)] });
   });
 
   /* 0235: a copy of the report that does not know the delivery fee deductions

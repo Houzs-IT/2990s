@@ -25,8 +25,8 @@ export interface OrderBaseline {
   goodsCenti: number;
   /** The item-KPI exclusion taken off those goods. */
   excludedCenti: number;
-  /** What the order counted, per rule key (kpiFlagKey): 1 under each rule that
-   *  fired on it. */
+  /** What the order counted, per rule key (kpiFlagKey): its sofa sets, or 1, under
+   *  each rule that fired on it. */
   kpiUnits: Record<string, number>;
 }
 

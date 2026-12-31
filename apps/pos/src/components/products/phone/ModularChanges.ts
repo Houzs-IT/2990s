@@ -14,11 +14,14 @@ import { fetchProductModel, useUpdateProductModel, type AllowedOptions } from '.
 import type { Product } from '../../../lib/products/products-list';
 import { readSofaAccessoriesNeeded, readSofaAccessoryIds, type SofaAccessoryPlacement, type SofaAccessoryRole } from '../../../lib/sofa-accessories';
 import { readArmsOptional, writeArmsOptional } from '../../../lib/sofa-arms-optional';
+import { readMixedSizes, writeMixedSizes } from '../../../lib/sofa-mixed-sizes';
 
 export interface ModularChanges {
   edits: BulkEdits;
   /** A sofa's "Complete without arms". */
   arms?: boolean;
+  /** Its "Mix seat sizes". */
+  mixed?: boolean;
   /** Where a Sofa Accessory goes on the sofa. */
   placement?: SofaAccessoryPlacement;
 }
@@ -35,10 +38,11 @@ export function modularContext(products: readonly Product[], cfg: MaintenanceCon
 }
 
 /** The product before and after the changes. */
-export function modularView(model: BulkModel, { edits, arms, placement }: ModularChanges, ctx: BulkContext): BulkView {
+export function modularView(model: BulkModel, { edits, arms, mixed, placement }: ModularChanges, ctx: BulkContext): BulkView {
   const view = bulkView(model, edits, ctx);
   let { after } = view;
   if (arms !== undefined) after = writeArmsOptional(after, arms);
+  if (mixed !== undefined) after = writeMixedSizes(after, mixed);
   if (placement) after = { ...after, placement };
   return { ...view, after };
 }
@@ -55,7 +59,8 @@ export const countChanges = ({ before, after }: BulkView, ctx: BulkContext, seri
   POOLS.reduce((n, pool) => n + flips(before[pool], after[pool]).length, 0)
   + new Set(flips(before.fabrics, after.fabrics).map(seriesOf)).size
   + flips(neededOf(before, ctx), neededOf(after, ctx)).length
-  + (readArmsOptional(before) === readArmsOptional(after) ? 0 : 1);
+  + (readArmsOptional(before) === readArmsOptional(after) ? 0 : 1)
+  + (readMixedSizes(before) === readMixedSizes(after) ? 0 : 1);
 
 /** Whether saving the old options again puts everything back. Not where a save makes Houzs do
  *  more than keep them. */

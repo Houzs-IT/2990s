@@ -20,7 +20,7 @@ import {
 } from '../../lib/commission-api';
 import { hrErrorMessage } from '../../lib/hr-wire';
 import { fmtSen } from '../../lib/commission-format';
-import { TYPE_LABEL, TYPE_ORDER, ruleCovering, type KpiRuleView, type KpiTargetOption } from '../../lib/kpi-rule-targets';
+import { TYPE_LABEL, TYPE_ORDER, countOf, kpiCountedBy, ruleCovering, type KpiRuleView, type KpiTargetOption } from '../../lib/kpi-rule-targets';
 import type { KpiTargets } from '../../lib/kpi-rule-targets-queries';
 import {
   MAX_KPI_QTY_TIERS, draftFromRule, draftProblems, emptyDraft, firstOfMonthMY, hasProblems,
@@ -68,6 +68,8 @@ export const KpiRuleDrawer = ({ rule, view, rules, targets, nameOf, onClose }: K
 
   const problems = draftProblems(draft, { mode, rules, editingId: rule?.id, nameOf });
   const amounts = parseAmounts(draft);
+  /* A new add-on, product or category rule has no target until one is picked. */
+  const by = kpiCountedBy(rule ?? draft.target ?? { flagType: draft.flagType, ref: '' }, targets.options);
 
   const close = () => {
     if (dirty && !busy && !window.confirm('Discard the changes to this KPI item?')) return;
@@ -250,7 +252,7 @@ export const KpiRuleDrawer = ({ rule, view, rules, targets, nameOf, onClose }: K
             <h3 className={styles.sectionTitle}><span className={styles.stepNo}>2</span> What it pays</h3>
 
             <label className={opex.field}>
-              <span className={opex.label}>For each order</span>
+              <span className={opex.label}>For each {by}</span>
               <span className={styles.moneyField}>
                 <span>RM</span>
                 <input
@@ -268,8 +270,8 @@ export const KpiRuleDrawer = ({ rule, view, rules, targets, nameOf, onClose }: K
             <div className={opex.field}>
               <span className={opex.label}>Quantity tiers</span>
               <p className={styles.hint}>
-                Pay more once a salesperson has more orders of it in the period. When their count
-                passes a tier, <strong>every</strong> order pays that tier&rsquo;s amount.
+                Pay more once a salesperson has more {by}s with it in the period. When their count
+                passes a tier, <strong>every</strong> {by} pays that tier&rsquo;s amount.
               </p>
               <div className={styles.tierList}>
                 {draft.tiers.map((t, i) => (
@@ -278,18 +280,18 @@ export const KpiRuleDrawer = ({ rule, view, rules, targets, nameOf, onClose }: K
                     <span className={styles.qtyBox}>
                       <input
                         type="number" min={1} step={1} inputMode="numeric"
-                        aria-label={`Tier ${i + 1}: more than how many orders`}
+                        aria-label={`Tier ${i + 1}: more than how many ${by}s`}
                         value={t.aboveQty}
                         onChange={(e) => setTier(t.key, { aboveQty: e.target.value })}
                       />
                     </span>
-                    <span>orders</span>
+                    <span>{by}s</span>
                     <ArrowRight size={16} strokeWidth={1.75} className={styles.tierArrow} />
                     <span className={`${styles.moneyField} ${styles.tierMoney}`}>
                       <span>RM</span>
                       <input
                         type="number" min={0} step={10} inputMode="decimal"
-                        aria-label={`Tier ${i + 1}: amount for each order`}
+                        aria-label={`Tier ${i + 1}: amount for each ${by}`}
                         value={t.bonusRm}
                         onChange={(e) => setTier(t.key, { bonusRm: e.target.value })}
                       />
@@ -322,7 +324,7 @@ export const KpiRuleDrawer = ({ rule, view, rules, targets, nameOf, onClose }: K
                   <tbody>
                     {rows.map((r) => (
                       <tr key={r.qty}>
-                        <td>{r.qty} {r.qty === 1 ? 'order' : 'orders'}</td>
+                        <td>{countOf(r.qty, by)}</td>
                         <td className={r.aboveQty !== null ? styles.previewStep : undefined}>
                           {r.qty} × {fmtSen(r.eachCenti)}
                         </td>

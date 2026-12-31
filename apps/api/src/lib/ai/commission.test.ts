@@ -107,7 +107,7 @@ describe('what a period pays', () => {
       { order: 'SIM-C-2612-11', date: '2026-12-02', product_sales: 'RM 2,875', service_sales: 'RM 125', kpi_item_sales: 'RM 125', total: 'RM 3,125', delivery_fee_taken_off: '-RM 125: Only half the delivery fee was collected', commission: 'RM 28.75', kpi_items_earned: 'RM 40', pay: 'RM 68.75' },
       { order: 'SIM-C-2611-04', date: '2026-11-14', after_a_close: 'Changed', product_sales: 'RM 3,000', service_sales: 'not known', kpi_item_sales: 'RM 125', total: 'not known', commission: 'RM 30', pay: 'RM 30' },
     ]);
-    expect(r.kpi_items).toEqual([{ name: 'EZ', orders: 1, each: 'RM 40', total: 'RM 40', earned_on: ['SIM-C-2612-11'] }]);
+    expect(r.kpi_items).toEqual([{ name: 'EZ', counted: 1, each: 'RM 40', total: 'RM 40', earned_on: ['SIM-C-2612-11'] }]);
     expect((await boss.look('commission_report', { ...OPEN, salesperson: 'nobody' })).refused).toMatch(/No salesperson of this period matches "nobody".*Demo Sales, Second Seller, Floor Lead/);
   });
 
@@ -128,7 +128,7 @@ describe('what a period pays', () => {
       { name: 'Second Seller', commission: 'RM 88.13', kpi_items_earned: 'RM 120', total_pay: 'RM 208.13' },
     ]);
     const { kpi_items } = await boss.look('commission_report', { ...OPEN, salesperson: 'Second Seller' });
-    expect(kpi_items).toEqual([{ name: 'EZ', orders: 2, each: 'RM 60', total: 'RM 120', tier: 'More than 1, so every order pays this and not RM 40', earned_on: ['SIM-C-2612-11', 'SIM-C-2611-02'] }]);
+    expect(kpi_items).toEqual([{ name: 'EZ', counted: 2, each: 'RM 60', total: 'RM 120', tier: 'More than 1, so every one pays this and not RM 40', earned_on: ['SIM-C-2612-11', 'SIM-C-2611-02'] }]);
   });
 
   it('reads a closed period as it was approved, whatever has changed since', async () => {
@@ -243,7 +243,7 @@ describe('the scheme', () => {
     expect(r.rates).toEqual({ tier_1_rate: '1%', tier_2_target_own_product_sales: 'RM 100,000', tier_2_rate: '1.5%', group_target_for_a_showroom_without_its_own: 'RM 400,000', group_bonus_added_on_top: '0.5%' });
     expect(r.manager_override).toEqual({ mode: 'Showroom', rate: '0.5%', extra_once_the_group_target_is_met: '0.5%' });
     expect(r.showroom_targets).toEqual([{ showroom: 'Demo Mall Atrium', target: 'RM 400,000', set: 'The one for showrooms without their own' }, { showroom: 'Demo Showroom', target: 'RM 30,000', set: 'Its own' }]);
-    expect(r.kpi_items[1]).toEqual({ name: 'EZ', type: 'Fabric series', covers: 'EZ · 12 colours', pays: 'RM 40 for each order, more than 5: RM 50 each, more than 10: RM 60 each', starts_from: 'Every order, past ones too', also_counts_as_product_revenue: 'No', status: 'On' });
+    expect(r.kpi_items[1]).toEqual({ name: 'EZ', type: 'Fabric series', covers: 'EZ · 12 colours', pays: 'RM 40 for each sofa set, more than 5: RM 50 each, more than 10: RM 60 each', starts_from: 'Every order, past ones too', also_counts_as_product_revenue: 'No', status: 'On' });
     expect(r.kpi_items[2]).toMatchObject({ name: 'KN01', problem: expect.stringMatching(/^Not in the fabric library, so it may be paying nothing/) });
     expect(r.kpi_items[3]).toMatchObject({ name: 'Sofa Full Fabric', type: 'Special add-on', also_counts_as_product_revenue: 'Yes', status: 'Off' });
     expect(r.salespeople.map((p: any) => [p.name, p.branch, p.group_sales, p.status])).toEqual([['Demo Sales', 'Demo Showroom', 'Counts', 'On'], ['Floor Lead', 'Demo Mall Atrium', 'Left out', 'On'], ['Second Seller', 'Demo Showroom', 'Counts', 'On']]);
@@ -323,7 +323,7 @@ describe('the scheme', () => {
   it('edits a KPI item, switches it, and deletes it', async () => {
     const boss = await app('boss');
     const { shown } = await agree(boss, 'edit_kpi_item', { item: 'EZ', amount_rm: 45, quantity_tiers: [], starts_from: '2026-12-16' });
-    expect(shown).toContain('Pays: RM 40 for each order, more than 5: RM 50 each, more than 10: RM 60 each → RM 45 for each order. Starts from: Every order, past ones too → 2026-12-16.');
+    expect(shown).toContain('Pays: RM 40 for each sofa set, more than 5: RM 50 each, more than 10: RM 60 each → RM 45 for each sofa set. Starts from: Every order, past ones too → 2026-12-16.');
     expect(table('hr_item_kpi')[1]).toMatchObject({ bonus_centi: 4_500, qty_tiers: [], effective_from: '2026-12-16', counts_as_revenue: false, active: true });
     expect(await boss.refused('edit_kpi_item', { item: 'EZ', amount_rm: 45 })).toMatch(/Nothing to change/);
     expect(await boss.refused('edit_kpi_item', { item: 'EZ', quantity_tiers: [{ more_than_orders: 5, amount_rm: 1 }] })).toMatch(/must pay more/);
@@ -332,9 +332,9 @@ describe('the scheme', () => {
 
     // A second one for the same series, now that the first is off: then the name alone does not say which.
     await agree(boss, 'add_kpi_item', { type: 'Fabric series', item: 'EZ', amount_rm: 50 });
-    expect(await boss.refused('edit_kpi_item', { item: 'EZ', on: true })).toMatch(/2 KPI items are called EZ\. Give the id of the one meant: k2 \(Fabric series, RM 45 for each order, Off\); /);
-    expect((await boss.propose('edit_kpi_item', { item: 'k2', on: true })).shown).toContain('EZ (RM 50 for each order) is on as well and covers the same, so an order would pay both.');
-    expect((await agree(boss, 'delete_kpi_item', { item: 'k2' })).shown).toContain('Fabric series EZ: RM 45 for each order, off → empty.');
+    expect(await boss.refused('edit_kpi_item', { item: 'EZ', on: true })).toMatch(/2 KPI items are called EZ\. Give the id of the one meant: k2 \(Fabric series, RM 45 for each sofa set, Off\); /);
+    expect((await boss.propose('edit_kpi_item', { item: 'k2', on: true })).shown).toContain('EZ (RM 50 for each sofa set) is on as well and covers the same, so one sofa set would pay both.');
+    expect((await agree(boss, 'delete_kpi_item', { item: 'k2' })).shown).toContain('Fabric series EZ: RM 45 for each sofa set, off → empty.');
     expect(table('hr_item_kpi').map((i) => i.id)).not.toContain('k2');
     expect(writes()).toEqual([]);
   });

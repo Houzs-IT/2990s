@@ -10,7 +10,9 @@ import {
   representativeArtCode,
   moduleFootprint,
   cellBbox,
+  cellDepth,
   cellsBbox,
+  mixedSizeKey,
   centerCellsWithin,
   groupSofas,
   analyzeSofa,
@@ -39,7 +41,8 @@ import { useCart, type SofaConfigSnapshot } from '../state/cart';
 import { useProductFabrics, useFabricLibrary, useFabricColours, useFabricTierAddonConfig, useModelFabricTierOverrides, useCompartmentFabricTierOverrides, useCreateSofaQuickPick, type SofaCustomizerData, type ProductFabricRow, type SpecialAddonRow } from '../lib/queries';
 import { useMaintainAccess } from '../lib/houzs-perms';
 import { useAddPersonalQuickPick } from '../lib/personal-quick-picks';
-import { makeSofaQuickPickLayout, sofaTierExtras, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
+import { isMixed, seatSizeText, settleSizes } from '../lib/sofa-mixed-sizes';
+import { makeSofaQuickPickLayout, resizeModules, sofaTierExtras, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
 import { FabricColourPicker, type FabricSelection } from '../components/FabricColourPicker';
 import { ComposerModal } from '../components/products/SofaComboTab';
 import { SpecialAddonsPicker, sofaBuildCompartments, specialSelsSurchargeFor, type SpecialSel } from '../components/SpecialAddonsPicker';
@@ -654,6 +657,13 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     setSelectedGroupIds(null);
   };
 
+  // Modular › Mix seat sizes: one module in a size of its own. Its cushions follow by
+  // themselves (pruneAccessories).
+  const seatSizes = modelCustomizer?.mixedSizes && !layoutOnly ? modelCustomizer.sizes : [];
+  const canSizeModule = (c: Cell) => seatSizes.length > 1 && c.moduleId !== 'HEADREST';
+  const sizeModule = (id: string, size: Depth) => setCells((prev) => resizeModules(prev, new Set([id]), size, depth));
+  const mixed = isMixed(cells, depth);
+
   const rotateCell = (id: string) => {
     setCells((prev) => prev.map((c) =>
       c.id === id ? { ...c, rot: (((c.rot + 90) % 360) as Rot) } : c,
@@ -775,7 +785,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
         if (c.id == null || !draggedIds.has(c.id) || isAccessoryModule(c.moduleId)) return false;
         const m = findModule(c.moduleId);
         if (!m) return false;
-        const fp = moduleFootprint(m, c.rot, depth);
+        const fp = moduleFootprint(m, c.rot, cellDepth(c, depth));
         const cx = c.x + fp.w / 2, cy = c.y + fp.h / 2;
         return cx >= back.x && cx <= back.x + back.w && cy >= back.y && cy <= back.y + back.h;
       });
@@ -846,7 +856,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
       if (!cell) return;
       const m = findModule(cell.moduleId);
       if (!m) return;
-      const fp = moduleFootprint(m, cell.rot, depth);
+      const fp = moduleFootprint(m, cell.rot, cellDepth(cell, depth));
       const draftX = primary.x + delta.dx;
       const draftY = primary.y + delta.dy;
       const snap = findSnap({ x: draftX, y: draftY, w: fp.w, h: fp.h }, cells, primary.id, depth);
@@ -998,7 +1008,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
   );
   const noPrice = useMemo(
     () => (!offer || !sellingDataReady ? null : describeUnsold(
-      unsoldModules(priceResultSen, cells, offer, accessories, (modelId) => accessoryById.get(modelId)?.code ?? modelId),
+      unsoldModules(priceResultSen, cells, offer, accessories, (modelId) => accessoryById.get(modelId)?.code ?? modelId, depth),
       depth, pricing.fabricTier,
     )),
     [offer, sellingDataReady, priceResultSen, cells, accessories, depth, pricing.fabricTier, accessoryById],
@@ -1197,6 +1207,8 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
       if (!analysis?.closed || analysis.armsWaived) return;
       const groupCells = analysis.group;
       if (groupCells.length === 0) return;
+      // A module with a seat size of its own stays as it was laid out.
+      if (groupCells.some((c) => cellDepth(c, depth) !== depth)) return;
       // Auto-convert applies to any recognised bundle SHAPE, priced or not. mfg
       // sofas have no product_bundles rows, so groupPrice never sets g.bundle for
       // them; fall back to detectBundle (the same source the seamless-overlay
@@ -1446,8 +1458,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
         productId,
         productName,
         ...(modelId ? { modelId } : {}),
-        cells: groupCells,
-        depth,
+        ...settleSizes(groupCells, depth),
         seatUpgradeLabel: pricing.seatUpgradeLabel ?? null,
         // Fabric + colour applies to each sofa line in the build; the tier Δ
         // (migration 0124) folds onto each line (the server adds the same Δ).
@@ -1802,6 +1813,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     return (
       <RoomPill
         label={`${cell.moduleId} module`} picked={cellBbox(cell, depth)!} sofa={around} others={others} view={view} onTurn={turnPicked}
+        seat={canSizeModule(cell) ? { sizes: seatSizes, value: cellDepth(cell, depth), onChange: (size) => sizeModule(cell.id!, size) } : undefined}
         onRemove={() => takeModuleOff(cell.id!)} removeLabel={`Remove ${cell.moduleId}`}
         word={sofa.closed && cell.moduleId !== 'HEADREST' ? {
           text: 'Done',
@@ -2009,7 +2021,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             </h2>
           </div>
           <div className={styles.headTools}>
-            {!layoutOnly && <span className={styles.depthChip}>{depth}″ seat</span>}
+            {!layoutOnly && <span className={styles.depthChip}>{[...new Set(cells.length ? cells.map((c) => cellDepth(c, depth)) : [depth])].map((s) => seatSizeText(s).replace('"', '″')).join(' + ')} seat</span>}
             <button
               type="button"
               className={styles.clearBtn}
@@ -2252,7 +2264,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
           {displayCells.map((c) => {
             const m = findModule(c.moduleId);
             if (!m) return null;
-            const fp = moduleFootprint(m, c.rot, depth);
+            const fp = moduleFootprint(m, c.rot, cellDepth(c, depth));
             const isSelected = c.id === selectedId;
             const inViolation = c.id != null && violationCellIds.has(c.id);
             // Attached headrest → draw as a band over ONE seat of the sofa back.
@@ -2336,7 +2348,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                       module. Positioned in NATIVE module cm coords. Only shown
                       when this Model offers an upgrade (F3). */}
                   {offersUpgrade && (() => {
-                    const rects = seatRectsCm(m, depth);
+                    const rects = seatRectsCm(m, cellDepth(c, depth));
                     const recs = c.recliners ?? [];
                     return rects.map((rect, i) => {
                       const recState = recs.find((r) => r.seatIdx === i);
@@ -2392,7 +2404,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                       toggle (power upgrades only — not headrest) plus a ✕ to
                       drop it. Label + price come from the Model's pricing. */}
                   {isSelected && c.id != null && offersUpgrade && (() => {
-                    const rects = seatRectsCm(m, depth);
+                    const rects = seatRectsCm(m, cellDepth(c, depth));
                     const recs = c.recliners ?? [];
                     const cid = c.id;
                     return rects.map((rect, i) => {
@@ -2449,6 +2461,20 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                 </div>
                 {isSelected && !isPhone && (
                   <div className={styles.tools}>
+                    {canSizeModule(c) && (
+                      <span role="group" aria-label={`Seat size of ${c.moduleId}`} className={styles.seatSizes}>
+                        {seatSizes.map((s) => (
+                          <button
+                            key={s}
+                            type="button"
+                            aria-pressed={cellDepth(c, depth) === s}
+                            onClick={(e) => { e.stopPropagation(); sizeModule(c.id!, s); }}
+                          >
+                            {seatSizeText(s)}
+                          </button>
+                        ))}
+                      </span>
+                    )}
                     <IconButton
                       icon={<RotateCw size={14} strokeWidth={1.75} />}
                       aria-label="Rotate"
@@ -2540,6 +2566,16 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                     : renderSeamlessSofa(comp.run, natW, natH, resolveModuleArtSrc, (src) => bboxCache.get(src))}
                 </div>
               </div>
+            );
+          })}
+
+          {/* A sofa of several seat sizes says which module is which. */}
+          {mixed && !isPhone && displayCells.map((c) => {
+            const box = c.moduleId === 'HEADREST' ? null : cellBbox(c, depth);
+            return box && (
+              <span key={`size-${c.id}`} className={styles.sizeTag} style={{ left: (box.x + box.w / 2) * SCALE, top: (box.y + box.h) * SCALE }}>
+                {seatSizeText(cellDepth(c, depth))}
+              </span>
             );
           })}
 
@@ -2746,7 +2782,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
               baseModel: baseModel ?? '',
               modules: orderSofaCellsLeftToRight(cells, depth).map((c) => [c.moduleId]),
               accessories: comboAccessories(accessories),
-              height: String(depth),
+              height: mixedSizeKey(orderSofaCellsLeftToRight(cells, depth).map((c) => cellDepth(c, depth))),
               // SEN, without the upgrades charged separately. 0 while a module has no
               // price: what the others add up to is not what this sofa sells at.
               priceSen: priceResultSen.unpricedCellIds.length > 0 ? 0
@@ -2757,6 +2793,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             startTier={pricing.fabricTier ?? ORDINARY_SOFA_TIER}
             modelName={(code) => modelCustomizer?.modelName || code}
             heightsOf={() => modelCustomizer?.sizes}
+            mixesSizes={() => modelCustomizer?.mixedSizes === true}
             accessoryText={accessoryCodes}
             onClose={() => setCreateComboOpen(false)}
           />

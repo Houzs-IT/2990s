@@ -1,6 +1,6 @@
 // What the cards and windows of one sofa's combos work with (screen 30).
 import { ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS } from '@2990s/shared';
-import { byHeight, pricesAt } from '@2990s/shared/pos/sofa-combo-rule';
+import { byHeight, pricesAt, sellsHeight } from '@2990s/shared/pos/sofa-combo-rule';
 import { accessoryTextOf, type AccessoryText } from '../../../lib/products/combo-changes';
 import { comboPartsSen } from '../../../lib/products/combo-parts';
 import type { Product } from '../../../lib/products/products-list';
@@ -59,7 +59,7 @@ export function combosBySofa(products: readonly Product[], combos: readonly Sofa
 export function lowestCombo({ product, combos }: SofaCombos): number | null {
   const sizes = product.model?.allowed_options.sizes ?? [];
   const all = combos.flatMap((c) => Object.entries(pricesAt(c, ORDINARY_SOFA_TIER).selling ?? {}))
-    .flatMap(([height, sen]) => (sen && (!sizes.length || sizes.includes(height)) ? [sen] : []));
+    .flatMap(([height, sen]) => (sen && (!sizes.length || sellsHeight(sizes, height)) ? [sen] : []));
   return all.length ? Math.min(...all) : null;
 }
 

@@ -7,7 +7,7 @@ import {
 } from './kpi-rule-form';
 
 const EMBRACE: KpiTargetOption = {
-  flagType: 'fabric', ref: 'EM', refs: ['EM'], label: 'EMBRACE', detail: 'EM · 13 colours', search: 'embrace em',
+  flagType: 'fabric', ref: 'EM', refs: ['EM'], label: 'EMBRACE', detail: 'EM · 13 colours', onSofa: true, search: 'embrace em',
 };
 const rule = (over: Partial<CommissionKpiItem> = {}): CommissionKpiItem => ({
   id: 'r1', flagType: 'fabric', ref: 'BROWNIE', refs: [], label: 'BROWNIE',

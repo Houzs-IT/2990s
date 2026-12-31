@@ -36,7 +36,7 @@
 import { Fragment, useMemo, useState, type CSSProperties } from 'react';
 import { Plus, Minus, Pencil, Trash2, History, X, FlipHorizontal2 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { ORDINARY_SOFA_TIER, SOFA_MODULES, SOFA_PRICE_TIERS, normalizeCompartmentCode, buildComboLabel, comboSlotsKey, findDuplicateCombo, maintValues, mirrorCode, mirrorModules, type SofaPriceTier } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, SOFA_MODULES, SOFA_PRICE_TIERS, normalizeCompartmentCode, buildComboLabel, comboSlotsKey, findDuplicateCombo, maintValues, mirrorCode, mirrorModules, mixedSizeKey, mixedSizesOf, type SofaPriceTier } from '@2990s/shared';
 import {
   useSofaCombos,
   useCreateSofaCombo,
@@ -51,8 +51,9 @@ import { accessoryTextOf, comboSave, deletingAt, type AccessoryText } from '../.
 import { comboAccessoryChoices, fmtAccessoryPrice, isPriced } from '../../lib/sofa-accessories';
 import { comboTierPricesToSave, SOFA_TIER_NAME, SOFA_TIER_SHORT, type ComboTierPricesWire } from '../../lib/sofa-price-tiers';
 import {
-  byHeight, comboName, eitherWayRound, hasPrice, heightLabel, listedAt, ownTier, pricedTiers, pricesAt, type HeightPrices,
+  byHeight, comboName, eitherWayRound, hasPrice, heightLabel, listedAt, mixedLabel, ownTier, pricedTiers, pricesAt, sellsHeight, storedSizeKey, type HeightPrices,
 } from '@2990s/shared/pos/sofa-combo-rule';
+import { readMixedSizes } from '../../lib/sofa-mixed-sizes';
 import { SofaTierHint, SofaTierToggle } from './SofaTierToggle';
 
 // Seat heights mirror the live Maintenance pool (Products → Maintenance
@@ -156,6 +157,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
   const accessoryText = useAccessoryText();
   const sofaModels = useSofaModels().byCode;
   const heightsOf = (code: string): string[] | undefined => sofaModels.get(code)?.allowed_options?.sizes;
+  const mixesSizes = (code: string): boolean => readMixedSizes(sofaModels.get(code)?.allowed_options);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, padding: '8px 0' }}>
@@ -299,6 +301,7 @@ export const SofaComboTab = ({ readonly = false, mode }: ComboTabProps) => {
           modelName={modelName}
           accessoryText={accessoryText}
           heightsOf={heightsOf}
+          mixesSizes={mixesSizes}
           startTier={tier}
           onSaved={setTier}
           onClose={() => setComposer({ open: false })}
@@ -382,13 +385,14 @@ function PriceCells({ rule, tier, offers }: {
         const v = selling?.[h];
         return (
           <div key={h} style={{
+            ...(mixedLabel(rule.modules, h) ? { gridColumn: '1 / -1' } : {}),
             padding: '4px 6px',
             background: 'var(--c-cream)',
             borderRadius: 'var(--radius-sm)',
             textAlign: 'center',
           }}>
             <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
-              {heightLabel(h)}
+              {mixedLabel(rule.modules, h) ?? heightLabel(h)}
             </div>
             {v == null ? <div style={noteStyle}>No price, not sold</div> : (
               <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-14)', fontWeight: 600, color: 'var(--c-ink)' }}>{fmtRm(v)}</div>
@@ -579,7 +583,7 @@ interface ComboDraft {
 }
 
 export function ComposerModal({
-  editing, draft, baseModels = [], modelName, accessoryText, heightsOf, startTier, onSaved, onClose,
+  editing, draft, baseModels = [], modelName, accessoryText, heightsOf, mixesSizes, startTier, onSaved, onClose,
 }: {
   editing?: SofaComboRule;
   draft?: ComboDraft;
@@ -589,6 +593,8 @@ export function ComposerModal({
   accessoryText: AccessoryText;
   /** The seat heights a Model sells. */
   heightsOf: (code: string) => string[] | undefined;
+  /** Modular › Mix seat sizes: whether a Model's modules can be of different sizes. */
+  mixesSizes?: (code: string) => boolean;
   /** The tier the page was showing. */
   startTier: SofaPriceTier;
   /** The tier for the page to show next: the same one if the combo is on its list. */
@@ -653,7 +659,16 @@ export function ComposerModal({
   const typedHeights = SOFA_PRICE_TIERS.flatMap((t) => [...Object.keys(typed[t].selling), ...Object.keys(typed[t].pwp)]);
   const [showAllHeights, setShowAllHeights] = useState(false);
   const offers = heightsOf(baseModel) ?? [];
-  const allHeights = [...new Set([...heights, ...offers, ...typedHeights])].sort(byHeight);
+  // A mix is one size a slot, in the slots' order here; it is sorted with them on saving.
+  const allHeights = [...new Set([...heights, ...offers, ...typedHeights])].sort(byHeight)
+    .filter((h) => (mixedSizesOf(h)?.length ?? modules.length) === modules.length);
+  const [mix, setMix] = useState<string[]>([]);
+  const canMix = modules.length > 1 && offers.length > 1 && !!mixesSizes?.(baseModel);
+  const mixOf = modules.map((_, i) => mix[i] ?? offers[0] ?? '');
+  const addMix = () => {
+    const key = mixedSizeKey(mixOf);
+    if (typed[tier].selling[key] === undefined) type('selling', key, '');
+  };
   // No list on the Model: a new combo gets them all, an old one its own.
   const usualHeights = offers.length > 0 || editing ? offers : allHeights;
   const shownHeights = allHeights.filter((h) =>
@@ -674,7 +689,13 @@ export function ComposerModal({
     );
   };
   const addSlot = () => setModules((cur) => [...cur, []]);
-  const removeSlot = (idx: number) => setModules((cur) => cur.filter((_, i) => i !== idx));
+  const removeSlot = (idx: number) => {
+    setModules((cur) => cur.filter((_, i) => i !== idx));
+    // A mix named a size for the slot that went.
+    const plain = (prices: Record<string, string>) => Object.fromEntries(Object.entries(prices).filter(([h]) => !mixedSizesOf(h)));
+    setTyped((cur) => Object.fromEntries(SOFA_PRICE_TIERS.map((t) => [t, { selling: plain(cur[t].selling), pwp: plain(cur[t].pwp) }])) as typeof cur);
+    setMix([]);
+  };
 
   // Sofa accessories in the set, pieces by accessory Model id; null = the card
   // is closed. Only what the chosen Model offers counts, so changing the Model
@@ -698,9 +719,13 @@ export function ComposerModal({
   const submit = async () => {
     setError(null);
     if (!baseModel) return setError('Choose a model.');
-    const orderedModules = slots
-      .map((slot) => [...new Set(slot.map((c) => c.trim()).filter(Boolean))])
-      .filter((slot) => slot.length > 0);
+    const tidySlots = slots.map((slot) => [...new Set(slot.map((c) => c.trim()).filter(Boolean))]);
+    const orderedModules = tidySlots.filter((slot) => slot.length > 0);
+    /** A mix without its empty slots, as the combo keeps it. */
+    const savedHeight = (h: string): string => {
+      const sizes = mixedSizesOf(h)?.filter((_, i) => tidySlots[i]!.length > 0);
+      return sizes?.length ? storedSizeKey(orderedModules, mixedSizeKey(sizes)) : h;
+    };
     if (orderedModules.length === 0) return setError('Add at least one module slot.');
     // Houzs refuses it: a slot's codes are alternatives for ONE module, so the
     // price of the set would be charged for a single piece of it.
@@ -725,9 +750,10 @@ export function ComposerModal({
       const sellingPricesByHeight: HeightPrices = {};
       const pwpPricesByHeight: HeightPrices = {};
       for (const h of allHeights) {
-        sellingPricesByHeight[h] = toSen(typed[t].selling[h]);
-        pwpPricesByHeight[h] = toSen(typed[t].pwp[h]);
-        const wrong = Number.isNaN(sellingPricesByHeight[h]) ? 'selling' : Number.isNaN(pwpPricesByHeight[h]) ? 'PWP' : null;
+        const [selling, pwp] = [toSen(typed[t].selling[h]), toSen(typed[t].pwp[h])];
+        sellingPricesByHeight[savedHeight(h)] = selling;
+        pwpPricesByHeight[savedHeight(h)] = pwp;
+        const wrong = Number.isNaN(selling) ? 'selling' : Number.isNaN(pwp) ? 'PWP' : null;
         if (wrong) {
           setTier(t);
           return setError(`Check the ${wrong} price at ${heightLabel(h)}${t === ORDINARY_SOFA_TIER ? '' : `, ${SOFA_TIER_NAME[t]}`}.`);
@@ -1000,8 +1026,8 @@ export function ComposerModal({
                 {shownHeights.map((h) => (
                   <Fragment key={h}>
                     <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-15)', fontWeight: 600, color: 'var(--c-ink)' }}>
-                      {heightLabel(h)}
-                      {offers.length > 0 && !offers.includes(h) && (
+                      {mixedLabel(slots, h) ?? heightLabel(h)}
+                      {offers.length > 0 && !sellsHeight(offers, h) && (
                         <div style={{ ...noteStyle, fontWeight: 400 }}>not sold by {modelName(baseModel)}</div>
                       )}
                     </div>
@@ -1026,6 +1052,24 @@ export function ComposerModal({
                   </Fragment>
                 ))}
               </div>
+              {canMix && (
+                <div role="group" aria-label="A mix of seat sizes" style={{ ...slotCardStyle, marginTop: 8 }}>
+                  <span style={slotNumberStyle}>Price a mix of seat sizes</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 12 }}>
+                    {slots.map((slot, i) => (
+                      <label key={i} style={{ display: 'grid', gap: 4, fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-13)', color: 'var(--c-ink)' }}>
+                        {slot.join(' / ') || `Module ${i + 1}`}
+                        <select value={mixOf[i]} onChange={(e) => setMix(mixOf.map((s, j) => (j === i ? e.target.value : s)))} style={{ ...inputStyle, width: 'auto' }}>
+                          {offers.map((s) => <option key={s} value={s}>{heightLabel(s)}</option>)}
+                        </select>
+                      </label>
+                    ))}
+                    <Button variant="ghost" onClick={addMix} disabled={new Set(mixOf).size < 2}>
+                      <Plus {...ICON_PROPS} style={{ marginRight: 6 }} /> Add this mix
+                    </Button>
+                  </div>
+                </div>
+              )}
               {(showAllHeights || shownHeights.length < allHeights.length) && (
                 <div>
                   <Button variant="ghost" size="sm" onClick={() => setShowAllHeights((all) => !all)}>

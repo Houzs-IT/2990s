@@ -9,10 +9,11 @@
 // ----------------------------------------------------------------------------
 
 import {
-  ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, buildComboLabel, comboSlotsKey, findDuplicateCombo, maintActiveValues, mirrorModules, normalizeCompartmentCode, parseRuleTargets, type RuleTarget, type SofaPriceTier,
+  ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, buildComboLabel, canonicalizeComboModulesForStorage, comboSlotsKey, findDuplicateCombo, maintActiveValues, mirrorModules, mixedSizeKey, mixedSizesOf, normalizeCompartmentCode, parseRuleTargets, type RuleTarget, type SofaPriceTier,
 } from '@2990s/shared';
 import { comboAccessoryChoices, isPriced } from '@2990s/shared/pos/sofa-accessories';
-import { byHeight, comboName, eitherWayRound, hasPrice, ownTier, pricedTiers, pricesAt, withoutTier, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
+import { byHeight, comboName, eitherWayRound, hasPrice, heightLabel, mixedLabel, ownTier, pricedTiers, pricesAt, storedSizeKey, withoutTier, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
+import { readMixedSizes } from '@2990s/shared/pos/sofa-mixed-sizes';
 import { seatInches } from '@2990s/shared/pos/sofa-offer';
 import { orderAddonAmount as rateOf, orderAddonCharge } from '@2990s/shared/pos/order-addons';
 import { SOFA_TIER_NAME, comboTierPricesToSave } from '@2990s/shared/pos/sofa-price-tiers';
@@ -41,7 +42,7 @@ async function combosOf(k: Kit): Promise<Combos> {
   return { sofas: sofas.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })), skus, models, combos, pieces };
 }
 const pickSofa = (all: Combos, asked: string): Sofa => pick(all.sofas, asked, (s) => [s.name, s.base], 'sofa');
-const seat = (h: string): string => seatInches(h) ?? h;
+const seat = (h: string): string => (mixedSizesOf(h) ? heightLabel(h) : seatInches(h) ?? h);
 
 type Pieces = Array<{ modelId: string; qty: number }>;
 const madeOf = (all: Combos) => (c: ComboWire): string => [buildComboLabel(c.modules), sayPieces(all, c.accessories)].filter(Boolean).join(' with ');
@@ -69,17 +70,25 @@ const levelCalled = (n: string | undefined): SofaPriceTier => SOFA_PRICE_TIERS.f
 const WHICH = 'Price 1 cheaper than ordinary fabrics, Price 2 ordinary fabrics, Price 3 half leather (HL), Price 4 half thick (HTL), Price 5 full (FL), Price 6 full thick leather (FTL)';
 const levelArg = z.enum(LEVELS).optional().describe(`Which fabrics it is for: ${WHICH}. Price 2 if left out`);
 const priceArg = z.object({
-  seat_size: words(20, 'e.g. "28". Every size the sofa comes in if left out').optional(), price_level: levelArg,
+  seat_size: words(60, 'e.g. "28". Every size the sofa comes in if left out. For a sofa that can mix seat sizes, one for each compartment in the order they are listed: "36 + 32"').optional(), price_level: levelArg,
   price_rm: ringgit('The selling price of the set').min(1).optional(), pwp_price_rm: ringgit('Its price with a PWP voucher').optional(),
 }).strict();
-const blankArg = z.object({ seat_size: words(20, 'Every size if left out').optional(), price_level: levelArg, what: z.enum(['the price', 'the PWP price', 'both']) }).strict();
+const blankArg = z.object({ seat_size: words(60, 'Every size if left out. A mix as "36 + 32"').optional(), price_level: levelArg, what: z.enum(['the price', 'the PWP price', 'both']) }).strict();
 
 type Grid = Record<SofaPriceTier, { selling: HeightPrices; pwp: HeightPrices }>;
 const gridOf = (c?: ComboWire): Grid => Object.fromEntries(SOFA_PRICE_TIERS.map((t) => { const at = pricesAt(c, t); return [t, { selling: { ...at.selling }, pwp: { ...at.pwp } }]; })) as Grid;
 /** The seat sizes meant, among those the sofa comes in or the combo has a price at. A price at any other never sells. */
-function sizesMeant(sofa: Sofa, asked: string | undefined, grid: Grid): string[] {
+function sizesMeant(sofa: Sofa, asked: string | undefined, grid: Grid, modules: readonly string[][]): string[] {
+  const each = asked?.split(/[+,_]/).map((s) => s.trim()).filter(Boolean) ?? [];
+  if (each.length > 1) {
+    const keys = each.map((s) => sizesMeant(sofa, s, grid, modules)[0]!);
+    if (keys.length !== modules.length) throw new Refusal(`${asked} names ${keys.length} seat sizes and the combo has ${modules.length} compartments: ${buildComboLabel(modules as string[][])}. Give one for each, in that order.`);
+    if (new Set(keys).size === 1) return [keys[0]!];
+    if (!readMixedSizes(sofa.model?.allowed_options)) throw new Refusal(`${sofa.name} is one seat size throughout. Turn mix_seat_sizes on in its options first.`);
+    return [storedSizeKey(modules, mixedSizeKey(keys))];
+  }
   const priced = SOFA_PRICE_TIERS.flatMap((t) => [...Object.entries(grid[t].selling), ...Object.entries(grid[t].pwp)]).flatMap(([h, v]) => (v == null ? [] : [h]));
-  const offers = [...new Set([...sofa.sizes, ...priced])].sort(byHeight);
+  const offers = [...new Set([...sofa.sizes, ...priced.filter((h) => !mixedSizesOf(h))])].sort(byHeight);
   if (!asked) {
     if (sofa.sizes.length) return sofa.sizes;
     throw new Refusal(`${sofa.name} has no seat size switched on. Say which seat size the price is for.`);
@@ -89,19 +98,21 @@ function sizesMeant(sofa: Sofa, asked: string | undefined, grid: Grid): string[]
   if (!hit && offers.length) throw new Refusal(`${sofa.name} does not come in seat size ${asked}. It comes in ${offers.map(seat).join(', ')}.`);
   return [hit ?? asked];
 }
-function setPrices(sofa: Sofa, grid: Grid, asked: Array<z.infer<typeof priceArg>>): void {
+function setPrices(sofa: Sofa, grid: Grid, asked: Array<z.infer<typeof priceArg>>, modules: readonly string[][]): void {
   for (const p of asked) {
     if (p.price_rm === undefined && p.pwp_price_rm === undefined) throw new Refusal('Each entry of prices needs a price_rm, a pwp_price_rm, or both.');
     const at = grid[levelCalled(p.price_level)];
-    for (const h of sizesMeant(sofa, p.seat_size, grid)) {
+    for (const h of sizesMeant(sofa, p.seat_size, grid, modules)) {
       if (p.price_rm !== undefined) at.selling[h] = sen(p.price_rm);
       if (p.pwp_price_rm !== undefined) at.pwp[h] = sen(p.pwp_price_rm);
     }
   }
 }
-const sayPrices = (prices: HeightPrices | undefined): string => Object.entries(prices ?? {}).filter(([, v]) => v != null).sort(([a], [b]) => byHeight(a, b)).map(([h, v]) => `${seat(h)} ${rm(v)}`).join(', ');
-const priceLines = (was: Grid | null, now: Grid): Line[] => SOFA_PRICE_TIERS.flatMap((t) => [
-  { what: SOFA_TIER_NAME[t], from: sayPrices(was?.[t].selling), to: sayPrices(now[t].selling) }, { what: `${SOFA_TIER_NAME[t]}, with a PWP voucher`, from: sayPrices(was?.[t].pwp), to: sayPrices(now[t].pwp) },
+/** `modules`: as Houzs keeps them, which is the order a mix of sizes is in. */
+const sayPrices = (prices: HeightPrices | undefined, modules?: readonly string[][]): string => Object.entries(prices ?? {}).filter(([, v]) => v != null).sort(([a], [b]) => byHeight(a, b))
+  .map(([h, v]) => `${(modules && mixedLabel(canonicalizeComboModulesForStorage(modules) ?? [], h)) ?? seat(h)} ${rm(v)}`).join(', ');
+const priceLines = (was: Grid | null, now: Grid, modules: readonly string[][]): Line[] => SOFA_PRICE_TIERS.flatMap((t) => [
+  { what: SOFA_TIER_NAME[t], from: sayPrices(was?.[t].selling, modules), to: sayPrices(now[t].selling, modules) }, { what: `${SOFA_TIER_NAME[t]}, with a PWP voucher`, from: sayPrices(was?.[t].pwp, modules), to: sayPrices(now[t].pwp, modules) },
 ]);
 /** Prices as a save sends them: the row's own tier by itself, the others beside it. */
 const priceBody = (own: SofaPriceTier, g: Grid) => ({
@@ -112,7 +123,7 @@ const sellsAnywhere = (g: Grid): boolean => SOFA_PRICE_TIERS.some((t) => hasPric
 
 /** A combo's facts for a person: its prices, and the fabrics it is not sold in as a set. */
 function comboFacts(all: Combos, c: ComboWire): Record<string, unknown> {
-  const grid = (of: 'selling' | 'pwp') => filled(Object.fromEntries(pricedTiers(c).map((t) => [SOFA_TIER_NAME[t], sayPrices(pricesAt(c, t)[of])])));
+  const grid = (of: 'selling' | 'pwp') => filled(Object.fromEntries(pricedTiers(c).map((t) => [SOFA_TIER_NAME[t], sayPrices(pricesAt(c, t)[of], c.modules)])));
   const pwp = grid('pwp');
   return filled({
     name: comboName(c), compartments: comboName(c) === buildComboLabel(c.modules) ? '' : buildComboLabel(c.modules), includes: sayPieces(all, c.accessories), prices: grid('selling'),
@@ -144,7 +155,7 @@ const SETS: Tool[] = [
         const versions = await comboVersions(k, c);
         return {
           sofa: sofa.name, ...comboFacts(all, c),
-          history: versions.map((v) => filled({ starts_on: v.effectiveFrom, saved_on: v.createdAt && dayOf(v.createdAt), deleted: v.deletedAt ? 'Deleted' : '', ...Object.fromEntries(pricedTiers(v).map((t) => [SOFA_TIER_NAME[t], sayPrices(pricesAt(v, t).selling)])), notes: v.notes })),
+          history: versions.map((v) => filled({ starts_on: v.effectiveFrom, saved_on: v.createdAt && dayOf(v.createdAt), deleted: v.deletedAt ? 'Deleted' : '', ...Object.fromEntries(pricedTiers(v).map((t) => [SOFA_TIER_NAME[t], sayPrices(pricesAt(v, t).selling, v.modules)])), notes: v.notes })),
         };
       }
       return {
@@ -186,7 +197,7 @@ const SETS: Tool[] = [
       const coming = (await comboVersions(k, { baseModel: sofa.base, modules, accessories })).find((v) => !v.deletedAt);
       if (coming) throw new Refusal(`${sofa.name} already has this combo. It starts to sell on ${coming.effectiveFrom} and shows in Combo Pricing from that day.`);
       const grid = gridOf();
-      setPrices(sofa, grid, a.prices);
+      setPrices(sofa, grid, a.prices, modules);
       if (!sellsAnywhere(grid)) throw new Refusal('Give a selling price for at least one seat size.');
       const from = a.starts_on ?? today();
       const not = [...new Set(modules.flat())].filter((c) => !made.includes(c));
@@ -195,7 +206,7 @@ const SETS: Tool[] = [
       return {
         title: `Create a combo of ${sofa.name}`,
         lines: changed([
-          { what: 'Made of', from: '', to: buildComboLabel(modules) }, { what: 'Includes', from: '', to: sayPieces(all, accessories) }, ...priceLines(null, grid), { what: 'Name', from: '', to: a.name ?? '' },
+          { what: 'Made of', from: '', to: buildComboLabel(modules) }, { what: 'Includes', from: '', to: sayPieces(all, accessories) }, ...priceLines(null, grid, modules), { what: 'Name', from: '', to: a.name ?? '' },
           { what: 'Notes', from: '', to: a.notes ?? '' }, { what: 'Sells from', from: '', to: from },
         ]),
         note: notes(
@@ -226,16 +237,16 @@ const SETS: Tool[] = [
       const now = gridOf(c);
       for (const b of a.take_off ?? []) {
         const at = now[levelCalled(b.price_level)];
-        const sizes = b.seat_size ? sizesMeant(sofa, b.seat_size, was) : [...new Set([...Object.keys(at.selling), ...Object.keys(at.pwp)])];
+        const sizes = b.seat_size ? sizesMeant(sofa, b.seat_size, was, c.modules) : [...new Set([...Object.keys(at.selling), ...Object.keys(at.pwp)])];
         for (const h of sizes) { if (b.what !== 'the PWP price') at.selling[h] = null; if (b.what !== 'the price') at.pwp[h] = null; }
       }
-      setPrices(sofa, now, a.prices ?? []);
+      setPrices(sofa, now, a.prices ?? [], c.modules);
       if (!sellsAnywhere(now)) throw new Refusal('That would leave the combo without a price. To stop selling it, use delete_combo.');
       const label = (a.new_name ?? c.label) || ownLabel(all, c.modules, c.accessories ?? []);
       const from = a.starts_on ?? c.effectiveFrom;
       if (from < c.effectiveFrom) throw new Refusal(`Its prices now started on ${c.effectiveFrom}, and the latest day counts: ones that start before it would never sell. Leave starts_on out to change them at once.`);
       const lines = mustChange([
-        ...priceLines(was, now), { what: 'Name', from: comboName(c), to: comboName({ label, modules: c.modules }) }, { what: 'Notes', from: c.notes ?? '', to: a.notes ?? c.notes ?? '' }, { what: 'Sells from', from: c.effectiveFrom, to: from },
+        ...priceLines(was, now, c.modules), { what: 'Name', from: comboName(c), to: comboName({ label, modules: c.modules }) }, { what: 'Notes', from: c.notes ?? '', to: a.notes ?? c.notes ?? '' }, { what: 'Sells from', from: c.effectiveFrom, to: from },
       ]);
       const [next, rules] = await Promise.all([comingAfter(k, c, from), rulesNaming(k, c)]);
       return {
@@ -258,7 +269,7 @@ const SETS: Tool[] = [
       const { c, called } = comboOf(all, sofa, a.combo);
       const tiers = pricedTiers(c);
       const tier = a.only_price_level && levelCalled(a.only_price_level);
-      const says = (t: SofaPriceTier, of = c): string => [sayPrices(pricesAt(of, t).selling), sayPrices(pricesAt(of, t).pwp) && `with a PWP voucher ${sayPrices(pricesAt(of, t).pwp)}`].filter(Boolean).join('; ');
+      const says = (t: SofaPriceTier, of = c): string => [sayPrices(pricesAt(of, t).selling, of.modules), sayPrices(pricesAt(of, t).pwp) && `with a PWP voucher ${sayPrices(pricesAt(of, t).pwp, of.modules)}`].filter(Boolean).join('; ');
       if (a.only_prices_from) {
         if (tier) throw new Refusal('Prices that wait for a later day are taken back whole. Leave only_price_level out.');
         const coming = (await comboVersions(k, c)).filter((v) => !v.deletedAt && v.effectiveFrom > today());

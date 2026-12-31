@@ -183,6 +183,25 @@ describe('Combo Pricing on a phone', () => {
     }]]);
   });
 
+  it('prices a mix of seat sizes, one a module, where the sofa may be built so', async () => {
+    const answer = authedFetch.getMockImplementation()!;
+    authedFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      const got = await answer(path, init);
+      return path.startsWith('/product-models') ? { models: got.models.map((m: { id: string; allowed_options: object }) => (m.id === 'm' ? { ...m, allowed_options: { ...m.allowed_options, mixed_seat_sizes: true } } : m)) } : got;
+    });
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'New combo' }));
+    more('1A'); more('1NA');
+    tap('Set prices');
+    expect(screen.getByRole('button', { name: 'Add this mix' })).toBeDisabled();
+    fireEvent.click(within(screen.getByRole('tablist', { name: 'Seat size of 1NA' })).getByText('28″'));
+    tap('Add this mix');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Seat 24″ + 28″, Price 2, RM' }), { target: { value: '2350' } });
+    tap('Save combo · 1 price');
+    await screen.findByText(/^Saved\./);
+    expect(sent('POST')[0]![1].sellingPricesByHeight).toEqual({ '24_28': 235_000 });
+  });
+
   it('refuses a set that is there already, and one that waits for its day', async () => {
     versions.push(combo('waits', { modules: [['1NA'], ['1NA']], effectiveFrom: '2027-01-01' }));
     open();

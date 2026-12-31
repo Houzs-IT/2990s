@@ -261,7 +261,7 @@ export const Handover = () => {
             depth: cfg.depth ?? null,
             buildUnitPriceCenti: Math.round(cfg.total * 100),
             qty: l.qty,
-            modulePrices: sofaPrices.pricesFor(cfg.productId, cfg.depth ?? null),
+            modulePrices: sofaPrices.pricesFor(cfg.productId, cfg.depth ?? null, cfg.cells),
             evenSplitPrice: hasExtraCharge,
           })
         : null;

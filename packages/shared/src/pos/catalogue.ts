@@ -16,6 +16,7 @@ import {
   DEFAULT_ARM_WIDTH_CM, guessAccessoryRole, readAccessoryOnSofa, readAccessoryPlacement, readSofaAccessoriesNeeded, type SofaAccessoryOption,
 } from './sofa-accessories';
 import { readArmsOptional } from './sofa-arms-optional';
+import { readMixedSizes } from './sofa-mixed-sizes';
 import type { SeatHeightPrice } from './seat-height-selling';
 
 /* ── the rows ─────────────────────────────────────────────────────────────── */
@@ -247,6 +248,9 @@ export interface SofaModelData {
    *  of this Model needs no arm at each end before it can be ordered —
    *  ./sofa-arms-optional.ts. Absent = it does. */
   armsOptional?: boolean;
+  /** Modular › Mix seat sizes: each compartment can have a size of its own —
+   *  ./sofa-mixed-sizes.ts. Absent = one size throughout. */
+  mixedSizes?: boolean;
   /** The Model row that resolved (so caller can show Model name / branding). */
   modelId:      string;
   modelName:    string;
@@ -296,7 +300,7 @@ export function sofaModelOf(
       return { code, normalizedCode, label: meta[code]?.description ?? code, priceSen: modulePrices[normalizedCode] ?? 0, imageKey: meta[code]?.imageKey, group: classifyCompartmentCode(code) };
     }),
     sellingRows, sizes: allowed.sizes ?? [], legHeights: allowed.leg_heights ?? [], specials: allowed.specials ?? [], fabricIds: allowed.fabrics ?? [],
-    accessories, accessoriesNeeded: accessories.filter((a) => neededKinds.includes(a.role)), armsOptional: readArmsOptional(model.allowed_options),
+    accessories, accessoriesNeeded: accessories.filter((a) => neededKinds.includes(a.role)), armsOptional: readArmsOptional(model.allowed_options), mixedSizes: readMixedSizes(model.allowed_options),
     modelId: model.id, modelName: model.name, modelCode: model.model_code,
   };
 }

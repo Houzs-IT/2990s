@@ -15,6 +15,7 @@ import {
   NEEDED_KIND_LABEL, describeNeeded, neededKindsOf, readAccessoryOnSofa, readSofaAccessoryIds, type SofaAccessoryRole,
 } from '../../../lib/sofa-accessories';
 import { readArmsOptional } from '../../../lib/sofa-arms-optional';
+import { readMixedSizes } from '../../../lib/sofa-mixed-sizes';
 import { moduleNote, splitHand } from '../../../lib/sofa-module-words';
 import { BottomBar } from '../../phone/BottomBar';
 import { LeaveGuard } from '../../phone/LeaveGuard';
@@ -107,6 +108,7 @@ function Options({ product, products, row, skus, cfg, addons, readonly }: {
   const offered = bulkOffered(readSofaAccessoryIds(after), ctx);
   const kinds = neededKindsOf(offered);
   const needed = neededOf(after, ctx);
+  const seatSizes = pools.sizes.filter((s) => after.sizes?.includes(s));
 
   const choices = (part: keyof typeof labels, name: string, noneIsAll = true): Line[] => {
     const on = pools[part].filter(isOn(part));
@@ -223,6 +225,17 @@ function Options({ product, products, row, skus, cfg, addons, readonly }: {
                 on={readArmsOptional(after)}
                 disabled={readonly}
                 onChange={(on) => setChanges((c) => ({ ...c, arms: on === readArmsOptional(before) ? undefined : on }))}
+              />
+            </div>
+          )}
+          {isSofa && (
+            <div className={styles.part}>
+              <span>Mix seat sizes{readMixedSizes(after) && <small>{seatSizes.length > 1 ? 'Each module can have its own' : 'Needs two seat sizes'}</small>}</span>
+              <Switch
+                label="Mix seat sizes"
+                on={readMixedSizes(after)}
+                disabled={readonly}
+                onChange={(on) => setChanges((c) => ({ ...c, mixed: on === readMixedSizes(before) ? undefined : on }))}
               />
             </div>
           )}

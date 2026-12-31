@@ -4,7 +4,7 @@
 // Houzs's: it decides whose a person may see, which are locked, and what a price is.
 // ----------------------------------------------------------------------------
 
-import { fabricTierAddon, isValidMalaysianPhone, normalizePhone, splitSofaCode, type FabricTier, type FreeItemCampaign } from '@2990s/shared';
+import { fabricTierAddon, isValidMalaysianPhone, normalizePhone, splitSofaCode, type Cell, type FabricTier, type FreeItemCampaign } from '@2990s/shared';
 import { ALLOWED_SLIP_MIMES, MAX_SLIP_SIZE_BYTES } from '@2990s/shared/schemas';
 import { PROCEED_PAID_THRESHOLD, meetsProceedGate, meetsProcessingDatePaymentGate } from '@2990s/shared/order-rules';
 import { PAYMENT_METHOD_DEFAULT_LABELS, type PaymentMethodCode } from '@2990s/shared/payment-methods';
@@ -14,6 +14,7 @@ import { placeLabel, placeParams, placeTitle, placeValue, type SalesPlaceEntry }
 import { cartLinesToSoItems, resolveItemCodes, soMoneyPayload, soProcessingDatePayload, type PosHandoffItem } from '@2990s/shared/pos/so-items';
 import { getSoEditScope } from '@2990s/shared/pos/so-edit-scope';
 import { orderedBedframePrices, orderedSofaPrices } from '@2990s/shared/pos/sofa-fabric-change';
+import { sofaSeatText } from '@2990s/shared/pos/sofa-mixed-sizes';
 import { seatInches } from '@2990s/shared/pos/sofa-offer';
 import { bedframeTierOfFabric, sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { sofaBuildCompartments, specialSelSurchargeRM } from '@2990s/shared/pos/special-addons';
@@ -92,10 +93,16 @@ const isService = (i: OrderItem): boolean => text(i.line.item_group) === 'servic
 const openOf = (i: OrderItem): string[] => [...new Set(i.rows.flatMap((l) => openChoices(l.item_group, l.variants)))];
 /** The leg of an item, as its printed order has it. The POS sends a sofa's as sofaLegHeight; Houzs keeps it as legHeight. */
 const legOf = (v: Row): unknown => v.legHeight ?? v.sofaLegHeight;
+/** Its seat size: 32, or 36" + 32" for a sofa of several, each compartment being a row of its own. */
+const seatOf = (i: OrderItem): unknown => {
+  const own = i.line.variants?.seatHeight ?? i.line.variants?.depth;
+  const cells = cellsOf(i);
+  return new Set(cells.map((c) => c.depth)).size > 1 ? sofaSeatText(cells as Cell[], text(own)) : own;
+};
 const choicesOf = (i: OrderItem): Record<string, unknown> => {
   const v = i.line.variants ?? {};
   return filled({
-    seat_size: v.seatHeight ?? v.depth, fabric: v.fabricLabel, colour: v.fabricLabel ? v.colourLabel ?? 'KIV, to confirm' : v.colourLabel, leg_height: legOf(v),
+    seat_size: seatOf(i), fabric: v.fabricLabel, colour: v.fabricLabel ? v.colourLabel ?? 'KIV, to confirm' : v.colourLabel, leg_height: legOf(v),
     mattress_gap: v.gapLabel ?? v.gap, divan_height: v.divanHeightLabel ?? v.divanHeight, special_add_ons: v.specialLabels, extra_charge: v.extraAddonNote ? `${text(v.extraAddonNote)}: RM ${Number(v.extraAddonAmountRM ?? 0)}` : '',
     pwp_voucher: v.pwpCode, free: v.freeGift ? 'Free gift' : v.freeItem ? 'Free item' : '',
   });
@@ -599,7 +606,7 @@ export const ORDER_TOOLS: Tool[] = [
     name: 'swap_order_sofa', title: 'Exchange a sofa', area: 'My orders', who: EVERYONE, may: anyone,
     about: 'Exchanges a sofa on an order for another layout, seat size, fabric or model.',
     hint: 'Describe the whole new sofa. Look at product_details first. The bill cannot go below what was agreed.',
-    args: { order: orderArg, item: name('The item_id get_order gives, or the sofa\'s name'), product: name('The new sofa, or the same one'), layout: itemShape.layout, mirrored: itemShape.mirrored, turned: itemShape.turned, seat_size: itemShape.seat_size, fabric: itemShape.fabric, colour: itemShape.colour, leg_height: itemShape.leg_height, special_add_ons: itemShape.special_add_ons, remark: itemShape.remark, extra_charge_rm: itemShape.extra_charge_rm, extra_charge_note: itemShape.extra_charge_note },
+    args: { order: orderArg, item: name('The item_id get_order gives, or the sofa\'s name'), product: name('The new sofa, or the same one'), layout: itemShape.layout, mirrored: itemShape.mirrored, turned: itemShape.turned, seat_size: itemShape.seat_size, seat_sizes: itemShape.seat_sizes, fabric: itemShape.fabric, colour: itemShape.colour, leg_height: itemShape.leg_height, special_add_ons: itemShape.special_add_ons, remark: itemShape.remark, extra_charge_rm: itemShape.extra_charge_rm, extra_charge_note: itemShape.extra_charge_note },
     plan: async (k, a) => {
       const { order, item, ...asked } = a;
       const o = await openOrder(k, order);
@@ -686,10 +693,11 @@ function checkDelivery(so: Row, date: string): void {
   if (date < today()) throw new Refusal('The delivery date has passed already.');
 }
 /** The compartments of a sofa on an order, where they stand. */
-function cellsOf(i: OrderItem): Array<{ moduleId: string; x: number; y: number; rot: number }> {
+interface OrderedCell { moduleId: string; x: number; y: number; rot: number; depth?: string }
+function cellsOf(i: OrderItem): OrderedCell[] {
   const n = (v: unknown): number => (typeof v === 'number' ? v : 0);
-  if (Array.isArray(i.line.variants?.cells)) return i.line.variants.cells as Array<{ moduleId: string; x: number; y: number; rot: number }>;
-  return [...i.rows].sort((a, b) => n(a.variants?.cellIndex) - n(b.variants?.cellIndex)).map((l) => ({ moduleId: splitSofaCode(l.item_code).sizeCode || l.item_code, x: n(l.variants?.x), y: n(l.variants?.y), rot: n(l.variants?.rot) }));
+  if (Array.isArray(i.line.variants?.cells)) return i.line.variants.cells as OrderedCell[];
+  return [...i.rows].sort((a, b) => n(a.variants?.cellIndex) - n(b.variants?.cellIndex)).map((l) => ({ moduleId: splitSofaCode(l.item_code).sizeCode || l.item_code, x: n(l.variants?.x), y: n(l.variants?.y), rot: n(l.variants?.rot), ...(text(l.variants?.seatHeight ?? l.variants?.depth) ? { depth: text(l.variants?.seatHeight ?? l.variants?.depth) } : {}) }));
 }
 /** A free item campaign that is on, by its name. */
 export async function freeCampaign(k: Kit, asked: string, pwpCode?: string): Promise<FreeItemCampaign> {

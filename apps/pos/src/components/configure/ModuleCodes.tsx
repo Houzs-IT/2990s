@@ -1,8 +1,9 @@
 import {
   EDGE_E, EDGE_N, EDGE_S, EDGE_W,
-  cellBbox, cellEdges, findModule, headrestBackTarget, isWideArmSeat, lCapEdgeOf,
+  cellBbox, cellDepth, cellEdges, findModule, headrestBackTarget, isWideArmSeat, lCapEdgeOf,
   type Bbox, type Cell, type Depth, type EdgeIdx,
 } from '@2990s/shared';
+import { isMixed, seatSizeText } from '../../lib/sofa-mixed-sizes';
 import { splitHand } from '../../lib/sofa-module-words';
 import styles from './ModuleCodes.module.css';
 
@@ -22,6 +23,7 @@ export function ModuleCodes({ cells, pieces, depth }: {
   pieces: ReadonlyArray<{ cellId: string; role: string; rect: Bbox }>;
   depth: Depth;
 }) {
+  const mixed = isMixed(cells, depth);
   return cells.map((c) => {
     const box = cellBbox(c, depth);
     const m = findModule(c.moduleId);
@@ -42,7 +44,7 @@ export function ModuleCodes({ cells, pieces, depth }: {
         className={`${styles.seat} ${w < 60 && base.length > 3 ? styles.narrow : ''}`}
         style={{ left: box.x + taken(EDGE_W), top: box.y + taken(EDGE_N), width: w, height: box.h - taken(EDGE_N) - taken(EDGE_S) }}
       >
-        <b>{base}{hand && <span>{hand}</span>}</b>
+        <b>{base}{hand && <span>{hand}</span>}{mixed && <span>{seatSizeText(cellDepth(c, depth))}</span>}</b>
       </span>
     );
   });

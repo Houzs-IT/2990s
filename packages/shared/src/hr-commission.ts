@@ -37,8 +37,20 @@ export type HrTier = 'sales' | 'manager';
  *      an order counts once under each rule that fires on it, however many sofas
  *      it holds, a quantity tier counts orders, and an item at RM 0 counts
  *      nothing. The upgrade amount still leaves goods once per sofa.
+ * v7 = v6 with item-KPI on a SOFA counted PER SOFA SET (owner 2026-12-31), on
+ *      orders dated KPI_PER_SET_FROM or later. Anything else, and every order
+ *      before that day, counts as v6 did.
  */
-export const COMMISSION_ENGINE_VERSION = 'v6';
+export const COMMISSION_ENGINE_VERSION = 'v7';
+
+/** The first SO date a sofa's KPI item pays for each sofa set and not once for
+ *  the order: the start of a payout period, so none is counted two ways. */
+export const KPI_PER_SET_FROM = '2026-12-16';
+
+/** Whether an SO's KPI items count sofa sets. By the order's own date, so an
+ *  older order counts as it did however late its period is closed or reopened. */
+export const countsSofaSets = (soDate: string | null | undefined): boolean =>
+  !!soDate && soDate.slice(0, 10) >= KPI_PER_SET_FROM;
 
 /**
  * SO statuses that earn NO commission (owner 2026-07-17: "draft肯定不算").
@@ -468,7 +480,7 @@ export const lineKpiCenti = (line: KpiLine, flags: ItemKpiFlag[]): number => {
 // and its fabric-tier Δ is one flat figure spread across them. So module lines
 // of one build collapse back into ONE unit: the exclusion counts ONCE per built
 // item, not once per module. Every non-sofa line is a unit of one. The bonus is
-// paid per order since v6, not per unit.
+// counted per sofa set, or per order for anything else (v7), not per unit.
 //
 // What gets excluded, per flag type (Loo's worked example: a sofa whose base is
 // RM 3,000 with a RM 125 fabric-tier add-on, fabric flagged at RM 50 → goods
@@ -485,6 +497,26 @@ export const lineKpiCenti = (line: KpiLine, flags: ItemKpiFlag[]): number => {
  * it earns the percentage like any other item.
  */
 export const FABRIC_KPI_CATEGORY = 'SOFA';
+
+/** One loose line of a sofa keyed in the ERP, which carries no id tying the
+ *  pieces of one sofa together. */
+export interface SofaPiece {
+  /** The sofa model, uppercase: KABBIN of KABBIN-2A(LHF). */
+  model: string;
+  itemCode: string;
+  qty: number;
+  fabricId: string | null;
+  specialCodes: string[];
+}
+
+/** How many sofas loose pieces of ONE model make: as many as their scarcest
+ *  piece, at least one. The portal counts the same way. */
+export const sofaSetsOf = (pieces: readonly SofaPiece[]): number => {
+  if (pieces.length === 0) return 0;
+  const byCode = new Map<string, number>();
+  for (const p of pieces) byCode.set(p.itemCode, (byCode.get(p.itemCode) ?? 0) + (p.qty || 0));
+  return Math.max(1, Math.floor(Math.min(...byCode.values())));
+};
 
 export interface KpiUnit {
   /** Every SKU code in the unit — a split sofa carries one per module. */
@@ -510,6 +542,10 @@ export interface KpiUnit {
    *  `specialSurchargeUnitCenti` is the SUM of every add-on on it, so a "Latex
    *  Seat" rule would otherwise also drop "Sofa Full Fabric" (2990-0075). */
   specialPriceUnitCenti?: Record<string, number>;
+  /** v7 — the lines behind a unit read from loose pieces, so that only the sofas
+   *  that CARRY an add-on count and are charged for it. Absent on every other
+   *  unit, and on an order before KPI_PER_SET_FROM. */
+  pieces?: SofaPiece[];
 }
 
 const flagMatchesUnit = (
@@ -579,9 +615,9 @@ export const kpiFlagFiresOnUnit = (
  *  summed over the flags that FIRE — so a category rule suppressed by a product
  *  rule pays nothing).
  *
- *  ⚠️ Not what a period pays. The bonus is per ORDER and a quantity tier
- *  depends on every order in the period, neither of which one unit can see — a
- *  caller paying a period counts the orders each rule fires on and settles them
+ *  ⚠️ Not what a period pays. That is counted per order or per sofa set (v7),
+ *  and a quantity tier depends on the whole period, which one unit cannot see — a
+ *  caller paying a period counts what each rule fires on and settles it
  *  with `kpiRuleBonusCenti` instead (the POS does). This stays for the legacy
  *  API path, which predates both.
  *
@@ -649,7 +685,7 @@ export const qtyTiersError = (
   if (tiers.length > MAX_KPI_QTY_TIERS) return `A rule can have at most ${MAX_KPI_QTY_TIERS} quantity tiers.`;
   for (const t of tiers) {
     if (!Number.isInteger(t.aboveQty) || t.aboveQty < 1) {
-      return 'Each tier starts after a whole number of orders, 1 or more.';
+      return 'Each tier starts after a whole number, 1 or more.';
     }
     if (!Number.isInteger(t.bonusCenti) || t.bonusCenti <= 0) {
       return 'Each tier needs an amount above RM 0.';
@@ -660,10 +696,10 @@ export const qtyTiersError = (
   for (let i = 0; i < sorted.length; i++) {
     const t = sorted[i]!;
     if (i > 0 && t.aboveQty === sorted[i - 1]!.aboveQty) {
-      return `Two tiers both start after ${t.aboveQty} ${t.aboveQty === 1 ? 'order' : 'orders'} — keep one.`;
+      return `Two tiers both start after ${t.aboveQty} — keep one.`;
     }
     if (t.bonusCenti <= previous) {
-      return `The tier for more than ${t.aboveQty} ${t.aboveQty === 1 ? 'order' : 'orders'} must pay more than the step below it — otherwise selling more would pay less.`;
+      return `The tier for more than ${t.aboveQty} must pay more than the step below it — otherwise selling more would pay less.`;
     }
     previous = t.bonusCenti;
   }
@@ -700,7 +736,11 @@ export const unitKpiExcludedCenti = (u: KpiUnit, flags: ItemKpiFlag[]): number =
     // double-count.
     if (f.flagType === 'product' || f.flagType === 'category') wholeUnit = true;
     else if (f.flagType === 'fabric') excluded += u.qty * u.fabricAddonUnitCenti;
-    else if (f.flagType === 'special') excluded += u.qty * specialPartCenti(u, f);
+    else if (f.flagType === 'special') {
+      const refs = kpiRefsOf(f);
+      const qty = u.pieces ? sofaSetsOf(u.pieces.filter((p) => p.specialCodes.some((c) => refs.includes(c)))) : u.qty;
+      excluded += qty * specialPartCenti(u, f);
+    }
   }
   if (wholeUnit) return Math.max(0, u.lineTotalCenti);
   return Math.min(Math.max(0, excluded), Math.max(0, u.lineTotalCenti));

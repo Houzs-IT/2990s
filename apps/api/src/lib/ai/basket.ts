@@ -11,7 +11,7 @@
 
 import {
   ORDINARY_SOFA_TIER, buildFreeGiftTriggers, campaignsCoveringLine, computeDesiredFreeGifts, matchComboBuild, mergeDesiredFreeGifts, passesRefinementColumns, sofaModulePriceBookFromSkus,
-  sofaModulePricesAtTier, type DefaultFreeGift, type RuleTarget,
+  type DefaultFreeGift, type RuleTarget,
 } from '@2990s/shared';
 import { computeSoDeliveryFee } from '@2990s/shared/pricing';
 import { MAX_LIFT_TIER_FLOOR } from '@2990s/shared/service-sku';
@@ -20,6 +20,7 @@ import { accessoryOfKey, cartCategoryConflict, cartLineTitle, cartSummary, isFre
 import { modelOf, sizeIdToMfgCode, type MfgCatalogApiRow } from '@2990s/shared/pos/catalogue';
 import { planDeliveryFeeRemoval, removableDeliveryFee } from '@2990s/shared/pos/delivery-fee-removal';
 import { computeAddonTotal, type AddonSelection } from '@2990s/shared/pos/handover-helpers';
+import { modulePricesOf } from '@2990s/shared/pos/sofa-mixed-sizes';
 import { buildDeliveryFeeCartInputs, cartLinesToSoItems, resolveItemCodes } from '@2990s/shared/pos/so-items';
 import { planVoucher, type VoucherCartLine } from '@2990s/shared/pos/voucher-apply';
 import { z } from 'zod';
@@ -340,7 +341,7 @@ async function forVoucher(k: Kit, b: Basket, l: CartLine): Promise<VoucherCartLi
   const skus = model ? await rowsOf(k, { baseModel: model.model_code, category: 'SOFA' }) : [];
   const book = row && skus.length ? sofaModulePriceBookFromSkus(skus.map((s) => ({ code: s.code, sellPriceSen: s.sell_price_sen, seatHeightPrices: s.seat_height_prices as never })), baseOf(row), l.config.depth ?? '24') : null;
   const lead = leadModuleValueCenti({
-    cells: l.config.cells, depth: l.config.depth ?? null, buildUnitPriceCenti: Math.round(l.config.total * 100), qty: l.qty, modulePrices: book && sofaModulePricesAtTier(book, ORDINARY_SOFA_TIER),
+    cells: l.config.cells, depth: l.config.depth ?? null, buildUnitPriceCenti: Math.round(l.config.total * 100), qty: l.qty, modulePrices: book && modulePricesOf(book, l.config.cells, l.config.depth ?? '24', ORDINARY_SOFA_TIER),
     evenSplitPrice: Number(l.config.extraAddonAmountRM ?? 0) > 0,
   });
   return { ...base, ...(lead == null ? {} : { sofaLeadModuleCenti: lead }) };

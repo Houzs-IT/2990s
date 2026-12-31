@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildKpiTargetOptions, categoryLabel, codesSummary, describeKpiRule, ruleCovering,
+  buildKpiTargetOptions, categoryLabel, codesSummary, describeKpiRule, kpiCountedBy, ruleCovering,
   type KpiTargetSources,
 } from './kpi-rule-targets';
 
@@ -33,8 +33,8 @@ const SOURCES: KpiTargetSources = {
     named('HG1313-01', 'BELONG'),
   ],
   specials: [
-    { code: 'Latex Seat', label: 'Latex Seat', active: true },
-    { code: 'OLD', label: 'Retired add-on', active: false },
+    { code: 'Latex Seat', label: 'Latex Seat', active: true, categories: ['SOFA'] }, { code: 'Bed Skirt', label: 'Bed Skirt', active: true, categories: ['BEDFRAME'] },
+    { code: 'OLD', label: 'Retired add-on', active: false, categories: ['SOFA'] },
   ],
 };
 
@@ -81,7 +81,7 @@ describe('the other pickers', () => {
   });
 
   it('special add-ons offer only the active ones', () => {
-    expect(options.special.map((o) => o.ref)).toEqual(['Latex Seat']);
+    expect(options.special.map((o) => o.ref)).toEqual(['Bed Skirt', 'Latex Seat']);
   });
 });
 
@@ -140,4 +140,17 @@ describe('codesSummary', () => {
     expect(codesSummary(['A', 'B', 'C'])).toBe('A, B, C');
     expect(codesSummary(['A', 'B', 'C', 'D', 'E'])).toBe('A, B +3 more');
   });
+});
+
+describe('what a rule is counted by (owner 2026-12-31)', () => {
+  it.each([
+    ['a fabric series', { flagType: 'fabric', ref: 'EM' }, 'sofa set'],
+    ['a fabric no longer in the library', { flagType: 'fabric', ref: 'KN01' }, 'sofa set'],
+    ['a sofa add-on', { flagType: 'special', ref: 'Latex Seat' }, 'sofa set'],
+    ['a bedframe add-on', { flagType: 'special', ref: 'Bed Skirt' }, 'order'],
+    ['a sofa', { flagType: 'product', ref: 'ANNSA-3S' }, 'sofa set'],
+    ['a bedframe', { flagType: 'product', ref: 'BF-Q' }, 'order'],
+    ['every sofa', { flagType: 'category', ref: 'SOFA' }, 'sofa set'],
+    ['every bedframe', { flagType: 'category', ref: 'BEDFRAME' }, 'order'],
+  ] as const)('%s', (_what, rule, by) => expect(kpiCountedBy(rule, options)).toBe(by));
 });

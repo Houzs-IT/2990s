@@ -27,7 +27,8 @@ import { canonicalConversion } from '@2990s/shared/pos/sofa-canonical';
 import { comboName } from '@2990s/shared/pos/sofa-combo-rule';
 import { describeUnsold, seatInches, sofaOffer, unsoldModules, whereSold } from '@2990s/shared/pos/sofa-offer';
 import { bedframeTierOfFabric, sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
-import { priceSofaQuickPickLayout, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
+import { isMixed, sofaCodes, sofaSeatText } from '@2990s/shared/pos/sofa-mixed-sizes';
+import { priceSofaQuickPickLayout, resizeModules, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
 import { sofaBuildCompartments, specialSelSurchargeRM, specialSelsSurcharge, type SpecialSel } from '@2990s/shared/pos/special-addons';
 import { z } from 'zod';
 import { SIZE_NAME, fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, type Card, type Fabric, type Product } from './catalogue';
@@ -42,6 +43,7 @@ export const itemShape = {
   layout: words(300, 'Sofa: a Quick Pick or a combo by its name, or its compartments from its left end to its right as one faces it, e.g. "1A(LHF) + 1NA + 2A(RHF)" or "2A(LHF) + CNR + 1A(RHF)"').optional(),
   mirrored: z.boolean().optional().describe('Sofa: true flips the layout left to right'), turned: turnedArg,
   seat_size: words(20, 'Sofa: the seat size, e.g. "28". Needed when the sofa comes in more than one').optional(),
+  seat_sizes: z.array(words(20)).min(2).max(12).optional().describe('Sofa that can mix seat sizes, instead of seat_size: the size of each compartment from the left end to the right, e.g. ["36", "32"]'),
   sofa_accessories: z.array(z.object({ name: name('Its name or code'), quantity: z.number().int().min(1).max(30) }).strict()).max(12).optional()
     .describe('Sofa: how many cushions, pillows, back supports and extra arms are on it in all'),
   size: z.enum(['King', 'Queen', 'Single', 'Super Single']).optional().describe('Mattress and bedframe'),
@@ -141,7 +143,7 @@ export function depthOf(p: Sofa, asked?: string): Depth {
 export function pricingOf(p: Sofa, depth: Depth, tier: SofaProductPricing['fabricTier'], comboIds: string[] = []): SofaProductPricing {
   const book = sofaModulePriceBookFromSkus(p.model.sellingRows, p.model.modelCode, depth);
   return {
-    compartments: sofaCompartmentsFromPriceBook(book), bundles: [], reclinerUpgradeSen: 0, seatUpgradeLabel: null, seatUpgradeFootrest: true,
+    compartments: sofaCompartmentsFromPriceBook(book), compartmentsAt: (size) => sofaCompartmentsFromPriceBook(book.at!(size)), bundles: [], reclinerUpgradeSen: 0, seatUpgradeLabel: null, seatUpgradeFootrest: true,
     combos: p.combos.map((c) => (comboIds.includes(c.id) ? comboAtPwpPrices(c) : c)), fabricTier: tier, comboHeight: depth, baseModel: '',
   };
 }
@@ -246,11 +248,22 @@ function layoutOf(p: Sofa, a: Asked, depth: Depth, options: Options): Picked {
   return { layout, label: a.mirrored ? labelOf(layout.cells.map((x) => [x.moduleId])) : called, saved: true };
 }
 
+/** The same layout with a seat size for each compartment, from its left end to its right. */
+function inSizes(p: Sofa, { cells: laid, accessories }: SofaQuickPickLayout, asked: string[], depth: Depth): SofaQuickPickLayout {
+  if (!p.model.mixedSizes) throw new Refusal(`${p.card.name} is one seat size throughout. Mix seat sizes is off in its options.`);
+  const row = orderSofaCellsLeftToRight(laid, depth);
+  if (row.length !== asked.length) throw new Refusal(`This sofa has ${row.length} compartments, ${row.map((c) => c.moduleId).join(' + ')}, and seat_sizes has ${asked.length} sizes. Give one for each, from left to right.`);
+  const cells = row.reduce<Cell[]>((now, c, i) => resizeModules(now, new Set([c.id!]), depthOf(p, asked[i]), depth), laid);
+  return { cells, accessories };
+}
+
 /** The sofa asked for, laid out: one whole sofa, with its pieces on it. */
 export function laidOut(p: Sofa, a: Asked) {
-  const depth = depthOf(p, a.seat_size);
+  if (a.seat_size && a.seat_sizes) throw new Refusal('Give seat_size for a sofa of one size, or seat_sizes for one of several. Not both.');
+  const depth = depthOf(p, a.seat_sizes?.[0] ?? a.seat_size);
   const options: Options = new Map(p.model.accessories.map((o) => [o.modelId, o]));
-  const picked = layoutOf(p, a, depth, options);
+  const plain = layoutOf(p, a, depth, options);
+  const picked = a.seat_sizes ? { ...plain, layout: inSizes(p, plain.layout, a.seat_sizes, depth) } : plain;
   const layout = { ...picked.layout, accessories: withPieces(picked.layout, a, options, depth, p.card.name) };
   const { why, waived } = whyNotWhole(p, layout.cells, layout.accessories, options, depth);
   if (why) throw new Refusal(why);
@@ -259,7 +272,7 @@ export function laidOut(p: Sofa, a: Asked) {
 
 /** `onOrder`: the accessory pieces an order already has beside this sofa, where the sofa takes the place of another. */
 export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code: string; description: string; qty: number }>, voucher: Voucher | null = null): Promise<Item> {
-  only(a, ['layout', 'mirrored', 'turned', 'seat_size', 'sofa_accessories', 'fabric', 'colour', 'leg_height', 'special_add_ons', 'extra_charge_rm', 'extra_charge_note'], 'A sofa');
+  only(a, ['layout', 'mirrored', 'turned', 'seat_size', 'seat_sizes', 'sofa_accessories', 'fabric', 'colour', 'leg_height', 'special_add_ons', 'extra_charge_rm', 'extra_charge_note'], 'A sofa');
   const { depth, options, picked, waived, layout: laid } = laidOut(p, a);
   let layout = laid;
   const fabric = pickFabric(p.series, a);
@@ -267,7 +280,7 @@ export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code
   const tier = sofaTierOfFabric(fabric, all.library, all.colours);
 
   let pricing = pricingOf(p, depth, tier);
-  if (!picked.saved && !waived) {
+  if (!picked.saved && !waived && !isMixed(layout.cells, depth)) {
     // The custom build writes a known sofa in its standard compartments, where that is the same sofa.
     const bundle = detectBundle(layout.cells.map((c) => c.moduleId));
     const cells = bundle && canonicalConversion(layout.cells, bundle, depth, newId);
@@ -287,7 +300,7 @@ export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code
   }
   if (price.unsold.length) {
     const offer = sofaOffer(p.model.compartments.map((c) => c.normalizedCode), depth, pricing, (id) => { const o = options.get(id); return !!o && isPriced(o); });
-    const unsold = unsoldModules(price.sofaPrice, layout.cells, offer, layout.accessories, (id) => options.get(id)?.code ?? id);
+    const unsold = unsoldModules(price.sofaPrice, layout.cells, offer, layout.accessories, (id) => options.get(id)?.code ?? id, depth);
     throw new Refusal(describeUnsold(unsold, depth, tier)?.full ?? 'Part of this sofa has no price.');
   }
   const unpriced = unpricedAccessories(layout.accessories, options);
@@ -312,7 +325,7 @@ export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code
     kind: 'sofa', productId: p.card.row.id, productName: p.card.row.name, modelId: p.model.modelId, cells: layout.cells, depth, seatUpgradeLabel: null, seatUpgradeFootrest: true,
     ...fabricFields(fabric), fabricTierDelta: fabric ? delta : 0, ...(pwp ? { pwp: true, pwpCode: voucher!.code } : {}),
     ...specialFields(specials), ...(leg ? { sofaLegHeight: leg.value } : {}), ...extraFields(a), ...(layout.accessories.length ? { accessories: layout.accessories } : {}),
-    total, summary: `${picked.saved ? label : summarizeSofaCells(layout.cells, depth, null)}${picked.saved ? ` · ${seatInches(depth) ?? depth}` : ''}${fabric ? ` · ${fabric.fabricLabel}/${fabric.colourLabel ?? 'Colour KIV'}` : ''}`,
+    total, summary: `${picked.saved ? label : summarizeSofaCells(layout.cells, depth, null)}${picked.saved ? ` · ${sofaSeatText(layout.cells, depth)}` : ''}${fabric ? ` · ${fabric.fabricLabel}/${fabric.colourLabel ?? 'Colour KIV'}` : ''}`,
   };
   const key = lineKey();
   const qty = pwp ? 1 : a.quantity ?? 1;
@@ -322,7 +335,7 @@ export async function sofaItem(k: Kit, p: Sofa, a: Asked, onOrder?: Array<{ code
     card: p.card, lines, unit: total * 100, total: sumOf(lines),
     open: [...(fabric ? (fabric.colourId ? [] : ['colour']) : ['fabric and colour']), ...(p.legs.length && !leg ? ['leg height'] : [])],
     said: [
-      [labelOf(orderSofaCellsLeftToRight(layout.cells, depth).map((c) => [c.moduleId])), forward(layout.cells), atSeat(depth)].filter(Boolean).join(', '), fabricSaid(fabric), ...(leg ? [`Leg ${leg.value}`] : []),
+      [sofaCodes(layout.cells, depth).join(' + '), forward(layout.cells), isMixed(layout.cells, depth) ? '' : atSeat(depth)].filter(Boolean).join(', '), fabricSaid(fabric), ...(leg ? [`Leg ${leg.value}`] : []),
       ...pieces.map((x) => `${x.qtyPerSofa} × ${x.name}${x.includedInCombo ? ' (in the combo price)' : ` at ${rm(x.unitPriceSen)}`}`), ...saidSpecials(specials), ...saidExtra(a), ...voucherSaid(pwp ? voucher : null),
     ],
   };

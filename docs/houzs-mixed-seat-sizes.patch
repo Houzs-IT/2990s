@@ -1,0 +1,806 @@
+diff --git a/backend/src/scm/lib/allowed-options-check.ts b/backend/src/scm/lib/allowed-options-check.ts
+index b4b36d0..3f02fe3 100644
+--- a/backend/src/scm/lib/allowed-options-check.ts
++++ b/backend/src/scm/lib/allowed-options-check.ts
+@@ -250,13 +250,19 @@ export function checkAllowedOptions(
+     };
+   }
+ 
+-  if (product.category === 'SOFA' && v.seatHeight && hasRestriction(opts.sizes)
+-      && !inPool(opts.sizes, v.seatHeight)) {
++  // A sofa of several seat sizes (2990 owner 2026-12-31) says each module's; its own reads 36" + 32".
++  const ownSizes = (Array.isArray(v.cells) ? v.cells : []).flatMap((cell) => {
++    const size = (cell as { depth?: unknown } | null)?.depth;
++    return typeof size === 'string' && size ? [size] : [];
++  });
++  const seat = (ownSizes.length > 0 ? ownSizes : v.seatHeight ? [v.seatHeight] : [])
++    .find((size) => product.category === 'SOFA' && hasRestriction(opts.sizes) && !inPool(opts.sizes, size));
++  if (seat) {
+     return {
+       error: 'variant_not_allowed',
+       field: 'seat_size',
+-      value: v.seatHeight,
+-      allowed: opts.sizes,
++      value: seat,
++      allowed: opts.sizes ?? [],
+     };
+   }
+ 
+diff --git a/backend/src/scm/lib/mfg-pricing-recompute.ts b/backend/src/scm/lib/mfg-pricing-recompute.ts
+index 2e3f213..f4fbe54 100644
+--- a/backend/src/scm/lib/mfg-pricing-recompute.ts
++++ b/backend/src/scm/lib/mfg-pricing-recompute.ts
+@@ -26,6 +26,8 @@ import {
+   sofaModulePriceBookFromSkus,
+   sofaModuleCostPricesFromSkus,
+   normalizeCompartmentCode,
++  cellDepth,
++  sofaBuildDepth,
+   type Cell,
+   type SofaComboRow,
+   type SofaModulePriceBook,
+@@ -259,6 +261,20 @@ export const unitAfterLineEdit = (resolvedSen: number, storedSen: number | null,
+ const splitPricesOf = (prices: SofaModulePriceBook, tier: SofaPriceTier | null): Record<string, number> =>
+   Object.assign({ ...prices.base }, ...(tier ? SOFA_PRICE_TIERS.slice(0, SOFA_PRICE_TIERS.indexOf(tier) + 1).map((t) => prices.tiers[t]) : []));
+ 
++/** The same where a sofa's modules are of several seat sizes: each at its own. One code in
++ *  two sizes reads as the lower, as on the POS (modulePricesOf). */
++const splitPricesOfBuild = (prices: SofaModulePriceBook, tier: SofaPriceTier | null, cells: unknown, depth: string): Record<string, number> => {
++  const list = Array.isArray(cells) ? (cells as Cell[]) : [];
++  if (!prices.at || new Set(list.map((cell) => cellDepth(cell, depth))).size < 2) return splitPricesOf(prices, tier);
++  const out: Record<string, number> = {};
++  for (const cell of list) {
++    const code = normalizeCompartmentCode(String(cell.moduleId ?? ''));
++    const sen = splitPricesOf(prices.at(cellDepth(cell, depth)), tier)[code] ?? 0;
++    out[code] = Math.min(out[code] ?? sen, sen);
++  }
++  return out;
++};
++
+ /** What a line sells from besides its product: the level its fabric sells at (2990 owner
+  *  2026-12-25, lib/sofa-fabric-tiers.ts; null = the company does not price by fabric),
+  *  and for a sofa its Model's module prices at the line's seat size. */
+@@ -349,7 +365,7 @@ export function recomputeFromSnapshot(
+ 
+   const depthRaw = variants.depth;
+   const depthStr = depthRaw != null && String(depthRaw).trim() !== '' ? String(depthRaw).trim() : null;
+-  const seatSizeKey = depthStr ?? variants.seatHeight ?? null;
++  const seatSizeKey = sofaBuildDepth(variants, depthStr ?? variants.seatHeight ?? '') || null;
+ 
+   const pricingInput = {
+     product:       pricingProduct,
+@@ -459,7 +475,7 @@ export function recomputeFromSnapshot(
+     sofaModuleCostRows && sofaModuleCostRows.length > 0
+   ) {
+     const buildSeatSize = seatSizeKey ?? '24';
+-    const costMap = sofaModuleCostPricesFromSkus(
++    const costsAt = (size: string) => sofaModuleCostPricesFromSkus(
+       sofaModuleCostRows.map((r) => ({
+         code:             r.code,
+         basePriceSen:     r.base_price_sen,
+@@ -468,14 +484,19 @@ export function recomputeFromSnapshot(
+         seatHeightPrices: r.seat_height_prices,
+       })),
+       product?.base_model ?? null,
+-      buildSeatSize,
++      size,
+       fabricTier,
+     );
++    const costMap = { ...costsAt(buildSeatSize) };
+     let modulesCostSen = 0;
+     for (const cell of sofaCells as Cell[]) {
+       const modId = String((cell as { moduleId?: unknown })?.moduleId ?? '').trim();
+       if (!modId) continue;
+-      modulesCostSen += costMap[normalizeCompartmentCode(modId)] ?? 0;
++      const code = normalizeCompartmentCode(modId);
++      const size = cellDepth(cell, buildSeatSize);
++      const costSen = (size === buildSeatSize ? costMap : costsAt(size))[code] ?? 0;
++      if (size !== buildSeatSize) costMap[code] = costSen;
++      modulesCostSen += costSen;
+     }
+     if (modulesCostSen > 0) {
+       sofaModuleCostsSen = costMap;
+@@ -515,7 +536,7 @@ export function recomputeFromSnapshot(
+   let unitToPersistSen: number;
+   if (sofaPrices) {
+     const tier = selling?.tier ?? null;
+-    const sofaDepth = String((item.variants as { depth?: unknown; seatHeight?: unknown } | null | undefined)?.depth ?? (item.variants as { seatHeight?: unknown } | null | undefined)?.seatHeight ?? '24');
++    const sofaDepth = sofaBuildDepth(item.variants, String((item.variants as { depth?: unknown; seatHeight?: unknown } | null | undefined)?.depth ?? (item.variants as { seatHeight?: unknown } | null | undefined)?.seatHeight ?? '24'));
+     const lineCombos = (sofaCombos ?? []).filter(
+       (c) => !product?.base_model || c.baseModel === product.base_model,
+     );
+@@ -591,7 +612,7 @@ export function recomputeFromSnapshot(
+     line_cost_sen:     unitCostSen * safeQty,
+     costBreakdown:     effectiveCostBreakdown,
+     sofa_module_costs_sen: sofaModuleCostsSen,
+-    sofa_module_prices_sen: selling?.prices ? splitPricesOf(selling.prices, selling.tier) : null,
++    sofa_module_prices_sen: selling?.prices ? splitPricesOfBuild(selling.prices, selling.tier, sofaCells, seatSizeKey ?? '24') : null,
+     price_tier: priceTier,
+     unpriced,
+     drift,
+@@ -1051,7 +1072,7 @@ export async function recomputeOneLine(
+           sb,
+           { get: (key: string) => (key === 'companyId' ? companyId : undefined) },
+           product,
+-          String((item.variants as { depth?: unknown; seatHeight?: unknown } | null | undefined)?.depth ?? (item.variants as { seatHeight?: unknown } | null | undefined)?.seatHeight ?? '24'),
++          sofaBuildDepth(item.variants, String((item.variants as { depth?: unknown; seatHeight?: unknown } | null | undefined)?.depth ?? (item.variants as { seatHeight?: unknown } | null | undefined)?.seatHeight ?? '24')),
+           item.variants,
+         )
+       : null,
+diff --git a/backend/src/scm/lib/sofa-fabric-change.ts b/backend/src/scm/lib/sofa-fabric-change.ts
+index 1a4733c..a1067a0 100644
+--- a/backend/src/scm/lib/sofa-fabric-change.ts
++++ b/backend/src/scm/lib/sofa-fabric-change.ts
+@@ -6,6 +6,7 @@ import {
+   computeSofaSellingAtTier,
+   distributeProportionally,
+   fabricTierChange,
++  sofaBuildDepth,
+   normalizeCompartmentCode,
+   splitSofaCode,
+   type Cell,
+@@ -60,6 +61,9 @@ export function sofaCellsOfLines(lines: readonly SofaOrderLine[]): Cell[] {
+   const whole = lines[0]?.variants?.cells;
+   if (lines.length === 1 && Array.isArray(whole)) return whole as Cell[];
+   const at = (v: unknown): number => (typeof v === 'number' ? v : Number.NaN);
++  const sizeOf = (l: SofaOrderLine): string => String(l.variants?.depth ?? l.variants?.seatHeight ?? '');
++  // A sofa of several seat sizes has its own on each row (2990 owner 2026-12-31).
++  const mixed = new Set(lines.map(sizeOf)).size > 1;
+   return lines
+     .map((l) => ({ l, order: Number(l.variants?.cellIndex ?? 0) }))
+     .sort((a, b) => a.order - b.order)
+@@ -69,6 +73,7 @@ export function sofaCellsOfLines(lines: readonly SofaOrderLine[]): Cell[] {
+       x: at(l.variants?.x),
+       y: at(l.variants?.y),
+       rot: (typeof l.variants?.rot === 'number' ? l.variants.rot : 0) as Rot,
++      ...(mixed && sizeOf(l) ? { depth: sizeOf(l) } : {}),
+     }));
+ }
+ 
+@@ -94,7 +99,7 @@ export async function sofaFabricChange(
+   const soldAt = soldTier('SOFA', sofa.before);
+   if (!from || !to || from === to || !sofa.baseModel) return { ok: true, deltaSen: 0, soldAt };
+ 
+-  const depth = String(sofa.after.depth ?? sofa.after.seatHeight ?? '24');
++  const depth = sofaBuildDepth(sofa.after, String(sofa.after.depth ?? sofa.after.seatHeight ?? '24'));
+   const [prices, allCombos, voucherComboIds] = await Promise.all([
+     loadModelSofaModulePrices(sb, sofa.baseModel, depth, activeCompanyId(c)),
+     loadSellingSofaCombos(sb, c),
+diff --git a/backend/src/scm/routes/mfg-sales-orders.ts b/backend/src/scm/routes/mfg-sales-orders.ts
+index 1ae1ba9..103cb1e 100644
+--- a/backend/src/scm/routes/mfg-sales-orders.ts
++++ b/backend/src/scm/routes/mfg-sales-orders.ts
+@@ -94,6 +94,7 @@ import {
+   type ServiceLineSpec,
+ } from '../shared/service-lines';
+ import { splitSofaBuildIntoModuleLines, distributeBuildDiscount } from '../shared/so-sofa-split';
++import { sofaBuildDepth } from '../shared/sofa-build';
+ import { orderSofaModuleRowsWithinBuilds, sortSoLinesByGroupRank } from '../shared/so-line-display';
+ import { PAYMENT_METHOD_CODES } from '../shared/payment-methods';
+ import { soPaidSen, soBalanceSen, soPaidInputsOf } from '../shared/so-outstanding';
+@@ -642,7 +643,7 @@ function extractSofaComboLookupArgs(
+   if (!Array.isArray(cells) || cells.length === 0) return null;
+   const modules = cells.map((c) => String(c.moduleId ?? '')).filter(Boolean);
+   if (modules.length === 0) return null;
+-  const height = String(v.depth ?? v.seatHeight ?? '24');
++  const height = sofaBuildDepth(v, String(v.depth ?? v.seatHeight ?? '24'));
+   const tier = (v.tier ?? v.fabricTier ?? 'PRICE_2') as SofaPriceTier;
+   return { modules, height, tier };
+ }
+@@ -2234,7 +2235,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
+     let selling: SellingBasis | null = tier && { prices: null, tier };
+     let sofaModuleCostRows: SofaModuleCostRowLite[] | null = null;
+     if (product?.category === 'SOFA') {
+-      const depth = String((it.variants as { depth?: unknown } | null)?.depth ?? '24');
++      const depth = sofaBuildDepth(it.variants, String((it.variants as { depth?: unknown } | null)?.depth ?? '24'));
+       const memoKey = `${product.base_model ?? ''}|${depth}`;
+       let pending = sofaModulePricesMemo.get(memoKey);
+       if (!pending) {
+@@ -2445,7 +2446,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
+         buildUnitCostSen: unitCost,
+         modulePrices, moduleCostsSen: recomputed?.sofa_module_costs_sen ?? null,
+         evenSplitPrice: extraRM > 0,
+-        depth: String((it.variants as { depth?: unknown } | null)?.depth ?? '24'),
++        depth: sofaBuildDepth(it.variants, String((it.variants as { depth?: unknown } | null)?.depth ?? '24')),
+       });
+       if (split && split.length > 0) {
+         const buildKey = `build-${idx + 1}`;
+@@ -2460,6 +2461,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
+             x: s.x,
+             y: s.y,
+             rot: s.rot,
++            ...(s.depth ? { seatHeight: s.depth } : {}),
+           };
+           const moduleLineTotal = senOrZero((qty * s.unitPriceSen) - (moduleDiscounts[i] ?? 0));
+           const moduleLineCost = senOrZero(qty * s.unitCostSen);
+@@ -5455,7 +5457,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
+     loadCompartmentFabricTierOverrides(sb),
+   ]);
+   const [sellingLite, sofaModuleCostRowsLite] = await Promise.all([
+-    loadLineSellingBasis(sb, c, productLite, String((variantsObj as { depth?: unknown } | null)?.depth ?? '24'), variantsObj),
++    loadLineSellingBasis(sb, c, productLite, sofaBuildDepth(variantsObj, String((variantsObj as { depth?: unknown } | null)?.depth ?? '24')), variantsObj),
+     productLite?.category === 'SOFA' ? loadModelSofaModuleCostRows(sb, productLite.base_model, activeCompanyId(c)) : null,
+   ]);
+   const addLineFreeItemCampaignId = String((it.freeItemCampaignId as string | null | undefined) ?? '').trim();
+@@ -5700,7 +5702,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
+       buildUnitPriceSen: unit,
+       buildUnitCostSen: unitCost,
+       modulePrices: recomputed.sofa_module_prices_sen, moduleCostsSen: recomputed.sofa_module_costs_sen,
+-      depth: String((it.variants as { depth?: unknown } | null)?.depth ?? '24'),
++      depth: sofaBuildDepth(it.variants, String((it.variants as { depth?: unknown } | null)?.depth ?? '24')),
+     });
+     if (split && split.length > 0) {
+       const buildKey = `build-add-${nextLineNo ?? crypto.randomUUID().slice(0, 8)}`;
+@@ -5715,6 +5717,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
+           x: s.x,
+           y: s.y,
+           rot: s.rot,
++          ...(s.depth ? { seatHeight: s.depth } : {}),
+           ...(addLineFreeItem ? { freeItem: addLineFreeItem } : {}),
+         };
+         const moduleLineTotal = (qty * s.unitPriceSen) - (moduleDiscounts[i] ?? 0);
+@@ -6067,7 +6070,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
+       loadCompartmentFabricTierOverrides(sb),
+     ]);
+     const [sellingPatch, sofaModuleCostRowsPatch] = await Promise.all([
+-      loadLineSellingBasis(sb, c, prodLite, String((variantsAfter as { depth?: unknown } | null)?.depth ?? '24'), variantsAfter),
++      loadLineSellingBasis(sb, c, prodLite, sofaBuildDepth(variantsAfter, String((variantsAfter as { depth?: unknown } | null)?.depth ?? '24')), variantsAfter),
+       prodLite?.category === 'SOFA' ? loadModelSofaModuleCostRows(sb, prodLite.base_model, activeCompanyId(c)) : null,
+     ]);
+     recomputedPatch = recomputeFromSnapshot(
+@@ -7140,6 +7143,7 @@ async function planSofaRewardRevert(
+       x: typeof v.x === 'number' ? v.x : 0,
+       y: typeof v.y === 'number' ? v.y : 0,
+       rot: typeof v.rot === 'number' ? v.rot : 0,
++      ...((v.depth ?? v.seatHeight) ? { depth: String(v.depth ?? v.seatHeight) } : {}),
+     };
+   });
+   const depth = String(leadV.depth ?? leadV.seatHeight ?? '24');
+@@ -7294,7 +7298,7 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
+     if (aoErr) return c.json({ ...aoErr, itemCode: newCode }, 400);
+   }
+ 
+-  const depth = String((newVariants as { depth?: unknown; seatHeight?: unknown }).depth ?? (newVariants as { seatHeight?: unknown }).seatHeight ?? '24');
++  const depth = sofaBuildDepth(newVariants, String((newVariants as { depth?: unknown; seatHeight?: unknown }).depth ?? (newVariants as { seatHeight?: unknown }).seatHeight ?? '24'));
+   const [cfg, fabLite, combos, sellingTiers, fabricAddonCfg, specialDefs, sofaSelling, moduleCostRows, modelOverridesSwap, compartmentOverridesSwap] = await Promise.all([
+     loadMaintenanceConfig(sb, activeCompanyId(c)),
+     loadFabricByCode(sb, (newVariants.fabricCode as string | undefined) ?? null, activeCompanyId(c)),
+@@ -7509,6 +7513,7 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
+     rows = split.map((s, i) => {
+       const moduleVariants: Record<string, unknown> = {
+         ...sharedVariants, buildKey: newBuildKey, cellIndex: s.cellIndex, x: s.x, y: s.y, rot: s.rot,
++        ...(s.depth ? { seatHeight: s.depth } : {}),
+       };
+       const moduleLineTotal = (qty * s.unitPriceSen) - (moduleDiscounts[i] ?? 0);
+       const moduleLineCost = qty * s.unitCostSen;
+diff --git a/backend/src/scm/shared/so-sofa-split.ts b/backend/src/scm/shared/so-sofa-split.ts
+index 0d1a151..f40efe9 100644
+--- a/backend/src/scm/shared/so-sofa-split.ts
++++ b/backend/src/scm/shared/so-sofa-split.ts
+@@ -6,6 +6,7 @@ export interface SofaSplitCell {
+   x?: number | null;
+   y?: number | null;
+   rot?: number | null;
++  depth?: string | null;
+ }
+ 
+ export interface SofaModuleLineSpec {
+@@ -18,6 +19,9 @@ export interface SofaModuleLineSpec {
+   x: number | null;
+   y: number | null;
+   rot: number | null;
++  /** The module's own seat size, in a sofa of several (2990 owner 2026-12-31): its row's
++   *  seatHeight. Absent = the build's. */
++  depth?: string;
+ }
+ 
+ /**
+@@ -127,6 +131,7 @@ export function splitSofaBuildIntoModuleLines(args: {
+       x: typeof c.x === 'number' ? c.x : null,
+       y: typeof c.y === 'number' ? c.y : null,
+       rot: typeof c.rot === 'number' ? c.rot : null,
++      depth: typeof c.depth === 'string' && c.depth ? c.depth : null,
+     });
+   }
+ 
+@@ -136,6 +141,7 @@ export function splitSofaBuildIntoModuleLines(args: {
+     x: src.x ?? Number.NaN,
+     y: src.y ?? Number.NaN,
+     rot: ((((src.rot ?? 0) % 360) + 360) % 360) as Rot,
++    ...(src.depth ? { depth: src.depth } : {}),
+   }));
+   /* CREATION-TIME ORDER. A sofa built in the ERP has no x/y, and the geometry
+      sorter deliberately keeps the stored order rather than guess — which left a
+@@ -170,5 +176,6 @@ export function splitSofaBuildIntoModuleLines(args: {
+     x: cell.x ?? null,
+     y: cell.y ?? null,
+     rot: cell.rot ?? null,
++    ...(cell.depth ? { depth: cell.depth } : {}),
+   }));
+ }
+diff --git a/backend/src/scm/shared/sofa-build.ts b/backend/src/scm/shared/sofa-build.ts
+index 675aabe..e804104 100644
+--- a/backend/src/scm/shared/sofa-build.ts
++++ b/backend/src/scm/shared/sofa-build.ts
+@@ -1,5 +1,5 @@
+ 
+-import { SOFA_PRICE_TIERS, combosAtTier, rankComboMatches, type ComboMatch, type SofaComboRow, type SofaPriceTier } from './sofa-combo-pricing';
++import { SOFA_PRICE_TIERS, combosAtTier, combosBySize, rankComboMatches, sizedCode, type ComboMatch, type SofaComboRow, type SofaPriceTier } from './sofa-combo-pricing';
+ export type { SofaComboRow } from './sofa-combo-pricing';
+ export { comboChargedPrices } from './sofa-combo-pricing';
+ import { resolveSeatHeightSelling, resolveSeatHeightSen, type MfgSeatHeightPrice, type MfgFabricTier } from './mfg-pricing';
+@@ -15,8 +15,22 @@ export interface Cell {
+   y: number;
+   rot: Rot;
+   recliners?: { seatIdx: number; open: boolean }[];
++  /** Its own seat size, on a sofa built in several (2990 owner 2026-12-31). Absent = the
++   *  sofa's. */
++  depth?: Depth;
+ }
+ 
++/** The seat size of one module: its own, or the sofa's. */
++export const cellDepth = (cell: Pick<Cell, 'depth'>, depth: Depth): Depth => cell.depth || depth;
++
++/** The seat size a stored or sent build is priced from: its first module's where the
++ *  modules carry one, because the build's own then reads 36" + 32"; else `otherwise`. */
++export const sofaBuildDepth = (variants: unknown, otherwise: string): string => {
++  const cells = (variants as { cells?: unknown } | null | undefined)?.cells;
++  const own = Array.isArray(cells) && cells.length > 0 ? (cells[0] as { depth?: unknown } | null)?.depth : null;
++  return typeof own === 'string' && own ? own : otherwise;
++};
++
+ export interface SofaModuleSpec {
+   id: string;
+   group: '1-seater' | '2-seater' | '3-seater' | 'By length' | 'Corner' | 'L-Shape' | 'Accessory';
+@@ -47,6 +61,9 @@ export interface SofaProductPricingBundle {
+ }
+ export interface SofaProductPricing {
+   compartments: SofaProductPricingRow[];
++  /** The same rows at another seat size, for a module with one of its own. Absent =
++   *  such a module has no price. */
++  compartmentsAt?: (depth: Depth) => SofaProductPricingRow[];
+   bundles: SofaProductPricingBundle[];
+   reclinerUpgradeSen: number;
+   seatUpgradeLabel?: string | null;
+@@ -357,6 +374,8 @@ export const sofaModuleSellingPricesFromSkus = (
+ export interface SofaModulePriceBook {
+   base: SofaModulePriceSen;
+   tiers: Partial<Record<SofaPriceTier, SofaModulePriceSen>>;
++  /** The Model's prices at another seat size, for a sofa built in several. */
++  at?: (depth: Depth) => SofaModulePriceBook;
+ }
+ 
+ /** Build the price book from the Model's sofa SKU rows. The POS and the server
+@@ -380,7 +399,8 @@ export const sofaModulePriceBookFromSkus = (
+     }
+     if (Object.keys(own).length > 0) tiers[tier] = own;
+   }
+-  return { base: sofaModuleSellingPricesFromSkus(rows as Parameters<typeof sofaModuleSellingPricesFromSkus>[0], baseModel, depth, 'PRICE_1'), tiers };
++  return { base: sofaModuleSellingPricesFromSkus(rows as Parameters<typeof sofaModuleSellingPricesFromSkus>[0], baseModel, depth, 'PRICE_1'), tiers,
++    at: (size) => sofaModulePriceBookFromSkus(rows, baseModel, size) };
+ };
+ 
+ /** The module→price map of one level: only its own prices. `tier` null = each
+@@ -471,6 +491,7 @@ export const computeSofaSellingAtTier = (
+   accessories: import('./sofa-combo-pricing').SofaPricedAccessory[] = [],
+ ): SofaPriceResult => computeSofaPrice(cells, depth, {
+   compartments: sofaCompartmentsFromPriceBook(book),
++  compartmentsAt: (size) => (book.at ? sofaCompartmentsFromPriceBook(book.at(size)) : []),
+   bundles: [],
+   reclinerUpgradeSen: 0,
+   combos,
+@@ -812,7 +833,7 @@ export interface Bbox { x: number; y: number; w: number; h: number }
+ export const cellBbox = (cell: Cell, depth: Depth): Bbox | null => {
+   const m = findModule(cell.moduleId);
+   if (!m) return null;
+-  const fp = moduleFootprint(m, cell.rot, depth);
++  const fp = moduleFootprint(m, cell.rot, cellDepth(cell, depth));
+   return { x: cell.x, y: cell.y, w: fp.w, h: fp.h };
+ };
+ 
+@@ -1017,11 +1038,11 @@ export const orderSofaCellsLeftToRight = (cells: Cell[], depth: Depth): Cell[] =
+ };
+ 
+ 
+-const compRow = (pricing: SofaProductPricing, compartmentId: string): SofaProductPricingRow | undefined =>
+-  pricing.compartments.find((c) => c.compartmentId === compartmentId);
++const compRow = (rows: readonly SofaProductPricingRow[], compartmentId: string): SofaProductPricingRow | undefined =>
++  rows.find((c) => c.compartmentId === compartmentId);
+ 
+-const moduleSenAt = (pricing: SofaProductPricing, moduleId: string, tier: SofaPriceTier | null): number => {
+-  for (const row of [compRow(pricing, moduleId), compRow(pricing, mirrorCode(moduleId))]) {
++const moduleSenAt = (rows: readonly SofaProductPricingRow[], moduleId: string, tier: SofaPriceTier | null): number => {
++  for (const row of [compRow(rows, moduleId), compRow(rows, mirrorCode(moduleId))]) {
+     const sen = (tier ? row?.tierPricesSen?.[tier] : row?.priceSen) ?? 0;
+     if (sen > 0) return sen;
+   }
+@@ -1033,19 +1054,22 @@ const moduleSenAt = (pricing: SofaProductPricing, moduleId: string, tier: SofaPr
+  *  as it always has. Only a module left with no price brings in another combo
+  *  (2990 owner 2026-12-27), so a sofa that could be sold before costs what it did. */
+ const combosOf = (
+-  args: { modules: string[]; cellIds: string[]; ownSen: number[]; height: string; tier: SofaPriceTier | null },
++  args: { modules: string[]; cellIds: string[]; ownSen: number[]; height: string; tier: SofaPriceTier | null; sizes?: string[] },
+   pricing: SofaProductPricing,
+ ): { sets: ComboMatch[]; unpriced: number[] } => {
++  // On a sofa of several seat sizes a set is matched with the size of each module.
++  const modules = args.sizes ? args.modules.map((code, i) => sizedCode(code, args.sizes![i]!)) : args.modules;
+   const all = args.modules.map((_, i) => i);
+   const bare = (left: number[]): number[] => left.filter((i) => args.ownSen[i]! <= 0);
+   const priced = (c: SofaComboRow): boolean => !args.tier || (c.pricesByHeight[args.height] ?? 0) > 0;
+-  const rows = combosAtTier(pricing.combos ?? [], args.tier).filter(priced);
++  const atTier = combosAtTier(pricing.combos ?? [], args.tier);
++  const rows = (args.sizes ? combosBySize(atTier, args.height) : atTier).filter(priced);
+   if (rows.length === 0) return { sets: [], unpriced: bare(all) };
+   const matches = (left: number[], used: ComboMatch[], cover?: number): ComboMatch[] => {
+     const taken = new Set(used.flatMap((m) => m.matchedAccessoryIds));
+     return rankComboMatches({
+       baseModel: pricing.baseModel ?? '',
+-      modules: left.map((i) => args.modules[i]!),
++      modules: left.map((i) => modules[i]!),
+       cellIds: left.map((i) => args.cellIds[i]!),
+       accessories: (pricing.accessories ?? []).filter((p) => !taken.has(p.id)),
+       customerId: null,
+@@ -1059,7 +1083,7 @@ const combosOf = (
+   const cover = (left: number[], used: ComboMatch[]): ComboMatch[] | null => {
+     const next = bare(left).at(0);
+     if (next === undefined) return used;
+-    const pieces = pricing.accessories?.length ? [left, used.flatMap((m) => m.matchedAccessoryIds)] : left.map((i) => args.modules[i]).sort();
++    const pieces = pricing.accessories?.length ? [left, used.flatMap((m) => m.matchedAccessoryIds)] : left.map((i) => modules[i]).sort();
+     const key = JSON.stringify(pieces);
+     if (dead.has(key)) return null;
+     for (const m of matches(left, used, next)) {
+@@ -1105,7 +1129,11 @@ const groupPrice = (group: Cell[], depth: Depth, pricing: SofaProductPricing): S
+   const signature = familySignature(modIds);
+   const tier = pricing.fabricTier ?? null;
+ 
+-  const ownSen = modIds.map((id) => moduleSenAt(pricing, id, tier));
++  // A module with a seat size of its own is priced at that size (2990 owner 2026-12-31).
++  const sizes = group.map((c) => cellDepth(c, depth));
++  const mixed = new Set(sizes).size > 1;
++  const rowsAt = new Map(sizes.map((size) => [size, size === depth ? pricing.compartments : pricing.compartmentsAt?.(size) ?? []]));
++  const ownSen = group.map((c, i) => moduleSenAt(rowsAt.get(sizes[i]!)!, c.moduleId, tier));
+   const aLaCarteTotal = ownSen.reduce((sum, sen) => sum + sen, 0);
+ 
+   const candidate = detectBundle(modIds);
+@@ -1116,7 +1144,7 @@ const groupPrice = (group: Cell[], depth: Depth, pricing: SofaProductPricing): S
+   if (candidate) {
+     const row = bundleRow(pricing, candidate.id);
+     const closed = group.length === 1 || analyzeSofa(group, depth).closed;
+-    if (row && row.active && closed) {
++    if (row && row.active && closed && !mixed) {
+       bundle = candidate;
+       bundlePrice = row.priceSen;
+       basis = 'bundle';
+@@ -1128,8 +1156,9 @@ const groupPrice = (group: Cell[], depth: Depth, pricing: SofaProductPricing): S
+   let comboExtrasALaCarte: number | null = null;
+   let comboMatchedCellIds: string[] | null = null;
+   let comboMatchedAccessoryIds: string[] = [];
++  const height = sizes[0] === depth ? pricing.comboHeight ?? String(depth) : sizes[0]!;
+   const { sets, unpriced } = combosOf(
+-    { modules: modIds, cellIds, ownSen, height: pricing.comboHeight ?? String(depth), tier }, pricing,
++    { modules: modIds, cellIds, ownSen, height, tier, ...(mixed ? { sizes } : {}) }, pricing,
+   );
+   if (sets.length > 0) {
+     basis = 'combo';
+diff --git a/backend/src/scm/shared/sofa-combo-pricing.ts b/backend/src/scm/shared/sofa-combo-pricing.ts
+index 23222e4..861aeb5 100644
+--- a/backend/src/scm/shared/sofa-combo-pricing.ts
++++ b/backend/src/scm/shared/sofa-combo-pricing.ts
+@@ -115,6 +115,32 @@ export const comboChargedPrices = (
+   return out;
+ };
+ 
++/** A combo of compartments in different seat sizes (2990 owner 2026-12-31) keeps its price
++ *  under those sizes, one per slot in the slots' own order: "36_32" on 1B + L is
++ *  1B 36" with L 32". A height alone is every slot at that size, as ever. */
++export const mixedSizeKey = (sizes: readonly string[]): string => (new Set(sizes).size === 1 ? sizes[0]! : sizes.join('_'));
++
++/** The seat size of each slot in such a key; null for a plain height. */
++export const mixedSizesOf = (key: string): string[] | null => (key.includes('_') ? key.split('_') : null);
++
++/** A compartment told apart by its seat size, to match a sofa of several sizes. */
++export const sizedCode = (code: string, size: string): string => `${code}@${size}`;
++
++/** The combos as a sofa of several seat sizes can match them: a row for every key
++ *  priced, its slots naming the size, and that price at `height`. Match them against
++ *  `sizedCode` modules. */
++export const combosBySize = (rows: readonly SofaComboRow[], height: string): SofaComboRow[] => rows.flatMap((row) => {
++  const slots = normalizeComboModules(row.modules);
++  return Object.keys(row.pricesByHeight ?? {}).flatMap((key) => {
++    const sizes = mixedSizesOf(key) ?? slots.map(() => key);
++    if (sizes.length !== slots.length) return [];
++    return [{
++      ...row, modules: slots.map((slot, j) => slot.map((code) => sizedCode(code, sizes[j]!))),
++      pricesByHeight: { [height]: row.pricesByHeight[key] ?? null },
++    }];
++  });
++});
++
+ /** The combos sold at one level, each carrying that level's prices as its own. One
+  *  not priced at the level does not exist there (2990 owner 2026-12-27): no other
+  *  level's price stands in for it. `tier` null = combos not priced by fabric, which
+diff --git a/backend/tests/sofaMixedSeatSizes.test.ts b/backend/tests/sofaMixedSeatSizes.test.ts
+new file mode 100644
+index 0000000..b2fa7a6
+--- /dev/null
++++ b/backend/tests/sofaMixedSeatSizes.test.ts
+@@ -0,0 +1,78 @@
++import { describe, expect, it } from 'vitest';
++import { checkAllowedOptions } from '../src/scm/lib/allowed-options-check';
++import { recomputeFromSnapshot, type MfgItemForRecompute, type ProductRowLite } from '../src/scm/lib/mfg-pricing-recompute';
++import { sofaCellsOfLines } from '../src/scm/lib/sofa-fabric-change';
++import { cellBbox, sofaModulePriceBookFromSkus, type SofaComboRow } from '../src/scm/shared';
++import { splitSofaBuildIntoModuleLines } from '../src/scm/shared/so-sofa-split';
++
++/* 2990 owner 2026-12-31: one sofa may be built in several seat sizes, 1B(LHF) 36" with
++   L(RHF) 32". The POS sends each module's own `depth`; the sofa's reads 36" + 32". */
++const slot = (height: string, sellingPriceSen: number, priceSen: number) => ({ height, tier: 'PRICE_2' as const, sellingPriceSen, priceSen });
++const SKUS = [
++  { code: '8213-1B(LHF)', sellPriceSen: null, seatHeightPrices: [slot('32', 149000, 50000), slot('36', 169000, 60000)] },
++  { code: '8213-L(RHF)', sellPriceSen: null, seatHeightPrices: [slot('32', 189000, 70000), slot('36', 209000, 80000)] },
++];
++const PRICES = sofaModulePriceBookFromSkus(SKUS, '8213', '36');
++const COSTS = SKUS.map((s) => ({ code: s.code, base_price_sen: null, price1_sen: null, cost_price_sen: null, seat_height_prices: s.seatHeightPrices }));
++const PRODUCT: ProductRowLite = {
++  code: '8213-1B(LHF)', category: 'SOFA', base_price_sen: null, price1_sen: null, cost_price_sen: null,
++  seat_height_prices: null, base_model: '8213', model_id: '8213', sell_price_sen: null,
++};
++const FIRST = { id: 'a', moduleId: '1B(LHF)', x: 0, y: 0, rot: 0 as const };
++const END = cellBbox(FIRST, '36')!.w;
++const cells = (b: string, l: string) => [
++  { id: 'a', moduleId: '1B(LHF)', x: 0, y: 0, rot: 0, depth: b }, { id: 'b', moduleId: 'L(RHF)', x: END, y: 0, rot: 0, depth: l },
++];
++const combo = (pricesByHeight: Record<string, number>): SofaComboRow => ({
++  id: 'set', baseModel: '8213', modules: [['1B(LHF)'], ['L(RHF)']], tier: 'PRICE_2', customerId: null, pricesByHeight, effectiveFrom: '2026-01-01',
++});
++const quote = (tabletSen: number, combos: SofaComboRow[] = [], build = cells('36', '32'), depth = '36" + 32"') => recomputeFromSnapshot(
++  { itemCode: PRODUCT.code, itemGroup: 'sofa', qty: 1, unitPriceSen: tabletSen, variants: { depth, cells: build } as MfgItemForRecompute['variants'] },
++  PRODUCT, null, null, combos, { prices: PRICES, tier: 'PRICE_2' }, null, null, null, null, null, COSTS as never,
++);
++
++describe('a sofa of several seat sizes', () => {
++  it('charges each module at its own size, and costs it so', () => {
++    const r = quote(358000);
++    expect(r).toMatchObject({ unit_price_sen: 358000, drift: false, unpriced: null });
++    expect(r.sofa_module_prices_sen).toEqual({ '1B(LHF)': 169000, 'L(RHF)': 189000 });
++    expect(r.unit_cost_sen).toBe(130000);
++  });
++
++  it('refuses a tablet that charged the whole sofa at one size', () => {
++    expect(quote(338000).drift).toBe(true);
++  });
++
++  it('sells the set at the price of that mix only, one size per slot in their order', () => {
++    expect(quote(330000, [combo({ 32: 300000, 36: 350000, '36_32': 330000 })])).toMatchObject({ unit_price_sen: 330000, sofaComboIds: ['set'] });
++    expect(quote(358000, [combo({ 32: 300000, 36: 350000, '32_36': 330000 })])).toMatchObject({ unit_price_sen: 358000, sofaComboIds: [] });
++  });
++
++  it('leaves a sofa of one size at that size\'s set', () => {
++    const plain = [{ id: 'a', moduleId: '1B(LHF)', x: 0, y: 0, rot: 0 }, { id: 'b', moduleId: 'L(RHF)', x: END, y: 0, rot: 0 }];
++    expect(quote(350000, [combo({ 36: 350000, '36_32': 330000 })], plain as never, '36')).toMatchObject({ unit_price_sen: 350000, sofaComboIds: ['set'] });
++  });
++
++  it('does not sell a size with no price', () => {
++    expect(quote(0, [], cells('36', '30')).unpriced).toMatchObject({ modules: ['L(RHF)'] });
++  });
++
++  it('books each module with its own size, and reads them back from its rows', () => {
++    const split = splitSofaBuildIntoModuleLines({
++      baseModel: '8213', cells: cells('36', '32'), buildUnitPriceSen: 358000, buildUnitCostSen: 130000,
++      modulePrices: { '1B(LHF)': 169000, 'L(RHF)': 189000 }, moduleCostsSen: null, depth: '36',
++    })!;
++    expect(split.map((s) => [s.moduleCode, s.depth, s.unitPriceSen])).toEqual([['1B(LHF)', '36', 169000], ['L(RHF)', '32', 189000]]);
++    const row = (code: string, i: number, seatHeight: string) => ({ item_code: `8213-${code}`, variants: { cellIndex: i, x: i * END, y: 0, rot: 0, seatHeight } });
++    expect(sofaCellsOfLines([row('1B(LHF)', 0, '36'), row('L(RHF)', 1, '32')]).map((c) => c.depth)).toEqual(['36', '32']);
++    expect(sofaCellsOfLines([row('1B(LHF)', 0, '36'), row('L(RHF)', 1, '36')]).map((c) => c.depth)).toEqual([undefined, undefined]);
++  });
++
++  it('checks every module\'s size against the ones the Model sells', () => {
++    const product = { category: 'SOFA', code: PRODUCT.code, model_id: '8213' } as never;
++    const model = { id: '8213', allowed_options: { sizes: ['32', '36'] } } as never;
++    const check = (l: string) => checkAllowedOptions(product, model, { seatHeight: '36" + 32"', cells: cells('36', l) });
++    expect(check('32')).toBeNull();
++    expect(check('30')).toMatchObject({ field: 'seat_size', value: '30' });
++  });
++});
+diff --git a/shared/src/vendor/shared/sofa-build.ts b/shared/src/vendor/shared/sofa-build.ts
+index 8e3719c..e7bfb6b 100644
+--- a/shared/src/vendor/shared/sofa-build.ts
++++ b/shared/src/vendor/shared/sofa-build.ts
+@@ -1,5 +1,5 @@
+ 
+-import { SOFA_PRICE_TIERS, combosAtTier, rankComboMatches, type ComboMatch, type SofaComboRow, type SofaPriceTier } from './sofa-combo-pricing';
++import { SOFA_PRICE_TIERS, combosAtTier, combosBySize, rankComboMatches, sizedCode, type ComboMatch, type SofaComboRow, type SofaPriceTier } from './sofa-combo-pricing';
+ export type { SofaComboRow } from './sofa-combo-pricing';
+ export { comboChargedPrices } from './sofa-combo-pricing';
+ import { resolveSeatHeightSelling, resolveSeatHeightSen, type MfgSeatHeightPrice, type MfgFabricTier } from './mfg-pricing';
+@@ -15,8 +15,22 @@ export interface Cell {
+   y: number;
+   rot: Rot;
+   recliners?: { seatIdx: number; open: boolean }[];
++  /** Its own seat size, on a sofa built in several (2990 owner 2026-12-31). Absent = the
++   *  sofa's. */
++  depth?: Depth;
+ }
+ 
++/** The seat size of one module: its own, or the sofa's. */
++export const cellDepth = (cell: Pick<Cell, 'depth'>, depth: Depth): Depth => cell.depth || depth;
++
++/** The seat size a stored or sent build is priced from: its first module's where the
++ *  modules carry one, because the build's own then reads 36" + 32"; else `otherwise`. */
++export const sofaBuildDepth = (variants: unknown, otherwise: string): string => {
++  const cells = (variants as { cells?: unknown } | null | undefined)?.cells;
++  const own = Array.isArray(cells) && cells.length > 0 ? (cells[0] as { depth?: unknown } | null)?.depth : null;
++  return typeof own === 'string' && own ? own : otherwise;
++};
++
+ export interface SofaModuleSpec {
+   id: string;
+   group: '1-seater' | '2-seater' | '3-seater' | 'By length' | 'Corner' | 'L-Shape' | 'Accessory';
+@@ -47,6 +61,9 @@ export interface SofaProductPricingBundle {
+ }
+ export interface SofaProductPricing {
+   compartments: SofaProductPricingRow[];
++  /** The same rows at another seat size, for a module with one of its own. Absent =
++   *  such a module has no price. */
++  compartmentsAt?: (depth: Depth) => SofaProductPricingRow[];
+   bundles: SofaProductPricingBundle[];
+   reclinerUpgradeSen: number;
+   seatUpgradeLabel?: string | null;
+@@ -357,6 +374,8 @@ export const sofaModuleSellingPricesFromSkus = (
+ export interface SofaModulePriceBook {
+   base: SofaModulePriceSen;
+   tiers: Partial<Record<SofaPriceTier, SofaModulePriceSen>>;
++  /** The Model's prices at another seat size, for a sofa built in several. */
++  at?: (depth: Depth) => SofaModulePriceBook;
+ }
+ 
+ /** Build the price book from the Model's sofa SKU rows. The POS and the server
+@@ -380,7 +399,8 @@ export const sofaModulePriceBookFromSkus = (
+     }
+     if (Object.keys(own).length > 0) tiers[tier] = own;
+   }
+-  return { base: sofaModuleSellingPricesFromSkus(rows as Parameters<typeof sofaModuleSellingPricesFromSkus>[0], baseModel, depth, 'PRICE_1'), tiers };
++  return { base: sofaModuleSellingPricesFromSkus(rows as Parameters<typeof sofaModuleSellingPricesFromSkus>[0], baseModel, depth, 'PRICE_1'), tiers,
++    at: (size) => sofaModulePriceBookFromSkus(rows, baseModel, size) };
+ };
+ 
+ /** The module→price map of one level: only its own prices. `tier` null = each
+@@ -471,6 +491,7 @@ export const computeSofaSellingAtTier = (
+   accessories: import('./sofa-combo-pricing').SofaPricedAccessory[] = [],
+ ): SofaPriceResult => computeSofaPrice(cells, depth, {
+   compartments: sofaCompartmentsFromPriceBook(book),
++  compartmentsAt: (size) => (book.at ? sofaCompartmentsFromPriceBook(book.at(size)) : []),
+   bundles: [],
+   reclinerUpgradeSen: 0,
+   combos,
+@@ -824,7 +845,7 @@ export interface Bbox { x: number; y: number; w: number; h: number }
+ export const cellBbox = (cell: Cell, depth: Depth): Bbox | null => {
+   const m = findModule(cell.moduleId);
+   if (!m) return null;
+-  const fp = moduleFootprint(m, cell.rot, depth);
++  const fp = moduleFootprint(m, cell.rot, cellDepth(cell, depth));
+   return { x: cell.x, y: cell.y, w: fp.w, h: fp.h };
+ };
+ 
+@@ -1029,11 +1050,11 @@ export const orderSofaCellsLeftToRight = (cells: Cell[], depth: Depth): Cell[] =
+ };
+ 
+ 
+-const compRow = (pricing: SofaProductPricing, compartmentId: string): SofaProductPricingRow | undefined =>
+-  pricing.compartments.find((c) => c.compartmentId === compartmentId);
++const compRow = (rows: readonly SofaProductPricingRow[], compartmentId: string): SofaProductPricingRow | undefined =>
++  rows.find((c) => c.compartmentId === compartmentId);
+ 
+-const moduleSenAt = (pricing: SofaProductPricing, moduleId: string, tier: SofaPriceTier | null): number => {
+-  for (const row of [compRow(pricing, moduleId), compRow(pricing, mirrorCode(moduleId))]) {
++const moduleSenAt = (rows: readonly SofaProductPricingRow[], moduleId: string, tier: SofaPriceTier | null): number => {
++  for (const row of [compRow(rows, moduleId), compRow(rows, mirrorCode(moduleId))]) {
+     const sen = (tier ? row?.tierPricesSen?.[tier] : row?.priceSen) ?? 0;
+     if (sen > 0) return sen;
+   }
+@@ -1045,19 +1066,22 @@ const moduleSenAt = (pricing: SofaProductPricing, moduleId: string, tier: SofaPr
+  *  as it always has. Only a module left with no price brings in another combo
+  *  (2990 owner 2026-12-27), so a sofa that could be sold before costs what it did. */
+ const combosOf = (
+-  args: { modules: string[]; cellIds: string[]; ownSen: number[]; height: string; tier: SofaPriceTier | null },
++  args: { modules: string[]; cellIds: string[]; ownSen: number[]; height: string; tier: SofaPriceTier | null; sizes?: string[] },
+   pricing: SofaProductPricing,
+ ): { sets: ComboMatch[]; unpriced: number[] } => {
++  // On a sofa of several seat sizes a set is matched with the size of each module.
++  const modules = args.sizes ? args.modules.map((code, i) => sizedCode(code, args.sizes![i]!)) : args.modules;
+   const all = args.modules.map((_, i) => i);
+   const bare = (left: number[]): number[] => left.filter((i) => args.ownSen[i]! <= 0);
+   const priced = (c: SofaComboRow): boolean => !args.tier || (c.pricesByHeight[args.height] ?? 0) > 0;
+-  const rows = combosAtTier(pricing.combos ?? [], args.tier).filter(priced);
++  const atTier = combosAtTier(pricing.combos ?? [], args.tier);
++  const rows = (args.sizes ? combosBySize(atTier, args.height) : atTier).filter(priced);
+   if (rows.length === 0) return { sets: [], unpriced: bare(all) };
+   const matches = (left: number[], used: ComboMatch[], cover?: number): ComboMatch[] => {
+     const taken = new Set(used.flatMap((m) => m.matchedAccessoryIds));
+     return rankComboMatches({
+       baseModel: pricing.baseModel ?? '',
+-      modules: left.map((i) => args.modules[i]!),
++      modules: left.map((i) => modules[i]!),
+       cellIds: left.map((i) => args.cellIds[i]!),
+       accessories: (pricing.accessories ?? []).filter((p) => !taken.has(p.id)),
+       customerId: null,
+@@ -1071,7 +1095,7 @@ const combosOf = (
+   const cover = (left: number[], used: ComboMatch[]): ComboMatch[] | null => {
+     const next = bare(left).at(0);
+     if (next === undefined) return used;
+-    const pieces = pricing.accessories?.length ? [left, used.flatMap((m) => m.matchedAccessoryIds)] : left.map((i) => args.modules[i]).sort();
++    const pieces = pricing.accessories?.length ? [left, used.flatMap((m) => m.matchedAccessoryIds)] : left.map((i) => modules[i]).sort();
+     const key = JSON.stringify(pieces);
+     if (dead.has(key)) return null;
+     for (const m of matches(left, used, next)) {
+@@ -1117,7 +1141,11 @@ const groupPrice = (group: Cell[], depth: Depth, pricing: SofaProductPricing): S
+   const signature = familySignature(modIds);
+   const tier = pricing.fabricTier ?? null;
+ 
+-  const ownSen = modIds.map((id) => moduleSenAt(pricing, id, tier));
++  // A module with a seat size of its own is priced at that size (2990 owner 2026-12-31).
++  const sizes = group.map((c) => cellDepth(c, depth));
++  const mixed = new Set(sizes).size > 1;
++  const rowsAt = new Map(sizes.map((size) => [size, size === depth ? pricing.compartments : pricing.compartmentsAt?.(size) ?? []]));
++  const ownSen = group.map((c, i) => moduleSenAt(rowsAt.get(sizes[i]!)!, c.moduleId, tier));
+   const aLaCarteTotal = ownSen.reduce((sum, sen) => sum + sen, 0);
+ 
+   const candidate = detectBundle(modIds);
+@@ -1128,7 +1156,7 @@ const groupPrice = (group: Cell[], depth: Depth, pricing: SofaProductPricing): S
+   if (candidate) {
+     const row = bundleRow(pricing, candidate.id);
+     const closed = group.length === 1 || analyzeSofa(group, depth).closed;
+-    if (row && row.active && closed) {
++    if (row && row.active && closed && !mixed) {
+       bundle = candidate;
+       bundlePrice = row.priceSen;
+       basis = 'bundle';
+@@ -1140,8 +1168,9 @@ const groupPrice = (group: Cell[], depth: Depth, pricing: SofaProductPricing): S
+   let comboExtrasALaCarte: number | null = null;
+   let comboMatchedCellIds: string[] | null = null;
+   let comboMatchedAccessoryIds: string[] = [];
++  const height = sizes[0] === depth ? pricing.comboHeight ?? String(depth) : sizes[0]!;
+   const { sets, unpriced } = combosOf(
+-    { modules: modIds, cellIds, ownSen, height: pricing.comboHeight ?? String(depth), tier }, pricing,
++    { modules: modIds, cellIds, ownSen, height, tier, ...(mixed ? { sizes } : {}) }, pricing,
+   );
+   if (sets.length > 0) {
+     basis = 'combo';
+diff --git a/shared/src/vendor/shared/sofa-combo-pricing.ts b/shared/src/vendor/shared/sofa-combo-pricing.ts
+index d100388..b4716a0 100644
+--- a/shared/src/vendor/shared/sofa-combo-pricing.ts
++++ b/shared/src/vendor/shared/sofa-combo-pricing.ts
+@@ -117,6 +117,32 @@ export const comboChargedPrices = (
+   return out;
+ };
+ 
++/** A combo of compartments in different seat sizes (2990 owner 2026-12-31) keeps its price
++ *  under those sizes, one per slot in the slots' own order: "36_32" on 1B + L is
++ *  1B 36" with L 32". A height alone is every slot at that size, as ever. */
++export const mixedSizeKey = (sizes: readonly string[]): string => (new Set(sizes).size === 1 ? sizes[0]! : sizes.join('_'));
++
++/** The seat size of each slot in such a key; null for a plain height. */
++export const mixedSizesOf = (key: string): string[] | null => (key.includes('_') ? key.split('_') : null);
++
++/** A compartment told apart by its seat size, to match a sofa of several sizes. */
++export const sizedCode = (code: string, size: string): string => `${code}@${size}`;
++
++/** The combos as a sofa of several seat sizes can match them: a row for every key
++ *  priced, its slots naming the size, and that price at `height`. Match them against
++ *  `sizedCode` modules. */
++export const combosBySize = (rows: readonly SofaComboRow[], height: string): SofaComboRow[] => rows.flatMap((row) => {
++  const slots = normalizeComboModules(row.modules);
++  return Object.keys(row.pricesByHeight ?? {}).flatMap((key) => {
++    const sizes = mixedSizesOf(key) ?? slots.map(() => key);
++    if (sizes.length !== slots.length) return [];
++    return [{
++      ...row, modules: slots.map((slot, j) => slot.map((code) => sizedCode(code, sizes[j]!))),
++      pricesByHeight: { [height]: row.pricesByHeight[key] ?? null },
++    }];
++  });
++});
++
+ /** The combos sold at one level, each carrying that level's prices as its own. One
+  *  not priced at the level does not exist there (2990 owner 2026-12-27): no other
+  *  level's price stands in for it. `tier` null = combos not priced by fabric, which

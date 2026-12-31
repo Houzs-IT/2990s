@@ -1,5 +1,6 @@
 import { Palette, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
 import type { Bbox } from '@2990s/shared';
+import { seatSizeText } from '../../lib/sofa-mixed-sizes';
 import styles from './RoomPill.module.css';
 
 /** The room as it is on the screen: `scale` px for a cm, and `zoom` times the usual room. */
@@ -29,7 +30,7 @@ export function pillPlace(picked: Bbox, sofa: Bbox | null, others: readonly Bbox
 }
 
 /** The white pill by what is picked in the room on a phone (owner 2026-12-27). */
-export function RoomPill({ label, name, picked, sofa, others = [], view, onTurn, onColour, onRemove, removeLabel = 'Remove', word }: {
+export function RoomPill({ label, name, picked, sofa, others = [], view, seat, onTurn, onColour, onRemove, removeLabel = 'Remove', word }: {
   label: string;
   /** Which piece it is, when the drawing does not say. */
   name?: string;
@@ -39,6 +40,8 @@ export function RoomPill({ label, name, picked, sofa, others = [], view, onTurn,
   /** The modules that are not picked: they stay in reach. */
   others?: readonly Bbox[];
   view: RoomView;
+  /** The seat size of the module, where it can have one of its own. */
+  seat?: { sizes: readonly string[]; value: string; onChange: (size: string) => void };
   onTurn?: (left: boolean) => void;
   onColour?: () => void;
   onRemove?: () => void;
@@ -47,10 +50,15 @@ export function RoomPill({ label, name, picked, sofa, others = [], view, onTurn,
   word?: { text: string; onClick: () => void };
 }) {
   const buttons = (onTurn ? 2 : 0) + (onColour ? 1 : 0) + (onRemove ? 1 : 0);
-  const width = 4 + buttons * 48 + (word ? 76 : 0) + (name ? 16 + name.length * 8 : 0);
+  const width = 4 + buttons * 48 + (seat ? 76 : 0) + (word ? 76 : 0) + (name ? 16 + name.length * 8 : 0);
   return (
     <div role="group" aria-label={label} className={styles.pill} style={pillPlace(picked, sofa, others, view, width)}>
       {name && <span className={styles.name}>{name}</span>}
+      {seat && (
+        <select aria-label={`Seat size of ${label}`} className={styles.seat} value={seat.value} onChange={(e) => seat.onChange(e.target.value)}>
+          {seat.sizes.map((s) => <option key={s} value={s}>{seatSizeText(s)}</option>)}
+        </select>
+      )}
       {onTurn && (
         <>
           <button type="button" aria-label="Rotate left" onClick={() => onTurn(true)}><RotateCcw size={20} strokeWidth={1.75} /></button>
