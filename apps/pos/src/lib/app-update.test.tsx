@@ -46,6 +46,9 @@ let queries: QueryClient;
 let answer: () => void;
 /** Screens the running version opened, in order. */
 let opened: string[];
+/** Timers the test started. Taking over leaves one that reloads 3 s later, which on a slow
+ *  machine went off in a later test. */
+let timers: ReturnType<typeof setTimeout>[];
 
 /** How long ago this page was loaded. */
 const age = (ms: number) => {
@@ -92,6 +95,13 @@ const start = async (at = '/catalog', more: () => Promise<RouteObject[]> = async
 };
 
 beforeEach(() => {
+  timers = [];
+  const startTimer = globalThis.setTimeout;
+  vi.stubGlobal('setTimeout', (...args: Parameters<typeof setTimeout>) => {
+    const timer = startTimer(...args);
+    timers.push(timer);
+    return timer;
+  });
   auth.signIn('ana');
   saveCartNow.mockReset().mockResolvedValue(true);
   sessionStorage.clear();
@@ -122,9 +132,10 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers(); // first: it puts back the setTimeout it found
+  timers.forEach((timer) => clearTimeout(timer));
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
-  vi.useRealTimers();
 });
 
 /** The browser hands the page to the new worker once told to. */
