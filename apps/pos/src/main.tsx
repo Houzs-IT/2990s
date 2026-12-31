@@ -9,7 +9,7 @@ import { AuthProvider } from './lib/auth';
 import { CartSync } from './lib/cart-sync';
 import { PwpCodeSync } from './lib/pwp-code-sync';
 import { FreeGiftSync } from './lib/free-gift-sync';
-import { watchForUpdates } from './lib/app-update';
+import { reloadForMissingFile, watchForUpdates } from './lib/app-update';
 import { getHouzsToken } from './lib/houzsSession';
 import { loadOpenedPage } from './lib/lazy-page';
 import { keepListKeys } from './lib/select-keys';
@@ -43,18 +43,11 @@ const queryClient = new QueryClient({
    after a deploy, a stale tab navigating to a lazy route can hit a hashed
    chunk that no longer exists (CF Pages answers HTML 200, not 404) and the
    tab wedges blank with no console error. 'vite:preloadError' is Vite's
-   signal for that — reload once (per-minute guard) to pick up the new build.
+   signal for that — reload once (per-minute guard) to pick up the new build,
+   unless something on screen would be lost (lib/app-update.ts).
    Complements lib/app-update.ts (new versions take over between screens); this
    is the reactive rescue once a stale tab has already tripped. */
-window.addEventListener('vite:preloadError', (event) => {
-  const KEY = '__chunkRetryAt';
-  const last = Number(sessionStorage.getItem(KEY) ?? 0);
-  if (Date.now() - last > 60_000) {
-    event.preventDefault(); // handled — don't rethrow into the app
-    sessionStorage.setItem(KEY, String(Date.now()));
-    window.location.reload();
-  }
-});
+window.addEventListener('vite:preloadError', reloadForMissingFile);
 
 void watchForUpdates();
 keepListKeys();

@@ -2,7 +2,9 @@
 //
 // A deploy used to wait behind a "A new version is ready · Refresh" toast. Now it
 // downloads in the background and takes over as the salesperson goes to another
-// screen, when the old one is being given up anyway.
+// screen, when the old one is being given up anyway, or when the tablet has been
+// put away or left alone (@2990s/shared/quiet-moments). Never more than once in
+// two hours, and a bar says it is waiting.
 //
 // Taking over means reloading the page, and a reload drops whatever is only in
 // memory: the cart change of the last moment, a save on its way, a customer's
@@ -12,15 +14,18 @@
 // reloads EVERY open tab the moment one of them takes the new version, also a tab
 // with a half-filled form.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigationType } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
+import {
+  alreadyTried, CHECK_EVERY_MS, markTried, oldEnough, watchPerson, type Person,
+} from '@2990s/shared/quiet-moments';
 import { useAuth } from './auth';
 import { saveCartNow } from './cart-sync';
 import { loadHandoverFormSnapshot } from './handover-helpers';
+import { speculating } from './lazy-page';
 import { IS_SIMULATION } from './simulation-mode';
 
-const CHECK_EVERY_MS = 5 * 60_000;
 /** Between two checks, and between two attempts to take over: a version that
  *  cannot must not hold up every screen. */
 const AT_MOST_EVERY_MS = 60_000;
@@ -33,6 +38,13 @@ let ready = false;
 let checkedAt = 0;
 /** Something was typed on the screen now showing. */
 let typed = false;
+/** Which newer version it is, so that one which did not take is not tried again. */
+let version: string | null = null;
+let person: Person | undefined;
+/** The root layout's way to take over while the salesperson stays on a screen. */
+let takeOverHere: (() => void) | null = null;
+const readers = new Set<() => void>();
+const tell = () => readers.forEach((read) => read());
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -58,10 +70,29 @@ async function isWhole(): Promise<boolean> {
   return true;
 }
 
+/** The worker file lists every file of its build, so its text names the version. */
+async function readVersion(): Promise<string | null> {
+  try {
+    const res = await fetch('/sw.js', { cache: 'no-store' });
+    if (!res.ok || res.headers.get('content-type')?.includes('text/html')) return null;
+    let hash = 0;
+    for (const c of await res.text()) hash = (hash * 31 + c.charCodeAt(0)) | 0;
+    return String(hash);
+  } catch {
+    return null;
+  }
+}
+
+async function newer(): Promise<void> {
+  version = await readVersion();
+  ready = true;
+  tell();
+}
+
 /** Is a newer version waiting? Without an active one this is a first visit. */
 async function look(): Promise<void> {
-  if (ready || !registration?.waiting || !registration.active) return;
-  if (await isWhole().catch(() => false)) ready = true;
+  if (!registration?.waiting || !registration.active) return;
+  if (await isWhole().catch(() => false)) await newer();
 }
 
 function check(): void {
@@ -90,7 +121,7 @@ export async function watchForUpdates(): Promise<void> {
   // gone from the device: it reloads at its own next screen.
   let replaces = Boolean(reg.active);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (replaces) ready = true;
+    if (replaces) void newer();
     replaces = true;
   });
   // The browser looks for itself on every load, so a download may be under way, or
@@ -104,11 +135,13 @@ export async function watchForUpdates(): Promise<void> {
   document.addEventListener('visibilitychange', check);
   document.addEventListener('input', () => { typed = true; }, true);
   setInterval(check, CHECK_EVERY_MS);
+  person = watchPerson(() => takeOverHere?.());
 }
 
 /** May the page reload on its way to `pathname`? */
 function canSwitch(pathname: string): boolean {
-  if (!ready || !navigator.onLine) return false;
+  if (!ready || !navigator.onLine || !oldEnough()) return false;
+  if (version === null || alreadyTried(version)) return false;
   if (Date.now() - Number(sessionStorage.getItem(TRIED_AT) ?? 0) < AT_MOST_EVERY_MS) return false;
   // An order being placed is left alone, from the cart to "Order placed" — and
   // when the salesperson steps out of a handover to add something, because a
@@ -120,13 +153,18 @@ function canSwitch(pathname: string): boolean {
 /** Reloads on the new version. Returns only when it could not. */
 async function switchVersion(saving: () => boolean): Promise<void> {
   const stop = Date.now() + GIVE_UP_MS;
-  sessionStorage.setItem(TRIED_AT, String(Date.now()));
+  try { sessionStorage.setItem(TRIED_AT, String(Date.now())); } catch { return; } // no record, no reload
   while (saving()) {
     if (Date.now() > stop) return;
     await wait(100);
   }
   if (!(await Promise.race([saveCartNow(), wait(stop - Date.now())]))) return;
+  if (version === null || !markTried(version)) return;
+  await takeOver();
+}
 
+/** Hands the page to the waiting version and reloads. */
+async function takeOver(): Promise<void> {
   const reload = () => window.location.reload();
   if (registration?.waiting) {
     navigator.serviceWorker.addEventListener('controllerchange', reload);
@@ -157,9 +195,47 @@ export function useAutoUpdate(): boolean {
   }
 
   useEffect(() => { typed = false; }, [user, pathname]);
+  useEffect(() => { person?.newScreen(); }, [user, pathname, search]);
+  useEffect(() => {
+    takeOverHere = () => {
+      if (canSwitch(pathname) && !queries.isMutating() && person && !person.busy()) setSwitching(true);
+    };
+    return () => { takeOverHere = null; };
+  }, [pathname, queries]);
   useEffect(check, [user, pathname, search]);
   useEffect(() => {
     if (switching) void switchVersion(() => queries.isMutating() > 0).then(() => setSwitching(false));
   }, [switching, queries]);
   return switching;
+}
+
+const subscribe = (read: () => void) => { readers.add(read); return () => { readers.delete(read); }; };
+
+/** True once a newer version is waiting on this device. */
+export const useNewerVersion = (): boolean => useSyncExternalStore(subscribe, () => ready);
+
+/** Something here would be lost by "Refresh now": ask first. */
+export const hasUnsaved = (): boolean => {
+  const form = loadHandoverFormSnapshot();
+  return Boolean(form?.name || form?.phone || person?.unsaved());
+};
+
+/** "Refresh now": the salesperson asked, so no waiting for a quiet moment. */
+export async function refreshNow(): Promise<void> {
+  // A cart that cannot be saved stays on screen; the bar stays too.
+  if (await Promise.race([saveCartNow(), wait(GIVE_UP_MS).then(() => false)])) await takeOver();
+}
+
+/** A screen's file is missing. Reload for it, unless that would lose something: then the
+ *  screen stays as it is and the bar offers the reload. */
+export function reloadForMissingFile(event: Event): void {
+  const KEY = '__chunkRetryAt';
+  if (speculating()) return;
+  if (hasUnsaved()) { ready = true; tell(); return; }
+  const last = Number(sessionStorage.getItem(KEY) ?? 0);
+  if (Date.now() - last > 60_000) {
+    try { sessionStorage.setItem(KEY, String(Date.now())); } catch { return; }
+    event.preventDefault(); // handled — don't rethrow into the app
+    window.location.reload();
+  }
 }
