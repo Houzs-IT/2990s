@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { MutationObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, Outlet, RouterProvider, type RouteObject } from 'react-router';
 import { Suspense, useEffect } from 'react';
@@ -590,6 +590,10 @@ describe('a screen that cannot be opened because its file is gone', () => {
     const { go } = await start('/catalog', missingScreen);
     await go('/gone');
     await screen.findByText('This screen could not open.');
+    const { refreshNow, useCartNotSaved } = await import('./app-update');
+    const notSaved = renderHook(() => useCartNotSaved());
+    await act(() => refreshNow());
+    expect(notSaved.result.current).toBe(true);
     expect(reload).not.toHaveBeenCalled();
   });
 

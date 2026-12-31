@@ -71,12 +71,13 @@ export function NewVersionBanner({ router }: { router: PageChanges }) {
       const newPage = location.pathname !== shown.pathname;
       const movedOn = newPage && historyAction !== 'POP';
       shown = location;
-      // After the next screen is drawn: what was typed on the last one is then gone.
+      // A tick later. The next screen may not be drawn yet, so a form is never reloaded on the
+      // way in: it clears the lines handed to it as it opens.
       window.setTimeout(() => {
         if (newPage) watch.newScreen();
         check();
         // Going back returns to a place in a list, which a reload would lose.
-        if (movedOn && !watch.unsaved()) take();
+        if (movedOn && !isForm(location) && !watch.unsaved()) take();
       });
     });
     return () => {

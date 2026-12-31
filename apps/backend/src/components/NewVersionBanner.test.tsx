@@ -129,6 +129,14 @@ describe('the Backend takes a newer version by itself', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it('not on the way to a new form, which may just have been handed picked lines', async () => {
+    await open('/grns/from-po');
+    await release();
+    await go('/grns/new');
+    expect(reload).not.toHaveBeenCalled();
+    expect(banner()).toBeInTheDocument();
+  });
+
   it('does not cut a save in flight', async () => {
     await open();
     await release();

@@ -45,6 +45,8 @@ let person: Person | undefined;
 let takeOverHere: (() => void) | null = null;
 /** Screen files found missing so far. */
 let missed = 0;
+/** The last "Refresh now" stayed: the cart could not be saved. */
+let cartNotSaved = false;
 const readers = new Set<() => void>();
 const tell = () => readers.forEach((read) => read());
 
@@ -228,8 +230,14 @@ export const hasUnsaved = (): boolean => {
 /** "Refresh now": the salesperson asked, so no waiting for a quiet moment. */
 export async function refreshNow(): Promise<void> {
   // A cart that cannot be saved stays on screen; the bar stays too.
+  cartNotSaved = false;
+  tell();
   if (await Promise.race([saveCartNow(), wait(GIVE_UP_MS).then(() => false)])) await takeOver();
+  cartNotSaved = true;
+  tell();
 }
+
+export const useCartNotSaved = (): boolean => useSyncExternalStore(subscribe, () => cartNotSaved);
 
 const RETRIED_KEY = '__chunkRetryAt';
 
