@@ -20,7 +20,7 @@ import type {
   CommissionConfigWire, CommissionKpiItem, CommissionOverrideLevel, CommissionProfile, DeliveryFeeDeduction, KpiOrderCredit, LockedState, PayoutPeriod, ShowroomTargetWire,
 } from '@2990s/shared/pos/commission-wire';
 import { draftFromRule, draftProblems, emptyDraft, newTierDraft, parseAmounts, previewRows, type KpiRuleDraft } from '@2990s/shared/pos/kpi-rule-form';
-import { MISSING_WHERE, TYPE_LABEL, TYPE_ORDER, buildKpiTargetOptions, ruleCovering, viewOf, type KpiRuleView, type KpiTargetOptions } from '@2990s/shared/pos/kpi-rule-targets';
+import { MISSING_WHERE, TYPE_LABEL, TYPE_ORDER, buildKpiTargetOptions, countOf, kpiCountedBy, ruleCovering, viewOf, type KpiCountedBy, type KpiRuleView, type KpiTargetOptions } from '@2990s/shared/pos/kpi-rule-targets';
 import type { DatedUpgradePrices } from '@2990s/shared/pos/upgrade-price-days';
 import { z } from 'zod';
 import { fabrics, rowsOf, specialAddons } from './catalogue';
@@ -176,8 +176,8 @@ const behindOf = (r: CommissionReportRow): Record<string, unknown> => filled({
     commission: rm(o.commissionCenti), kpi_items_earned: o.kpiEarnedCenti ? rm(o.kpiEarnedCenti) : '', pay: rm(o.commissionCenti + o.kpiEarnedCenti),
   })),
   kpi_items: r.kpiDetail.map((d) => filled({
-    name: d.label, orders: d.qty, each: rm(d.bonusCenti), total: rm(d.lineCenti),
-    tier: d.tier ? `More than ${d.tier.aboveQty}, so every order pays this and not ${rm(d.tier.baseBonusCenti)}` : '',
+    name: d.label, counted: d.qty, each: rm(d.bonusCenti), total: rm(d.lineCenti),
+    tier: d.tier ? `More than ${d.tier.aboveQty}, so every one pays this and not ${rm(d.tier.baseBonusCenti)}` : '',
     earned_on: d.orders.map((o) => (o.qty === 1 ? o.docNo : `${o.docNo} (${o.qty})`)),
   })),
   override_levels: (r.overrideDetail ?? []).map((d) => ({ level: d.level, sales: rm(d.goodsCenti), rate: pct(d.rateBps), pays: rm(d.commissionCenti) })),
@@ -185,16 +185,16 @@ const behindOf = (r: CommissionReportRow): Record<string, unknown> => filled({
 
 const yesNo = (yes: boolean): string => (yes ? 'Yes' : 'No');
 type Pays = Pick<CommissionKpiItem, 'bonusCenti' | 'qtyTiers' | 'effectiveFrom' | 'countsAsRevenue'>;
-const paysFor = (i: Pick<Pays, 'bonusCenti' | 'qtyTiers'>): string =>
-  [`${rm(i.bonusCenti)} for each order`, ...sortedQtyTiers(i.qtyTiers).map((t) => `more than ${t.aboveQty}: ${rm(t.bonusCenti)} each`)].join(', ');
+const paysFor = (i: Pick<Pays, 'bonusCenti' | 'qtyTiers'>, by: KpiCountedBy): string =>
+  [`${rm(i.bonusCenti)} for each ${by}`, ...sortedQtyTiers(i.qtyTiers).map((t) => `more than ${t.aboveQty}: ${rm(t.bonusCenti)} each`)].join(', ');
 const startsFrom = (i: Pick<Pays, 'effectiveFrom'>): string => i.effectiveFrom ?? 'Every order, past ones too';
-const paysLines = (was: Pays | null, now: Pays): Line[] => [
-  { what: 'Pays', from: was ? paysFor(was) : '', to: paysFor(now) }, { what: 'Starts from', from: was ? startsFrom(was) : '', to: startsFrom(now) },
+const paysLines = (was: Pays | null, now: Pays, by: KpiCountedBy): Line[] => [
+  { what: 'Pays', from: was ? paysFor(was, by) : '', to: paysFor(now, by) }, { what: 'Starts from', from: was ? startsFrom(was) : '', to: startsFrom(now) },
   { what: 'Also counts as product revenue', from: was ? yesNo(was.countsAsRevenue) : '', to: yesNo(now.countsAsRevenue) },
 ];
-/** What passing a tier does, as the form's own example shows it: every order then pays the higher amount. */
-const example = ({ bonusCenti, qtyTiers }: Pays): string =>
-  (qtyTiers.length ? `For one salesperson in a period, ${previewRows(bonusCenti, qtyTiers).map((x) => `${x.qty} ${x.qty === 1 ? 'order pays' : 'orders pay'} ${rm(x.totalCenti)}`).join(', ')}. ` : '');
+/** What passing a tier does, as the form's own example shows it: every one then pays the higher amount. */
+const example = ({ bonusCenti, qtyTiers }: Pays, by: KpiCountedBy): string =>
+  (qtyTiers.length ? `For one salesperson in a period, ${previewRows(bonusCenti, qtyTiers).map((x) => `${countOf(x.qty, by)} ${x.qty === 1 ? 'pays' : 'pay'} ${rm(x.totalCenti)}`).join(', ')}. ` : '');
 const troubleWith = (type: HrFlagType, v: KpiRuleView): string =>
   (v.state === 'missing' ? `${MISSING_WHERE[type]}, so it may be paying nothing. Add it again as it is called now, then delete this one.` : v.state === 'partial' ? `No longer offered: ${v.missing.join(', ')}` : '');
 
@@ -203,7 +203,7 @@ function pickItem(items: CommissionKpiItem[], { options, ready }: Naming, asked:
   const all = items.map((item) => ({ item, called: viewOf(item, options, ready).name }));
   const twins = all.filter((x) => same(x.called, asked));
   if (twins.length > 1) {
-    throw new Refusal(`${twins.length} KPI items are called ${twins[0]!.called}. Give the id of the one meant: ${twins.map(({ item: i }) => `${i.id} (${TYPE_LABEL[i.flagType]}, ${paysFor(i)}, ${onOff(i.active)})`).join('; ')}.`);
+    throw new Refusal(`${twins.length} KPI items are called ${twins[0]!.called}. Give the id of the one meant: ${twins.map(({ item: i }) => `${i.id} (${TYPE_LABEL[i.flagType]}, ${paysFor(i, kpiCountedBy(i, options))}, ${onOff(i.active)})`).join('; ')}.`);
   }
   return pick(all, asked, (x) => [x.called, x.item.id, x.item.label, ...kpiRefsOf(x.item)], 'KPI item');
 }
@@ -223,9 +223,11 @@ const staffOf = async (k: Kit): Promise<Seller[]> => ((await k.houzs<{ staff?: S
 
 const percent = (about: string) => z.number().min(0).max(100).describe(`${about}, in percent, e.g. 1.5`);
 const target = (about: string) => ringgit(about, 1_000_000_000);
+/** What a KPI item is counted by (owner 2026-12-31). */
+const SETS_HINT = 'On a sofa a KPI item pays for each sofa set that carries it: the pieces of one sofa are one set, and two sofas on one order are two. On anything else it pays once for the order. Sofa orders dated before 2026-12-16 still pay once for the order.';
 const itemArg = name('The KPI item, by its name in commission_rules');
 const tiersArg = z.array(z.object({
-  more_than_orders: z.number().int().min(1).max(100_000), amount_rm: ringgit('What every order then pays, in RM'),
+  more_than_orders: z.number().int().min(1).max(100_000).describe('More than this many sofa sets, or orders if it is not on a sofa'), amount_rm: ringgit('What every one then pays, in RM'),
 }).strict()).max(MAX_KPI_QTY_TIERS);
 const everyArg = z.boolean().optional().describe('true: no start date, so orders of every open period count');
 const bothArg = z.boolean().optional().describe('true: what it covers earns the percentage as well, and counts toward the targets. Otherwise the amount is paid instead of the percentage');
@@ -315,6 +317,7 @@ export const COMMISSION_TOOLS: Tool[] = [
   read({
     name: 'commission_rules', title: 'Read the commission rules', area: 'Commission', who: HR, may: seesCommission,
     about: 'The scheme: the rates, each showroom\'s target, the manager override, the KPI items, and who is on it.',
+    hint: SETS_HINT,
     args: {},
     run: async (k) => {
       const [config, targets, items, levels, profiles, naming, places] = await Promise.all([
@@ -337,7 +340,7 @@ export const COMMISSION_TOOLS: Tool[] = [
           .map((i) => ({ i, v: viewOf(i, naming.options, naming.ready) }))
           .sort((a, b) => Number(b.i.active) - Number(a.i.active) || a.v.name.localeCompare(b.v.name, undefined, { numeric: true }))
           .map(({ i, v }) => filled({
-            name: v.name, type: TYPE_LABEL[type], covers: v.detail, pays: paysFor(i), starts_from: startsFrom(i), also_counts_as_product_revenue: yesNo(i.countsAsRevenue), status: onOff(i.active), problem: troubleWith(type, v),
+            name: v.name, type: TYPE_LABEL[type], covers: v.detail, pays: paysFor(i, kpiCountedBy(i, naming.options)), starts_from: startsFrom(i), also_counts_as_product_revenue: yesNo(i.countsAsRevenue), status: onOff(i.active), problem: troubleWith(type, v),
           }))),
         salespeople: profiles.map((p) => filled({
           name: p.staffName || p.staffId, level: levelName(p.tier), branch: p.showroomName, group_sales: counts(p.countsTowardGroup), status: onOff(p.active),
@@ -543,11 +546,11 @@ export const COMMISSION_TOOLS: Tool[] = [
 
   change({
     name: 'add_kpi_item', title: 'Add a KPI item', area: 'Commission', who: HR_EDIT, may: runsCommission,
-    about: 'Pays a fixed amount for each order that sells a fabric series, a special add-on, a product or a category.',
-    hint: 'An order counts once, however many of the item it holds. A fabric series pays on sofas only. On a product with a KPI item of its own, the one for its category does not pay.',
+    about: 'Pays a fixed amount for each sofa set that carries a fabric series or a special add-on, or for each order that sells a product or a category that is not a sofa.',
+    hint: `${SETS_HINT} A fabric series pays on sofas only. On a product with a KPI item of its own, the one for its category does not pay.`,
     args: {
-      type: z.enum(['Fabric series', 'Special add-on', 'Product', 'Category']), item: name('What it pays on, by its name, e.g. EMBRACE'), amount_rm: ringgit('What each order pays, in RM'),
-      quantity_tiers: tiersArg.optional().describe('Pay more once a salesperson has more orders of it in the period: every one of them then pays the amount of the tier reached'),
+      type: z.enum(['Fabric series', 'Special add-on', 'Product', 'Category']), item: name('What it pays on, by its name, e.g. EMBRACE'), amount_rm: ringgit('What each sofa set pays, or each order if it is not on a sofa, in RM'),
+      quantity_tiers: tiersArg.optional().describe('Pay more once a salesperson has more of them in the period: every one then pays the amount of the tier reached'),
       starts_from: day('Orders before this day neither pay it nor count. The 1st of this month if left out').optional(), every_order: everyArg, also_counts_as_product_revenue: bothArg,
     },
     plan: async (k, a) => {
@@ -558,8 +561,9 @@ export const COMMISSION_TOOLS: Tool[] = [
       const draft = draftWith({ ...emptyDraft(flagType), target: t }, a);
       mustHold(draft, items, naming);
       const body = saved(draft);
+      const by = kpiCountedBy({ ...t }, naming.options);
       return {
-        title: `Add a KPI item for ${t.label}`, lines: [{ what: a.type, from: '', to: t.detail ? `${t.label} (${t.detail})` : t.label }, ...paysLines(null, body)], note: `${example(body)}${OPEN_MOVES}`,
+        title: `Add a KPI item for ${t.label}`, lines: [{ what: a.type, from: '', to: t.detail ? `${t.label} (${t.detail})` : t.label }, ...paysLines(null, body, by)], note: `${example(body, by)}${OPEN_MOVES}`,
         calls: [{ method: 'POST', path: '/commission/item-kpi', body: { flagType, ref: t.ref, refs: t.refs, label: t.label, ...body } }],
       };
     },
@@ -567,9 +571,9 @@ export const COMMISSION_TOOLS: Tool[] = [
   change({
     name: 'edit_kpi_item', title: 'Edit a KPI item', area: 'Commission', who: HR_EDIT, may: runsCommission,
     about: 'Changes what a KPI item pays, its quantity tiers, its start date or whether it counts as product sales too, or switches it on or off.',
-    hint: 'What it pays on cannot be changed: add a new one, then delete this one.',
+    hint: `${SETS_HINT} What it pays on cannot be changed: add a new one, then delete this one.`,
     args: {
-      item: itemArg, amount_rm: ringgit('What each order pays, in RM').optional(), quantity_tiers: tiersArg.optional().describe('Every tier, as the list should end up. An empty list takes them off'),
+      item: itemArg, amount_rm: ringgit('What each sofa set pays, or each order if it is not on a sofa, in RM').optional(), quantity_tiers: tiersArg.optional().describe('Every tier, as the list should end up. An empty list takes them off'),
       starts_from: day('Orders before this day neither pay it nor count').optional(), every_order: everyArg, also_counts_as_product_revenue: bothArg, on: z.boolean().optional(),
     },
     plan: async (k, a) => {
@@ -577,13 +581,14 @@ export const COMMISSION_TOOLS: Tool[] = [
       const { item: was, called } = pickItem(items, naming, a.item);
       const draft = draftWith(draftFromRule(was), a);
       const now = saved(draft);
-      const pays = changed(paysLines(was, now));
+      const by = kpiCountedBy(was, naming.options);
+      const pays = changed(paysLines(was, now, by));
       if (pays.length) mustHold(draft, items, naming, was.id);
       const active = a.on ?? was.active;
       const twin = active && !was.active ? ruleCovering({ flagType: was.flagType, refs: kpiRefsOf(was) }, items, was.id) : null;
       return {
         title: `Edit the KPI item for ${called}`, lines: mustChange([...pays, { what: 'Switched', from: onOff(was.active), to: onOff(active) }]),
-        note: `${twin ? `${viewOf(twin, naming.options, naming.ready).name} (${paysFor(twin)}) is on as well and covers the same, so an order would pay both. ` : ''}${pays.length ? example(now) : ''}${OPEN_MOVES}`,
+        note: `${twin ? `${viewOf(twin, naming.options, naming.ready).name} (${paysFor(twin, by)}) is on as well and covers the same, so one ${by} would pay both. ` : ''}${pays.length ? example(now, by) : ''}${OPEN_MOVES}`,
         calls: [{ method: 'PATCH', path: `/commission/item-kpi/${was.id}`, body: { ...(pays.length ? now : {}), ...(active === was.active ? {} : { active }) } }],
       };
     },
@@ -596,7 +601,7 @@ export const COMMISSION_TOOLS: Tool[] = [
       const [items, naming] = await Promise.all([itemsOf(k), namingOf(k)]);
       const { item, called } = pickItem(items, naming, a.item);
       return {
-        title: `Delete the KPI item for ${called}`, lines: [{ what: `${TYPE_LABEL[item.flagType]} ${called}`, from: `${paysFor(item)}, ${onOff(item.active).toLowerCase()}`, to: '' }],
+        title: `Delete the KPI item for ${called}`, lines: [{ what: `${TYPE_LABEL[item.flagType]} ${called}`, from: `${paysFor(item, kpiCountedBy(item, naming.options))}, ${onOff(item.active).toLowerCase()}`, to: '' }],
         note: 'Every open period stops paying it. Closed ones stay as they are.', calls: [{ method: 'DELETE', path: `/commission/item-kpi/${item.id}` }],
       };
     },
