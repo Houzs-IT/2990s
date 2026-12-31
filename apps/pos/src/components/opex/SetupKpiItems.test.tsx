@@ -39,7 +39,7 @@ const TARGETS: KpiTargets = {
       { fabric_code: 'EM-01', series: 'EMBRACE' }, { fabric_code: 'EM-02', series: 'EMBRACE' },
       { fabric_code: 'BROWNIE-01', series: 'HOMELY' }, { fabric_code: 'HG1313-01', series: 'BELONG' },
     ],
-    specials: [{ code: 'Latex Seat', label: 'Latex Seat', active: true }],
+    specials: [{ code: 'Latex Seat', label: 'Latex Seat', active: true, categories: ['SOFA'] }],
   }),
   isLoading: false,
   ready: { product: true, category: true, fabric: true, special: true },
@@ -87,9 +87,9 @@ describe('the rule list', () => {
   it('shows the quantity tiers under the base amount', () => {
     render(<SetupKpiItems canManage />);
     const monza = rowOf('MONZA');
-    expect(within(monza).getByText('RM 40.00 each')).toBeInTheDocument();
-    expect(within(monza).getByText(/more than 5 orders/)).toHaveTextContent('RM 50.00');
-    expect(within(monza).getByText(/more than 10 orders/)).toHaveTextContent('RM 60.00');
+    expect(within(monza).getByText('RM 40.00 for each sofa set')).toBeInTheDocument();
+    expect(within(monza).getByText(/more than 5 sofa sets/)).toHaveTextContent('RM 50.00');
+    expect(within(monza).getByText(/more than 10 sofa sets/)).toHaveTextContent('RM 60.00');
   });
 
   it('groups by type, saying the type once', () => {
@@ -120,7 +120,7 @@ describe('a new KPI item', () => {
     expect(within(list).getByRole('radio', { name: /EMBRACE/ })).toBeDisabled();
 
     fireEvent.click(within(list).getByRole('radio', { name: /BELONG/ }));
-    fireEvent.change(within(dialog).getByRole('spinbutton', { name: /For each order/ }), { target: { value: '40' } });
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: /For each sofa set/ }), { target: { value: '40' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /Add a tier/ }));
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: /Tier 1: amount/ }), { target: { value: '50' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /Add a tier/ }));
@@ -146,7 +146,7 @@ describe('a new KPI item', () => {
     fireEvent.click(screen.getByRole('button', { name: /New KPI item/ }));
     const dialog = screen.getByRole('dialog', { name: 'New KPI item' });
     fireEvent.click(within(dialog).getByRole('radio', { name: /BELONG/ }));
-    fireEvent.change(within(dialog).getByRole('spinbutton', { name: /For each order/ }), { target: { value: '40' } });
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: /For each sofa set/ }), { target: { value: '40' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /Add a tier/ }));
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: /Tier 1: amount/ }), { target: { value: '5' } });
     expect(within(dialog).getByText(/must pay more/)).toBeInTheDocument();
@@ -158,7 +158,7 @@ describe('a new KPI item', () => {
     render(<SetupKpiItems canManage />);
     fireEvent.click(screen.getByRole('button', { name: /New KPI item/ }));
     const dialog = screen.getByRole('dialog', { name: 'New KPI item' });
-    fireEvent.change(within(dialog).getByRole('spinbutton', { name: /For each order/ }), { target: { value: '40' } });
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: /For each sofa set/ }), { target: { value: '40' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save KPI item' }));
     expect(within(dialog).getByText(/Pick what this KPI item pays on/)).toBeInTheDocument();
     expect(api.create).not.toHaveBeenCalled();
@@ -173,7 +173,7 @@ describe('editing a rule', () => {
     expect(within(dialog).queryByRole('radiogroup', { name: 'Applies to' })).not.toBeInTheDocument();
     expect(within(dialog).getByText('HOMELY')).toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByRole('spinbutton', { name: /For each order/ }), { target: { value: '200' } });
+    fireEvent.change(within(dialog).getByRole('spinbutton', { name: /For each sofa set/ }), { target: { value: '200' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /Add a tier/ }));
     fireEvent.change(within(dialog).getByRole('spinbutton', { name: /Tier 1: amount/ }), { target: { value: '300' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));

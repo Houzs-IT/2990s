@@ -28,7 +28,7 @@
 // paying.
 // ----------------------------------------------------------------------------
 
-import { kpiRefsOf, type HrFlagType } from '../hr-commission';
+import { FABRIC_KPI_CATEGORY, kpiRefsOf, type HrFlagType } from '../hr-commission';
 import { groupFabricPricingSeries, type FabricSeriesName } from './fabric-series-groups';
 
 export interface KpiTargetOption {
@@ -43,6 +43,8 @@ export interface KpiTargetOption {
   label: string;
   /** The codes behind the name, for recognition ("EM · 13 colours"). */
   detail: string | null;
+  /** It is, or goes on, a sofa: a rule on it pays for each sofa set. */
+  onSofa: boolean;
   /** Lower-case haystack for the search box — the name and every code. */
   search: string;
 }
@@ -54,7 +56,8 @@ export interface KpiTargetSources {
   library: ReadonlyArray<{ id: string; label: string }>;
   colours: ReadonlyArray<{ fabricId: string; colourId: string; label: string }>;
   savedNames: ReadonlyArray<FabricSeriesName>;
-  specials: ReadonlyArray<{ code: string; label: string; active: boolean }>;
+  /** `categories` = what the add-on is sold on. */
+  specials: ReadonlyArray<{ code: string; label: string; active: boolean; categories: readonly string[] }>;
 }
 
 /** What a rule pays on, in the words and the order the Setup list has them. */
@@ -106,6 +109,7 @@ export function buildKpiTargetOptions(src: KpiTargetSources): KpiTargetOptions {
       flagType: 'product', ref: p.code, refs: [p.code],
       label: p.name || p.code,
       detail: p.name ? p.code : null,
+      onSofa: p.category === FABRIC_KPI_CATEGORY,
       search: haystack(p.name, p.code),
     }))
     .sort(byLabel);
@@ -113,7 +117,7 @@ export function buildKpiTargetOptions(src: KpiTargetSources): KpiTargetOptions {
   const category = [...new Set(goods.map((p) => p.category))]
     .map((code): KpiTargetOption => ({
       flagType: 'category', ref: code, refs: [code],
-      label: categoryLabel(code), detail: null, search: haystack(categoryLabel(code), code),
+      label: categoryLabel(code), detail: null, onSofa: code === FABRIC_KPI_CATEGORY, search: haystack(categoryLabel(code), code),
     }))
     .sort(byLabel);
 
@@ -128,6 +132,7 @@ export function buildKpiTargetOptions(src: KpiTargetSources): KpiTargetOptions {
         refs,
         label: s.label,
         detail: `${codesSummary(refs)}${colours}`,
+        onSofa: true, // a fabric rule pays on sofas only
         search: haystack(s.label, ...refs),
       };
     })
@@ -139,6 +144,7 @@ export function buildKpiTargetOptions(src: KpiTargetSources): KpiTargetOptions {
       flagType: 'special', ref: s.code, refs: [s.code],
       label: s.label || s.code,
       detail: s.label && s.label !== s.code ? s.code : null,
+      onSofa: s.categories.some((c) => c.toUpperCase() === FABRIC_KPI_CATEGORY),
       search: haystack(s.label, s.code),
     }))
     .sort(byLabel);
@@ -156,6 +162,23 @@ export interface KpiRuleView {
   /** ok = every ref is offered · partial = some are not · missing = none are. */
   state: 'ok' | 'partial' | 'missing';
 }
+
+/** What a rule is counted and paid by, as the screens say it. */
+export type KpiCountedBy = 'sofa set' | 'order';
+
+/** What a rule counts on an order dated today (owner 2026-12-31): sofa sets when
+ *  it pays on a sofa, else orders. A code no longer offered says nothing about
+ *  itself, so only a fabric or the Sofa category is known to be one. */
+export const kpiCountedBy = (rule: Pick<RuleLike, 'flagType' | 'ref' | 'refs'>, options: KpiTargetOptions): KpiCountedBy => {
+  const refs = kpiRefsOf(rule);
+  const sofa = rule.flagType === 'fabric'
+    || (rule.flagType === 'category' && refs.includes(FABRIC_KPI_CATEGORY))
+    || options[rule.flagType].some((o) => o.onSofa && o.refs.some((r) => refs.includes(r)));
+  return sofa ? 'sofa set' : 'order';
+};
+
+/** "1 sofa set", "5 orders". */
+export const countOf = (n: number, by: KpiCountedBy): string => `${n} ${by}${n === 1 ? '' : 's'}`;
 
 type RuleLike = { flagType: HrFlagType; ref: string; refs?: string[]; label?: string };
 

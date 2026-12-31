@@ -372,7 +372,7 @@ describe('CommissionTab', () => {
     render(<CommissionTab canManage />);
     fireEvent.click(within(screen.getByText('Seller A').closest('tr')!).getByRole('button'));
     expect(screen.getByText('12 × RM 60.00', { selector: 'div > span' })).toBeInTheDocument();
-    expect(screen.getByText('more than 10 orders · base RM 40.00')).toBeInTheDocument();
+    expect(screen.getByText('more than 10 · base RM 40.00')).toBeInTheDocument();
   });
 
   it('shows a closed period as it was approved, not as it is today', () => {

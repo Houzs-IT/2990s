@@ -13,10 +13,12 @@
 // pieces of a sofa keyed in the ERP, which carry no buildKey, on their model and
 // fabric. The exclusion counts once per sofa, never once per module.
 //
-// ── THE BONUS COUNTS ORDERS, NOT UNITS (owner 2026-12-15 「kpi是by order的」) ──
-// A rule that fires on an order pays once for that order, however many sofas or
-// lines it holds, and a quantity tier counts orders. Units still decide WHICH
-// rules fire and how much of the goods each one takes out.
+// ── THE BONUS COUNTS SOFA SETS (owner 2026-12-31) ───────────────────────────
+// On an order dated 2026-12-16 or later, a rule that fires on a sofa pays for
+// each sofa set that carries the item, and a quantity tier counts sets. On
+// anything that is not a sofa, and on every order before that day, it pays once
+// for the order (owner 2026-12-15 「kpi是by order的」). Units decide WHICH rules
+// fire and how much of the goods each one takes out.
 //
 // ── 🔴 THE UNIT TRAP ────────────────────────────────────────────────────────
 // Three money sources meet here and they do NOT agree:
@@ -35,7 +37,8 @@
 // ----------------------------------------------------------------------------
 
 import {
-  firingFlags, kpiFlagKey, kpiTierAt, unitKpiExcludedCenti, type ItemKpiFlag, type KpiUnit,
+  FABRIC_KPI_CATEGORY, countsSofaSets, firingFlags, kpiFlagKey, kpiRefsOf, kpiTierAt, sofaSetsOf, unitKpiExcludedCenti,
+  type ItemKpiFlag, type KpiUnit, type SofaPiece,
 } from '../hr-commission';
 import type { CarriedChange, OrderBaseline } from '../hr-commission-carry';
 
@@ -117,6 +120,11 @@ const norm = (v: unknown): string => String(v ?? '').trim();
 /** A module sold whole (1S, 2S, 3S, 7FT) is a sofa by itself; any other (2A, L,
  *  CNR, 1NA) is a piece of one. */
 const WHOLE_SOFA = /^\d+(S|FT)(\(|$)/i;
+/** The same when sofa sets are counted: a 7FT and a 6FT base of one model make
+ *  one sofa (8212), so a length is a piece. */
+const WHOLE_SET = /^\d+S(\(|$)/i;
+
+const modelOf = (l: CommissionLine): string => l.itemCode.slice(0, l.itemCode.indexOf('-')).toUpperCase();
 
 /**
  * Which lines are one purchased item. A POS build says so itself (buildKey). A
@@ -124,13 +132,12 @@ const WHOLE_SOFA = /^\d+(S|FT)(\(|$)/i;
  * one model in one fabric are read as one sofa. Anything else is its own item:
  * two lines of one SKU are two purchases.
  */
-const unitKeyOf = (l: CommissionLine, index: number): string => {
+const unitKeyOf = (l: CommissionLine, index: number, perSet: boolean): string => {
   if (l.buildKey) return `build:${l.buildKey}`;
   const isPiece = (l.itemGroup ?? '').toLowerCase() === 'sofa'
-    && l.compartmentCode !== null && !WHOLE_SOFA.test(l.compartmentCode);
+    && l.compartmentCode !== null && !(perSet ? WHOLE_SET : WHOLE_SOFA).test(l.compartmentCode);
   if (!isPiece) return `line:${index}`;
-  const model = l.itemCode.slice(0, l.itemCode.indexOf('-')).toUpperCase();
-  return `pieces:${model}:${l.fabricId ?? ''}`;
+  return `pieces:${modelOf(l)}:${l.fabricId ?? ''}`;
 };
 
 /** How many items a unit's lines are. A build writes its qty on every module
@@ -149,17 +156,21 @@ const qtyOf = (group: CommissionLine[]): number => {
  *
  * `fabricAddonMyr` is only consulted for units that actually carry a fabric, so
  * a period with no fabric rules configured costs nothing extra.
+ *
+ * `perSet` = the order counts sofa sets (countsSofaSets): a sofa read from loose
+ * pieces then keeps them, for tallyKpiUnits.
  */
 export const buildKpiUnits = (
   lines: CommissionLine[],
   ctx: UnitContext,
+  perSet = false,
 ): BuiltUnits => {
   const groups = new Map<string, CommissionLine[]>();
   lines.forEach((l, i) => {
     // A service line is not a purchased item: it is not in the goods buckets the
     // percentage runs on, so excluding it would REDUCE goods that never held it.
     if ((l.itemGroup ?? '').toLowerCase() === 'service') return;
-    const key = unitKeyOf(l, i);
+    const key = unitKeyOf(l, i, perSet);
     const arr = groups.get(key) ?? [];
     arr.push(l);
     groups.set(key, arr);
@@ -168,7 +179,7 @@ export const buildKpiUnits = (
   const units: KpiUnit[] = [];
   const unresolvedFabric: string[] = [];
 
-  for (const group of groups.values()) {
+  for (const [key, group] of groups) {
     const qty = qtyOf(group);
     const itemCodes = [...new Set(group.map((l) => norm(l.itemCode)).filter(Boolean))];
     const lineTotalCenti = group.reduce((s, l) => s + l.totalCenti, 0);
@@ -219,6 +230,12 @@ export const buildKpiUnits = (
       fabricAddonUnitCenti,
       specialSurchargeUnitCenti,
       ...(specialPriceUnitCenti ? { specialPriceUnitCenti } : {}),
+      ...(perSet && key.startsWith('pieces:') ? {
+        pieces: group.map((l) => ({
+          model: modelOf(l), itemCode: l.itemCode, qty: l.qty, fabricId: l.fabricId,
+          specialCodes: l.specialCodes.map(norm),
+        })),
+      } : {}),
     });
   }
 
@@ -226,11 +243,11 @@ export const buildKpiUnits = (
 };
 
 /* ── the period pass: count, then settle (v4 — owner 2026-11-15) ──────────────
-   A quantity tier depends on EVERY order one salesperson sold under one rule in
+   A quantity tier depends on EVERYTHING one salesperson sold under one rule in
    the period, so a bonus cannot be summed order by order. The orders are counted
-   first (v6: an order counts once per rule) and each rule is then settled once,
-   on its count: every order at the amount the count reached (all-units, the
-   owner's ruling). With no tiers this is orders × amount. */
+   first (v7: its sofa sets, or 1) and each rule is then settled once, on its
+   count: every one at the amount the count reached (all-units, the owner's
+   ruling). With no tiers this is count × amount. */
 
 /** One rule's KPI line for one salesperson: what it paid and which orders it
  *  came from. Owner 2026-08-31: "我要它的 dropdown 这一边可以看到 Sales Order
@@ -238,10 +255,10 @@ export const buildKpiUnits = (
  *  until you can see WHICH twelve. */
 export interface CommissionKpiDetail {
   label: string;
-  /** The orders that counted. */
+  /** What counted: sofa sets, or orders (v7). */
   qty: number;
-  /** Amount actually paid per order: the rule's base, or the quantity tier its
-   *  `qty` reached — which then pays every one of those orders. */
+  /** Amount actually paid for each: the rule's base, or the quantity tier its
+   *  `qty` reached — which then pays every one of them. */
   bonusCenti: number;
   lineCenti: number;
   /** Set when a quantity tier lifted the amount: the step reached, and the
@@ -256,16 +273,42 @@ export interface CommissionKpiDetail {
 export interface KpiRuleTally {
   flag: ItemKpiFlag;
   qty: number;
-  /** doc_no → what that order contributed: 1, or a change carried from a closed
-   *  period, which can be negative. */
+  /** doc_no → what that order contributed: its sofa sets, or 1, or a change
+   *  carried from a closed period, which can be negative. */
   orders: Map<string, number>;
 }
 
 /** staff id → rule key (kpiFlagKey) → tally. */
 export type KpiTallies = Map<string, Map<string, KpiRuleTally>>;
 
-/** Count one order into the tallies: ONCE under every rule that fires on
- *  anything it sold (owner 2026-12-15 「kpi是by order的」). After precedence, so a
+/** Whether a loose piece carries what the rule pays on. */
+const carries = (f: ItemKpiFlag, p: SofaPiece): boolean => {
+  const refs = kpiRefsOf(f);
+  if (f.flagType === 'fabric') return p.fabricId !== null && refs.includes(p.fabricId);
+  if (f.flagType === 'special') return p.specialCodes.some((c) => refs.includes(c));
+  return f.flagType === 'category' || refs.includes(p.itemCode);
+};
+
+/**
+ * The sofa sets among the units one rule fired on. A POS build and a sofa sold
+ * whole are as many as their quantity. Loose pieces are counted for each model,
+ * those that carry the item only. None is a sofa → the order counts once.
+ */
+const setsUnder = (f: ItemKpiFlag, units: readonly KpiUnit[]): number => {
+  const sofas = units.filter((u) => u.category === FABRIC_KPI_CATEGORY);
+  let sets = 0;
+  const loose = new Map<string, SofaPiece[]>();
+  for (const u of sofas) {
+    if (!u.pieces) { sets += Math.max(1, Math.floor(u.qty)); continue; }
+    for (const p of u.pieces) if (carries(f, p)) loose.set(p.model, [...(loose.get(p.model) ?? []), p]);
+  }
+  for (const pieces of loose.values()) sets += sofaSetsOf(pieces);
+  return Math.max(1, sets);
+};
+
+/** Count one order into the tallies under every rule that fires on anything it
+ *  sold: the sofa sets that carry the item when `perSet` (owner 2026-12-31),
+ *  else ONCE (owner 2026-12-15 「kpi是by order的」). After precedence, so a
  *  category rule a product rule beat counts nothing, exactly as it pays nothing.
  *  An item that came free, such as a replacement sofa at RM 0, sold nothing. */
 export const tallyKpiUnits = (
@@ -274,18 +317,24 @@ export const tallyKpiUnits = (
   docNo: string,
   units: readonly KpiUnit[],
   flags: ItemKpiFlag[],
+  perSet = false,
 ): void => {
-  const fired = new Map<string, ItemKpiFlag>();
+  const fired = new Map<string, { flag: ItemKpiFlag; units: KpiUnit[] }>();
   for (const u of units) {
     if (!(u.qty > 0 && u.lineTotalCenti > 0)) continue;
-    for (const f of firingFlags(u, flags)) fired.set(kpiFlagKey(f), f);
+    for (const flag of firingFlags(u, flags)) {
+      const hit = fired.get(kpiFlagKey(flag)) ?? { flag, units: [] };
+      hit.units.push(u);
+      fired.set(kpiFlagKey(flag), hit);
+    }
   }
   if (fired.size === 0) return;
   const byRule = tallies.get(staffId) ?? new Map<string, KpiRuleTally>();
-  for (const [key, flag] of fired) {
+  for (const [key, { flag, units: on }] of fired) {
+    const count = perSet ? setsUnder(flag, on) : 1;
     const t = byRule.get(key) ?? { flag, qty: 0, orders: new Map<string, number>() };
-    t.qty += 1;
-    t.orders.set(docNo, 1);
+    t.qty += count;
+    t.orders.set(docNo, count);
     byRule.set(key, t);
   }
   tallies.set(staffId, byRule);
@@ -328,19 +377,21 @@ export const settleKpiTallies = (
    period's own pass and that comparison both use orderFigures, so an order is
    figured one way whichever side of a lock it is on. */
 
-/** One order's goods, KPI exclusion and the rules it counts under (kpiFlagKey →
- *  1), by the rules in force for it. */
+/** One order's goods, KPI exclusion and what it counts under each rule
+ *  (kpiFlagKey → its sofa sets, or 1), by the rules in force for it. Its own
+ *  date says which way it counts. */
 export const orderFigures = (
-  order: { docNo: string; salespersonId: string; goodsCenti: number },
+  order: { docNo: string; salespersonId: string; goodsCenti: number; soDate?: string | null },
   lines: CommissionLine[],
   flags: ItemKpiFlag[],
   ctx: UnitContext,
 ): { figures: OrderBaseline; unresolvedFabric: string[] } => {
-  const { units, unresolvedFabric } = buildKpiUnits(lines, ctx);
+  const perSet = countsSofaSets(order.soDate);
+  const { units, unresolvedFabric } = buildKpiUnits(lines, ctx, perSet);
   let excludedCenti = 0;
   for (const u of units) excludedCenti += unitKpiExcludedCenti(u, flags);
   const tallies: KpiTallies = new Map();
-  tallyKpiUnits(tallies, order.salespersonId, order.docNo, units, flags);
+  tallyKpiUnits(tallies, order.salespersonId, order.docNo, units, flags, perSet);
   const kpiUnits: Record<string, number> = {};
   for (const [key, t] of tallies.get(order.salespersonId) ?? []) kpiUnits[key] = t.qty;
   return {

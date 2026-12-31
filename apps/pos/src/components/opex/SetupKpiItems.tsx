@@ -1,11 +1,12 @@
 // ----------------------------------------------------------------------------
 // OPEX ▸ Setup ▸ KPI items.
 //
-// A KPI item is a FIXED amount earned per order — "sell this fabric series,
-// earn RM 50" — as opposed to the percentage the rest of the scheme pays. An
-// order counts once, however many of the item it holds (owner 2026-12-15 「kpi是
-// by order的」). What it can target all comes from the live POS library, so the
-// picker is the catalogue, not a typed-in code:
+// A KPI item is a FIXED amount — "sell this fabric series, earn RM 50" — as
+// opposed to the percentage the rest of the scheme pays. On a sofa it is earned
+// for each sofa set, on orders from 2026-12-16 (owner 2026-12-31); on anything
+// else once for the order (owner 2026-12-15 「kpi是by order的」). What it can
+// target all comes from the live POS library, so the picker is the catalogue,
+// not a typed-in code:
 //   Fabric series → a NAMED series (EMBRACE, HOMELY …), never a colour
 //   Special       → a special-order add-on
 //   Product       → one SKU
@@ -21,7 +22,7 @@
 //   · one quiet row per rule, grouped by type, edited in a drawer
 //     (KpiRuleDrawer) — the add form and the toggles left the table;
 //   · QUANTITY TIERS: "这个 item 卖超过 5 个的话，本来是 40 块就会变成 50 块；
-//     超过 10 个 item 的话，50 块就会变成 60 块" — every order pays the step the
+//     超过 10 个 item 的话，50 块就会变成 60 块" — every one pays the step the
 //     salesperson's count reached in the period (all-units, ruled the same
 //     day). The arithmetic is @2990s/shared/hr-commission (v4).
 //
@@ -52,7 +53,7 @@ import { sortedQtyTiers } from '@2990s/shared/hr-commission';
 import { useCommissionKpiItems, type CommissionKpiItem } from '../../lib/commission-api';
 import { hrErrorMessage } from '../../lib/hr-wire';
 import { fmtSen } from '../../lib/commission-format';
-import { MISSING_WHERE, TYPE_LABEL, TYPE_ORDER, viewOf, type KpiRuleView } from '../../lib/kpi-rule-targets';
+import { MISSING_WHERE, TYPE_LABEL, TYPE_ORDER, countOf, kpiCountedBy, viewOf, type KpiCountedBy, type KpiRuleView } from '../../lib/kpi-rule-targets';
 import { useKpiTargets } from '../../lib/kpi-rule-targets-queries';
 import { KpiRuleDrawer } from './KpiRuleDrawer';
 import opex from './Opex.module.css';
@@ -114,9 +115,10 @@ export const SetupKpiItems = ({ canManage }: { canManage: boolean }) => {
         </span>
       </div>
       <p className={opex.cardHint}>
-        A fixed amount for each order that sells the item, on top of the percentage. An order counts
-        once, however many of the item it holds, and an item at RM 0 does not count. Quantity tiers
-        count each salesperson&rsquo;s orders over the period on the Commission tab.
+        A fixed amount on top of the percentage. On a sofa it is paid for each sofa set that carries
+        the item, so two sofas on one order pay twice; the pieces of one sofa are one set. On
+        anything else it is paid once for the order. An item at RM 0 does not count. Sofa orders
+        dated before 16 Dec 2026 still pay once for the order.
       </p>
 
       <div className={opex.tableWrap}>
@@ -124,7 +126,7 @@ export const SetupKpiItems = ({ canManage }: { canManage: boolean }) => {
           <thead>
             <tr>
               <th>Applies to</th>
-              <th>Pays per order</th>
+              <th>Pays</th>
               <th>Starts</th>
               <th>Product revenue</th>
               <th>Status</th>
@@ -143,6 +145,7 @@ export const SetupKpiItems = ({ canManage }: { canManage: boolean }) => {
                   key={r.id}
                   rule={r}
                   view={views.get(r.id)!}
+                  by={kpiCountedBy(r, options)}
                   canManage={canManage}
                   onEdit={() => setEditing(r)}
                 />
@@ -200,10 +203,10 @@ export const SetupKpiItems = ({ canManage }: { canManage: boolean }) => {
           <div>
             <dt>Quantity tiers</dt>
             <dd>
-              Orders are counted per salesperson over the period chosen on the Commission tab, from
-              the rule&rsquo;s start date. Once the count passes a tier, every order pays that
-              tier&rsquo;s amount: RM 40, more than 5 → RM 50, more than 10 → RM 60 — 12 orders
-              pay 12 × RM 60.
+              Sofa sets, or orders, are counted per salesperson over the period chosen on the
+              Commission tab, from the rule&rsquo;s start date. Once the count passes a tier, every
+              one pays that tier&rsquo;s amount: RM 40, more than 5 → RM 50, more than 10 → RM 60 —
+              12 sofa sets pay 12 × RM 60.
             </dd>
           </div>
           <div>
@@ -232,10 +235,11 @@ export const SetupKpiItems = ({ canManage }: { canManage: boolean }) => {
 };
 
 const RuleRow = ({
-  rule, view, canManage, onEdit,
+  rule, view, by, canManage, onEdit,
 }: {
   rule: CommissionKpiItem;
   view: KpiRuleView;
+  by: KpiCountedBy;
   canManage: boolean;
   onEdit: () => void;
 }) => {
@@ -263,10 +267,10 @@ const RuleRow = ({
       </td>
       <td>
         <div className={styles.ladder}>
-          <span className={styles.ladderBase}>{fmtSen(rule.bonusCenti)} each</span>
+          <span className={styles.ladderBase}>{fmtSen(rule.bonusCenti)} for each {by}</span>
           {tiers.map((t) => (
             <span key={t.aboveQty} className={styles.ladderStep}>
-              more than {t.aboveQty} {t.aboveQty === 1 ? 'order' : 'orders'} → <strong>{fmtSen(t.bonusCenti)}</strong>
+              more than {countOf(t.aboveQty, by)} → <strong>{fmtSen(t.bonusCenti)}</strong>
             </span>
           ))}
         </div>

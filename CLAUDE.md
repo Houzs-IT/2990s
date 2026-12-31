@@ -828,14 +828,18 @@ roadshow, "difficult to manage" — pick a showroom, or a roadshow and which eve
 
 Commission is computed in the POS (`lib/commission-engine.ts`) from rules in
 **2990's** `public.hr_item_kpi` (`apps/api/src/routes/commission.ts`) and orders
-read from Houzs. The arithmetic is `@2990s/shared/hr-commission`, engine **v6**.
+read from Houzs. The arithmetic is `@2990s/shared/hr-commission`, engine **v7**.
 
-- **A KPI item counts once per ORDER** (v6, owner 2026-12-15 「kpi是by order的」),
-  however many sofas or lines the order holds; two different KPI items on one order
-  count once each, and an item at RM 0 (a free replacement) counts nothing. The
-  upgrade amount still leaves goods once per SOFA. A sofa keyed in the ERP is loose
-  lines with no `buildKey`: the pieces of one model in one fabric are read as one
-  sofa (`commission-kpi-units.ts`).
+- **On a sofa, a KPI item counts once per SOFA SET** (v7, owner 2026-12-31) on orders
+  dated 2026-12-16 or later (`KPI_PER_SET_FROM`, by the order's own SO date, so an
+  older order never changes). Only a set that carries the item counts, and a quantity
+  tier counts sets. Anything that is not a sofa, and every older order, counts once
+  per ORDER (v6, owner 2026-12-15 「kpi是by order的」). An item at RM 0 (a free
+  replacement) counts nothing.
+- **What one set is**: a POS build is its `buildKey`; a 1S / 2S / 3S is a sofa by
+  itself. A sofa keyed in the ERP is loose lines with no `buildKey`, counted as the
+  portal does: for each model, the scarcest piece that carries the item, at least one
+  (`setsUnder`, `commission-kpi-units.ts`).
 - **Quantity tiers** (`qty_tiers`, migration `0227`, owner 2026-11-15): RM 40 an
   order, more than 5 → RM 50, more than 10 → RM 60. **All-units** (ruled that day):
   12 orders pay 12 × RM 60. Counted per salesperson, per rule, over the period on

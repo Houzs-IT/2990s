@@ -200,7 +200,7 @@ describe('a sofa keyed in the ERP: loose pieces, no buildKey', () => {
   });
 });
 
-describe('a KPI item counts once per order (owner 2026-12-15 「kpi是by order的」)', () => {
+describe('before 2026-12-16 a KPI item counts once per order (owner 2026-12-15 「kpi是by order的」)', () => {
   const fabricD: ItemKpiFlag = { id: 'r-d', flagType: 'fabric', ref: 'fab-D', bonusCenti: 5_000 };
   const latex: ItemKpiFlag = { id: 'r-latex', flagType: 'special', ref: 'Latex Seat', bonusCenti: 5_000 };
   const figures = (lines: CommissionLine[]) => {
@@ -211,8 +211,8 @@ describe('a KPI item counts once per order (owner 2026-12-15 「kpi是by order�
   };
   const sofa = (over: Partial<CommissionLine> = {}) => line({ fabricId: 'fab-D', ...over });
 
-  it('is engine v6', () => {
-    expect(COMMISSION_ENGINE_VERSION).toBe('v6');
+  it('is engine v7', () => {
+    expect(COMMISSION_ENGINE_VERSION).toBe('v7');
   });
 
   it('two sofas in the fabric count once, and each upgrade still leaves goods', () => {
