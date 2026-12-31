@@ -9,11 +9,12 @@ import {
   type FabricTierAddonConfig, type FabricTierModelOverride, type SofaComboRow, type SofaPriceTier,
 } from '@2990s/shared';
 import {
-  bedframeOptionsOf, modelOf, sizesOf, sofaLegsOf, sofaModelOf,
+  MFG_SIZE_CODE_TO_LIB, bedframeOptionsOf, modelOf, sizesOf, sofaLegsOf, sofaModelOf,
   type BedframeOptionRow, type FabricColourRow, type FabricLibraryRow, type MfgCatalogApiRow, type MfgCatalogCategory, type ProductSizeRow, type SofaLegOption, type SofaModelData,
   type SpecialAddonRow,
 } from '@2990s/shared/pos/catalogue';
 import { colourCardText, groupFabricSeries, type FabricSeriesName } from '@2990s/shared/pos/fabric-series-groups';
+import { sizeLabel } from '@2990s/shared/pos/rule-targets';
 import { readAccessoryOnSofa, readSofaAccessoryIds } from '@2990s/shared/pos/sofa-accessories';
 import { comboTierPricesOf, type ComboTierPricesWire } from '@2990s/shared/pos/sofa-price-tiers';
 import type { SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
@@ -23,7 +24,9 @@ import { Refusal, pick, same, type Kit } from './kit';
 export const CATEGORY_NAME: Record<MfgCatalogCategory, string> = {
   SOFA: 'Sofa', MATTRESS: 'Mattress', BEDFRAME: 'Bedframe', ACCESSORY: 'Accessory', FABRIC_ACCESSORY: 'Sofa Accessory', SERVICE: 'Service',
 };
-export const SIZE_NAME: Record<string, string> = { king: 'King', queen: 'Queen', single: 'Single', 'super-single': 'Super Single' };
+/** The bed sizes that can be ordered, as sizeLabel names them. */
+export const BED_SIZES = ['King', 'Queen', 'Single', 'Super Single', 'Super King'] as const;
+export const SIZE_NAME: Record<string, string> = Object.fromEntries(Object.entries(MFG_SIZE_CODE_TO_LIB).map(([code, id]) => [id, sizeLabel(code)]));
 
 /** The catalogue's rows: all that is on the POS, or one SKU, or every SKU of a Model. */
 export const rowsOf = async (k: Kit, params: Record<string, string> = {}): Promise<MfgCatalogApiRow[]> => {

@@ -42,6 +42,7 @@ import {
   POS_PICKABLE_SIZE_CODES,
 } from '../../lib/queries';
 import { FreeItemCampaignSection } from './FreeItemCampaignSection';
+import { sizeLabel } from '@2990s/shared/pos/rule-targets';
 import { RuleTargetRefinement } from './RuleTargetPicker';
 import { ACCESSORY_COMBO_TARGET_NOTICE, hasUnsupportedComboTargets, supportsModuleOnlyComboTarget } from '../../lib/sofa-combo-rule-support';
 
@@ -75,10 +76,10 @@ const chipStyle = (on: boolean, disabled: boolean): React.CSSProperties => ({
 
 const GIFT_CATEGORIES = ['MATTRESS', 'BEDFRAME', 'SOFA'] as const;
 
-// Size refinement vocab — only the 4 POS-bookable sizes (a rule targeting a
+// Size refinement vocab — only the POS-bookable sizes (a rule targeting a
 // non-pickable size could never match). Shared by the GWP bulk-add size option.
-const SIZE_CODE_LABELS: Record<string, string> = { K: 'King', Q: 'Queen', S: 'Single', SS: 'Super Single' };
 const PICKABLE_SIZE_CODES: string[] = [...POS_PICKABLE_SIZE_CODES];
+const SIZE_CODE_LABELS: Record<string, string> = Object.fromEntries(PICKABLE_SIZE_CODES.map((c) => [c, sizeLabel(c)]));
 const toggleInList = (list: string[], v: string): string[] =>
   list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
 
@@ -454,8 +455,6 @@ export const PwpRulesTab = ({ mode }: { mode: Mode }) => {
   }, [mattressQ.data, bedframeQ.data, sofaQ.data, combosQ.data]);
 
   // ── 0182 refinement helpers ──
-  const SIZE_LABELS: Record<string, string> = { K: 'King', Q: 'Queen', S: 'Single', SS: 'Super Single' };
-  const PICKABLE_SIZES = [...POS_PICKABLE_SIZE_CODES];
   const toggleRefine = (list: string[], v: string): string[] =>
     list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
   // Union of allowed compartments across the selected (by-Model) sofa triggers.
@@ -615,7 +614,7 @@ export const PwpRulesTab = ({ mode }: { mode: Mode }) => {
           )}
           <ChipRow trigger cat={draft.triggerCategory} sofaMode={draft.triggerSofaMode} selected={draft.triggerModelIds} onToggle={(id) => setDraft({ ...draft, triggerModelIds: draft.triggerModelIds.includes(id) ? draft.triggerModelIds.filter((x) => x !== id) : [...draft.triggerModelIds, id] })} />
           {(draft.triggerCategory === 'MATTRESS' || draft.triggerCategory === 'BEDFRAME') && (
-            <RefineChips options={PICKABLE_SIZES} labels={SIZE_LABELS} selected={draft.triggerSizeCodes}
+            <RefineChips options={PICKABLE_SIZE_CODES} labels={SIZE_CODE_LABELS} selected={draft.triggerSizeCodes}
               onToggle={(v) => setDraft({ ...draft, triggerSizeCodes: toggleRefine(draft.triggerSizeCodes, v) })}
               hint="Only these sizes trigger (optional — none = any size)" />
           )}
@@ -631,7 +630,7 @@ export const PwpRulesTab = ({ mode }: { mode: Mode }) => {
           <CatPicker value={draft.rewardCategory} onChange={(c) => setDraft({ ...draft, rewardCategory: c, rewardModelIds: [] })} />
           <ChipRow cat={draft.rewardCategory} selected={draft.rewardModelIds} onToggle={(id) => setDraft({ ...draft, rewardModelIds: draft.rewardModelIds.includes(id) ? draft.rewardModelIds.filter((x) => x !== id) : [...draft.rewardModelIds, id] })} />
           {(draft.rewardCategory === 'MATTRESS' || draft.rewardCategory === 'BEDFRAME') && (
-            <RefineChips options={PICKABLE_SIZES} labels={SIZE_LABELS} selected={draft.rewardSizeCodes}
+            <RefineChips options={PICKABLE_SIZE_CODES} labels={SIZE_CODE_LABELS} selected={draft.rewardSizeCodes}
               onToggle={(v) => setDraft({ ...draft, rewardSizeCodes: toggleRefine(draft.rewardSizeCodes, v) })}
               hint="Only these sizes redeem at PWP price (optional — none = any size)" />
           )}

@@ -25,7 +25,7 @@ export const ruleModelLabel = (m: RuleModel): string => [m.branding, m.name].fil
 
 /** The size_codes a mattress/bedframe Model offers (allowed_options.sizes), or
  *  the 4 standard codes when the Model is unrestricted (empty pool). Filtered to
- *  POS-pickable codes so we never offer an SK/SP size that a cart line can't
+ *  POS-pickable codes so we never offer an SP size that a cart line can't
  *  carry (it would be an un-matchable rule). */
 export const modelSizeCodes = (m: Pick<RuleModel, 'allowed_options'>): string[] => {
   const pool = m.allowed_options?.sizes ?? [];

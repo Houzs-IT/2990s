@@ -38,9 +38,16 @@ describe('looking at products and prices', () => {
     expect(bed).toMatchObject({ prices_are_for: 'an ordinary fabric' });
     expect(bed.sizes).toContainEqual({ size: 'Queen', price: 'RM 2,990', price_with_a_pwp_voucher: 'RM 1,490' });
     const inLeather = await boss.look('product_details', { product: 'ARIA', fabric: 'NAPPA-FL' });
-    expect(inLeather.sizes).toEqual([{ size: 'King', price: 'RM 4,590', price_with_a_pwp_voucher: 'RM 2,490' }, { size: 'Queen', price: 'no price, not sold' }]);
+    expect(inLeather.sizes).toEqual([{ size: 'King', price: 'RM 4,590', price_with_a_pwp_voucher: 'RM 2,490' }, { size: 'Queen', price: 'no price, not sold' }, { size: 'Super King', price: 'no price, not sold' }]);
     expect((await boss.look('product_details', { product: 'AKKA-FIRM' })).comes_with_free).toContain('2 × Contour pillow');
     expect((await boss.look('product_details', { product: 'Sofa X' })).refused).toMatch(/No product in the Catalog matches/);
+  });
+
+  it('sells the 200 × 200 at its own price', async () => {
+    const boss = await app('boss');
+    const { items } = await boss.look('price_check', { items: [{ product: 'AKKA-FIRM', size: 'Super King' }, { product: 'ARIA', size: 'Super King', fabric: 'BF' }] });
+    expect(items).toContain('1 × AKKA-FIRM, Super King: RM 4,990');
+    expect(items.some((x: string) => x.startsWith('1 × ARIA, Super King') && x.endsWith('RM 3,990'))).toBe(true);
   });
 
   it('works out a basket as the tablet does: gifts, vouchers earned and used, delivery', async () => {

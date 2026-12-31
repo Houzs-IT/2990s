@@ -110,10 +110,10 @@ const isOn = (o: { active?: boolean }): boolean => o.active !== false;
 
 /* ── sizes: a mattress or a bedframe ──────────────────────────────────────── */
 
-/** Maps mfg_products.size_code → size_library.id. Only the 4 standard bed sizes can be
- *  ordered on the tablet; SK/SP/7FT etc. are ignored until size_library is extended. */
+/** Maps mfg_products.size_code → size_library.id: the bed sizes that can be ordered. SK, the
+ *  200 × 200, since 2027-01-01 (owner). SP and any other code are ignored. */
 export const MFG_SIZE_CODE_TO_LIB: Record<string, string> = {
-  K: 'king', Q: 'queen', S: 'single', SS: 'super-single',
+  K: 'king', Q: 'queen', S: 'single', SS: 'super-single', SK: 'super-king',
 };
 const SIZE_ID_TO_MFG: Record<string, string> = Object.fromEntries(Object.entries(MFG_SIZE_CODE_TO_LIB).map(([code, id]) => [id, code]));
 /** size_library.id → mfg size_code (UPPERCASE). The booked SKU's size_code equals this. */

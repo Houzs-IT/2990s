@@ -12,7 +12,7 @@ import {
 } from '@2990s/shared/pos/rule-targets';
 import { z } from 'zod';
 import { pwpRules, type PwpRule } from './basket';
-import { comboRows, rowsOf, type ComboWire } from './catalogue';
+import { BED_SIZES, comboRows, rowsOf, type ComboWire } from './catalogue';
 import { modulesIn } from './layout';
 import { MAINTAIN, Refusal, anyone, but, change, changed, filled, mustChange, name, onOff, opensMaintain, pick, read, same, words, type Kit, type Line, type Tool } from './kit';
 import { comboCalled, onlyWith, pickModel, productModels, readTargets, sayTargets, targetArg, type Model } from './targets';
@@ -27,9 +27,8 @@ const sayCombo = (c: ComboWire): string => { const called = comboCalled(c); retu
 
 const KIND = { PWP: 'pwp', Promo: 'promo' } as const;
 const CATEGORY = { Sofa: 'SOFA', Mattress: 'MATTRESS', Bedframe: 'BEDFRAME' } as const satisfies Record<string, PwpCategory>;
-const SIZES = ['King', 'Queen', 'Single', 'Super Single'] as const;
-const sizesArg = z.array(z.enum(SIZES)).min(1).max(4).optional();
-const codeOf = (size: (typeof SIZES)[number]): string => [...POS_PICKABLE_SIZE_CODES].find((c) => sizeLabel(c) === size)!;
+const sizesArg = z.array(z.enum(BED_SIZES)).min(1).max(BED_SIZES.length).optional();
+const codeOf = (size: (typeof BED_SIZES)[number]): string => [...POS_PICKABLE_SIZE_CODES].find((c) => sizeLabel(c) === size)!;
 const side = {
   category: z.enum(['Sofa', 'Mattress', 'Bedframe']), products: z.array(name('A product, by its name or code')).min(1).max(100).optional().describe('Only these. Leave out for any mattress or bedframe'),
   sizes: sizesArg.describe('Mattress and bedframe: only these sizes'),

@@ -515,13 +515,6 @@ const buildVariants = (config: CartConfig): Record<string, unknown> | null => {
   return null;
 };
 
-/** Map a size-library id (mattress/bedframe picker vocab) → mfg size_code.
- *  Inverse of MFG_SIZE_CODE_TO_LIB in queries.ts. Only the 4 standard sizes
- *  are pickable in POS, so this covers every cart-line sizeId. */
-const SIZE_LIB_TO_MFG: Record<string, string> = {
-  king: 'K', queen: 'Q', single: 'S', 'super-single': 'SS',
-};
-
 interface MfgCodeRow {
   id: string;
   code: string;
@@ -563,7 +556,7 @@ const resolveSizeSibling = (
 ): SiblingSku | undefined => {
   const sizeId = config.kind === 'size' || config.kind === 'bedframe' ? config.sizeId : null;
   if (!sizeId || !baseRow.model_id) return undefined;
-  const want = SIZE_LIB_TO_MFG[sizeId];
+  const want = sizeIdToMfgCode(sizeId);
   if (!want) return undefined;
   return siblings.find((s) => (s.size_code ?? '').toUpperCase() === want);
 };

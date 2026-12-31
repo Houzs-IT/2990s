@@ -59,7 +59,7 @@ async function world(k: Kit): Promise<World> {
 const several = () => z.array(z.string().trim().min(1).max(200)).max(200).optional();
 const list = (about: string) => several().describe(about);
 const sets = {
-  sizes: list('Mattress or bedframe: King, Queen, Single, Super Single. Sofa: seat sizes, e.g. "28"'), compartments: list('Sofa: by code, e.g. "1A(LHF)"'), leg_heights: list('Sofa and bedframe'), mattress_gaps: list('Bedframe'), divan_heights: list('Bedframe'),
+  sizes: list('Mattress or bedframe: King, Queen, Single, Super Single, Super King. Sofa: seat sizes, e.g. "28"'), compartments: list('Sofa: by code, e.g. "1A(LHF)"'), leg_heights: list('Sofa and bedframe'), mattress_gaps: list('Bedframe'), divan_heights: list('Bedframe'),
   special_add_ons: list('By name'), fabrics: list('Whole fabric series, e.g. "EMBRACE"'), colours: list('Single colours, by code or name'), sofa_accessories: list('Sofa: the cushions, pillows and arms it offers'),
   needed_to_order: list('Sofa: the kinds every one must carry before it can be ordered: Arm rest, Back cushion, Back support, Lumbar pillow'),
 };

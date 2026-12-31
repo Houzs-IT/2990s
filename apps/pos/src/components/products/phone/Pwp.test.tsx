@@ -117,7 +117,9 @@ describe('Free gifts', () => {
   it('says what one mattress gets, and keeps each size its own protector', async () => {
     const [k, q, pillow] = fixtures.modelGifts[0]!.gifts;
     await akka();
-    expect(screen.getByText('2 pillows, 1 protector')).toBeInTheDocument();
+    // No protector is made for the 200 × 200, so it is said apart.
+    expect(screen.getByText(/2 pillows, 1 protector$/)).toBeInTheDocument();
+    expect(screen.getByText(/2 pillows$/)).toBeInTheDocument();
     const king = screen.getByRole('region', { name: 'King' });
     expect(within(king).getByText('Sleep essentials')).toBeInTheDocument();
     await tap('More, King waterproof mattress protector', within(king));

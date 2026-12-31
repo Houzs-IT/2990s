@@ -31,7 +31,7 @@ import { isMixed, sofaCodes, sofaSeatText } from '@2990s/shared/pos/sofa-mixed-s
 import { priceSofaQuickPickLayout, resizeModules, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
 import { sofaBuildCompartments, specialSelSurchargeRM, specialSelsSurcharge, type SpecialSel } from '@2990s/shared/pos/special-addons';
 import { z } from 'zod';
-import { SIZE_NAME, fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, type Card, type Fabric, type Product } from './catalogue';
+import { BED_SIZES, SIZE_NAME, fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, type Card, type Fabric, type Product } from './catalogue';
 import { Refusal, name, pick, rm, same, words, type Kit } from './kit';
 import { TURNS, flip, forward, labelOf, modulesIn, newId, standing, turnedArg, ways, type End } from './layout';
 
@@ -46,7 +46,7 @@ export const itemShape = {
   seat_sizes: z.array(words(20)).min(2).max(12).optional().describe('Sofa that can mix seat sizes, instead of seat_size: the size of each compartment from the left end to the right, e.g. ["36", "32"]'),
   sofa_accessories: z.array(z.object({ name: name('Its name or code'), quantity: z.number().int().min(1).max(30) }).strict()).max(12).optional()
     .describe('Sofa: how many cushions, pillows, back supports and extra arms are on it in all'),
-  size: z.enum(['King', 'Queen', 'Single', 'Super Single']).optional().describe('Mattress and bedframe'),
+  size: z.enum(BED_SIZES).optional().describe('Mattress and bedframe'),
   fabric: words(120, 'The fabric series, e.g. "EMBRACE". Leave out to confirm it later').optional(),
   colour: words(120, 'The colour, by its code or name. Leave out to confirm it later (KIV)').optional(),
   leg_height: words(40, 'Sofa and bedframe').optional(), gap: words(40, 'Bedframe: the mattress gap').optional(), divan_height: words(40, 'Bedframe').optional(),

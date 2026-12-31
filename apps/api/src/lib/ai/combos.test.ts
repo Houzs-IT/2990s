@@ -279,7 +279,7 @@ describe('delivery fees', () => {
     expect(lastWrite()).toMatchObject({ method: 'DELETE', path: '/delivery-fees/special/rule-1' });
 
     const no = (product: object) => boss.refused('set_delivery_rule', { products: [product], fee_rm: 1, with_an_earlier_order_rm: 1 });
-    expect(await no({ product: 'AKKA-FIRM', sizes: ['Single'] })).toBe('AKKA-FIRM does not come in Single. It comes in Queen, King.');
+    expect(await no({ product: 'AKKA-FIRM', sizes: ['Single'] })).toBe('AKKA-FIRM does not come in Single. It comes in Queen, King, Super King.');
     expect(await no({ product: 'BOOQIT', sizes: ['King'] })).toMatch(/BOOQIT is not chosen by size/);
     expect(await no({ product: 'ARIA', combos: ['x'] })).toMatch(/is not a sofa/);
     expect(await no({ product: 'BOOQIT', combos: ['x'], compartments: ['CNR'] })).toMatch(/one way only/);

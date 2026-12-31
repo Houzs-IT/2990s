@@ -9,7 +9,7 @@ import {
   ACCESSORY_COMBO_TARGET_NOTICE, combosOfModel, finalizeRuleTargets, modelCompartments, modelSizeCodes, ruleModelLabel, sizeLabel, supportsModuleOnlyComboTarget, type RuleModel,
 } from '@2990s/shared/pos/rule-targets';
 import { z } from 'zod';
-import { comboRows, type ComboWire } from './catalogue';
+import { BED_SIZES, comboRows, type ComboWire } from './catalogue';
 import { modulesIn } from './layout';
 import { Refusal, name, pick, same, type Kit } from './kit';
 
@@ -40,7 +40,7 @@ export const onlyWith = (c: TargetRefinement | null | undefined, combo: (id: str
 
 export const targetArg = z.object({
   product: name('The product, by its name or code'),
-  sizes: z.array(z.enum(['King', 'Queen', 'Single', 'Super Single'])).min(1).max(4).optional().describe('Mattress and bedframe: only these sizes. Every size if left out'),
+  sizes: z.array(z.enum(BED_SIZES)).min(1).max(BED_SIZES.length).optional().describe('Mattress and bedframe: only these sizes. Every size if left out'),
   combos: z.array(name('A combo, by its name')).min(1).max(30).optional().describe('Sofa: only these combos of it'),
   compartments: z.array(name('A compartment, e.g. CNR', 40)).min(1).max(30).optional().describe('Sofa: only one built with any of these compartments'),
 }).strict();
