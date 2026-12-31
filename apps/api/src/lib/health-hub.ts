@@ -18,7 +18,7 @@
  *
  * Rename a key and its signal silently goes back to "not watched" — the hub says
  * nothing, the card just empties. A check sent with status "off" watches nothing
- * either, which is how db_size is sent: see CAPACITY below.
+ * either.
  *
  * Two rules this file exists to keep:
  *  - NOTHING PERSONAL EVER LEAVES. Counts, times and fixed sentences only — no
@@ -70,6 +70,7 @@ export interface HealthFacts {
   slipFailures24h: number | null;
   /** Payment slip uploads abandoned and cleared by the reaper — routine, not a fault. */
   slipsExpired24h: number | null;
+  capacity: CapacityFacts | null;
   problems: HealthProblem[];
 }
 
@@ -85,15 +86,44 @@ const TIMEOUT_MS = 10_000;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * CAPACITY. The database size cannot be read from here. This Worker reaches Supabase
- * only through PostgREST (service role key, @supabase/supabase-js) which exposes no
- * size function, and none of the 130-odd migrations in packages/db defines an RPC that
- * returns one. A number invented from row counts would not be a size, so the check is
- * sent switched off with the reason on it: the hub then shows capacity as not watched
- * rather than as healthy, which is the true state.
+ * CAPACITY. PostgREST has no size function, so the figures come from one RPC,
+ * public.hub_database_capacity() (packages/db/migrations/0240): database size, and
+ * connections open against max_connections. Until that migration is applied, or when
+ * the call fails, the check is sent switched off with the reason on it: the hub then
+ * shows capacity as not watched, which is the true state.
+ *
+ * The value stays "N.NN GB": the hub reads that shape and warns by its own size rule.
  */
-const DB_SIZE_OFF =
-  'Database size is not measured. This API reaches Supabase through PostgREST, which has no size function, so nothing here can read it.';
+const DB_SIZE_OFF = 'The database size could not be read this time.';
+const GB = 1024 ** 3;
+/** Three quarters of the 8 GB of disk in the Supabase plan, the same line the hub draws. */
+const SIZE_WARNING_GB = 6;
+/** Past this share of max_connections new requests are close to being refused. */
+const CONNECTIONS_WARNING = 0.8;
+
+export interface CapacityFacts {
+  sizeBytes: number;
+  connections: number;
+  maxConnections: number;
+}
+
+function capacityCheck(c: CapacityFacts | null): HealthCheck {
+  const base = { key: 'db_size', label: 'Database size' };
+  if (!c) return { ...base, value: '—', status: 'off', summary: DB_SIZE_OFF };
+  const full = c.sizeBytes / GB >= SIZE_WARNING_GB;
+  const busy = c.connections >= c.maxConnections * CONNECTIONS_WARNING;
+  const inUse = `${c.connections} of ${c.maxConnections} database connections open`;
+  return {
+    ...base,
+    value: `${(c.sizeBytes / GB).toFixed(2)} GB`,
+    status: full || busy ? 'warning' : 'ok',
+    summary: busy
+      ? `Nearly out of database connections: ${inUse}.`
+      : full
+        ? `The database is getting full. It warns from ${SIZE_WARNING_GB} GB. ${inUse}.`
+        : `${inUse}.`,
+  };
+}
 
 /** A recorded fault in plain words. Fixed sentences only — a row's own text is never sent. */
 const PROBLEM: Record<string, string> = {
@@ -179,13 +209,7 @@ export function buildHealthReport(facts: HealthFacts): HealthReport {
           }`,
         };
 
-  const capacity: HealthCheck = {
-    key: 'db_size',
-    label: 'Database size',
-    value: '—',
-    status: 'off',
-    summary: DB_SIZE_OFF,
-  };
+  const capacity = capacityCheck(facts.capacity);
 
   const counts: Record<string, number> = {};
   if (facts.orders24h !== null) counts.orders_24h = facts.orders24h;
@@ -208,6 +232,7 @@ export function buildHealthReport(facts: HealthFacts): HealthReport {
 /** A Supabase client, named loosely on purpose: the Worker builds it, the tests mock it. */
 type Db = {
   from: (table: string) => any;
+  rpc: (fn: string) => any;
 };
 
 /** One measurement, or null when it could not be taken. A sick database must not hide the rest. */
@@ -218,6 +243,21 @@ async function tryCount(db: Db, table: string, since: string): Promise<number | 
       .select('*', { count: 'exact', head: true })
       .gte('created_at', since);
     return error ? null : (count ?? 0);
+  } catch {
+    return null;
+  }
+}
+
+async function tryCapacity(db: Db): Promise<CapacityFacts | null> {
+  try {
+    const { data, error } = await db.rpc('hub_database_capacity');
+    const facts = {
+      sizeBytes: Number(data?.size_bytes),
+      connections: Number(data?.connections),
+      maxConnections: Number(data?.max_connections),
+    };
+    // An answer that is missing a figure is no answer, never a zero.
+    return !error && facts.sizeBytes > 0 && facts.connections > 0 && facts.maxConnections > 0 ? facts : null;
   } catch {
     return null;
   }
@@ -241,9 +281,10 @@ export async function measureHealth(db: Db, now = new Date()): Promise<HealthRep
     }
   })();
 
-  const [orders24h, salesOrders24h] = await Promise.all([
+  const [orders24h, salesOrders24h, capacity] = await Promise.all([
     tryCount(db, 'orders', since),
     tryCount(db, 'mfg_sales_orders', since),
+    tryCapacity(db),
   ]);
 
   // `pending_slip_uploads` is the only table in this database that records a fault.
@@ -276,6 +317,7 @@ export async function measureHealth(db: Db, now = new Date()): Promise<HealthRep
     salesOrders24h,
     slipFailures24h: faults ? faults.length : null,
     slipsExpired24h: slips ? slips.length - (faults?.length ?? 0) : null,
+    capacity,
     problems: (faults ?? []).slice(0, MAX_PROBLEMS).map((r) => ({
       at: r.created_at,
       // Fixed sentences, and a place that names no staff member, showroom or order.

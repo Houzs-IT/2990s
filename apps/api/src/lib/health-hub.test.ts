@@ -16,6 +16,7 @@ const facts = (over: Partial<HealthFacts> = {}): HealthFacts => ({
   salesOrders24h: 1,
   slipFailures24h: 0,
   slipsExpired24h: 2,
+  capacity: { sizeBytes: 0.5 * 1024 ** 3, connections: 12, maxConnections: 60 },
   problems: [],
   ...over,
 });
@@ -40,10 +41,25 @@ describe('buildHealthReport — the keys the hub reads the signals from', () => 
     expect(keys.some((k) => /speed|latency|slow/.test(k))).toBe(true); // speed
   });
 
-  it('sends the capacity check switched off, with the reason, because the size cannot be read', () => {
+  it('states the database size and the connections against the limit', () => {
     const size = byKey(buildHealthReport(facts()), 'db_size');
+    expect(size).toMatchObject({ value: '0.50 GB', status: 'ok', summary: '12 of 60 database connections open.' });
+  });
+
+  it('warns when the database is large or the connections are nearly all taken', () => {
+    const large = facts({ capacity: { sizeBytes: 6 * 1024 ** 3, connections: 12, maxConnections: 60 } });
+    expect(byKey(buildHealthReport(large), 'db_size').status).toBe('warning');
+    const busy = facts({ capacity: { sizeBytes: 1024 ** 3, connections: 48, maxConnections: 60 } });
+    expect(byKey(buildHealthReport(busy), 'db_size')).toMatchObject({
+      status: 'warning',
+      summary: 'Nearly out of database connections: 48 of 60 database connections open.',
+    });
+  });
+
+  it('sends capacity switched off, with the reason, when the size cannot be read', () => {
+    const size = byKey(buildHealthReport(facts({ capacity: null })), 'db_size');
     expect(size.status).toBe('off');
-    expect(size.summary).toMatch(/not measured/i);
+    expect(size.summary).toMatch(/could not be read/i);
   });
 
   it('a check that could not be measured is sent off, not as zero', () => {
@@ -103,7 +119,7 @@ describe('buildHealthReport — critical pages IT, so only a broken database may
 const watched = () => {
   const sent = vi.fn(async () => new Response('{}', { status: 200 }));
   vi.stubGlobal('fetch', sent);
-  return { sent, db: { from: vi.fn() } };
+  return { sent, db: { from: vi.fn(), rpc: vi.fn() } };
 };
 
 describe('sendHealthReport — nothing is sent, and nothing measured, without the key', () => {
@@ -148,6 +164,8 @@ describe('sendHealthReport — nothing is sent, and nothing measured, without th
 /** A Supabase client that answers every measurement, as PostgREST would. */
 function fakeDb(rows: { error_msg: string | null; created_at: string }[] = []) {
   return {
+    rpc: () =>
+      Promise.resolve({ data: { size_bytes: 1024 ** 3, connections: 9, max_connections: 60 }, error: null }),
     from: (table: string) => {
       if (table === 'showrooms') {
         return { select: () => ({ limit: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) };
@@ -226,6 +244,8 @@ describe('sendHealthReport — what goes over the wire', () => {
 
   it('an unreadable measurement does not hide the rest', async () => {
     const db = {
+      // What PostgREST answers before migration 0240 is applied.
+      rpc: () => Promise.resolve({ data: null, error: { code: 'PGRST202' } }),
       from: (table: string) => {
         if (table === 'showrooms') {
           return { select: () => ({ limit: () => Promise.resolve({ data: [], error: null }) }) };
@@ -246,5 +266,11 @@ describe('sendHealthReport — what goes over the wire', () => {
     expect(report.db.ok).toBe(true);
     expect(byKey(report, 'requests_24h').value).toBe('10');
     expect(byKey(report, 'errors_24h').status).toBe('off');
+    expect(byKey(report, 'db_size').status).toBe('off');
+  });
+
+  it('reads the size through the database function', async () => {
+    const report = await measureHealth(fakeDb());
+    expect(byKey(report, 'db_size')).toMatchObject({ value: '1.00 GB', status: 'ok' });
   });
 });
