@@ -1026,6 +1026,28 @@ be ordered as built.
   switch to find for another sofa.
 - On a Model's own card only; ⋯ › Edit several models keeps it as each Model has it.
 
+## Modular › "Mix seat sizes" — one sofa in several seat sizes (2026-12-31)
+
+Owner 2026-12-31: 8213 as `1B(LHF)` 36" with `L(RHF)` 32", the big cushion (BC08) on the 36"
+seat and the small one (BC07) on the 32", and a combo priced for that mix. Modular › a sofa
+Model › **Mix seat sizes**, under Complete without arms. Rules: `packages/shared/src/pos/sofa-mixed-sizes.ts`.
+
+- 🔑 **Houzs needs `docs/houzs-mixed-seat-sizes.patch` BEFORE anyone switches it on.** Houzs
+  re-prices every order with its own engine. One that does not know mixing refuses the order; it
+  never books it in one size.
+- Stored as `allowed_options.mixed_seat_sizes = true`, and `sofa_accessory_sizes` = the seat sizes
+  a ticked accessory is for, by accessory Model id (absent = every one). Arm rests go on any seat.
+- 🔑 **A module of another size than its sofa's carries it as `Cell.depth`** (`cellDepth`). It is
+  priced at that size, and one with no price there cannot be added. The sofa's own size then reads
+  `36" + 32"`: never use that text to look a price up. On the order each compartment's row has its own
+  `seatHeight`.
+- 🔑 **A combo keeps a mix in the same price list as its heights**, under one size a slot in the slots'
+  STORED order: `36_32` (`mixedSizeKey`, `storedSizeKey`). A mix with no price of its own is no set: its
+  modules sell at their own prices.
+- The canonical auto-convert leaves a mixed sofa as it was laid out, and a preset bundle never prices one.
+- Changing a module's size takes off the cushions that do not go on it.
+- On a Model's own card only; ⋯ › Edit several models keeps it as each Model has it.
+
 ## Sofa Accessories — pieces on the Custom build (2026-10-16)
 
 **2026-10-30 — inclusive POS combos and saved Quick Picks.** A Combo may now

@@ -3,9 +3,9 @@
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, buildComboLabel, comboSlotsKey, findDuplicateCombo, maintValues, mirrorModules, normalizeCompartmentCode, type SofaPriceTier,
+  ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, buildComboLabel, comboSlotsKey, findDuplicateCombo, maintValues, mirrorModules, mixedSizeKey, normalizeCompartmentCode, type SofaPriceTier,
 } from '@2990s/shared';
-import { byHeight, eitherWayRound, hasPrice, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
+import { byHeight, eitherWayRound, hasPrice, mixedLabel, storedSizeKey, type HeightPrices } from '@2990s/shared/pos/sofa-combo-rule';
 import { useMaintenanceConfig } from '../../../lib/products/mfg-products-queries';
 import { seatLabel } from '../../../lib/products/seat-sizes';
 import { moduleCodeOf } from '../../../lib/products/sku-prices';
@@ -13,6 +13,7 @@ import { fetchComboVersions, useCreateSofaCombo, type SofaComboRule } from '../.
 import { sofaModuleCharges } from '../../../lib/products/sofa-tier-charges';
 import { serverWords } from '../../../lib/server-words';
 import { comboAccessoryChoices, fmtAccessoryPrice, isPriced, listAnd } from '../../../lib/sofa-accessories';
+import { readMixedSizes } from '../../../lib/sofa-mixed-sizes';
 import { splitHand, type Hand } from '../../../lib/sofa-module-words';
 import { comboTierPricesToSave, SOFA_TIER_NAME, SOFA_TIER_SHORT } from '../../../lib/sofa-price-tiers';
 import { shortDay } from '../../phone/days';
@@ -54,6 +55,8 @@ export function ComboNew({ sofa, onSaved, onClose }: {
   const [mirror, setMirror] = useState(true);
   const [qty, setQty] = useState<Record<string, number>>({});
   const [pricing, setPricing] = useState(false);
+  const [mix, setMix] = useState<string[]>([]);
+  const [mixed, setMixed] = useState<{ of: string; keys: string[] }>({ of: '', keys: [] });
   const [grid, setGrid] = useState<Grid>({});
   const [day, setDay] = useState(() => startDays().today);
   const [saving, setSaving] = useState(false);
@@ -85,6 +88,13 @@ export function ComboNew({ sofa, onSaved, onClose }: {
   const unpriced = pieces.filter((c) => !isPriced(c));
   const name = [comboWords(modules), sofa.accessoryText(accessories, 'name')].filter(Boolean).join(' + ');
   const things = accessories.length ? 'Its pieces' : 'Modules';
+  // Modular › Mix seat sizes: a price for one size a slot. Mixes are for these very modules.
+  const slotsNow = JSON.stringify(slots);
+  const mixes = mixed.of === slotsNow ? mixed.keys : [];
+  const canMix = slots.length > 1 && sizes.length > 1 && readMixedSizes(product.model?.allowed_options);
+  const mixOf = slots.map((_, i) => mix[i] ?? sizes[0]!);
+  const heights = [...sizes, ...mixes];
+  const pricesOf = (t: SofaPriceTier): HeightPrices => Object.fromEntries(Object.entries(grid[t] ?? {}).filter(([h]) => heights.includes(h)));
   const partsSen = (height: string, tier: SofaPriceTier) => sofa.partsSen({ baseModel, modules: slots, accessories }, height, tier);
 
   const add = (kind: Kind, n: number) => setChosen((now) => {
@@ -108,8 +118,9 @@ export function ComboNew({ sofa, onSaved, onClose }: {
     return same && `A combo for these modules${accessories.length ? ' and sofa accessories' : ''} already exists on ${product.name}: ${nameOf(same)}. Change its prices instead of adding it again.`;
   };
 
-  const tiers = SOFA_PRICE_TIERS.filter((t) => hasPrice(grid[t]));
-  const count = tiers.flatMap((t) => Object.values(grid[t]!).filter((sen) => sen !== null)).length;
+  const tiers = SOFA_PRICE_TIERS.filter((t) => hasPrice(pricesOf(t)));
+  const count = tiers.flatMap((t) => Object.values(pricesOf(t)).filter((sen) => sen !== null)).length;
+  const saved = (t: SofaPriceTier): HeightPrices => Object.fromEntries(Object.entries(pricesOf(t)).map(([h, sen]) => [storedSizeKey(modules, h), sen]));
   const save = async () => {
     setSaving(true);
     setProblem(null);
@@ -117,8 +128,8 @@ export function ComboNew({ sofa, onSaved, onClose }: {
       const again = twin();
       if (again) throw new Error(again);
       // One that waits for its day is in no list, so ask for this very set.
-      const saved = (await fetchComboVersions({ baseModel, modules, accessories, tier: ORDINARY_SOFA_TIER, customerId: null })).find((v) => !v.deletedAt);
-      if (saved) throw new Error(saved.effectiveFrom > startDays().today ? `This combo is saved already. It starts on ${shortDay(saved.effectiveFrom)} and shows here from that day.` : `This combo is saved already: ${nameOf(saved)}.`);
+      const kept = (await fetchComboVersions({ baseModel, modules, accessories, tier: ORDINARY_SOFA_TIER, customerId: null })).find((v) => !v.deletedAt);
+      if (kept) throw new Error(kept.effectiveFrom > startDays().today ? `This combo is saved already. It starts on ${shortDay(kept.effectiveFrom)} and shows here from that day.` : `This combo is saved already: ${nameOf(kept)}.`);
       const pieceCodes = sofa.accessoryText(accessories);
       await create.mutateAsync({
         baseModel,
@@ -126,8 +137,8 @@ export function ComboNew({ sofa, onSaved, onClose }: {
         ...(accessories.length ? { accessories } : {}),
         tier: ORDINARY_SOFA_TIER,
         customerId: null,
-        sellingPricesByHeight: grid[ORDINARY_SOFA_TIER] ?? {},
-        tierPrices: comboTierPricesToSave(Object.fromEntries(tiers.map((t) => [t, { sellingPricesByHeight: grid[t]!, pwpPricesByHeight: {} }])), ORDINARY_SOFA_TIER),
+        sellingPricesByHeight: saved(ORDINARY_SOFA_TIER),
+        tierPrices: comboTierPricesToSave(Object.fromEntries(tiers.map((t) => [t, { sellingPricesByHeight: saved(t), pwpPricesByHeight: {} }])), ORDINARY_SOFA_TIER),
         // The PWP picker and Sales analysis know a combo by its label, so one with
         // accessories is never left to be named after its modules alone.
         label: pieceCodes ? `${buildComboLabel(modules)} + ${pieceCodes}` : null,
@@ -228,11 +239,11 @@ export function ComboNew({ sofa, onSaved, onClose }: {
       )}
     >
       <p className={styles.note}>Blank = not sold as a set in those fabrics.</p>
-      {sizes.map((h) => {
+      {heights.map((h) => {
         const parts = partsSen(h, ORDINARY_SOFA_TIER);
         return (
           <div key={h} className={styles.seat}>
-            <h3>Seat {seatLabel(h)}{parts !== null && <small>{things} add up to {writeRm(parts)}</small>}</h3>
+            <h3>{mixedLabel(modules, h)?.replace(/"/g, '″') ?? `Seat ${seatLabel(h)}`}{parts !== null && <small>{things} add up to {writeRm(parts)}</small>}</h3>
             <div className={styles.cells}>
               {SOFA_PRICE_TIERS.map((t) => {
                 const sen = grid[t]?.[h] ?? null;
@@ -256,8 +267,34 @@ export function ComboNew({ sofa, onSaved, onClose }: {
       })}
       {rest.length > 0 && firstRow.some(([, sen]) => sen !== null) && (
         <div className={styles.copy}>
-          <PhoneButton look="line" onClick={() => setGrid(Object.fromEntries(firstRow.map(([t, sen]) => [t, Object.fromEntries(sizes.map((h) => [h, sen]))])))}>Copy {seatLabel(first)} to every seat</PhoneButton>
+          <PhoneButton look="line" onClick={() => setGrid(Object.fromEntries(firstRow.map(([t, sen]) => [t, { ...grid[t], ...Object.fromEntries(sizes.map((h) => [h, sen])) }])))}>Copy {seatLabel(first)} to every seat</PhoneButton>
         </div>
+      )}
+      {canMix && (
+        <>
+          <div className={styles.pieces}><ListTitle>Mix seat sizes</ListTitle></div>
+          {slots.map((slot, i) => (
+            <div key={i} className={styles.hand}>
+              <p className={styles.note}>{slot[0]}</p>
+              <Segment
+                tall
+                label={`Seat size of ${slot[0]}`}
+                value={mixOf[i]!}
+                onChange={(to) => setMix(mixOf.map((s, j) => (j === i ? to : s)))}
+                options={sizes.map((s) => ({ value: s, label: seatLabel(s) }))}
+              />
+            </div>
+          ))}
+          <div className={styles.copy}>
+            <PhoneButton
+              look="line"
+              disabled={new Set(mixOf).size < 2 || mixes.includes(mixedSizeKey(mixOf))}
+              onClick={() => setMixed({ of: slotsNow, keys: [...mixes, mixedSizeKey(mixOf)] })}
+            >
+              Add this mix
+            </PhoneButton>
+          </div>
+        </>
       )}
     </Window>
   );

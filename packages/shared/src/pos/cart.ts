@@ -4,8 +4,9 @@
 // lines in state/cart.ts; ./so-items.ts turns them into the items of a Sales Order.
 // ----------------------------------------------------------------------------
 
-import { buildVariantSummary, orderSofaCellsLeftToRight, summarizeSofaCells, type Cell, type Depth } from '../index';
+import { buildVariantSummary, summarizeSofaCells, type Cell, type Depth } from '../index';
 import type { AccessoryLine, PlacedAccessory } from './sofa-accessories';
+import { sofaCodes, sofaSeatText } from './sofa-mixed-sizes';
 
 /**
  * Cart line snapshot. The `total` field is what we display in the cart and
@@ -419,7 +420,7 @@ export const cartSummary = (config: CartConfig): string => {
     fabricCode: colour ? [fabric, colour].filter(Boolean).join(' / ') : undefined,
     fabricLabel: fabric || undefined,
     // "Flat" and "DEFAULT" are not inches.
-    seatHeight: config.depth && (/^\d/.test(config.depth) ? `${config.depth}"` : config.depth),
+    seatHeight: config.depth && sofaSeatText(config.cells, config.depth),
     sofaLegHeight: config.sofaLegHeight,
     specials,
     specialChoices,
@@ -459,9 +460,7 @@ export const cartLineTitle = (
     // Left-to-right WALK (Loo 2026-06-12), not a raw (x, y) sort — an
     // L-build reads chaise first, then the corner, then across to the
     // right arm, matching the SO line description + print surfaces.
-    const codes = orderSofaCellsLeftToRight(config.cells, config.depth ?? '24')
-      .map((c) => c.moduleId)
-      .filter(Boolean);
+    const codes = sofaCodes(config.cells, config.depth ?? '24');
     if (codes.length > 0) return `${modelName} · ${codes.join(' + ')}`;
   }
   return modelName;

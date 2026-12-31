@@ -28,6 +28,7 @@ import {
   readSofaAccessoryIds, type SofaAccessoryPlacement, type SofaAccessoryRole,
 } from '@2990s/shared/pos/sofa-accessories';
 import { readArmsOptional, writeArmsOptional } from '@2990s/shared/pos/sofa-arms-optional';
+import { readAccessorySizes, readMixedSizes, seatSizeText, writeAccessorySizes, writeMixedSizes } from '@2990s/shared/pos/sofa-mixed-sizes';
 import { z } from 'zod';
 import { SIZE_NAME, fabrics, maintenance, seriesOf, specialAddons, type Series } from './catalogue';
 import { modulesIn } from './layout';
@@ -140,6 +141,13 @@ const ticked = (o: AllowedOptions, set: ListedSet): string[] => { const v = (o a
 
 /** Where an accessory goes on a sofa: its own setting, or what its name says. */
 const placementOf = (m: Model, o: AllowedOptions): SofaAccessoryPlacement => readAccessoryPlacement(o) ?? { role: guessAccessoryRole(m.name, m.model_code) };
+const accessoryName = (w: World, id: string): string => w.accessories.find((m) => m.id === id)?.name ?? 'an accessory that is gone';
+/** The seat sizes each accessory of a sofa is for, where that changes. */
+const seatLines = (w: World, before: AllowedOptions, after: AllowedOptions): Line[] => {
+  const [was, now] = [readAccessorySizes(before), readAccessorySizes(after)];
+  const said = (list?: string[]): string => list?.map(seatSizeText).join(', ') ?? 'Every seat size';
+  return [...new Set([...Object.keys(was), ...Object.keys(now)])].map((id) => ({ what: `${accessoryName(w, id)} on seats of`, from: said(was[id]), to: said(now[id]) }));
+};
 const placeWords = (p: SofaAccessoryPlacement): string => `${SOFA_ACCESSORY_ROLE_LABEL[p.role]}${p.role === 'arm' ? `, ${p.armWidthCm ?? DEFAULT_ARM_WIDTH_CM} cm wide` : ''}`;
 const neededOf = (w: World, o: AllowedOptions): SofaAccessoryRole[] => readSofaAccessoriesNeeded(o, bulkOffered(readSofaAccessoryIds(o), w.ctx));
 
@@ -165,10 +173,10 @@ function linesOf(w: World, works: Work[]): Line[] {
     return said.length > 100 ? { what: x.called, from: `${was}: ${said}`, to: onOff(x.on) } : { what: `${x.called} ${said}`, from: was, to: onOff(x.on) };
   });
   const kinds = (o: AllowedOptions): string => neededOf(w, o).map((r) => NEEDED_KIND_LABEL[r]).join(', ');
-  const settings = works.flatMap(({ m, before, after, shown }) => {
+  const settings: Array<Line & { product: string }> = works.flatMap(({ m, before, after, shown }) => {
     const [sofa, accessory, onSofa] = [m.category === 'SOFA', m.category === 'FABRIC_ACCESSORY', readAccessoryOnSofa(after)];
     return changed([
-      ...(sofa ? [{ what: 'Needed to order', from: kinds(before), to: kinds(after) }, { what: 'Complete without arms', from: onOff(readArmsOptional(before)), to: onOff(readArmsOptional(after)) }] : []),
+      ...(sofa ? [{ what: 'Needed to order', from: kinds(before), to: kinds(after) }, { what: 'Complete without arms', from: onOff(readArmsOptional(before)), to: onOff(readArmsOptional(after)) }, { what: 'Mix seat sizes', from: onOff(readMixedSizes(before)), to: onOff(readMixedSizes(after)) }, ...seatLines(w, before, after)] : []),
       ...(accessory ? [{ what: 'On the sofa', from: onOff(readAccessoryOnSofa(before)), to: onOff(onSofa) }] : []),
       ...(accessory && onSofa ? [{ what: 'Where it goes', from: placeWords(placementOf(m, before)), to: placeWords(placementOf(m, after)) }] : []),
       ...(shown ? [{ what: 'Show in POS', from: onOff(shown.from), to: onOff(shown.to) }] : []),
@@ -354,7 +362,8 @@ export const OPTION_TOOLS: Tool[] = [
       return filled({
         product: m.name, code: m.model_code === m.name ? '' : m.model_code, category: productCategoryLabel(m.category), photo: m.photo_url ? 'Yes' : 'No',
         ...Object.fromEntries((takes.filter((s) => !['fabrics', 'colours', 'needed_to_order'].includes(s)) as ListedSet[]).map((s) => [s, split(s)])),
-        compartments_without_a_sku: missing, complete_without_arms: sofa ? onOff(readArmsOptional(o)) : '',
+        compartments_without_a_sku: missing, complete_without_arms: sofa ? onOff(readArmsOptional(o)) : '', mix_seat_sizes: sofa ? onOff(readMixedSizes(o)) : '',
+        accessories_for_some_seat_sizes: sofa ? Object.fromEntries(Object.entries(readAccessorySizes(o)).map(([id, list]) => [accessoryName(w, id), list.map(seatSizeText).join(', ')])) : '',
         needed_to_order: sofa && kinds.length ? { on: needed.map((r) => NEEDED_KIND_LABEL[r]), off: kinds.filter((r) => !needed.includes(r)).map((r) => NEEDED_KIND_LABEL[r]) } : '',
         fabrics: takes.includes('fabrics') ? w.series.map((s) => `${s.label}: ${s.colours.filter((c) => ticked(o, 'fabrics').includes(c.colour.colourId)).length} of ${s.colours.length} on`) : '',
         colours: one ? filled({ on: colour(true), off: colour(false) }) : '',
@@ -366,12 +375,14 @@ export const OPTION_TOOLS: Tool[] = [
   }),
   change({
     name: 'edit_product_options', title: 'Change products\' options', area: 'Product options', who: MAINTAIN, may: opensMaintain,
-    about: 'Turns sizes, compartments, leg heights, fabrics, add-ons and accessories on or off for one product or for many at once, as Modular does. Also Show in POS, Complete without arms, and how an accessory goes on a sofa.',
+    about: 'Turns sizes, compartments, leg heights, fabrics, add-ons and accessories on or off for one product or for many at once, as Modular does. Also Show in POS, Complete without arms, Mix seat sizes, and how an accessory goes on a sofa.',
     hint: `Look at product_options first. Only what is named changes; the rest stays as each product has it. "all" stands for the whole list. ${HINT_LISTS}`,
     args: {
       products: z.array(name('The product, by its name or code')).min(1).max(60).optional(), every_product_in: words(40, 'Instead of products: a whole category, e.g. Sofa').optional(), except: z.array(name('A product to leave out')).max(60).optional(),
       turn_on: z.object(sets).strict().optional(), turn_off: z.object(again).strict().optional(), show_in_pos: z.boolean().optional().describe('For a product sold in one form, such as an accessory: whether the tablet sells it'),
-      complete_without_arms: z.boolean().optional().describe('Sofa: true lets it be ordered without an arm at each end'), on_the_sofa: z.boolean().optional().describe('Sofa Accessory: false sells it on its own instead'),
+      complete_without_arms: z.boolean().optional().describe('Sofa: true lets it be ordered without an arm at each end'), mix_seat_sizes: z.boolean().optional().describe('Sofa: true lets one sofa have compartments of different seat sizes'),
+      accessory_seat_sizes: z.array(z.object({ accessory: name('A Sofa Accessory this sofa offers'), seat_sizes: z.array(words(20)).max(12).describe('Every size if empty') }).strict()).min(1).max(20).optional().describe('Sofa: the seat sizes a cushion is for, e.g. BC08 on 36 and BC07 on 32'),
+      on_the_sofa: z.boolean().optional().describe('Sofa Accessory: false sells it on its own instead'),
       goes: z.enum(SHARED_ROLES).optional().describe('Sofa Accessory: where on the sofa it goes'), arm_width_cm: z.number().int().min(5).max(60).optional().describe('Sofa Accessory that goes on as an arm'),
     },
     plan: async (k, q) => {
@@ -387,11 +398,12 @@ export const OPTION_TOOLS: Tool[] = [
       const asked = (Object.keys(sets) as SetName[]).filter((s) => on[s]?.length || off[s]?.length);
       const role = q.goes ? SOFA_ACCESSORY_ROLES.find((r) => SOFA_ACCESSORY_ROLE_LABEL[r] === q.goes)! : null;
       const placed = role !== null || q.arm_width_cm !== undefined;
-      if (!asked.length && !placed && q.show_in_pos === undefined && q.complete_without_arms === undefined && q.on_the_sofa === undefined) throw new Refusal('Say what to turn on or off.');
+      if (!asked.length && !placed && q.show_in_pos === undefined && q.complete_without_arms === undefined && q.mix_seat_sizes === undefined && !q.accessory_seat_sizes && q.on_the_sofa === undefined) throw new Refusal('Say what to turn on or off.');
       for (const m of chosen) {
         const no = asked.find((s) => !(TAKES[m.category] ?? []).includes(s));
         if (no) throw new Refusal(`${m.name} is ${a(m)}, so it has no ${plain(no)}.`);
         if (q.complete_without_arms !== undefined && m.category !== 'SOFA') throw new Refusal(`${m.name} is ${a(m)}. Only a sofa can be complete without arms.`);
+        if ((q.mix_seat_sizes !== undefined || q.accessory_seat_sizes) && m.category !== 'SOFA') throw new Refusal(`${m.name} is ${a(m)}. Only a sofa can mix seat sizes.`);
         if ((q.on_the_sofa !== undefined || placed) && m.category !== 'FABRIC_ACCESSORY') throw new Refusal(`${m.name} is ${a(m)}. Only a Sofa Accessory goes on a sofa.`);
         if (q.show_in_pos !== undefined && !isSingleSkuCategory(m.category)) throw new Refusal(`${m.name} is ${a(m)}, and has no Show in POS switch. Its sizes and compartments decide what the tablet sells.`);
       }
@@ -408,6 +420,14 @@ export const OPTION_TOOLS: Tool[] = [
         if (m.category === 'FABRIC_ACCESSORY' && onSofa && asked.length) throw new Refusal(`${m.name} goes on the sofa, so it comes in the sofa's colours. Only one that is sold on its own has colours to choose.`);
         if (q.show_in_pos !== undefined && view.shown === null) throw new Refusal(`${m.name} goes on the sofa, so it has no Show in POS switch: it is sold with each sofa that has it under sofa_accessories. To sell it by itself, set on_the_sofa to false.`);
         if (q.complete_without_arms !== undefined) after = writeArmsOptional(after, q.complete_without_arms);
+        if (q.mix_seat_sizes !== undefined) after = writeMixedSizes(after, q.mix_seat_sizes);
+        for (const x of q.accessory_seat_sizes ?? []) {
+          const mine = readSofaAccessoryIds(after).map((id) => ({ id, name: accessoryName(w, id), code: w.accessories.find((o) => o.id === id)?.model_code ?? '' }));
+          const piece = pick(mine, x.accessory, (o) => [o.name, o.code], `Sofa Accessory of ${m.name}`);
+          const all = ticked(after, 'sizes');
+          const sizes = x.seat_sizes.map((s) => pick(all, s, spelled, `seat size of ${m.name}`));
+          after = writeAccessorySizes(after, piece.id, all.every((s) => sizes.includes(s)) ? [] : all.filter((s) => sizes.includes(s)));
+        }
         if (placed) {
           if (!onSofa) throw new Refusal(`${m.name} is sold on its own, so it has no place on a sofa. Set on_the_sofa to true first.`);
           const was = placementOf(m, after);

@@ -61,11 +61,8 @@ import {
   ChevronDown,
   Layers,
   ImageOff,
-  Eye,
   EyeOff,
   ArrowLeft,
-  Sofa,
-  Check,
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Button, IconButton } from '@2990s/design-system';
@@ -176,6 +173,7 @@ import {
   type SofaAccessoryRole,
 } from '../lib/sofa-accessories';
 import { readArmsOptional, writeArmsOptional } from '../lib/sofa-arms-optional';
+import { goesOnSize, readAccessorySizes, readMixedSizes, seatSizeText, toggleAccessorySize, writeMixedSizes } from '../lib/sofa-mixed-sizes';
 import { readMoney } from '../lib/houzs-money-keys';
 import { useStaff } from '../lib/staff';
 import { useMaintainAccess } from '../lib/houzs-perms';
@@ -1328,6 +1326,9 @@ const ModelAllowedOptionsDrawer = ({
   const offeredAccessories = offeredFrom([...tickedAccessories]);
   const neededKindPool = neededKindsOf(offeredAccessories);
 
+  // An arm rest clips onto any end, whatever its seat.
+  const seatFitted = offeredAccessories.filter((a) => a.role !== 'arm');
+
   const d = draft ?? {};
   const onSofas = sofasDecide(m, d);
   const neededKinds = readSofaAccessoriesNeeded(d, offeredAccessories);
@@ -1454,8 +1455,6 @@ const ModelAllowedOptionsDrawer = ({
                 : 'Off — hidden from the POS catalog.'}
               on={!!showDraft}
               onToggle={() => setShowDraft((v) => !v)}
-              onIcon={<Eye size={14} strokeWidth={1.75} />}
-              offIcon={<EyeOff size={14} strokeWidth={1.75} />}
             />
           )}
           {m.category === 'FABRIC_ACCESSORY' && (
@@ -1517,10 +1516,49 @@ const ModelAllowedOptionsDrawer = ({
                 : 'Off — each sofa needs an arm, or a chaise end, at each end.'}
               on={readArmsOptional(d)}
               onToggle={() => setDraft((prev) => writeArmsOptional(prev ?? {}, !readArmsOptional(prev)))}
-              onIcon={<Check size={14} strokeWidth={1.75} />}
-              offIcon={<X size={14} strokeWidth={1.75} />}
-              style={{ marginTop: 0, marginBottom: 'var(--space-4)' }}
+              style={{ marginTop: 0, marginBottom: 'var(--space-2)' }}
             />
+          )}
+          {/* Owner 2026-12-31: a compartment can have a seat size of its own, and each
+              cushion says which it is for — lib/sofa-mixed-sizes.ts. */}
+          {isSofa && (
+            <DrawerSwitch
+              title="Mix seat sizes"
+              detail={!readMixedSizes(d)
+                ? 'Off — every compartment of a sofa has the same seat size.'
+                : (d.sizes ?? []).length < 2
+                  ? 'On — but it needs two seat sizes. Tick another one above.'
+                  : 'On — each compartment can have its own seat size, and a combo can have a price for a mix.'}
+              on={readMixedSizes(d)}
+              onToggle={() => setDraft((prev) => writeMixedSizes(prev ?? {}, !readMixedSizes(prev)))}
+              style={{ marginTop: 0, marginBottom: 'var(--space-4)' }}
+            >
+              {readMixedSizes(d) && (d.sizes ?? []).length > 1 && (
+                <div className={styles.seatFit}>
+                  <p className={styles.optionHint}>
+                    {seatFitted.length > 0
+                      ? 'Which seats each accessory goes on. Tap a size to take it off.'
+                      : 'Tick the cushions under Sofa accessories, then choose here which seats each goes on.'}
+                  </p>
+                  {seatFitted.map((a) => {
+                    const sizes = sizePool.filter((s) => d.sizes?.includes(s));
+                    return (
+                      <div key={a.modelId} role="group" aria-label={a.code} className={styles.seatFitRow}>
+                        <span>{a.code}</span>
+                        {sizes.map((s) => {
+                          const on = goesOnSize(readAccessorySizes(d), a.modelId, s);
+                          return (
+                            <button key={s} type="button" aria-pressed={on} onClick={() => setDraft((prev) => toggleAccessorySize(prev ?? {}, a.modelId, s, sizes))}>
+                              {seatSizeText(s)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </DrawerSwitch>
           )}
           {gapPool.length > 0 && (
             <AllowedOptionsSection
@@ -1572,7 +1610,7 @@ const ModelAllowedOptionsDrawer = ({
                 isTicked={(k) => neededKinds.includes(k as SofaAccessoryRole)}
                 onToggle={(k) => toggleNeeded(k as SofaAccessoryRole)}
               />
-              <p className={styles.eyebrow} style={{ marginTop: 'calc(-1 * var(--space-2))' }}>{neededHint}</p>
+              <p className={styles.optionHint} style={{ marginTop: 'calc(-1 * var(--space-2))' }}>{neededHint}</p>
             </div>
           )}
 
@@ -1662,55 +1700,32 @@ const AllowedOptionsSection = ({
 );
 
 /** An on/off row in the Model drawer — "Show in POS", "On the sofa",
- *  "Complete without arms". `style` adjusts its spacing between sections. */
+ *  "Complete without arms", "Mix seat sizes". `style` adjusts its spacing between sections. */
 const DrawerSwitch = ({
   title,
   detail,
   on,
   onToggle,
-  onIcon,
-  offIcon,
   style,
+  children,
 }: {
   title: string;
   detail: string;
   on: boolean;
   onToggle: () => void;
-  onIcon: ReactNode;
-  offIcon: ReactNode;
   style?: CSSProperties;
+  /** What the setting asks for while it is on. */
+  children?: ReactNode;
 }) => (
-  <div style={{
-    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-    gap: 'var(--space-3)', marginTop: 'var(--space-4)', padding: 'var(--space-3)',
-    border: '1px solid var(--line-strong)', borderRadius: 'var(--radius-md, 10px)',
-    background: 'var(--c-paper)',
-    ...style,
-  }}>
-    <div>
-      <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-13)', fontWeight: 600, color: 'var(--c-ink)' }}>
-        {title}
-      </div>
-      <div className={styles.eyebrow} style={{ marginTop: 2 }}>{detail}</div>
-    </div>
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={title}
-      onClick={onToggle}
-      style={{
-        display: 'inline-flex', alignItems: 'center', gap: 6,
-        padding: '8px 16px', borderRadius: 'var(--radius-pill, 999px)',
-        border: '1px solid var(--line-strong)', cursor: 'pointer',
-        fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-12)', fontWeight: 600,
-        background: on ? 'var(--c-ink)' : 'transparent',
-        color: on ? 'var(--c-paper)' : 'var(--c-ink)',
-      }}
-    >
-      {on ? onIcon : offIcon}
-      {on ? 'On' : 'Off'}
+  <div className={styles.switchCard} style={style}>
+    <button type="button" role="switch" aria-checked={on} aria-label={title} className={styles.switchRow} onClick={onToggle}>
+      <span className={styles.switchWords}>
+        <strong>{title}</strong>
+        <span>{detail}</span>
+      </span>
+      <span className={styles.switchTrack} aria-hidden />
     </button>
+    {children}
   </div>
 );
 
@@ -1752,8 +1767,6 @@ const AccessoryPlacementSection = ({
             : 'On — but no sofa ticks it yet, so it is not on the POS.'}
         on={onSofa}
         onToggle={() => onOnSofaChange(!onSofa)}
-        onIcon={<Sofa size={14} strokeWidth={1.75} />}
-        offIcon={<Package size={14} strokeWidth={1.75} />}
       />
       {!onSofa ? (
         <p className={styles.eyebrow} style={{ marginTop: 'var(--space-2)' }}>

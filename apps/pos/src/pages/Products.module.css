@@ -219,6 +219,83 @@
   margin: 0;
 }
 
+/* An on/off setting in a Model's options drawer: the whole row switches it. */
+.switchCard {
+  margin-top: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--c-paper);
+}
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.switchRow:hover { background: var(--c-cream); }
+.switchRow:focus-visible { outline: 2px solid var(--c-orange); outline-offset: 2px; }
+.switchWords { display: grid; gap: 2px; min-width: 0; }
+.switchWords strong { font-size: var(--fs-14); font-weight: 600; color: var(--c-ink); }
+.switchWords span,
+.optionHint {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-13);
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: 0;
+  color: var(--fg-muted);
+}
+.switchTrack {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 26px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+  transition: background-color 140ms ease;
+}
+.switchTrack::before {
+  content: '';
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--c-paper);
+  box-shadow: 0 1px 3px rgba(34, 31, 32, 0.24);
+  transition: transform 140ms ease;
+}
+.switchRow[aria-checked='true'] .switchTrack { background: var(--c-orange); }
+.switchRow[aria-checked='true'] .switchTrack::before { transform: translateX(18px); }
+
+/* Mix seat sizes: the seats each cushion goes on. */
+.seatFit { display: grid; gap: var(--space-2); margin: 0 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.seatFitRow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.seatFitRow > span { flex: 1 1 160px; font-family: var(--font-sans); font-size: var(--fs-13); font-weight: 600; color: var(--c-ink); }
+.seatFitRow button {
+  min-width: 52px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--c-cream);
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  cursor: pointer;
+}
+.seatFitRow button[aria-pressed='true'] { border-color: var(--c-orange); background: var(--c-orange); color: var(--c-paper); }
+
 .tableCard {
   min-width: 0;
   background: var(--c-paper);

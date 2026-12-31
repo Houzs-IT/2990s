@@ -4,6 +4,7 @@
 import {
   combosAtTier,
   computeSofaSellingAtTier,
+  mixedSizesOf,
   moduleCodeFromSku,
   normalizeComboModules,
   normalizeCompartmentCode,
@@ -59,7 +60,12 @@ export const setsSelling = (rules: readonly ComboPriceRow[]) => {
   return (row: Pick<SkuPriceRow, 'code' | 'base_model'>, size: string, tier: SofaPriceTier): SofaComboRow[] => {
     const code = normalizeCompartmentCode(moduleCodeFromSku(row.code, row.base_model));
     return combosAtTier(combos.filter((c) => c.baseModel === row.base_model), tier)
-      .filter((c) => (c.pricesByHeight[size] ?? 0) > 0 && normalizeComboModules(c.modules).some((slot) => slot.includes(code)));
+      .filter((c) => {
+        const slots = normalizeComboModules(c.modules);
+        // A price for a mix of seat sizes sells each slot at its own.
+        return Object.entries(c.pricesByHeight).some(([key, sen]) => (sen ?? 0) > 0
+          && slots.some((slot, i) => slot.includes(code) && (mixedSizesOf(key)?.[i] ?? key) === size));
+      });
   };
 };
 

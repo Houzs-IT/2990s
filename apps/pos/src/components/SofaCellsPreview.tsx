@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { cellsBbox, findModule, moduleFootprint, groupSofas, isAccessoryModule, analyzeSofa, detectBundle, isWideArmSeat, type Cell, type Depth } from '@2990s/shared';
+import { cellDepth, cellsBbox, findModule, moduleFootprint, groupSofas, isAccessoryModule, analyzeSofa, detectBundle, isWideArmSeat, type Cell, type Depth } from '@2990s/shared';
 import { measureArtBbox, getCachedArtBbox, ART_BBOX_FALLBACK } from '../lib/sofa-art';
 import { renderCornerSofa, cornerCompositeFromCells } from '../lib/sofa-corner';
 import { buildSeamlessRun, renderSeamlessSofa, renderSeamlessGroup, isDrawnAsGroup, isFunctionalSeat } from '../lib/sofa-seamless';
@@ -187,8 +187,8 @@ export const SofaCellsPreview = ({ cells, depth, className, showDims, anchorAspe
       {!corner && !seamless && !group && cells.map((c, i) => {
         const m = findModule(c.moduleId);
         if (!m) return null;
-        const fp = moduleFootprint(m, c.rot, depth);   // rotated footprint (cm)
-        const native = moduleFootprint(m, 0, depth);    // unrotated footprint (cm)
+        const fp = moduleFootprint(m, c.rot, cellDepth(c, depth)); // rotated footprint (cm)
+        const native = moduleFootprint(m, 0, cellDepth(c, depth)); // unrotated footprint (cm)
         // Cell's axis-aligned box on the stage, as % of the cm bbox.
         const boxL = ((c.x - bb.x) / bb.w) * 100;
         const boxT = ((c.y - bb.y) / bb.h) * 100;

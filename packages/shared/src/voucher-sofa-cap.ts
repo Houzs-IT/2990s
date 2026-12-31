@@ -93,7 +93,7 @@ export const leadModuleValueCenti = (args: SofaCapInput): number | null => {
   const units = Math.floor(qty);
   if (!Number.isFinite(units) || units <= 0) return null;
 
-  const parsed: Array<{ moduleId: string; x: number; y: number; rot: Rot }> = [];
+  const parsed: Array<{ moduleId: string; x: number; y: number; rot: Rot; depth?: string }> = [];
   for (const raw of cells) {
     if (!raw || typeof raw !== 'object') return null;
     const c = raw as Record<string, unknown>;
@@ -106,6 +106,7 @@ export const leadModuleValueCenti = (args: SofaCapInput): number | null => {
       // Same rot normalization as the split, so degenerate stored values
       // (-90, 450) order identically on both sides.
       rot: ((((typeof c.rot === 'number' ? c.rot : 0) % 360) + 360) % 360) as Rot,
+      ...(typeof c.depth === 'string' && c.depth ? { depth: c.depth } : {}),
     });
   }
 

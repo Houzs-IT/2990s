@@ -15,6 +15,7 @@ import { getStepBlockers, type HandoverForm } from '@2990s/shared/pos/handover-h
 import { cartLinesToSoItems, resolveItemCodes, soMoneyPayload, soProcessingDatePayload, type PosHandoffPayload } from '@2990s/shared/pos/so-items';
 import { SOFA_ACCESSORY_ROLE_LABEL, isPriced } from '@2990s/shared/pos/sofa-accessories';
 import { comboName } from '@2990s/shared/pos/sofa-combo-rule';
+import { isMixed, sofaCodes } from '@2990s/shared/pos/sofa-mixed-sizes';
 import { sofaOffer } from '@2990s/shared/pos/sofa-offer';
 import { bedframeTierOfFabric, sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { sizeAtLevel } from '@2990s/shared/pos/catalogue';
@@ -75,9 +76,9 @@ async function sofaFacts(k: Kit, p: Sofa, a: { seat_size?: string; fabric?: stri
     seat_sizes: depthsOf(p).map(seatName), layouts, ...(saved.length > LAYOUTS_SHOWN ? { more_layouts: saved.length - LAYOUTS_SHOWN } : {}), compartments,
     prices_are_for: pricesAreFor(fabric),
     leg_heights: p.legs.map((l) => `${l.value}${l.surcharge ? ` (+${myr(l.surcharge)})` : ''}`),
-    sofa_accessories: p.model.accessories.map((o) => ({ name: o.name, goes: SOFA_ACCESSORY_ROLE_LABEL[o.role], price: rmOr(o.priceSen, 'no price yet') })),
+    sofa_accessories: p.model.accessories.map((o) => ({ name: o.name, goes: SOFA_ACCESSORY_ROLE_LABEL[o.role], price: rmOr(o.priceSen, 'no price yet'), ...(o.seatSizes?.length ? { only_on_seat_sizes: o.seatSizes.map(seatName) } : {}) })),
     needed_on_every_one: p.model.accessoriesNeeded.map((o) => SOFA_ACCESSORY_ROLE_LABEL[o.role]).filter((x, i, xs) => xs.indexOf(x) === i),
-    can_be_without_arms: p.model.armsOptional ? 'Yes' : '',
+    can_be_without_arms: p.model.armsOptional ? 'Yes' : '', can_mix_seat_sizes: p.model.mixedSizes ? 'Yes, with seat_sizes: each compartment is charged at its own size' : '',
   };
 }
 async function factsOf(k: Kit, p: Product, a: { seat_size?: string; fabric?: string; colour?: string }): Promise<Record<string, unknown>> {
@@ -466,7 +467,7 @@ export const SELLING_TOOLS: Tool[] = [
   change({
     name: 'save_quick_pick', title: 'Save a Quick Pick', area: 'Selling', who: but('for everyone to see', MAINTAIN), may: anyone,
     about: 'Saves a sofa layout, with any accessories on it, as a Quick Pick of that sofa. For those who can open Maintain it is there for everyone; for anyone else it is their own.',
-    args: { product: itemShape.product, layout: itemShape.layout, mirrored: itemShape.mirrored, seat_size: itemShape.seat_size, sofa_accessories: itemShape.sofa_accessories, name: words(120, 'What to call it').optional() },
+    args: { product: itemShape.product, layout: itemShape.layout, mirrored: itemShape.mirrored, seat_size: itemShape.seat_size, seat_sizes: itemShape.seat_sizes, sofa_accessories: itemShape.sofa_accessories, name: words(120, 'What to call it').optional() },
     plan: async (k, a) => {
       const p = await sofaCalled(k, a.product);
       const { depth, layout, options } = laidOut(p, a);
@@ -476,7 +477,7 @@ export const SELLING_TOOLS: Tool[] = [
       const pieces = [...new Set(layout.accessories.map((x) => x.modelId))].map((id) => `${layout.accessories.filter((x) => x.modelId === id).length} × ${options.get(id)?.name ?? id}`);
       if (called && p.quickPicks.some((q) => q.label && same(q.label, called))) throw new Refusal(`${p.card.name} already has a Quick Pick called ${called}.`);
       return {
-        title: `Save a Quick Pick of ${p.card.name}${everyone ? ' for everyone' : ''}`, lines: changed([{ what: 'Name', from: '', to: called ?? '' }, { what: 'Layout', from: '', to: `${modules.join(' + ')}, seat ${seatName(depth)}` }, { what: 'On it', from: '', to: pieces.join(', ') }]),
+        title: `Save a Quick Pick of ${p.card.name}${everyone ? ' for everyone' : ''}`, lines: changed([{ what: 'Name', from: '', to: called ?? '' }, { what: 'Layout', from: '', to: `${sofaCodes(layout.cells, depth).join(' + ')}${isMixed(layout.cells, depth) ? '' : `, seat ${seatName(depth)}`}` }, { what: 'On it', from: '', to: pieces.join(', ') }]),
         calls: [{ to: 'houzs', method: 'POST', path: everyone ? '/sofa-quick-picks' : '/personal-quick-picks', body: { baseModel: baseOf(p.card.row), modules: modules.map((m) => [m]), layout: makeSofaQuickPickLayout(layout.cells, layout.accessories), depth: String(depth), label: called } }],
       };
     },

@@ -89,6 +89,15 @@ describe('Modular on a phone', () => {
     expect(window.getByText('1 other module has no SKU for Booqit yet. Make the SKU on the computer first.')).toBeInTheDocument();
   });
 
+  it('lets a sofa be built in several seat sizes', async () => {
+    models[0]!.allowed_options.sizes = ['24', '28'];
+    open();
+    fireEvent.click(await screen.findByRole('switch', { name: 'Mix seat sizes' }));
+    tap('Save');
+    await screen.findByText('Saved. Booqit: 1 option changed');
+    expect(models[0]!.allowed_options).toMatchObject({ mixed_seat_sizes: true, sizes: ['24', '28'] });
+  });
+
   it('asks before what is not saved is left, and keeps it', async () => {
     const router = open();
     fireEvent.click(await screen.findByRole('switch', { name: 'Complete without arms' }));

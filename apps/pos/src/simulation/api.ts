@@ -2,7 +2,7 @@ import { splitVoucherAcrossLines } from '@2990s/shared/voucher-split';
 import { PAYMENT_METHOD_CODES } from '@2990s/shared/payment-methods';
 import { canonicalizeVariants, missingVariantAxes } from '@2990s/shared/so-variant-rule';
 import { buildSpecialsPoolFromAddons, computeMfgLinePrice, type MfgPricingProduct } from '@2990s/shared/mfg-pricing';
-import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode, todayMY, bedframePriceAt, computeSofaSellingAtTier, ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, sofaHeightKey, sofaModulePriceBookFromSkus, type PosTierPrices, type SofaPriceTier } from '@2990s/shared';
+import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode, todayMY, bedframePriceAt, canonicalizeComboModulesForStorage, computeSofaSellingAtTier, ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, sofaHeightKey, sofaModulePriceBookFromSkus, type PosTierPrices, type SofaPriceTier } from '@2990s/shared';
 import { meetsProceedGate, meetsProcessingDatePaymentGate } from '@2990s/shared/order-rules';
 import { splitSofaBuildIntoModuleLines } from '@2990s/shared/so-sofa-split';
 import { planVoucher } from '../lib/voucher-apply';
@@ -117,7 +117,7 @@ function linesFromPayload(row: Row, index: number): Row[] {
   ).shares;
   return Array.from({ length: row.qty }, (_, unit) => {
     const buildKey = uid(`build-${index}-${unit}`);
-    return split.map((s, i) => lineFromPayload({ ...row, itemCode: s.itemCode, description: s.description, qty: 1, unitPriceSen: s.unitPriceSen, discountSen: shares.find((x) => x.key === `${unit}:${i}`)?.discountCenti ?? 0, variants: { ...variants, buildKey, cellIndex: s.cellIndex, x: s.x, y: s.y, rot: s.rot } }, i));
+    return split.map((s, i) => lineFromPayload({ ...row, itemCode: s.itemCode, description: s.description, qty: 1, unitPriceSen: s.unitPriceSen, discountSen: shares.find((x) => x.key === `${unit}:${i}`)?.discountCenti ?? 0, variants: { ...variants, buildKey, cellIndex: s.cellIndex, x: s.x, y: s.y, rot: s.rot, ...(s.depth ? { depth: s.depth } : {}) } }, i));
   }).flat();
 }
 function paymentFromPayload(row: Row, deposit = false): Row {
@@ -269,8 +269,9 @@ function notPriced(store: Store, line: Row): Response | null {
   if (line.itemGroup === 'bedframe' && product) return bedframePriceAt(product, level).sellSen > 0 ? null : refuse();
   if (line.itemGroup !== 'sofa' || !Array.isArray(v.cells) || !v.cells.length) return null;
   const base = splitSofaCode(String(line.itemCode)).baseModel;
-  const depth = sofaHeightKey(v) || '24';
-  const cells = v.cells.map((c: Row, i: number) => ({ id: `c${i}`, moduleId: normalizeCompartmentCode(c.moduleId), x: c.x ?? 0, y: c.y ?? 0, rot: c.rot ?? 0 }));
+  // A sofa of several seat sizes reads 36" + 32", and its cells say which is whose.
+  const depth = v.cells.some((c: Row) => c.depth) ? String(v.cells[0].depth ?? '24') : sofaHeightKey(v) || '24';
+  const cells = v.cells.map((c: Row, i: number) => ({ id: `c${i}`, moduleId: normalizeCompartmentCode(c.moduleId), x: c.x ?? 0, y: c.y ?? 0, rot: c.rot ?? 0, ...(c.depth ? { depth: c.depth } : {}) }));
   const { unpricedCellIds } = computeSofaSellingAtTier(cells as never, depth, sofaModulePriceBookFromSkus(sellingRowsOf(base), base, depth), engineCombosOf(store, base), level);
   return unpricedCellIds.length ? refuse(cells.filter((c: Row) => unpricedCellIds.includes(c.id)).map((c: Row) => c.moduleId)) : null;
 }
@@ -422,7 +423,7 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
       store.combos = combos.map((c) => (c.id === id ? { ...c, deletedAt: now() } : c));
       save(); return json({ ok: true });
     }
-    const set = from ?? { baseModel: body.baseModel, modules: body.modules, accessories: body.accessories ?? [], tier: body.tier ?? null };
+    const set = from ?? { baseModel: body.baseModel, modules: canonicalizeComboModulesForStorage(body.modules) ?? body.modules, accessories: body.accessories ?? [], tier: body.tier ?? null };
     const saved = { id: uid('combo'), baseModel: set.baseModel, modules: set.modules, accessories: set.accessories ?? [], tier: set.tier, customerId: null, pricesByHeight: {}, sellingPricesByHeight: body.sellingPricesByHeight ?? {}, pwpPricesByHeight: body.pwpPricesByHeight ?? {}, tierPrices: body.tierPrices ? pricedTiers(body.tierPrices) : from?.tierPrices ?? {}, label: body.label ?? null, effectiveFrom: body.effectiveFrom, deletedAt: null, notes: body.notes ?? '', createdAt: now(), updatedAt: now(), createdBy: null };
     store.combos = [...combos, saved];
     save(); return json(saved, 201);
@@ -670,7 +671,7 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
         const compartments = item.item_group === 'sofa' ? buildCompartmentsOf(members) : null;
         const fabric = fabricChange(store, item, {
           itemCode: item.item_code, variants: item.variants, isPwp: Boolean(item.variants.pwp),
-          buildCells: members.map((m) => ({ moduleId: splitSofaCode(String(m.item_code)).sizeCode, x: m.variants.x ?? 0, y: m.variants.y ?? 0, rot: m.variants.rot ?? 0 })),
+          buildCells: members.map((m) => ({ moduleId: splitSofaCode(String(m.item_code)).sizeCode, x: m.variants.x ?? 0, y: m.variants.y ?? 0, rot: m.variants.rot ?? 0, ...(members.length > 1 && m.variants.seatHeight ? { depth: m.variants.seatHeight } : {}) })),
         }, variants);
         if ('no' in fabric) return json({ error: 'not_priced', reason: fabric.no, itemCode: item.item_code, simulation: true }, 409);
         const delta = variantSurcharge(item, variants, compartments) - variantSurcharge(item, item.variants, compartments) + fabric.deltaSen;

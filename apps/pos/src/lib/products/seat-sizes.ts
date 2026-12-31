@@ -4,7 +4,7 @@ import { byHeight, heightLabel } from '@2990s/shared/pos/sofa-combo-rule';
 import type { Product } from './products-list';
 
 /** 24″, and "DEFAULT" as it is. */
-export const seatLabel = (size: string): string => heightLabel(size).replace('"', '″');
+export const seatLabel = (size: string): string => heightLabel(size).replace(/"/g, '″');
 
 /** The sizes its Model sells (Modular › Seat sizes), and any other that already has a price. */
 export function seatSizesOf(product: Pick<Product, 'model' | 'skus'>): { size: string; sold: boolean }[] {

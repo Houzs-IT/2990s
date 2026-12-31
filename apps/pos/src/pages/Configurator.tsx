@@ -44,7 +44,8 @@ import { useMaintainAccess } from '../lib/houzs-perms';
 import { useMyQuickPicks, useDeletePersonalQuickPick } from '../lib/personal-quick-picks';
 import { cellsFromComboModules } from '../lib/sofa-combo-cells';
 import { planSwapSeed, clampDepth, reflowOnDepthChange, type SwapCellIn } from '../lib/sofa-swap-seed';
-import { priceSofaQuickPickLayout, resolveSofaQuickPickLayout, sofaTierExtras, type FabricPriceChange, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
+import { settleSizes, sofaSeatText } from '../lib/sofa-mixed-sizes';
+import { priceSofaQuickPickLayout, resizeModules, resolveSofaQuickPickLayout, sofaTierExtras, type FabricPriceChange, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
 import { bedframeTierOfFabric, sofaTierOfFabric } from '../lib/sofa-price-tiers';
 import { describeUnsold, whereSold } from '../lib/sofa-offer';
 import {
@@ -1130,6 +1131,8 @@ export const Configurator = () => {
          · legacy retail pools (product_compartments / product_bundles /
            recliner_upgrade_price) are whole-MYR int columns → ×100 here.
          · the mfg price book is ALREADY sen → carried through untouched. */
+    /* Modular › Mix seat sizes: a module of another size is charged at that size. */
+    ...(retailRows ? {} : { compartmentsAt: (size: Depth) => sofaCompartmentsFromPriceBook(sofaPriceBook.at!(size)) }),
     compartments: retailRows
       ? compartments.data!.map((c) => ({
           compartmentId: c.compartmentId,
@@ -1529,6 +1532,13 @@ export const Configurator = () => {
     prevDepthRef.current = activeDepth;
     if (prev !== activeDepth) setSofaCells((cells) => reflowOnDepthChange(cells, prev, activeDepth));
   }, [activeDepth]);
+
+  // The tab is the whole sofa's size: a module with one of its own takes it too.
+  const chooseDepth = (next: Depth) => {
+    setSofaCells((cells) => (cells.some((c) => c.depth)
+      ? resizeModules(cells, new Set(cells.flatMap((c) => c.id ?? [])), next, activeDepth).map(({ depth: _own, ...c }) => c) : cells));
+    setActiveDepth(next);
+  };
 
   // Seed after the Model's offered depths are known: a saved depth it no longer
   // offers is re-laid at the depth the tab will land on (2990-0032).
@@ -2208,8 +2218,7 @@ export const Configurator = () => {
       productId: p.id,
       productName: p.name,
       modelId: (p as { model_id?: string | null }).model_id ?? null,
-      cells,
-      depth: activeDepth,
+      ...settleSizes(cells, activeDepth),
       seatUpgradeLabel: p.seat_upgrade_label ?? null,
       seatUpgradeFootrest: p.seat_upgrade_footrest ?? true,
       // Optional since 2026-06-11: absent = customer confirms fabric later.
@@ -2233,7 +2242,7 @@ export const Configurator = () => {
       ...(effectiveExtraRm > 0 ? { extraAddonAmountRM: effectiveExtraRm } : {}),
       ...(qpLayout.accessories.length > 0 ? { accessories: qpLayout.accessories } : {}),
       total: qpPrice.sofaPrice.total / 100 + sofaFabricDelta + sofaSpecialDelta + sofaLegSurcharge + effectiveExtraRm,
-      summary: `${label} · ${activeDepth}"${fabricSuffix}`,
+      summary: `${label} · ${sofaSeatText(cells, activeDepth)}${fabricSuffix}`,
     };
     if (isSwapMode) { void confirmSwap(snapshot); return; }
     if (isAddToOrderMode) { void confirmAddToOrder(snapshot); return; }
@@ -2472,7 +2481,7 @@ export const Configurator = () => {
             role="tab"
             aria-selected={activeDepth === d}
             className={`${styles.depthTab} ${activeDepth === d ? styles.depthTabActive : ''}`}
-            onClick={() => setActiveDepth(d)}
+            onClick={() => chooseDepth(d)}
           >
             {d}&quot;
           </button>

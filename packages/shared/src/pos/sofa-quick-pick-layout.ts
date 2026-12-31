@@ -1,6 +1,6 @@
 import { ORDINARY_SOFA_TIER, cellBbox, cellEdges, cellsBbox, combosAtTier, computeSofaPrice, edgeContacts, findModule, mirrorCode, mirrorModules, type Cell, type Depth, type SofaPriceTier, type SofaProductPricing } from '../index';
 import { cellsFromComboModules } from './sofa-combo-cells';
-import { accessoriesTotalSen, pricedAccessories, type PlacedAccessory, type SofaAccessoryOption } from './sofa-accessories';
+import { accessoriesTotalSen, fitAccessoriesToSeats, pricedAccessories, type PlacedAccessory, type SofaAccessoryOption } from './sofa-accessories';
 import { unsoldModules } from './sofa-offer';
 
 /** Saved geometry keeps accessory attachments stable, including repeated modules. */
@@ -12,17 +12,32 @@ export interface SofaQuickPickLayout {
 export function makeSofaQuickPickLayout(cells: readonly Cell[], accessories: readonly PlacedAccessory[]): SofaQuickPickLayout {
   return {
     // Quick Picks save the layout; per-order seat upgrades are chosen separately.
-    cells: cells.map(({ id, moduleId, x, y, rot }) => ({ id, moduleId, x, y, rot })),
+    cells: cells.map(({ id, moduleId, x, y, rot, depth }) => ({ id, moduleId, x, y, rot, ...(depth ? { depth } : {}) })),
     accessories: accessories.map((piece) => ({ ...piece, ...(piece.fabric ? { fabric: { ...piece.fabric } } : {}) })),
   };
 }
 
-/** Keep the original seams when a seat-size change grows each footprint.
+/** The whole sofa in another seat size: a module with a size of its own takes it too. */
+export function reflowSofaQuickPickCells(cells: readonly Cell[], from: Depth, to: Depth): Cell[] {
+  if (from === to) return cells.map((cell) => ({ ...cell }));
+  return relay(cells, from, cells.map(({ depth: _own, ...cell }) => cell), to);
+}
+
+/** These modules in a seat size of their own (owner 2026-12-31), the rest as they are. */
+export function resizeModules(cells: readonly Cell[], ids: ReadonlySet<string>, size: Depth, depth: Depth): Cell[] {
+  return relay(cells, depth, cells.map((cell) => {
+    if (!cell.id || !ids.has(cell.id)) return { ...cell };
+    const { depth: _own, ...rest } = cell;
+    return size === depth ? rest : { ...rest, depth: size };
+  }), depth);
+}
+
+/** Keep the original seams when a seat-size change grows each footprint: `next` is
+ *  the same cells, in their new sizes at their old places.
  *  Each connected component keeps its first cell as an anchor. The other
  *  axis retains the aligned edge (not a global scale, which opens seams). */
-export function reflowSofaQuickPickCells(cells: readonly Cell[], from: Depth, to: Depth): Cell[] {
-  const out = cells.map((cell) => ({ ...cell }));
-  if (from === to) return out;
+function relay(cells: readonly Cell[], from: Depth, next: Cell[], to: Depth): Cell[] {
+  const out = next.map((cell) => ({ ...cell }));
   const visited = new Set<number>();
   const aligned = (oldA: number, oldSizeA: number, oldB: number, oldSizeB: number, newA: number, newSizeA: number, newSizeB: number, preferEnd: boolean) => {
     // Equal-width corner/chaise cells may align at both ends at the saved
@@ -84,7 +99,7 @@ export function priceSofaQuickPickLayout(
   const accessoryPriceSen = accessoriesTotalSen(layout.accessories.filter((piece) => !includedAccessoryIds.has(piece.id)), options);
   return {
     sofaPrice, includedAccessoryIds, accessoryPriceSen, totalSen: sofaPrice.total + accessoryPriceSen,
-    unsold: unsoldModules(sofaPrice, layout.cells),
+    unsold: unsoldModules(sofaPrice, layout.cells, null, [], undefined, depth),
   };
 }
 
@@ -134,6 +149,7 @@ export function resolveSofaQuickPickLayout(
   if (!layout?.cells.length) return { cells: cellsFromComboModules(mirrored ? mirrorModules(modules) : modules, depth), accessories: [] };
   const copy = makeSofaQuickPickLayout(layout.cells, layout.accessories ?? []);
   copy.cells = reflowSofaQuickPickCells(copy.cells, savedDepth, depth);
+  copy.accessories = fitAccessoriesToSeats(copy.accessories, copy.cells, options, depth);
   if (!mirrored) return copy;
   const box = cellsBbox(copy.cells, depth);
   if (!box) return copy;

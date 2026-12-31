@@ -56,6 +56,7 @@ import {
 } from '../components/handover/AddonsPaymentStep';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalities, useSalesStats } from '../lib/queries';
+import { swapDepthOf } from '../lib/sofa-swap-seed';
 import {
   placeOptionGroups,
   placeParams,
@@ -310,6 +311,7 @@ const useMyOrders = (period: Period, search: string, salesperson: string | null,
                     x: typeof lv.x === 'number' ? lv.x : 0,
                     y: typeof lv.y === 'number' ? lv.y : 0,
                     rot: typeof lv.rot === 'number' ? lv.rot : 0,
+                    ...(swapDepthOf(lv) ? { depth: swapDepthOf(lv) } : {}),
                     cellIndex: typeof lv.cellIndex === 'number' ? lv.cellIndex : 0,
                   };
                 })

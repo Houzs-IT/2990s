@@ -139,12 +139,26 @@ const modelTokenOf = (itemCode: string): string | null => {
 const moduleCodeOf = (itemCode: string): string =>
   itemCode.slice(itemCode.lastIndexOf('-') + 1);
 
+/** One line's own seat size, without the inch mark. */
+const readSeatSize = (line: RawSoDisplayLine): string => {
+  const v = readVariants(line);
+  return String(v?.seatHeight ?? v?.depth ?? '').replace(/["″]/g, '').trim();
+};
+
+const seatSizesOf = (lines: readonly RawSoDisplayLine[]): Set<string> => new Set(lines.map(readSeatSize).filter(Boolean));
+
 /** Composition = the module codes joined in the lines' (already left-to-right)
  *  order. The stored variants.summary first segment is only a fallback — it
  *  snapshots whatever order the POS topbar had at add time, which on
  *  pre-2026-06-12 orders is the canvas/Quick-Pick slot order, not the walk. */
 const compositionOf = <T extends RawSoDisplayLine>(lines: T[]): string | null => {
-  const codes = lines.map((l) => moduleCodeOf(l.item_code)).filter(Boolean);
+  // Which size each compartment is, on a sofa built in several (owner 2026-12-31).
+  const mixed = seatSizesOf(lines).size > 1;
+  const codes = lines.flatMap((l) => {
+    const code = moduleCodeOf(l.item_code);
+    const size = readSeatSize(l);
+    return code ? [mixed && size ? `${code} ${/^\d/.test(size) ? `${size}"` : size}` : code] : [];
+  });
   if (codes.length > 0) return codes.join(' + ');
   const v = readVariants(lines[0]!);
   const summary = v?.summary;
@@ -162,7 +176,8 @@ const compositionOf = <T extends RawSoDisplayLine>(lines: T[]): string | null =>
  *  the create path also writes left-to-right since 2026-06-12). */
 const orderSofaGroupLines = <T extends RawSoDisplayLine>(group: T[]): T[] => {
   const byCellIndex = [...group].sort((a, b) => readCellIndex(a) - readCellIndex(b));
-  const wrapped: Array<{ row: T; moduleId: string; x: number; y: number; rot: Rot }> = [];
+  const mixed = seatSizesOf(group).size > 1;
+  const wrapped: Array<{ row: T; moduleId: string; x: number; y: number; rot: Rot; depth?: string }> = [];
   for (const l of byCellIndex) {
     const v = readVariants(l);
     const x = typeof v?.x === 'number' && Number.isFinite(v.x) ? v.x : null;
@@ -170,7 +185,7 @@ const orderSofaGroupLines = <T extends RawSoDisplayLine>(group: T[]): T[] => {
     const rot = typeof v?.rot === 'number' ? ((((v.rot % 360) + 360) % 360) as Rot) : 0;
     const moduleId = moduleCodeOf(l.item_code);
     if (x === null || y === null || !moduleId) return byCellIndex;
-    wrapped.push({ row: l, moduleId, x, y, rot });
+    wrapped.push({ row: l, moduleId, x, y, rot, ...(mixed ? { depth: readSeatSize(l) } : {}) });
   }
   // Coerce like the create-side split (String(depth)) — variants.depth is
   // string today but the API accepts numeric depth in raw payloads.
@@ -233,7 +248,10 @@ export function groupSoLinesForDisplay<T extends RawSoDisplayLine>(
         itemCode: model!,
         description: `SOFA ${model!}`,
         composition: compositionOf(ordered),
-        description2: lead.description2 ?? null,
+        // The sizes are in the composition when they differ: the lead's is not the sofa's.
+        description2: (seatSizesOf(ordered).size > 1
+          ? lead.description2?.split(' / ').filter((part) => !/^SEAT /i.test(part)).join(' / ')
+          : lead.description2) ?? null,
         qty: 1,
         /* Named `*Centi` for its consumers' sake; the VALUE may have been read
            from either spelling. Same unit either way — see `money()`. */
