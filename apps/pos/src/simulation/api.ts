@@ -1,5 +1,6 @@
 import { splitVoucherAcrossLines } from '@2990s/shared/voucher-split';
 import { PAYMENT_METHOD_CODES } from '@2990s/shared/payment-methods';
+import { MFG_SIZE_CODE_TO_LIB } from '@2990s/shared/pos/catalogue';
 import { canonicalizeVariants, missingVariantAxes } from '@2990s/shared/so-variant-rule';
 import { buildSpecialsPoolFromAddons, computeMfgLinePrice, type MfgPricingProduct } from '@2990s/shared/mfg-pricing';
 import { buildVariantSummary, comboAccessoriesKey, comboSlotsKey, matchComboSubset, campaignsCoveringLine, buildFreeGiftTriggers, validateFreeGiftClaims, normalizeCompartmentCode, splitSofaCode, todayMY, bedframePriceAt, canonicalizeComboModulesForStorage, computeSofaSellingAtTier, ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, sofaHeightKey, sofaModulePriceBookFromSkus, type PosTierPrices, type SofaPriceTier } from '@2990s/shared';
@@ -690,7 +691,7 @@ async function dispatch(path: string, params: URLSearchParams, method: string, b
         if (!p || p.category === 'SOFA') return failure('product_not_eligible', 'Choose an active non-sofa product.', 409);
         const reward = item.variants.pwpCode ? store.pwp.find((c) => c.code === item.variants.pwpCode) : null;
         if (reward && (reward.rewardCategory !== p.category || !reward.eligibleRewardModelIds.includes(p.model_id))) return failure('pwp_line_locked', 'The replacement must stay within this voucher’s eligible range.', 409);
-        const nextVariants = { ...item.variants, ...(p.size_code ? { sizeId: p.size_code === 'K' ? 'king' : 'queen' } : {}) };
+        const nextVariants = { ...item.variants, ...(p.size_code ? { sizeId: MFG_SIZE_CODE_TO_LIB[p.size_code] } : {}) };
         const base = reward ? reward.type === 'promo' ? 0 : p.pwp_price_sen ?? 0 : p.sell_price_sen;
         const price = base + variantSurcharge({ ...item, item_group: p.category.toLowerCase() }, nextVariants, null);
         if (price < item.unit_price_sen) return failure('so_total_below_original', 'The replacement cannot reduce the original sales order total.', 409);

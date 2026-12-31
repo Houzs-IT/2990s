@@ -14,8 +14,8 @@ export interface GiftBlock {
   gifts: BlockGift[];
 }
 
-const SIZES = ['K', 'Q', 'SS', 'S'];
-/** King, Queen, Super Single, Single, then any other. */
+const SIZES = ['SK', 'K', 'Q', 'SS', 'S'];
+/** Super King, King, Queen, Super Single, Single, then any other. */
 export const bySize = (a: string, b: string): number => (SIZES.indexOf(a) + 1 || 9) - (SIZES.indexOf(b) + 1 || 9) || a.localeCompare(b);
 
 const keyOf = (c: TargetRefinement | null | undefined): string =>

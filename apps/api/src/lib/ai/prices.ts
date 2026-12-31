@@ -21,7 +21,7 @@ import { FABRIC_ADDON_LEVEL, FABRIC_USES, SOFA_TIER_NAME, SOFA_TIER_SHORT, fabri
 import { whenBlank, type ComboPriceRow } from '@2990s/shared/pos/sofa-tier-charges';
 import { upgradePricesOn, type DatedUpgradePrices } from '@2990s/shared/pos/upgrade-price-days';
 import { z } from 'zod';
-import { SIZE_NAME, comboRows, fabrics as fabricLists, maintenance, specialAddons } from './catalogue';
+import { BED_SIZES, SIZE_NAME, comboRows, fabrics as fabricLists, maintenance, specialAddons } from './catalogue';
 import { atSeat, seatName } from './configure';
 import { MAINTAIN, Refusal, change, changed, day, filled, mustChange, myr, name, opensMaintain, pick, read, ringgit, rm, rmOr, same, sen, sent, today, words, type Call, type Doing, type Kit, type Line, type Tool } from './kit';
 
@@ -86,7 +86,7 @@ const bedPrices = (s: Sku, tiers: readonly SofaPriceTier[]): Record<string, stri
 
 /* ── which SKUs are meant ─────────────────────────────────────────────────── */
 
-const SIZES = ['King', 'Queen', 'Single', 'Super Single', 'All sizes'] as const;
+const SIZES = [...BED_SIZES, 'All sizes'] as const;
 const skuShape = {
   sku: name('The SKU by its code, or the product by its name'), size: z.enum(SIZES).optional().describe('Mattress and bedframe'),
   compartment: words(40, 'Sofa: the compartment, e.g. "1A(LHF)". "1A" is both hands').optional(),

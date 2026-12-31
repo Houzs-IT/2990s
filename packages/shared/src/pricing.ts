@@ -111,10 +111,10 @@ export type BedframeLineConfig = {
   specialLabels?: string[];
 };
 
-// The four standard bed sizes → display labels (sizeId is persisted, not the
+// The bed sizes the POS sells → display labels (sizeId is persisted, not the
 // label). Falls back to a Title-cased id for any non-standard size.
 const BEDFRAME_SIZE_LABELS: Record<string, string> = {
-  single: 'Single', 'super-single': 'Super Single', queen: 'Queen', king: 'King',
+  single: 'Single', 'super-single': 'Super Single', queen: 'Queen', king: 'King', 'super-king': 'Super King',
 };
 
 /** Display-only spec line for a persisted bedframe order line, built from the

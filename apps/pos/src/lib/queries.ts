@@ -830,6 +830,11 @@ export interface SizeLibraryRow {
   lengthCm: number;
   sortOrder: number;
 }
+/** Houzs's list has no 200 × 200. It is added here until Houzs has its own (owner 2027-01-01). */
+const SUPER_KING: SizeLibraryRow = { id: 'super-king', label: 'Super King', widthCm: 200, lengthCm: 200, sortOrder: 5 };
+export const withSuperKing = (rows: SizeLibraryRow[]): SizeLibraryRow[] =>
+  rows.some((r) => r.id === SUPER_KING.id) ? rows : [...rows, SUPER_KING];
+
 export const useSizeLibrary = () =>
   useQuery({
     queryKey: ['size_library'],
@@ -844,8 +849,7 @@ export const useSizeLibrary = () =>
       // Strip the prefix here so downstream lookups + the mattress SIZE picker
       // resolve. Prod live-verified: 7/7 co_2 rows carry the '2990-' prefix.
       const { rows } = await authedFetch<{ rows: SizeLibraryRow[] }>('/pos-pools/size-library');
-      return (rows ?? [])
-        .map((r) => ({ ...r, id: r.id.replace(/^2990-/, '') }))
+      return withSuperKing((rows ?? []).map((r) => ({ ...r, id: r.id.replace(/^2990-/, '') })))
         .sort((a, b) => a.sortOrder - b.sortOrder);
     },
   });

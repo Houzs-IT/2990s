@@ -32,7 +32,7 @@ describe('isolated mobile POS simulation', () => {
     const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No network allowed'));
     try {
       const catalog = await (await send('/pos-pools/mfg-catalog?modelId=demo-model-akka')).json();
-      expect(catalog.products.map((p: { sell_price_sen: number }) => p.sell_price_sen)).toEqual([299000, 299000]);
+      expect(catalog.products.map((p: { sell_price_sen: number }) => p.sell_price_sen)).toEqual([299000, 299000, 499000]);
       expect((await send('/no-such-endpoint')).status).toBe(501);
       expect((await request('https://production.invalid/api/scm/no-such-endpoint')).status).toBe(501);
       expect(network).not.toHaveBeenCalled();

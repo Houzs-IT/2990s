@@ -23,7 +23,7 @@ describe('looking', () => {
     });
     expect(sofa.fabrics).toContain('CG: 4 of 4 on');
     expect(sofa.fabrics).toContain('BF: 0 of 17 on');
-    expect(await boss.look('product_options', { product: 'AKKA-FIRM' })).toMatchObject({ category: 'Mattress', sizes: { on: ['Queen', 'King'] } });
+    expect(await boss.look('product_options', { product: 'AKKA-FIRM' })).toMatchObject({ category: 'Mattress', sizes: { on: ['Queen', 'King', 'Super King'] } });
     expect(await boss.look('product_options', { product: 'Back cushion' })).toMatchObject({ on_the_sofa: 'On', goes: 'Back cushion', sofas_that_offer_it: ['BOOQIT', 'LINEA'] });
     expect(await boss.look('product_options', { product: 'Square pillow' })).toMatchObject({ on_the_sofa: 'Off', show_in_pos: 'On', note: 'No colour is ticked, so it comes in every one.' });
     expect((await (await app('sales')).look('product_options')).refused).toBeTruthy();
@@ -48,7 +48,7 @@ describe('one product\'s switches', () => {
 
   it('keeps what it does not know', async () => {
     const boss = await app('boss');
-    await (await boss.propose('edit_product_options', { products: ['AKKA-FIRM'], turn_off: { sizes: ['Queen'] } })).yes();
+    await (await boss.propose('edit_product_options', { products: ['AKKA-FIRM'], turn_off: { sizes: ['Queen', 'Super King'] } })).yes();
     expect(await options('demo-model-akka')).toEqual({ sizes: ['K'], thickness: '31' });
     expect(await boss.refused('edit_product_options', { products: ['AKKA-FIRM'], turn_off: { sizes: ['King'] } })).toMatch(/At least one of the sizes of AKKA-FIRM has to stay on/);
   });
@@ -149,7 +149,7 @@ describe('the option lists', () => {
     const boss = await app('boss');
     const all = await boss.look('option_lists');
     expect(all['Divan heights']).toContain('10, +RM 125');
-    expect(all['Mattress sizes']).toEqual(['Q, 5FT, 152X190CM', 'K, 6FT, 183X190CM']);
+    expect(all['Mattress sizes']).toEqual(['Q, 5FT, 152X190CM', 'K, 6FT, 183X190CM', 'SK, 200X200CM']);
     expect(all['Sofa compartments']).toContain('CNR, Corner');
     const cfg = await lists();
     instead['GET /maintenance-config/history'] = () => ({ history: [
@@ -325,7 +325,7 @@ describe('a version of the lists that waits for a later day', () => {
     await plan(FIRST, () => ({ sizeLabels: { K: { label: '6FT', dimensions: '183X200CM' } } }));
     await (await boss.propose('edit_option_list', { list: 'Bedframe sizes', change: [{ name: 'K', new_name: 'KING', size_name: '6FT WIDE' }] })).yes();
     expect((await on(TODAY)).sizeLabels.KING).toEqual({ label: '6FT WIDE', dimensions: '183X190CM' });
-    expect([(await on(FIRST)).bedframeSizes, (await on(FIRST)).sizeLabels]).toEqual([['Q', 'KING'], { K: { label: '6FT', dimensions: '183X200CM' }, KING: { label: '6FT WIDE', dimensions: '183X200CM' } }]);
+    expect([(await on(FIRST)).bedframeSizes, (await on(FIRST)).sizeLabels]).toEqual([['Q', 'KING', 'SK'], { K: { label: '6FT', dimensions: '183X200CM' }, KING: { label: '6FT WIDE', dimensions: '183X200CM' } }]);
 
     // Houzs renames a compartment itself, in every version, and its words go with it.
     await plan(TODAY, (cfg) => ({ sofaCompartments: [...cfg.sofaCompartments, '3A(LHF)'], sofaCompartmentMeta: { ...cfg.sofaCompartmentMeta, '3A(LHF)': { description: 'Three', defaultPriceCenti: 100 } } }));

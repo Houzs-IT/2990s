@@ -53,7 +53,7 @@ describe('looking at SKU prices', () => {
     const flat = await boss.look('sku_prices', { category: 'Mattress' });
     expect(flat.skus[0]).toEqual({ code: 'AKKA-FIRM MATT (K)', name: '2990 AKKA-FIRM MATTRESS (183X190X31CM)', category: 'Mattress', size: 'King', on_the_pos: 'Yes', branding: '2990', selling_price: 'RM 2,990' });
     // In full leather only the King bedframe has a price.
-    expect((await boss.look('sku_prices', { category: 'Bedframe', without_price: true, fabric_price: 'Price 5 (FL)' })).skus.map((s: any) => s.code)).toEqual(['ARIA-(Q)']);
+    expect((await boss.look('sku_prices', { category: 'Bedframe', without_price: true, fabric_price: 'Price 5 (FL)' })).skus.map((s: any) => s.code)).toEqual(['ARIA-(Q)', 'ARIA-(SK)']);
     expect((await boss.look('sku_prices', { category: 'Rockets' })).refused).toMatch(/No category matches "Rockets".*Mattress/);
   });
 
@@ -123,6 +123,7 @@ describe('setting prices', () => {
     const boss = await app('boss');
     instead['PATCH /mfg-products/mfg-demo-aria-k'] = () => ({ ok: true, changed: 1 });
     instead['PATCH /mfg-products/mfg-demo-aria-q'] = () => ({ ok: true, changed: 1 });
+    instead['PATCH /mfg-products/mfg-demo-aria-sk'] = () => ({ ok: true, changed: 1 });
     const ask = await boss.propose('edit_skus', { items: [{ sku: 'ARIA', size: 'All sizes', selling_price_rm: 3190, pwp_price_rm: 0, branding: '' }, { sku: 'ARIA-(Q)', new_name: 'ARIA BEDFRAME (Q)' }] });
     expect(ask.shown).toContain('ARIA King, selling price, Price 2: RM 2,990 → RM 3,190');
     expect(ask.shown).toContain('ARIA King, PWP price, Price 2: RM 1,490 → none');
@@ -131,6 +132,7 @@ describe('setting prices', () => {
     expect(patches()).toEqual([
       ['PATCH', '/mfg-products/mfg-demo-aria-k', { sellPriceSen: 319000, pwpPriceSen: 0, branding: null }],
       ['PATCH', '/mfg-products/mfg-demo-aria-q', { sellPriceSen: 319000, pwpPriceSen: 0, branding: null, name: 'ARIA BEDFRAME (Q)' }],
+      ['PATCH', '/mfg-products/mfg-demo-aria-sk', { sellPriceSen: 319000, pwpPriceSen: 0, branding: null }],
     ]);
   });
 
@@ -154,7 +156,7 @@ describe('setting prices', () => {
     expect(await why({ sku: 'BOOQIT', compartment: 'CNR', selling_price_rm: 1 })).toBe('Say which seat size of BOOQIT: 24″, 28″, or "all".');
     expect(await why({ sku: 'BOOQIT', compartment: 'CNR', seat_size: '99', selling_price_rm: 1 })).toMatch(/There is no seat size 99/);
     expect(await why({ sku: 'BOOQIT', compartment: 'CNR', pwp_price_rm: 1 })).toMatch(/its PWP price is on its combos/);
-    expect(await why({ sku: 'ARIA', selling_price_rm: 1 })).toMatch(/ARIA comes in King, Queen. Say which size/);
+    expect(await why({ sku: 'ARIA', selling_price_rm: 1 })).toMatch(/ARIA comes in King, Queen, Super King. Say which size/);
     expect(await why({ sku: 'ARIA', size: 'King', seat_size: '24', selling_price_rm: 1 })).toMatch(/is not a sofa/);
     expect(await why({ sku: 'AKKA-FIRM', size: 'King', fabric_price: 'Price 5 (FL)', selling_price_rm: 1 })).toBe('AKKA-FIRM King has one selling price, whatever the fabric.');
     expect(await why({ sku: 'ARIA', size: 'All sizes', new_code: 'X' })).toMatch(/A name or a code is for one/);

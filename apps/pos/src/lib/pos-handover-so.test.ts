@@ -812,6 +812,13 @@ describe('pickSoSkuName', () => {
     expect(pickSoSkuName(config, base(), sibs)).toBe('2990 ARRUS-FIRM MATTRESS (152X190X30CM)');
   });
 
+  it('books the 200 × 200 as itself, not as the King the card points at', () => {
+    const config: CartConfig = { kind: 'size', productId: 'mfg-rep', productName: 'ARRUS King', sizeId: 'super-king', total: 2990, summary: 'Super King' };
+    const withSk = [...sibs, { code: '2990 ARRUS-FIRM MATT (SK)', name: '2990 ARRUS-FIRM MATTRESS (200X200X30CM)', size_code: 'SK' }];
+    expect(pickSoItemCode(config, base(), withSk)).toBe('2990 ARRUS-FIRM MATT (SK)');
+    expect(pickSoSkuName(config, base(), withSk)).toBe('2990 ARRUS-FIRM MATTRESS (200X200X30CM)');
+  });
+
   it('stays undefined for sofa / flat lines so their descriptions keep their own source', () => {
     const sofa: CartConfig = { kind: 'sofa', productId: 'mfg-rep', productName: 'Tanah', total: 5980, summary: '' };
     expect(pickSoSkuName(sofa, base({ category: 'SOFA' }), sibs)).toBeUndefined();
