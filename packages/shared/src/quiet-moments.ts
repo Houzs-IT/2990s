@@ -29,15 +29,28 @@ const DIALOG = [
   '[style*="position: fixed"][style*="inset: 0"]',
 ].join(',');
 const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
-const CONTROL = 'button, input, select, textarea, label, summary, tr, li, th, [role], [tabindex]';
+/* What the person does on a screen, other than scrolling, moving or following a link. */
+const TOUCHES = ['click', 'input', 'change', 'paste', 'drop', 'keydown'];
+/** The new-version bar: pressing it is not work on the screen. */
+const BAR = '[data-update-bar]';
 const HANDS = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll', 'input'];
+
+const displayed = (el: Element): boolean => {
+  if (getComputedStyle(el).visibility === 'hidden') return false;
+  for (let at: Element | null = el; at; at = at.parentElement) {
+    if (getComputedStyle(at).display === 'none') return false;
+  }
+  return true;
+};
 
 export interface Person {
   /** Something a reload would lose: ask before leaving. */
   unsaved: () => boolean;
-  /** Unsaved, or the screen has been worked on since it opened. */
+  /** A save or upload is on its way. */
+  saving: () => boolean;
+  /** Unsaved, or the screen has been touched since it opened. */
   busy: () => boolean;
-  /** Another screen is showing: what was typed and tapped on the last one is gone. */
+  /** The address changed, so another screen is showing: what was done on the last one is gone. */
   newScreen: () => void;
   stop: () => void;
 }
@@ -46,7 +59,7 @@ export interface Person {
  *  and while they have left it alone; ask `busy()` before doing anything then. */
 export function watchPerson(onQuiet: () => void): Person {
   const typed = new Set<Element>();
-  let tapped = false;
+  let touched = false;
   let lastHand = Date.now();
   let hiddenAt: number | null = document.hidden ? Date.now() : null;
   let cameBack = false;
@@ -64,11 +77,13 @@ export function watchPerson(onQuiet: () => void): Person {
   window.fetch = counted;
 
   const onHand = () => { lastHand = Date.now(); cameBack = false; };
-  const onType = (e: Event) => { if (e.target instanceof Element) typed.add(e.target); };
-  const onClick = (e: Event) => {
+  const onTouch = (e: Event) => {
     const at = e.target instanceof Element ? e.target : null;
-    if (!at || at.closest('a[href]')) return;
-    if (at.closest(CONTROL) || getComputedStyle(at).cursor === 'pointer') tapped = true;
+    if (!at || at.closest(BAR)) return;
+    if (e.type === 'click' && at.closest('a[href]')) return;
+    if (e.type === 'keydown' && !at.matches(FIELD)) return;
+    touched = true;
+    if (e.type === 'input' || e.type === 'change') typed.add(at);
   };
   const onVisibility = () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
@@ -82,9 +97,7 @@ export function watchPerson(onQuiet: () => void): Person {
   }, TICK_MS);
 
   for (const ev of HANDS) window.addEventListener(ev, onHand, { capture: true, passive: true });
-  window.addEventListener('input', onType, true);
-  window.addEventListener('change', onType, true);
-  window.addEventListener('click', onClick, true);
+  for (const ev of TOUCHES) window.addEventListener(ev, onTouch, true);
   document.addEventListener('visibilitychange', onVisibility);
 
   /** A page's own "leave without saving?" guard. */
@@ -96,23 +109,24 @@ export function watchPerson(onQuiet: () => void): Person {
     || [...typed].some((el) => el.isConnected)
     || [...document.querySelectorAll<HTMLInputElement>('input[type="file"], input[type="password"]')]
       .some((el) => el.value !== '')
-    || document.querySelector(DIALOG) !== null
+    || [...document.querySelectorAll(DIALOG)].some(displayed)
+    // A screen's own word that it holds changes not saved yet, where nothing is typed.
+    || document.querySelector('[data-unsaved]') !== null
     || document.querySelector('video, audio[autoplay]') !== null
     || guarded();
 
   return {
     unsaved,
-    busy: () => tapped || unsaved() || Boolean(document.activeElement?.matches(FIELD)),
+    saving: () => writing > 0,
+    busy: () => touched || unsaved() || Boolean(document.activeElement?.matches(FIELD)),
     newScreen: () => {
-      tapped = false;
+      touched = false;
       for (const el of typed) if (!el.isConnected) typed.delete(el);
     },
     stop: () => {
       window.clearInterval(tick);
       for (const ev of HANDS) window.removeEventListener(ev, onHand, { capture: true });
-      window.removeEventListener('input', onType, true);
-      window.removeEventListener('change', onType, true);
-      window.removeEventListener('click', onClick, true);
+      for (const ev of TOUCHES) window.removeEventListener(ev, onTouch, true);
       document.removeEventListener('visibilitychange', onVisibility);
       if (window.fetch === counted) window.fetch = send;
     },

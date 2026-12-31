@@ -37,6 +37,7 @@ import styles from './ProductModelDetail.module.css';
 import { SkeletonDetailPage } from '../components/Skeleton';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useNotify } from '../components/NotifyDialog';
+import { LazyWindowBoundary } from '../components/LazyWindowBoundary';
 
 // Staff #5 — reuse the proven multi-supplier assign dialog from the Models list,
 // scoped to this single model, so an operator can bind suppliers to an EXISTING
@@ -133,6 +134,8 @@ export const ProductModelDetail = ({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [allowed, setAllowed] = useState<AllowedOptions>({});
+  /** The chips as they were loaded: switched ones are held here until "Save changes". */
+  const loadedAllowed = useRef(allowed);
   const [addCodesOpen, setAddCodesOpen] = useState(false);
 
   // PR #97 — Commander 2026-05-26: "可以放照片的啊，为什么不能放呢". Photo
@@ -195,6 +198,7 @@ export const ProductModelDetail = ({
     } else if (data.model.category === 'MATTRESS') {
       fillIfEmpty('sizes', matSizes);
     }
+    loadedAllowed.current = next;
     setAllowed(next);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.model?.id, data?.model?.updated_at, cfg, specialsByCategory]);
@@ -301,7 +305,7 @@ export const ProductModelDetail = ({
   };
 
   return (
-    <div className={styles.page}>
+    <div className={styles.page} data-unsaved={JSON.stringify(allowed) !== JSON.stringify(loadedAllowed.current) || undefined}>
       {/* Header --------------------------------------------------------- */}
       <header className={styles.header}>
         {embedded ? (
@@ -339,13 +343,15 @@ export const ProductModelDetail = ({
       </header>
 
       {assigning && id && (
-        <Suspense fallback={null}>
-          <AssignSupplierDialog
-            modelIds={[id]}
-            onClose={() => setAssigning(false)}
-            onSaved={() => setAssigning(false)}
-          />
-        </Suspense>
+        <LazyWindowBoundary onClose={() => setAssigning(false)}>
+          <Suspense fallback={null}>
+            <AssignSupplierDialog
+              modelIds={[id]}
+              onClose={() => setAssigning(false)}
+              onSaved={() => setAssigning(false)}
+            />
+          </Suspense>
+        </LazyWindowBoundary>
       )}
 
       {updateMut.isError && (

@@ -1,21 +1,13 @@
+/* In the page, above the screen: over it, it would cover the screen's own buttons. */
 .bar {
-  position: fixed;
-  top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 4000;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
   gap: 8px;
-  width: max-content;
-  max-width: calc(100vw - 16px);
-  padding: 6px 12px;
-  border-radius: 12px;
+  padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 6px;
   background: var(--c-ink, #221f20);
   color: var(--c-paper, #fff);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
   font-family: var(--font-sans);
   font-size: var(--fs-13, 0.8125rem);
 }

@@ -24,11 +24,14 @@ export interface PageChanges {
 let person: Person | undefined;
 let offerReload: (() => void) | undefined;
 
+/** Puts the bar up for a file that is missing. */
+export const offerNewerVersion = (): void => offerReload?.();
+
 /** A screen's file is missing. Reload for it, unless that would lose something:
  *  then the screen stays as it is and the bar offers the reload. */
 export function reloadForMissingFile(event: Event): void {
   const KEY = '__chunkRetryAt';
-  if (person?.unsaved()) { offerReload?.(); return; }
+  if (person?.unsaved()) { offerNewerVersion(); return; }
   const last = Number(sessionStorage.getItem(KEY) ?? 0);
   if (Date.now() - last > 60_000) {
     try { sessionStorage.setItem(KEY, String(Date.now())); } catch { return; }
@@ -60,15 +63,17 @@ export function NewVersionBanner({ router }: { router: PageChanges }) {
       if (!watch.busy() && !isForm(router.state.location)) take();
     });
     person = watch;
-    offerReload = () => setMissing(true);
+    // "Later" was about the message then showing, not about this one.
+    offerReload = () => { setMissing(true); setLater(false); };
     let shown = router.state.location;
     const unsubscribe = router.subscribe(({ location, historyAction }) => {
       if (location.pathname === shown.pathname && location.search === shown.search) return;
-      const movedOn = location.pathname !== shown.pathname && historyAction !== 'POP';
+      const newPage = location.pathname !== shown.pathname;
+      const movedOn = newPage && historyAction !== 'POP';
       shown = location;
       // After the next screen is drawn: what was typed on the last one is then gone.
       window.setTimeout(() => {
-        watch.newScreen();
+        if (newPage) watch.newScreen();
         check();
         // Going back returns to a place in a list, which a reload would lose.
         if (movedOn && !watch.unsaved()) take();
@@ -91,7 +96,7 @@ export function NewVersionBanner({ router }: { router: PageChanges }) {
   if ((!version && !missing) || later) return null;
 
   return (
-    <div style={wrapStyle} role="status" aria-live="polite">
+    <div style={wrapStyle} role="status" aria-live="polite" data-update-bar>
       <span style={textStyle}>
         {asking ? 'Leave without saving?' : 'A newer version is ready. It will load by itself when you are free.'}
       </span>
@@ -117,26 +122,18 @@ export function NewVersionBanner({ router }: { router: PageChanges }) {
   );
 }
 
+/* In the page, above the app: over it, it would cover the screen's own buttons. */
 const wrapStyle: CSSProperties = {
-  position: 'fixed',
-  bottom: 16,
-  left: '50%',
-  transform: 'translateX(-50%)',
-  zIndex: 4000,
   display: 'flex',
   alignItems: 'center',
   gap: 12,
   padding: '10px 14px',
   background: 'var(--c-ink, #221F20)',
   color: 'var(--c-paper, #fff)',
-  borderRadius: 'var(--radius-pill, 999px)',
-  boxShadow: '0 6px 24px rgba(0,0,0,0.28)',
   fontFamily: 'var(--font-sans)',
   fontSize: 'var(--fs-13)',
   flexWrap: 'wrap',
   justifyContent: 'center',
-  width: 'max-content',
-  maxWidth: 'calc(100vw - 32px)',
 };
 
 const textStyle: CSSProperties = {

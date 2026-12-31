@@ -26,10 +26,28 @@ export function lazyScreen<P extends object>(get: Load<P>): LazyScreen<P> {
 
 const pages: { path: string; load: () => Promise<unknown> }[] = [];
 
+let opening = 0;
+/** The file being fetched is the one of a screen that is being opened. */
+export const openingScreen = (): boolean => opening > 0;
+
 /** A page of the router. `path` is how the addresses it is opened by begin. */
 export function lazyPage(path: string, get: Load<object>): Screen<object> {
-  const Page = lazyScreen(get);
-  pages.push({ path, load: Page.load });
+  let fetchedAhead = false;
+  const Page = lazyScreen(() => {
+    // Only the router's own fetch counts: one made ahead of it opens nothing.
+    const counts = !fetchedAhead;
+    if (counts) opening += 1;
+    return get().finally(() => { if (counts) opening -= 1; });
+  });
+  pages.push({
+    path,
+    load: () => {
+      fetchedAhead = true;
+      const fetching = Page.load(); // calls `get` at once, so the flag is read before it is put down
+      fetchedAhead = false;
+      return fetching;
+    },
+  });
   return Page;
 }
 

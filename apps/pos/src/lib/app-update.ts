@@ -23,7 +23,7 @@ import {
 import { useAuth } from './auth';
 import { saveCartNow } from './cart-sync';
 import { loadHandoverFormSnapshot } from './handover-helpers';
-import { speculating } from './lazy-page';
+import { openingScreen, speculating } from './lazy-page';
 import { IS_SIMULATION } from './simulation-mode';
 
 /** Between two checks, and between two attempts to take over: a version that
@@ -43,6 +43,8 @@ let version: string | null = null;
 let person: Person | undefined;
 /** The root layout's way to take over while the salesperson stays on a screen. */
 let takeOverHere: (() => void) | null = null;
+/** Screen files found missing so far. */
+let missed = 0;
 const readers = new Set<() => void>();
 const tell = () => readers.forEach((read) => read());
 
@@ -195,7 +197,7 @@ export function useAutoUpdate(): boolean {
   }
 
   useEffect(() => { typed = false; }, [user, pathname]);
-  useEffect(() => { person?.newScreen(); }, [user, pathname, search]);
+  useEffect(() => { person?.newScreen(); }, [user, pathname]);
   useEffect(() => {
     takeOverHere = () => {
       if (canSwitch(pathname) && !queries.isMutating() && person && !person.busy()) setSwitching(true);
@@ -214,6 +216,9 @@ const subscribe = (read: () => void) => { readers.add(read); return () => { read
 /** True once a newer version is waiting on this device. */
 export const useNewerVersion = (): boolean => useSyncExternalStore(subscribe, () => ready);
 
+/** Goes up each time a screen's file is missing: "Later" pressed before it does not cover it. */
+export const useMissingFiles = (): number => useSyncExternalStore(subscribe, () => missed);
+
 /** Something here would be lost by "Refresh now": ask first. */
 export const hasUnsaved = (): boolean => {
   const form = loadHandoverFormSnapshot();
@@ -226,16 +231,42 @@ export async function refreshNow(): Promise<void> {
   if (await Promise.race([saveCartNow(), wait(GIVE_UP_MS).then(() => false)])) await takeOver();
 }
 
-/** A screen's file is missing. Reload for it, unless that would lose something: then the
- *  screen stays as it is and the bar offers the reload. */
-export function reloadForMissingFile(event: Event): void {
-  const KEY = '__chunkRetryAt';
-  if (speculating()) return;
-  if (hasUnsaved()) { ready = true; tell(); return; }
-  const last = Number(sessionStorage.getItem(KEY) ?? 0);
-  if (Date.now() - last > 60_000) {
-    try { sessionStorage.setItem(KEY, String(Date.now())); } catch { return; }
-    event.preventDefault(); // handled — don't rethrow into the app
-    window.location.reload();
+const RETRIED_KEY = '__chunkRetryAt';
+
+/** A reload for a missing file, at most once a minute. */
+function mayRetry(): boolean {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(RETRIED_KEY) ?? 0) <= 60_000) return false;
+    sessionStorage.setItem(RETRIED_KEY, String(Date.now()));
+    return true;
+  } catch {
+    return false; // no record, no reload
   }
+}
+
+/** The screen being opened has no file. The last one is already given up, so only a save on
+ *  its way and the cart are waited for, and then the page reloads onto the new one. */
+async function reloadOntoScreen(): Promise<void> {
+  const stop = Date.now() + GIVE_UP_MS;
+  while (person?.saving()) {
+    if (Date.now() > stop) return;
+    await wait(100);
+  }
+  const saved = await Promise.race([saveCartNow(), wait(stop - Date.now()).then(() => false)]);
+  if (saved && mayRetry()) window.location.reload();
+}
+
+/** A file is missing. For the screen being opened: reload onto it. For one fetched inside a
+ *  screen that stays open: reload unless that would lose something, and then offer it in the bar. */
+export function reloadForMissingFile(event: Event): void {
+  const opening = openingScreen();
+  if (speculating() && !opening) return;
+  missed += 1;
+  ready = true;
+  tell();
+  // Not prevented: the screen fails, and ScreenError stands in until the reload.
+  if (opening) { void reloadOntoScreen(); return; }
+  if (hasUnsaved() || !mayRetry()) return;
+  event.preventDefault(); // handled — don't rethrow into the app
+  window.location.reload();
 }

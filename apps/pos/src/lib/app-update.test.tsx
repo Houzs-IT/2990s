@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MutationObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
-import { useEffect } from 'react';
+import { createMemoryRouter, Outlet, RouterProvider, type RouteObject } from 'react-router';
+import { Suspense, useEffect } from 'react';
 import { HANDOVER_FORM_SNAPSHOT_KEY } from './handover-helpers';
 
 const { auth, saveCartNow } = vi.hoisted(() => {
@@ -68,7 +68,7 @@ const deploy = async () => {
   return worker;
 };
 
-const start = async (at = '/catalog') => {
+const start = async (at = '/catalog', more: () => Promise<RouteObject[]> = async () => []) => {
   vi.resetModules();
   const { useAutoUpdate, watchForUpdates } = await import('./app-update');
   const Root = () => (useAutoUpdate() ? <p>Updating</p> : <Outlet />);
@@ -78,7 +78,8 @@ const start = async (at = '/catalog') => {
   };
   const names = ['/catalog', '/my-orders', '/cart', '/handover', '/handover-confirmed/SO-1', '/configure/1'];
   const router = createMemoryRouter(
-    [{ element: <Root />, children: names.map((path) => ({ path, element: <Screen name={path} /> })) }],
+    [{ element: <Root />, errorElement: <p>This screen could not open.</p>,
+      children: [...names.map((path) => ({ path, element: <Screen name={path} /> })), ...await more()] }],
     { initialEntries: [at] },
   );
   render(<QueryClientProvider client={queries}><RouterProvider router={router} /></QueryClientProvider>);
@@ -565,5 +566,71 @@ describe('the bar, and a screen file that is missing', () => {
     await fetching;
     expect(event.defaultPrevented).toBe(false);
     expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+/** A screen whose file is gone, failing the way Vite makes it fail. */
+const missingScreen = async (): Promise<RouteObject[]> => {
+  const { reloadForMissingFile } = await import('./app-update');
+  const { lazyPage } = await import('./lazy-page');
+  window.addEventListener('vite:preloadError', reloadForMissingFile);
+  const Gone = lazyPage('/gone', () => {
+    const event = new Event('vite:preloadError', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented
+      ? Promise.resolve(undefined as never)
+      : Promise.reject(new TypeError('Failed to fetch dynamically imported module'));
+  });
+  return [{ path: '/gone', element: <Suspense fallback={null}><Gone /></Suspense> }];
+};
+
+describe('a screen that cannot be opened because its file is gone', () => {
+  it('a cart that cannot be saved: no reload, and the screen says so', async () => {
+    saveCartNow.mockResolvedValue(false);
+    const { go } = await start('/catalog', missingScreen);
+    await go('/gone');
+    await screen.findByText('This screen could not open.');
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('search typed, then a product with a missing file: saves the cart and reloads onto it', async () => {
+    const { go } = await start('/catalog', missingScreen);
+    await type('Search', 'sofa');
+    await go('/gone');
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(saveCartNow).toHaveBeenCalled();
+  });
+});
+
+describe('what else holds, or does not hold, a new version back', () => {
+  afterEach(() => hide(false));
+
+  it('a click anywhere on the screen holds until the address changes', async () => {
+    fakeClock();
+    const { go } = await start();
+    act(() => { fireEvent.click(screen.getByText('/catalog')); });
+    await go('/catalog?category=sofa');
+    const worker = await deploy();
+    await pass(11 * 60_000);
+    expect(worker.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('a dialog that is not displayed is not an open dialog', async () => {
+    const { worker } = await still();
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.style.display = 'none';
+    document.body.append(dialog);
+    await pass(11 * 60_000);
+    dialog.remove();
+    await changesOver(worker);
+  });
+
+  it('Refresh now does not ask because the screen was only clicked', async () => {
+    const { worker } = await still();
+    act(() => { fireEvent.click(screen.getByRole('button', { name: 'Pick size' })); });
+    const { hasUnsaved } = await import('./app-update');
+    expect(hasUnsaved()).toBe(false);
+    expect(worker.postMessage).not.toHaveBeenCalled();
   });
 });
