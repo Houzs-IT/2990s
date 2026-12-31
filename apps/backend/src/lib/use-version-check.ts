@@ -5,8 +5,8 @@
 // Two halves of the SAME problem — a new build ships while a tab is still
 // running the old one:
 //   1. useVersionCheck() — polls index.html for a changed entry-chunk hash and
-//      flips `updateReady` so a non-blocking banner can offer "Reload now"
-//      (never auto-reloads mid-form — Commander 2026-06 deploy churn).
+//      names the newer build. When to take it is NewVersionBanner's decision
+//      (never mid-form — Commander 2026-06 deploy churn).
 //   2. tryRecoverStaleChunk() — when a lazy route/chunk 404s because its hashed
 //      file no longer exists on the new deploy, hard-reload (then cache-bust)
 //      so the operator self-heals instead of hitting the error fallback. Wired
@@ -15,7 +15,8 @@
 // No new backend route: both read the static index.html the SPA already serves.
 // ---------------------------------------------------------------------------
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CHECK_EVERY_MS } from '@2990s/shared/quiet-moments';
 
 // Vite emits ONE hashed entry module (e.g. /assets/index-AbC123.js). Its
 // filename changes on every build, so it's a free build id.
@@ -47,11 +48,13 @@ function latestBuildIdFrom(html: string): string | null {
   return m?.[1] ? assetHashFrom(m[1]) : null;
 }
 
-/** Poll the deployed index.html for a changed entry chunk. Returns
-    `updateReady` once a newer build is live; the caller decides when to reload
-    (we never reload from under the operator). Pauses while the tab is hidden. */
-export function useVersionCheck(intervalMs = 5 * 60_000): { updateReady: boolean } {
-  const [updateReady, setUpdateReady] = useState(false);
+/** Poll the deployed index.html for a changed entry chunk. `version` names the
+    newer build once one is live; the caller decides when to reload. Never asks
+    while the tab is hidden, and an unreadable answer means no newer version.
+    `check` asks now. */
+export function useVersionCheck(): { version: string | null; check: () => void } {
+  const [version, setVersion] = useState<string | null>(null);
+  const ask = useRef<() => void>(() => {});
 
   useEffect(() => {
     const boot = bootBuildId();
@@ -59,34 +62,35 @@ export function useVersionCheck(intervalMs = 5 * 60_000): { updateReady: boolean
     let stopped = false;
 
     const check = async () => {
-      if (stopped || document.hidden || updateReady) return;
+      if (stopped || document.hidden) return;
       try {
         const res = await fetch(`/index.html?_=${Date.now()}`, { cache: 'no-store' });
         if (!res.ok) return; // transient / offline — try again next tick
         const latest = latestBuildIdFrom(await res.text());
-        if (latest && latest !== boot) {
-          setUpdateReady(true);
-          stopped = true;
+        if (!stopped && latest && latest !== boot) {
+          setVersion(latest);
           // A clean boot means any earlier stale-chunk recovery succeeded; reset
           // its attempt counter so the NEXT deploy gets fresh retries.
           try { sessionStorage.removeItem(CHUNK_RECOVER_KEY); } catch { /* ignore */ }
         }
       } catch { /* network blip — ignore */ }
     };
+    ask.current = () => { void check(); };
 
-    const id = window.setInterval(() => { void check(); }, intervalMs);
+    const id = window.setInterval(ask.current, CHECK_EVERY_MS);
     const onVis = () => { if (!document.hidden) void check(); };
     document.addEventListener('visibilitychange', onVis);
     void check(); // once on mount (also clears any leftover recover counter)
 
     return () => {
       stopped = true;
+      ask.current = () => {};
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [intervalMs, updateReady]);
+  }, []);
 
-  return { updateReady };
+  return { version, check: useCallback(() => ask.current(), []) };
 }
 
 // ── Stale-chunk crash recovery ─────────────────────────────────────────────

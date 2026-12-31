@@ -389,13 +389,32 @@ The ERP is SAP-Business-One-style: documents reference upstream documents, and `
 
 ---
 
-## The POS updates itself between screens (2026-12-25)
+## The POS and the Backend update themselves (2026-12-25, one set of rules 2026-12-31)
 
-Owner 2026-12-25: staff never press Refresh. A deploy downloads in the background (looked
-for on a screen change, at most once a minute, and every 5 minutes) and takes over, by
-reloading the page, when the salesperson goes to another screen, changes category or tab,
-or signs in: about 1.5 s, once per deploy. `apps/pos/src/lib/app-update.ts`, used by
-`RootLayout`. It replaced the "A new version is ready · Refresh" toast.
+Owner 2026-12-25: staff never press Refresh. A newer version is looked for on a screen
+change, on coming back, and every 2 minutes while visible. It takes over by reloading:
+
+- on going to another screen (POS: also a category, a tab or signing in; the Backend never
+  on a new or `from-` form, also on the way in, because it clears the lines handed to it),
+- on coming back after 2 minutes or more away, or after 10 minutes left alone, only when
+  nothing is typed, picked, open in a window or being saved, and the screen has not been
+  clicked, typed, pasted or dropped on since its address last changed (following a link
+  and pressing the bar do not count),
+- never within 2 hours of the last load, and never twice for a version that did not take.
+
+The rules and the "is this person busy" check are `packages/shared/src/quiet-moments.ts`.
+A small bar at the top of the page says a version is waiting (Refresh now, or Later for 30
+minutes; a file found missing afterwards brings it back). Refresh now asks first only when
+something would be lost. A missing screen file does not reload over unsaved work: a window
+fetched inside a screen closes and the screen stays (`LazyWindowBoundary`); a POS screen that
+cannot be opened saves the cart and reloads onto it, and `ScreenError` stands in when it
+cannot. A file fetched because the mouse rested on a card reloads nothing. The POS side is
+`apps/pos/src/lib/app-update.ts`, the Backend side
+`apps/backend/src/components/NewVersionBanner.tsx`. The POS may do this while someone is
+signed in because the session and the cart come back (`app-update.reload.test.tsx`).
+
+- 🔑 **Changes held only in memory that nobody types (chips, "Fill all") need
+  `data-unsaved` on the screen**, or Refresh now does not ask.
 
 - 🔑 **A reload drops everything held only in memory. Anything new of that kind has to be
   saved in `switchVersion`, or hold the update in `canSwitch`.** Today: the cart reaches the

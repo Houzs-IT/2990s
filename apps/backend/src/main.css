@@ -14,6 +14,7 @@ body {
 #root {
   min-height: 100vh;
   display: flex;
+  flex-direction: column; /* the new-version bar sits above the app, not beside it */
 }
 
 /* =====================================================================

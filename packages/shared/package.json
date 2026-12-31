@@ -27,7 +27,8 @@
     "./schemas": "./src/schemas/index.ts",
     "./maintenance-pools": "./src/maintenance-pools.ts",
     "./marketing-access": "./src/marketing-access.ts",
-    "./pos/*": "./src/pos/*.ts"
+    "./pos/*": "./src/pos/*.ts",
+    "./quiet-moments": "./src/quiet-moments.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

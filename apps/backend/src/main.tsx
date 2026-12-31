@@ -11,7 +11,7 @@ import { PromptProvider } from './components/PromptDialog';
 import { ChoiceProvider } from './components/ChoiceDialog';
 import { registerDialogService, serviceNotify } from './lib/dialog-service';
 import { installCrossTabSync, broadcastDataChanged } from './lib/cross-tab-sync';
-import { NewVersionBanner } from './components/NewVersionBanner';
+import { NewVersionBanner, reloadForMissingFile } from './components/NewVersionBanner';
 import { router } from './router';
 
 // Registers the live in-app confirm/notify dialogs into the module-level
@@ -64,18 +64,10 @@ installCrossTabSync(queryClient);
    fails, and the tab wedges blank with no console error. Vite surfaces that
    failure as 'vite:preloadError' — reload once to pick up the new index.html
    + chunk graph. Guarded to once per minute per tab so a genuinely broken
-   build can't reload-loop. Complements NewVersionBanner (the proactive
-   "reload when ready" nudge); this is the reactive rescue once a stale tab
-   has already tripped. */
-window.addEventListener('vite:preloadError', (event) => {
-  const KEY = '__chunkRetryAt';
-  const last = Number(sessionStorage.getItem(KEY) ?? 0);
-  if (Date.now() - last > 60_000) {
-    event.preventDefault(); // handled — don't rethrow into the app
-    sessionStorage.setItem(KEY, String(Date.now()));
-    window.location.reload();
-  }
-});
+   build can't reload-loop, and not at all under a form. Complements
+   NewVersionBanner (the proactive update); this is the reactive rescue once a
+   stale tab has already tripped. */
+window.addEventListener('vite:preloadError', reloadForMissingFile);
 
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('#root not found in index.html');
@@ -89,7 +81,7 @@ createRoot(rootEl).render(
             <PromptProvider>
               <ChoiceProvider>
                 <DialogServiceBridge />
-                <NewVersionBanner />
+                <NewVersionBanner router={router} />
                 <RouterProvider router={router} />
               </ChoiceProvider>
             </PromptProvider>

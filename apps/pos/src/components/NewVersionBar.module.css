@@ -1,0 +1,26 @@
+/* In the page, above the screen: over it, it would cover the screen's own buttons. */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 6px;
+  background: var(--c-ink, #221f20);
+  color: var(--c-paper, #fff);
+  font-family: var(--font-sans);
+  font-size: var(--fs-13, 0.8125rem);
+}
+.words { text-align: center; }
+.main,
+.plain {
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+.main { background: var(--c-orange, #c47b2f); color: var(--c-paper, #fff); }
+.plain { background: transparent; color: inherit; text-decoration: underline; }

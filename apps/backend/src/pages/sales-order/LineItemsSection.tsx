@@ -28,6 +28,7 @@ import {
 import { SoLineCard, emptySoLine, type SoLineDraft } from '../../components/SoLineCard';
 import { useNotify } from '../../components/NotifyDialog';
 import { useConfirm } from '../../components/ConfirmDialog';
+import { LazyWindowBoundary } from '../../components/LazyWindowBoundary';
 import { VariantsPills } from './VariantsPills';
 import type { SoHeader, SoItem } from './types';
 import { fmtRm, ICON, SM_ICON } from './types';
@@ -451,14 +452,16 @@ const LineItemsSectionInner = ({ header, items, isEditing, isLocked }: Props) =>
       </section>
 
       {overriding && (
-        <Suspense fallback={null}>
-          <OverridePriceModal
-            item={overriding}
-            docNo={header.doc_no}
-            currency={header.currency}
-            onClose={closeOverride}
-          />
-        </Suspense>
+        <LazyWindowBoundary onClose={closeOverride}>
+          <Suspense fallback={null}>
+            <OverridePriceModal
+              item={overriding}
+              docNo={header.doc_no}
+              currency={header.currency}
+              onClose={closeOverride}
+            />
+          </Suspense>
+        </LazyWindowBoundary>
       )}
     </>
   );

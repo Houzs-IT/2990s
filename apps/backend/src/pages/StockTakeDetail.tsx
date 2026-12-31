@@ -306,7 +306,7 @@ export const StockTakeDetail = () => {
   const t = detail.data.take;
 
   return (
-    <div className={styles.page}>
+    <div className={styles.page} data-unsaved={dirty || undefined}>
       <div className={styles.headerRow}>
         <div className={styles.titleBlock}>
           <Link to="/inventory/stock-takes" className={styles.backBtn}>
