@@ -27,6 +27,8 @@ export interface SofaSplitCell {
   x?: number | null;
   y?: number | null;
   rot?: number | null;
+  /** Its own seat size, in a sofa of several (owner 2026-12-31). */
+  depth?: string | null;
 }
 
 export interface SofaModuleLineSpec {
@@ -46,6 +48,9 @@ export interface SofaModuleLineSpec {
   x: number | null;
   y: number | null;
   rot: number | null;
+  /** The module's own seat size, in a sofa of several: its row's `depth`. Absent =
+   *  the build's. */
+  depth?: string;
 }
 
 /** Distribute `totalSen` across `weights` proportionally; floor each share and
@@ -114,6 +119,7 @@ export function splitSofaBuildIntoModuleLines(args: {
       x: typeof c.x === 'number' ? c.x : null,
       y: typeof c.y === 'number' ? c.y : null,
       rot: typeof c.rot === 'number' ? c.rot : null,
+      depth: typeof c.depth === 'string' && c.depth ? c.depth : null,
     });
   }
 
@@ -130,6 +136,7 @@ export function splitSofaBuildIntoModuleLines(args: {
     // Same normalization as the display fold so both walk entry points agree
     // on degenerate stored rot (-90, 450, …).
     rot: ((((src.rot ?? 0) % 360) + 360) % 360) as Rot,
+    ...(src.depth ? { depth: src.depth } : {}),
   }));
   const cells = orderSofaCellsLeftToRight(wrapped, args.depth ?? '24')
     .map((w) => (w as (typeof wrapped)[number]).src);
@@ -153,5 +160,6 @@ export function splitSofaBuildIntoModuleLines(args: {
     x: cell.x ?? null,
     y: cell.y ?? null,
     rot: cell.rot ?? null,
+    ...(cell.depth ? { depth: cell.depth } : {}),
   }));
 }

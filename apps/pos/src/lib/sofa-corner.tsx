@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { cellBbox, cellsBbox, findModule, moduleFootprint, type Bbox, type Cell, type Depth, type Rot } from '@2990s/shared';
+import { cellBbox, cellDepth, cellsBbox, findModule, moduleFootprint, type Bbox, type Cell, type Depth, type Rot } from '@2990s/shared';
 
 // ── Code-drawn seamless corner (L-shape) ──────────────────────────────────
 // A corner sofa (corner + 2/3-seater + 1-seater chaise) has NO single composite
@@ -89,9 +89,9 @@ export const cornerCompositeFromCells = (
   const armN = unrotateVec(ca.x - cc.x, ca.y - cc.y, groupRot);
   const chaN = unrotateVec(ch.x - cc.x, ch.y - cc.y, groupRot);
   if (chaN.y <= 0 || Math.abs(armN.x) < 1) return null; // not a clean top-bar + down-leg L
-  const cnrFp = moduleFootprint(cnrM, 0, depth);
-  const twoW = moduleFootprint(twoM, 0, depth).w;
-  const legLen = moduleFootprint(oneM, 0, depth).w; // seat width → chaise leg length
+  const cnrFp = moduleFootprint(cnrM, 0, cellDepth(cnr, depth));
+  const twoW = moduleFootprint(twoM, 0, cellDepth(two, depth)).w;
+  const legLen = moduleFootprint(oneM, 0, cellDepth(one, depth)).w; // seat width → chaise leg length
   const bb = cellsBbox(cells, depth);
   if (!bb) return null;
   const geo: CornerGeo = {

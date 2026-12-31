@@ -6,7 +6,7 @@
 
 import { deliveryTargetMatchesAnyLine, parseRuleTargets, type RuleLineInput, type RuleTarget } from '../index';
 import type { SpecialModelDeliveryFee } from '../pricing';
-import { orderSofaCellsLeftToRight } from '../sofa-build';
+import { sizesOnOrder, sofaCodes } from './sofa-mixed-sizes';
 import type { CartConfig, CartLine } from './cart';
 import { modelOf, sizeIdToMfgCode, type MfgCatalogApiRow } from './catalogue';
 
@@ -376,6 +376,7 @@ const buildVariants = (config: CartConfig): Record<string, unknown> | null => {
     if (config.cells)           v.cells = config.cells;
     if (config.accessories?.length) v.sofaAccessories = config.accessories.map(({ id, modelId, cellId }) => ({ id, modelId, cellId }));
     if (config.depth)           v.depth = config.depth;
+    if (config.cells && config.depth) Object.assign(v, sizesOnOrder(config.cells, config.depth));
     if (config.seatUpgradeLabel != null)    v.seatUpgradeLabel = config.seatUpgradeLabel;
     if (config.seatUpgradeFootrest != null) v.seatUpgradeFootrest = config.seatUpgradeFootrest;
     if (config.fabricId)        v.fabricId = config.fabricId;
@@ -697,9 +698,7 @@ export const cartLineToSoItem = (
       // Left-to-right WALK (Loo 2026-06-12) — chaise wing first, then the
       // corner, then across to the right arm; same order the server's P3
       // split persists the per-module lines in.
-      const codes = orderSofaCellsLeftToRight(line.config.cells, line.config.depth ?? '24')
-        .map((c) => c.moduleId)
-        .filter(Boolean);
+      const codes = sofaCodes(line.config.cells, line.config.depth ?? '24');
       if (codes.length > 0) description = `${modelName} · ${codes.join(' + ')}`;
     }
   }

@@ -59,7 +59,7 @@ const pricesOf = (
 /** The level a line was sold at: Houzs writes it on the line, none = the ordinary one. */
 const levelSoldAt = (said: unknown): SofaPriceTier => SOFA_PRICE_TIERS.find((t) => t === said) ?? ORDINARY_SOFA_TIER;
 
-interface SwapCellIn { moduleId: string; x: number; y: number; rot: number }
+interface SwapCellIn { moduleId: string; x: number; y: number; rot: number; depth?: string }
 
 export interface OrderedSofa {
   itemCode: string;
@@ -90,6 +90,7 @@ export const orderedSofaPrices = (
   const isSet = Boolean(v.sofaAccessoryGroupKey);
   const cells = modulesOf(sofa).map((c, i): Cell => ({
     id: isSet ? 'set' : `module-${i}`, moduleId: normalizeCompartmentCode(c.moduleId), x: c.x, y: c.y, rot: c.rot as Cell['rot'],
+    ...(c.depth ? { depth: c.depth } : {}),
   }));
   const pieces = isSet && Array.isArray(v.sofaAccessories)
     ? (v.sofaAccessories as Array<{ id?: unknown; modelId?: unknown }>)
@@ -108,7 +109,7 @@ export const orderedSofaPrices = (
   };
   return pricesOf('sofa', levelSoldAt(v.sofaPriceTier), priceAt, (tier) => (isSet
     ? `This set with its accessories has no price${whereSold(depth, tier)}.`
-    : describeUnsold(unsoldModules(priceAt(tier), cells), depth, tier)?.full ?? ''));
+    : describeUnsold(unsoldModules(priceAt(tier), cells, null, [], undefined, depth), depth, tier)?.full ?? ''));
 };
 
 /** The same for a bedframe: one price for its size at each level, its PWP one when a

@@ -1,5 +1,6 @@
 import {
   ORDINARY_SOFA_TIER,
+  cellDepth,
   combosAtTier,
   computeSofaPrice,
   findModule,
@@ -13,6 +14,7 @@ import {
   type SofaPriceTier,
   type SofaProductPricing,
 } from '../index';
+import { isMixed, seatSizeText } from './sofa-mixed-sizes';
 import { SOFA_TIER_NAME } from './sofa-price-tiers';
 
 /* What the Custom build offers at one seat size, in the chosen fabric (owner
@@ -96,7 +98,7 @@ export function sofaOffer(
  *  the one nearest to complete first, each with what is still missing: nothing, when
  *  its pieces are all on the canvas but not joined up. No sets = it has no price here
  *  at all. */
-export interface UnsoldModule { code: string; sets: { label: string; add: string[] }[] }
+export interface UnsoldModule { code: string; sets: { label: string; add: string[] }[]; /** In a sofa of several seat sizes: its own. */ size?: string }
 
 /** One slot in short: both hands of a compartment read as the compartment. */
 const slotLabel = (slot: readonly string[]): string => {
@@ -127,7 +129,15 @@ export function unsoldModules(
   offer?: SofaOffer | null,
   pieces: readonly { id: string; modelId: string; cellId: string }[] = [],
   accessoryCode: (modelId: string) => string = (id) => id,
+  depth: Depth = '',
 ): UnsoldModule[] {
+  if (isMixed(cells, depth)) {
+    const unpriced = new Set(price.groups.flatMap((g) => g.unpricedCellIds));
+    return [...new Map(cells.filter((c) => unpriced.has(c.id ?? '')).map((c) => {
+      const size = cellDepth(c, depth);
+      return [`${c.moduleId}|${size}`, { code: c.moduleId, sets: [], size }];
+    })).values()];
+  }
   const codeOf = new Map(cells.map((c) => [c.id, c.moduleId]));
   const inSet = new Set(price.groups.flatMap((g) => [...(g.comboMatchedCellIds ?? []), ...(g.comboMatchedAccessoryIds ?? [])]));
   const free = price.groups.flatMap((g) => g.cellIds).filter((id) => !inSet.has(id)).map((id) => codeOf.get(id) ?? '');
@@ -183,6 +193,13 @@ export function describeUnsold(
   tier?: SofaPriceTier | null,
 ): { short: string; full: string } | null {
   if (unsold.length === 0) return null;
+  if (unsold[0]!.size) {
+    const names = unsold.map((m) => `${m.code} ${seatSizeText(m.size!)}`);
+    return {
+      short: names.length > 1 ? `${names.length} modules have no price` : `${names[0]} has no price`,
+      full: `${list(names, 'and')} ${names.length === 1 ? 'has' : 'have'} no price${whereSold('', tier)}, and no combo in these sizes covers ${names.length === 1 ? 'it' : 'them'}.`,
+    };
+  }
   const never = unsold.filter((m) => m.sets.length === 0).map((m) => m.code);
   const said: string[] = [];
   if (never.length > 0) said.push(`${list(never, 'and')} ${never.length === 1 ? 'has' : 'have'} no price${whereSold(depth, tier)}.`);

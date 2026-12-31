@@ -21,7 +21,8 @@
 // than all of it.
 // ----------------------------------------------------------------------------
 import { useMemo } from 'react';
-import { ORDINARY_SOFA_TIER, sofaModulePriceBookFromSkus, sofaModulePricesAtTier } from '@2990s/shared';
+import { ORDINARY_SOFA_TIER, sofaModulePriceBookFromSkus } from '@2990s/shared';
+import { modulePricesOf } from './sofa-mixed-sizes';
 import { useMfgCatalogSnapshot, type MfgCatalogRow } from './queries';
 
 interface SofaPriceIndex {
@@ -76,12 +77,12 @@ export const useSofaModulePrices = () => {
   const index = useMemo(() => (data ? buildSofaPriceIndex(data) : EMPTY), [data]);
 
   return useMemo(() => ({
-    pricesFor: (productId: string, depth: string | null | undefined): Record<string, number> | null => {
+    pricesFor: (productId: string, depth: string | null | undefined, cells?: unknown): Record<string, number> | null => {
       const base = index.baseModelByProductId.get(productId);
       if (!base) return null;
       const rows = index.rowsByBaseModel.get(base);
       if (!rows || rows.length === 0) return null;
-      const map = sofaModulePricesAtTier(sofaModulePriceBookFromSkus(rows, base, depth ?? '24'), ORDINARY_SOFA_TIER);
+      const map = modulePricesOf(sofaModulePriceBookFromSkus(rows, base, depth ?? '24'), cells, depth ?? '24', ORDINARY_SOFA_TIER);
       /* Return the map even when it is EMPTY. Null means "this Model is
          unknown to us"; an empty map means "this Model is known and not one of
          its modules carries a price" — which is a real, common state (Telluc,

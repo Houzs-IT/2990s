@@ -5,6 +5,7 @@ import { ORDINARY_SOFA_TIER, todayMY, type SofaPriceTier } from '@2990s/shared';
 import { listedAt, pricedTiers, pricesAt } from '@2990s/shared/pos/sofa-combo-rule';
 import { versionAfter } from '../../../lib/products/combo-changes';
 import type { Product } from '../../../lib/products/products-list';
+import { sellsHeight } from '@2990s/shared/pos/sofa-combo-rule';
 import { seatLabel } from '../../../lib/products/seat-sizes';
 import { useSofaComboHistory, type SofaComboRule } from '../../../lib/products/sofa-combos-queries';
 import { SOFA_TIER_NAME, SOFA_TIER_SHORT } from '../../../lib/sofa-price-tiers';
@@ -132,7 +133,7 @@ function ComboCard({ rule, sofa, tier, onPrice, onMenu }: {
           const parts = sen === null ? null : sofa.partsSen(rule, h, tier);
           const gap = parts === null ? 0 : parts - sen!;
           const held = parts === null ? (sen === null ? 'No price, not sold' : '') : gap > 0 ? `saves ${writeRm(gap)}` : gap < 0 ? `${writeRm(-gap)} above` : 'saves nothing';
-          const away = sofa.sizes.length > 0 && !sofa.sizes.includes(h);
+          const away = sofa.sizes.length > 0 && !sellsHeight(sofa.sizes, h);
           const inside = (
             <>
               <span>{seatLabel(h)}{away && ' · not sold'}</span>

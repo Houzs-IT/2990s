@@ -4,7 +4,7 @@
 import {
   EDGE_E, EDGE_N, EDGE_S, EDGE_W,
   analyzeSofa, cellBbox, cellEdges, cellEffectiveBbox, cellsBbox, edgeContacts, findModule, groupSofas, hasArmConflict,
-  headrestBackTarget, headrestSeatRect, isAccessoryModule, lCapEdgeOf, moduleFootprint,
+  headrestBackTarget, headrestSeatRect, isAccessoryModule, lCapEdgeOf, cellDepth, moduleFootprint,
   type Bbox, type Cell, type Depth, type EdgeIdx, type ExtraArm, type Rot,
 } from '@2990s/shared';
 
@@ -59,7 +59,7 @@ export function turnSofa(cells: Cell[], depth: Depth, ids?: ReadonlySet<string>)
     if (!m || !mine(c)) return c;
     const was = middleOf(cellBbox(c, depth)!);
     const rot = ((c.rot + 90) % 360) as Rot;
-    const fp = moduleFootprint(m, rot, depth);
+    const fp = moduleFootprint(m, rot, cellDepth(c, depth));
     // Screen-coord 90° CW around (cx, cy): (x,y) → (cx+cy-y, cy-cx+x)
     return { ...c, x: cx + cy - was.y - fp.w / 2, y: cy - cx + was.x - fp.h / 2, rot };
   });
