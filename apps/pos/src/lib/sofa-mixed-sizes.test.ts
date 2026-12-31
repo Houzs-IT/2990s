@@ -6,9 +6,9 @@ import {
 vi.mock('./supabase', () => ({ supabase: {} }));
 import { mixedLabel, sellsHeight, storedSizeKey } from '@2990s/shared/pos/sofa-combo-rule';
 import { groupSoLinesForDisplay } from '@2990s/shared/so-line-display';
-import { fitAccessoriesToSeats, type PlacedAccessory, type SofaAccessoryOption } from './sofa-accessories';
+import { pruneAccessories, type PlacedAccessory, type SofaAccessoryOption } from './sofa-accessories';
 import {
-  goesOnSize, isMixed, modulePricesOf, readAccessorySizes, readMixedSizes, settleSizes, sizesOnOrder, sofaCodes, sofaSeatText, toggleAccessorySize, writeMixedSizes,
+  isMixed, modulePricesOf, readMixedSizes, settleSizes, sizesOnOrder, sofaCodes, sofaSeatText, writeMixedSizes,
 } from './sofa-mixed-sizes';
 import { resizeModules } from './sofa-quick-pick-layout';
 import { planSwapSeed } from './sofa-swap-seed';
@@ -97,17 +97,13 @@ describe('a sofa of several seat sizes', () => {
 });
 
 describe('the cushions of a sofa of several seat sizes', () => {
-  const cushion = (modelId: string, seatSizes?: string[]): SofaAccessoryOption => ({ modelId, code: modelId, name: modelId, role: 'back', armWidthCm: null, priceSen: 1, ...(seatSizes ? { seatSizes } : {}) } as never);
-  const on = (modelId: string, cellId: string): PlacedAccessory => ({ id: `${modelId}-${cellId}`, modelId, cellId, slot: 0 } as never);
-  const both = new Map([['BC07', cushion('BC07', ['32'])], ['BC08', cushion('BC08', ['36'])]]);
-
-  it('follow their seat: BC08 on 36", BC07 on 32"', () => {
-    expect(fitAccessoriesToSeats([on('BC07', 'b'), on('BC07', 'l')], mixed(), both, '32').map((p) => p.modelId)).toEqual(['BC08', 'BC07']);
-    const fitting = [on('BC08', 'b'), on('BC07', 'l')];
-    expect(fitAccessoriesToSeats(fitting, mixed(), both, '32')).toBe(fitting);
-  });
-  it('come off when nothing of the kind is for that size', () => {
-    expect(fitAccessoriesToSeats([on('BC07', 'b')], mixed(), new Map([['BC07', cushion('BC07', ['32'])]]), '32')).toEqual([]);
+  it('go on any seat, whatever its size', () => {
+    const cushion = (modelId: string): SofaAccessoryOption => ({ modelId, code: modelId, name: modelId, role: 'back', armWidthCm: null, priceSen: 1 } as never);
+    const on = (modelId: string, cellId: string): PlacedAccessory => ({ id: `${modelId}-${cellId}`, modelId, cellId, slot: 0 } as never);
+    const both = new Map([['BC07', cushion('BC07')], ['BC08', cushion('BC08')]]);
+    for (const placed of [[on('BC08', 'b'), on('BC07', 'l')], [on('BC07', 'b'), on('BC08', 'l')]]) {
+      expect(pruneAccessories(placed, mixed(), both, '32')).toBe(placed);
+    }
   });
 });
 
@@ -116,14 +112,6 @@ describe('what Modular keeps', () => {
     expect(readMixedSizes(null)).toBe(false);
     expect(writeMixedSizes({ sizes: ['32'] }, true)).toEqual({ sizes: ['32'], mixed_seat_sizes: true });
     expect(writeMixedSizes({ sizes: ['32'], mixed_seat_sizes: true }, false)).toEqual({ sizes: ['32'] });
-  });
-  it('ties an accessory to seat sizes, and never to none', () => {
-    const only36 = toggleAccessorySize({}, 'BC08', '32', ['32', '36']);
-    expect(readAccessorySizes(only36)).toEqual({ BC08: ['36'] });
-    expect(goesOnSize(readAccessorySizes(only36), 'BC08', '32')).toBe(false);
-    expect(goesOnSize(readAccessorySizes(only36), 'BC07', '32')).toBe(true);
-    expect(toggleAccessorySize(only36, 'BC08', '36', ['32', '36'])).toBe(only36);
-    expect(toggleAccessorySize(only36, 'BC08', '32', ['32', '36'])).toEqual({});
   });
   it('keeps a combo\'s mix in the order its slots are stored', () => {
     expect(storedSizeKey([['L(RHF)'], ['1B(LHF)']], '32_36')).toBe('36_32');

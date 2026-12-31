@@ -20,7 +20,7 @@ import {
 } from '@2990s/shared/pos/cart';
 import { sizeAtLevel, sizeIdToMfgCode, type SpecialAddonRow } from '@2990s/shared/pos/catalogue';
 import {
-  accessoriesStillNeeded, accessoryLines, extraArmsOf, fitAccessoriesToSeats, isPriced, nextSlotFor, orderHave, orderPiecesByModel, pruneAccessories, remapAccessories, unpricedAccessories, type PlacedAccessory, type SofaAccessoryOption,
+  accessoriesStillNeeded, accessoryLines, extraArmsOf, isPriced, nextSlotFor, orderHave, orderPiecesByModel, pruneAccessories, remapAccessories, unpricedAccessories, type PlacedAccessory, type SofaAccessoryOption,
 } from '@2990s/shared/pos/sofa-accessories';
 import { completeWithoutArms } from '@2990s/shared/pos/sofa-arms-optional';
 import { canonicalConversion } from '@2990s/shared/pos/sofa-canonical';
@@ -248,13 +248,13 @@ function layoutOf(p: Sofa, a: Asked, depth: Depth, options: Options): Picked {
   return { layout, label: a.mirrored ? labelOf(layout.cells.map((x) => [x.moduleId])) : called, saved: true };
 }
 
-/** The same layout with a seat size for each compartment, from its left end to its right. The cushions follow their seats. */
-function inSizes(p: Sofa, { cells: laid, accessories }: SofaQuickPickLayout, asked: string[], depth: Depth, options: Options): SofaQuickPickLayout {
+/** The same layout with a seat size for each compartment, from its left end to its right. */
+function inSizes(p: Sofa, { cells: laid, accessories }: SofaQuickPickLayout, asked: string[], depth: Depth): SofaQuickPickLayout {
   if (!p.model.mixedSizes) throw new Refusal(`${p.card.name} is one seat size throughout. Mix seat sizes is off in its options.`);
   const row = orderSofaCellsLeftToRight(laid, depth);
   if (row.length !== asked.length) throw new Refusal(`This sofa has ${row.length} compartments, ${row.map((c) => c.moduleId).join(' + ')}, and seat_sizes has ${asked.length} sizes. Give one for each, from left to right.`);
   const cells = row.reduce<Cell[]>((now, c, i) => resizeModules(now, new Set([c.id!]), depthOf(p, asked[i]), depth), laid);
-  return { cells, accessories: fitAccessoriesToSeats(accessories, cells, options, depth) };
+  return { cells, accessories };
 }
 
 /** The sofa asked for, laid out: one whole sofa, with its pieces on it. */
@@ -263,7 +263,7 @@ export function laidOut(p: Sofa, a: Asked) {
   const depth = depthOf(p, a.seat_sizes?.[0] ?? a.seat_size);
   const options: Options = new Map(p.model.accessories.map((o) => [o.modelId, o]));
   const plain = layoutOf(p, a, depth, options);
-  const picked = a.seat_sizes ? { ...plain, layout: inSizes(p, plain.layout, a.seat_sizes, depth, options) } : plain;
+  const picked = a.seat_sizes ? { ...plain, layout: inSizes(p, plain.layout, a.seat_sizes, depth) } : plain;
   const layout = { ...picked.layout, accessories: withPieces(picked.layout, a, options, depth, p.card.name) };
   const { why, waived } = whyNotWhole(p, layout.cells, layout.accessories, options, depth);
   if (why) throw new Refusal(why);

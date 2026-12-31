@@ -97,14 +97,7 @@ export interface SofaAccessoryOption {
   priceSen: number | null;
   role: SofaAccessoryRole;
   armWidthCm: number;
-  /** The seat sizes it is for, on a sofa that mixes them (sofa-mixed-sizes.ts).
-   *  Absent = every size. */
-  seatSizes?: string[];
 }
-
-/** Does it go on this module? An arm clips onto any. */
-const fitsSeat = (o: Pick<SofaAccessoryOption, 'role' | 'seatSizes'>, cell: Cell, depth: Depth): boolean =>
-  o.role === 'arm' || !o.seatSizes?.length || o.seatSizes.includes(cellDepth(cell, depth));
 
 /** The fabric a piece is made in — the shape FabricColourPicker hands back,
  *  trimmed to what the order line needs. */
@@ -530,8 +523,7 @@ function armSlots(cells: readonly Cell[], depth: Depth, widthCm: number): Slot[]
 const slotKey = (cellId: string, slot: number) => `${cellId}|${slot}`;
 
 /** Which accessory Models' roles a placed piece has, by its Model id. */
-type OptionsById = ReadonlyMap<string, SlotOption>;
-type SlotOption = Pick<SofaAccessoryOption, 'role' | 'armWidthCm' | 'seatSizes'>;
+type OptionsById = ReadonlyMap<string, Pick<SofaAccessoryOption, 'role' | 'armWidthCm'>>;
 
 function occupied(placed: readonly PlacedAccessory[], options: OptionsById, role: SofaAccessoryRole, exceptId?: string): Set<string> {
   return new Set(
@@ -542,7 +534,7 @@ function occupied(placed: readonly PlacedAccessory[], options: OptionsById, role
 }
 
 function candidateSlots(
-  option: SlotOption,
+  option: Pick<SofaAccessoryOption, 'role' | 'armWidthCm'>,
   cells: readonly Cell[],
   placed: readonly PlacedAccessory[],
   options: OptionsById,
@@ -553,29 +545,8 @@ function candidateSlots(
     const taken = occupied(placed, options, 'arm', exceptId);
     return armSlots(cells, depth, option.armWidthCm).filter((s) => !taken.has(slotKey(s.cellId, s.slot)));
   }
-  const seats = cells.filter((c) => fitsSeat(option, c, depth));
-  if (option.role === 'back-support') return supportSlots(seats, placed, options, depth, exceptId);
-  return rowSlots(option.role, seats, placed, options, depth, exceptId);
-}
-
-/** A piece on a seat of a size it is not for gives way to the one of its kind that is
- *  (BC07 on a 32" seat, BC08 on a 36" one), and comes off when there is none. Same array
- *  back when all fit. */
-export function fitAccessoriesToSeats(
-  placed: readonly PlacedAccessory[], cells: readonly Cell[], options: OptionsById, depth: Depth,
-): PlacedAccessory[] {
-  const cellById = new Map(cells.map((c) => [c.id, c]));
-  let changed = false;
-  const out = placed.flatMap((p) => {
-    const o = options.get(p.modelId);
-    const cell = cellById.get(p.cellId);
-    if (!o || !cell || fitsSeat(o, cell, depth)) return [p];
-    changed = true;
-    const alike = [...options].filter(([, x]) => x.role === o.role && fitsSeat(x, cell, depth));
-    const [modelId] = alike.find(([, x]) => x.seatSizes?.length) ?? alike[0] ?? [];
-    return modelId ? [{ ...p, modelId }] : [];
-  });
-  return changed ? out : (placed as PlacedAccessory[]);
+  if (option.role === 'back-support') return supportSlots(cells, placed, options, depth, exceptId);
+  return rowSlots(option.role, cells, placed, options, depth, exceptId);
 }
 
 /** Where tapping "+" puts a new piece: the first free slot, left to right. A
@@ -584,7 +555,7 @@ export function fitAccessoriesToSeats(
  *  module with the most back per piece. null = nowhere — no back / no back
  *  cushion to stack on / no armless end. */
 export function nextSlotFor(
-  option: SlotOption,
+  option: Pick<SofaAccessoryOption, 'role' | 'armWidthCm'>,
   cells: readonly Cell[],
   placed: readonly PlacedAccessory[],
   options: OptionsById,
@@ -606,7 +577,7 @@ export function nextSlotFor(
  *  end) it was dropped on, else the nearest within ACCESSORY_SNAP_CM, or null
  *  (it goes back where it was). */
 export function nearestSlotFor(
-  option: SlotOption,
+  option: Pick<SofaAccessoryOption, 'role' | 'armWidthCm'>,
   point: { x: number; y: number },
   cells: readonly Cell[],
   placed: readonly PlacedAccessory[],
@@ -644,8 +615,7 @@ export function moveAccessory(
   });
 }
 
-/** Keep only pieces that still fit: their Model is still offered, for a seat of that
- *  size (fitAccessoriesToSeats), their module
+/** Keep only pieces that still fit: their Model is still offered, their module
  *  still exists (with a back, for the back pieces and pillows; the end still
  *  armless, for an arm), one piece a place, and a back support only behind a
  *  back cushion. Back cushions, and lumbar pillows, are then re-numbered so they
@@ -654,12 +624,11 @@ export function moveAccessory(
  *  cushion. Returns the SAME array when nothing changed, so it can run in an
  *  effect without looping. */
 export function pruneAccessories(
-  before: readonly PlacedAccessory[],
+  placed: readonly PlacedAccessory[],
   cells: readonly Cell[],
   options: OptionsById,
   depth: Depth,
 ): PlacedAccessory[] {
-  const placed = fitAccessoriesToSeats(before, cells, options, depth);
   const cellById = new Map(cells.filter((c) => c.id).map((c) => [c.id as string, c]));
   const roleOf = (p: PlacedAccessory) => options.get(p.modelId)?.role;
   // Back cushions by module, and lumbar pillows by module, a double on one

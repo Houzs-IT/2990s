@@ -277,25 +277,6 @@
 .switchRow[aria-checked='true'] .switchTrack { background: var(--c-orange); }
 .switchRow[aria-checked='true'] .switchTrack::before { transform: translateX(18px); }
 
-/* Mix seat sizes: the seats each cushion goes on. */
-.seatFit { display: grid; gap: var(--space-2); margin: 0 16px; padding: 12px 0; border-top: 1px solid var(--line); }
-.seatFitRow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.seatFitRow > span { flex: 1 1 160px; font-family: var(--font-sans); font-size: var(--fs-13); font-weight: 600; color: var(--c-ink); }
-.seatFitRow button {
-  min-width: 52px;
-  min-height: 32px;
-  padding: 4px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: var(--c-cream);
-  color: var(--fg-muted);
-  font-family: var(--font-sans);
-  font-size: var(--fs-13);
-  font-weight: 600;
-  cursor: pointer;
-}
-.seatFitRow button[aria-pressed='true'] { border-color: var(--c-orange); background: var(--c-orange); color: var(--c-paper); }
-
 .tableCard {
   min-width: 0;
   background: var(--c-paper);

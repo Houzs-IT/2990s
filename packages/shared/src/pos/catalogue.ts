@@ -16,7 +16,7 @@ import {
   DEFAULT_ARM_WIDTH_CM, guessAccessoryRole, readAccessoryOnSofa, readAccessoryPlacement, readSofaAccessoriesNeeded, type SofaAccessoryOption,
 } from './sofa-accessories';
 import { readArmsOptional } from './sofa-arms-optional';
-import { readAccessorySizes, readMixedSizes } from './sofa-mixed-sizes';
+import { readMixedSizes } from './sofa-mixed-sizes';
 import type { SeatHeightPrice } from './seat-height-selling';
 
 /* ── the rows ─────────────────────────────────────────────────────────────── */
@@ -281,7 +281,7 @@ export function sofaModelOf(
   const modulePrices = sofaModulePricesFromSkus(sellingRows, model.model_code);
   const allowed = model.allowed_options ?? {};
   const meta = (config as { sofaCompartmentMeta?: Record<string, { imageKey?: string; description?: string }> } | null)?.sofaCompartmentMeta ?? {};
-  const offered = accessoryRows.flatMap(({ id, rows }): SofaAccessoryOption[] => {
+  const accessories = accessoryRows.flatMap(({ id, rows }): SofaAccessoryOption[] => {
     if (!rows) return known.filter((a) => a.modelId === id);
     const r = rows.find((x) => x.status === 'ACTIVE' && x.product_models?.active !== false);
     const accModel = r?.product_models;
@@ -293,10 +293,6 @@ export function sofaModelOf(
       role: placement?.role ?? guessAccessoryRole(r.name, r.code), armWidthCm: placement?.armWidthCm ?? DEFAULT_ARM_WIDTH_CM,
     }];
   });
-  const mixedSizes = readMixedSizes(model.allowed_options);
-  // Which cushion goes on which seat counts only on a sofa that mixes sizes.
-  const sizesOf = mixedSizes ? readAccessorySizes(model.allowed_options) : {};
-  const accessories = offered.map((a) => (sizesOf[a.modelId] ? { ...a, seatSizes: sizesOf[a.modelId] } : a));
   const neededKinds = readSofaAccessoriesNeeded(model.allowed_options, accessories);
   return {
     compartments: (allowed.compartments ?? []).map((code) => {
@@ -304,7 +300,7 @@ export function sofaModelOf(
       return { code, normalizedCode, label: meta[code]?.description ?? code, priceSen: modulePrices[normalizedCode] ?? 0, imageKey: meta[code]?.imageKey, group: classifyCompartmentCode(code) };
     }),
     sellingRows, sizes: allowed.sizes ?? [], legHeights: allowed.leg_heights ?? [], specials: allowed.specials ?? [], fabricIds: allowed.fabrics ?? [],
-    accessories, accessoriesNeeded: accessories.filter((a) => neededKinds.includes(a.role)), armsOptional: readArmsOptional(model.allowed_options), mixedSizes,
+    accessories, accessoriesNeeded: accessories.filter((a) => neededKinds.includes(a.role)), armsOptional: readArmsOptional(model.allowed_options), mixedSizes: readMixedSizes(model.allowed_options),
     modelId: model.id, modelName: model.name, modelCode: model.model_code,
   };
 }
