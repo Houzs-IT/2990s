@@ -394,7 +394,8 @@ The ERP is SAP-Business-One-style: documents reference upstream documents, and `
 Owner 2026-12-25: staff never press Refresh. A newer version is looked for on a screen
 change, on coming back, and every 2 minutes while visible. It takes over by reloading:
 
-- on going to another screen (POS: also a category, a tab or signing in),
+- on going to another screen (POS: also a category, a tab or signing in; the Backend never
+  on a new or `from-` form, also on the way in, because it clears the lines handed to it),
 - on coming back after 2 minutes or more away, or after 10 minutes left alone, only when
   nothing is typed, picked, open in a window or being saved, and the screen has not been
   clicked, typed, pasted or dropped on since its address last changed (following a link
