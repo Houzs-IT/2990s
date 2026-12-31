@@ -390,6 +390,12 @@ const still = async (at?: string) => {
   return { ...app, worker: await deploy() };
 };
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+/** Left alone until the new version is told to take over. In small steps: one long jump can also run the
+ *  three seconds after which the page reloads without waiting for the new worker. */
+const leftAlone = async (worker: Worker) => {
+  await pass(9 * 60_000);
+  for (let s = 0; s < 120 && !worker.postMessage.mock.calls.length; s += 1) await pass(1_000);
+};
 const comeBack = async (ms: number) => { act(() => hide(true)); await pass(ms); await act(async () => { hide(false); }); };
 const type = (label: string, value: string) =>
   act(async () => { fireEvent.input(screen.getByLabelText(label), { target: { value } }); });
@@ -415,15 +421,15 @@ describe('a tablet put away or left alone takes the new version there and then',
     const { worker } = await still();
     await pass(9 * 60_000);
     expect(worker.postMessage).not.toHaveBeenCalled();
-    await pass(90_000);
+    for (let i = 0; i < 90 && !worker.postMessage.mock.calls.length; i += 1) await pass(1_000);
     await changesOver(worker);
   });
 
   it.each(['/cart', '/handover', '/configure/1', '/my-orders'])('%s: an untouched screen follows the same rules as a change of screen', async (at) => {
     const { worker } = await still(at);
+    if (at !== '/cart' && at !== '/handover') { await leftAlone(worker); return changesOver(worker); }
     await pass(11 * 60_000);
-    if (at === '/cart' || at === '/handover') expect(worker.postMessage).not.toHaveBeenCalled();
-    else await changesOver(worker);
+    expect(worker.postMessage).not.toHaveBeenCalled();
   });
 
   it('keeps what was typed', async () => {
@@ -471,7 +477,7 @@ describe('a tablet put away or left alone takes the new version there and then',
 
   it('does not try again a version the page is still old after', async () => {
     const first = await still();
-    await pass(11 * 60_000);
+    await leftAlone(first.worker);
     await changesOver(first.worker);
 
     cleanup();
@@ -625,7 +631,7 @@ describe('what else holds, or does not hold, a new version back', () => {
     dialog.setAttribute('role', 'dialog');
     dialog.style.display = 'none';
     document.body.append(dialog);
-    await pass(11 * 60_000);
+    await leftAlone(worker);
     dialog.remove();
     await changesOver(worker);
   });
