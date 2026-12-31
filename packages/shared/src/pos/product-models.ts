@@ -54,9 +54,6 @@ export type AllowedOptions = {
   /** SOFA only — true: its compartments can be of different seat sizes in one sofa
    *  (owner 2026-12-31, lib/sofa-mixed-sizes.ts). Absent = one size throughout. */
   mixed_seat_sizes?:      boolean;
-  /** SOFA only — the seat sizes a ticked Sofa Accessory is for, by its Model id;
-   *  one not listed is for every size. Counts only while mixed_seat_sizes is on. */
-  sofa_accessory_sizes?:  Record<string, string[]>;
   /** FABRIC_ACCESSORY only — where the piece goes on the sofa. */
   placement?:             SofaAccessoryPlacement;
   /** FABRIC_ACCESSORY only — false: not on the sofa, sold on its own from the

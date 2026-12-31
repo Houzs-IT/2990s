@@ -1,6 +1,6 @@
 import { ORDINARY_SOFA_TIER, cellBbox, cellEdges, cellsBbox, combosAtTier, computeSofaPrice, edgeContacts, findModule, mirrorCode, mirrorModules, type Cell, type Depth, type SofaPriceTier, type SofaProductPricing } from '../index';
 import { cellsFromComboModules } from './sofa-combo-cells';
-import { accessoriesTotalSen, fitAccessoriesToSeats, pricedAccessories, type PlacedAccessory, type SofaAccessoryOption } from './sofa-accessories';
+import { accessoriesTotalSen, pricedAccessories, type PlacedAccessory, type SofaAccessoryOption } from './sofa-accessories';
 import { unsoldModules } from './sofa-offer';
 
 /** Saved geometry keeps accessory attachments stable, including repeated modules. */
@@ -149,7 +149,6 @@ export function resolveSofaQuickPickLayout(
   if (!layout?.cells.length) return { cells: cellsFromComboModules(mirrored ? mirrorModules(modules) : modules, depth), accessories: [] };
   const copy = makeSofaQuickPickLayout(layout.cells, layout.accessories ?? []);
   copy.cells = reflowSofaQuickPickCells(copy.cells, savedDepth, depth);
-  copy.accessories = fitAccessoriesToSeats(copy.accessories, copy.cells, options, depth);
   if (!mirrored) return copy;
   const box = cellsBbox(copy.cells, depth);
   if (!box) return copy;

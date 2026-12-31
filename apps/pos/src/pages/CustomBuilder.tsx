@@ -1731,8 +1731,6 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
       },
     };
   };
-  /** The seat sizes an accessory is for, where not every one of the Model's. */
-  const seatsFor = (o: SofaAccessoryOption): string => (o.role === 'arm' ? '' : (o.seatSizes ?? []).map(seatSizeText).join(' or '));
   const accessoryTileOf = (o: SofaAccessoryOption): Tile => {
     const mine = accessories.filter((p) => p.modelId === o.modelId);
     const placed = (role: SofaAccessoryRole) => accessories.filter((p) => accessoryById.get(p.modelId)?.role === role);
@@ -1744,7 +1742,6 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
       name: o.name,
       note: hasPlace ? ACCESSORY_PLACE[o.role]
         : cells.length === 0 ? 'Add a module first'
-          : seatsFor(o) ? `Goes on ${seatsFor(o)} seats`
           : o.role === 'arm' ? 'Both ends have one'
             : o.role !== 'back-support' ? 'No back to put it on'
               : placed('back').length > 0 ? 'One behind each cushion' : 'Add a back cushion first',
@@ -1982,7 +1979,7 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
                     <div className={styles.paletteArt}><SofaAccessoryArt role={o.role} /></div>
                     <div className={styles.paletteInfo}>
                       <div className={styles.paletteCode}>{o.code}</div>
-                      <div className={styles.paletteSub}>{SOFA_ACCESSORY_ROLE_LABEL[o.role]}{seatsFor(o) && ` · ${seatsFor(o)} seats`}</div>
+                      <div className={styles.paletteSub}>{SOFA_ACCESSORY_ROLE_LABEL[o.role]}</div>
                       {!layoutOnly && <div className={styles.palettePrice}>{priced ? fmtAccessoryPrice(o.priceSen as number) : 'Price not set'}</div>}
                     </div>
                     <span className={styles.paletteAdd} aria-hidden>+</span>

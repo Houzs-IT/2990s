@@ -10,16 +10,15 @@ afterEach(() => { vi.unstubAllGlobals(); });
 const options = async (): Promise<any> => (await screen('GET', '/product-models/demo-model-norda')).model.allowed_options;
 
 describe('a sofa of several seat sizes', () => {
-  it('is refused until its options allow it, then turned on with the sizes its cushions are for', async () => {
+  it('is refused until its options allow it, then turned on', async () => {
     const boss = await app('boss');
     expect((await boss.look('price_check', { items: [{ product: 'BOOQIT', layout: '1A(LHF) + 1A(RHF)', seat_sizes: ['24', '28'] }] })).refused).toMatch(/BOOQIT is one seat size throughout/);
-    const ask = await boss.propose('edit_product_options', { products: ['BOOQIT'], mix_seat_sizes: true, accessory_seat_sizes: [{ accessory: 'Back cushion', seat_sizes: ['28'] }] });
+    const ask = await boss.propose('edit_product_options', { products: ['BOOQIT'], mix_seat_sizes: true });
     expect(ask.shown).toContain('Mix seat sizes: Off → On');
-    expect(ask.shown).toContain('Back cushion on seats of: Every seat size → 28"');
     await ask.yes();
     const saved = (await screen('GET', '/product-models/demo-model-booqit')).model.allowed_options;
-    expect(saved).toMatchObject({ mixed_seat_sizes: true, sofa_accessory_sizes: { 'demo-model-back-cushion': ['28'] } });
-    expect(await boss.look('product_options', { product: 'BOOQIT' })).toMatchObject({ mix_seat_sizes: 'On', accessories_for_some_seat_sizes: { 'Back cushion': '28"' } });
+    expect(saved).toMatchObject({ mixed_seat_sizes: true });
+    expect(await boss.look('product_options', { product: 'BOOQIT' })).toMatchObject({ mix_seat_sizes: 'On' });
 
     const facts = await boss.look('product_details', { product: 'BOOQIT' });
     expect(facts.can_mix_seat_sizes).toMatch(/^Yes/);

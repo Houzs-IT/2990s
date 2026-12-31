@@ -15,7 +15,7 @@ import {
   NEEDED_KIND_LABEL, describeNeeded, neededKindsOf, readAccessoryOnSofa, readSofaAccessoryIds, type SofaAccessoryRole,
 } from '../../../lib/sofa-accessories';
 import { readArmsOptional } from '../../../lib/sofa-arms-optional';
-import { goesOnSize, readAccessorySizes, readMixedSizes } from '../../../lib/sofa-mixed-sizes';
+import { readMixedSizes } from '../../../lib/sofa-mixed-sizes';
 import { moduleNote, splitHand } from '../../../lib/sofa-module-words';
 import { BottomBar } from '../../phone/BottomBar';
 import { LeaveGuard } from '../../phone/LeaveGuard';
@@ -47,7 +47,7 @@ export function ModularProduct({ product, products, readonly }: { product: Produ
   );
 }
 
-type Part = BulkChipPool | 'needed' | 'seats';
+type Part = BulkChipPool | 'needed';
 interface Line { part: Part; name: string; words: string; /** Nothing is on, and that needs a look. */ none?: boolean; count?: ReactNode }
 
 /** Selling reads an empty list as "every one", except where a sofa's legs, modules or fabrics are off. */
@@ -108,11 +108,7 @@ function Options({ product, products, row, skus, cfg, addons, readonly }: {
   const offered = bulkOffered(readSofaAccessoryIds(after), ctx);
   const kinds = neededKindsOf(offered);
   const needed = neededOf(after, ctx);
-  // Mix seat sizes: which seats each cushion goes on. An arm rest clips onto any end.
   const seatSizes = pools.sizes.filter((s) => after.sizes?.includes(s));
-  const seatFitted = isSofa && readMixedSizes(after) && seatSizes.length > 1
-    ? offered.filter((o) => o.role !== 'arm').map((o) => ({ id: o.modelId, label: accessories.find((a) => a.value === o.modelId)?.label ?? 'Accessory' })) : [];
-  const goesOn = (id: string, size: string) => goesOnSize(readAccessorySizes(after), id, size);
 
   const choices = (part: keyof typeof labels, name: string, noneIsAll = true): Line[] => {
     const on = pools[part].filter(isOn(part));
@@ -153,17 +149,6 @@ function Options({ product, products, row, skus, cfg, addons, readonly }: {
     />
   );
   const windows: Partial<Record<Part, () => ReactNode>> = {
-    seats: () => (
-      <SwitchesWindow
-        {...shared}
-        title="Accessories by seat"
-        sub="Which seats each one goes on"
-        rows={seatFitted.flatMap((a) => seatSizes.map((s) => ({ value: `${a.id}|${s}`, label: a.label, sub: `${inchLabels([s]).get(s)} seats` })))}
-        isOn={(v) => { const [id, size] = v.split('|') as [string, string]; return goesOn(id, size); }}
-        onToggle={(v) => { const [id, size] = v.split('|') as [string, string]; setChanges((c) => ({ ...c, seats: [...(c.seats ?? []), [id, size]] })); }}
-        note="Each goes on one seat size at least."
-      />
-    ),
     sizes: () => (isSofa ? chips('sizes', 'Seat sizes', 'Inches') : chips('sizes', 'Sizes', 'Only the ones ticked can be sold')),
     leg_heights: () => (isSofa ? chips('leg_heights', 'Leg heights', 'Tick none to offer no legs', 'No legs are offered') : chips('leg_heights', 'Leg heights', 'Only the ones ticked can be picked')),
     divan_heights: () => chips('divan_heights', 'Divan heights', 'What a height adds is set in Special Add-ons'),
@@ -253,12 +238,6 @@ function Options({ product, products, row, skus, cfg, addons, readonly }: {
                 onChange={(on) => setChanges((c) => ({ ...c, mixed: on === readMixedSizes(before) ? undefined : on }))}
               />
             </div>
-          )}
-          {seatFitted.length > 0 && (
-            <button type="button" className={styles.part} onClick={() => setOpen('seats')}>
-              <span>Accessories by seat<small>{seatFitted.map((a) => `${a.label} ${seatSizes.filter((s) => goesOn(a.id, s)).map((s) => inchLabels([s]).get(s)).join(', ')}`).join(' · ')}</small></span>
-              <ChevronRight size={18} strokeWidth={1.75} aria-hidden />
-            </button>
           )}
         </div>
       </Page>

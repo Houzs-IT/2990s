@@ -76,7 +76,7 @@ async function sofaFacts(k: Kit, p: Sofa, a: { seat_size?: string; fabric?: stri
     seat_sizes: depthsOf(p).map(seatName), layouts, ...(saved.length > LAYOUTS_SHOWN ? { more_layouts: saved.length - LAYOUTS_SHOWN } : {}), compartments,
     prices_are_for: pricesAreFor(fabric),
     leg_heights: p.legs.map((l) => `${l.value}${l.surcharge ? ` (+${myr(l.surcharge)})` : ''}`),
-    sofa_accessories: p.model.accessories.map((o) => ({ name: o.name, goes: SOFA_ACCESSORY_ROLE_LABEL[o.role], price: rmOr(o.priceSen, 'no price yet'), ...(o.seatSizes?.length ? { only_on_seat_sizes: o.seatSizes.map(seatName) } : {}) })),
+    sofa_accessories: p.model.accessories.map((o) => ({ name: o.name, goes: SOFA_ACCESSORY_ROLE_LABEL[o.role], price: rmOr(o.priceSen, 'no price yet') })),
     needed_on_every_one: p.model.accessoriesNeeded.map((o) => SOFA_ACCESSORY_ROLE_LABEL[o.role]).filter((x, i, xs) => xs.indexOf(x) === i),
     can_be_without_arms: p.model.armsOptional ? 'Yes' : '', can_mix_seat_sizes: p.model.mixedSizes ? 'Yes, with seat_sizes: each compartment is charged at its own size' : '',
   };

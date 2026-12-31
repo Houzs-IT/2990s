@@ -173,7 +173,7 @@ import {
   type SofaAccessoryRole,
 } from '../lib/sofa-accessories';
 import { readArmsOptional, writeArmsOptional } from '../lib/sofa-arms-optional';
-import { goesOnSize, readAccessorySizes, readMixedSizes, seatSizeText, toggleAccessorySize, writeMixedSizes } from '../lib/sofa-mixed-sizes';
+import { readMixedSizes, writeMixedSizes } from '../lib/sofa-mixed-sizes';
 import { readMoney } from '../lib/houzs-money-keys';
 import { useStaff } from '../lib/staff';
 import { useMaintainAccess } from '../lib/houzs-perms';
@@ -1326,9 +1326,6 @@ const ModelAllowedOptionsDrawer = ({
   const offeredAccessories = offeredFrom([...tickedAccessories]);
   const neededKindPool = neededKindsOf(offeredAccessories);
 
-  // An arm rest clips onto any end, whatever its seat.
-  const seatFitted = offeredAccessories.filter((a) => a.role !== 'arm');
-
   const d = draft ?? {};
   const onSofas = sofasDecide(m, d);
   const neededKinds = readSofaAccessoriesNeeded(d, offeredAccessories);
@@ -1519,8 +1516,7 @@ const ModelAllowedOptionsDrawer = ({
               style={{ marginTop: 0, marginBottom: 'var(--space-2)' }}
             />
           )}
-          {/* Owner 2026-12-31: a compartment can have a seat size of its own, and each
-              cushion says which it is for — lib/sofa-mixed-sizes.ts. */}
+          {/* Owner 2026-12-31: a compartment can have a seat size of its own — lib/sofa-mixed-sizes.ts. */}
           {isSofa && (
             <DrawerSwitch
               title="Mix seat sizes"
@@ -1532,33 +1528,7 @@ const ModelAllowedOptionsDrawer = ({
               on={readMixedSizes(d)}
               onToggle={() => setDraft((prev) => writeMixedSizes(prev ?? {}, !readMixedSizes(prev)))}
               style={{ marginTop: 0, marginBottom: 'var(--space-4)' }}
-            >
-              {readMixedSizes(d) && (d.sizes ?? []).length > 1 && (
-                <div className={styles.seatFit}>
-                  <p className={styles.optionHint}>
-                    {seatFitted.length > 0
-                      ? 'Which seats each accessory goes on. Tap a size to take it off.'
-                      : 'Tick the cushions under Sofa accessories, then choose here which seats each goes on.'}
-                  </p>
-                  {seatFitted.map((a) => {
-                    const sizes = sizePool.filter((s) => d.sizes?.includes(s));
-                    return (
-                      <div key={a.modelId} role="group" aria-label={a.code} className={styles.seatFitRow}>
-                        <span>{a.code}</span>
-                        {sizes.map((s) => {
-                          const on = goesOnSize(readAccessorySizes(d), a.modelId, s);
-                          return (
-                            <button key={s} type="button" aria-pressed={on} onClick={() => setDraft((prev) => toggleAccessorySize(prev ?? {}, a.modelId, s, sizes))}>
-                              {seatSizeText(s)}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </DrawerSwitch>
+            />
           )}
           {gapPool.length > 0 && (
             <AllowedOptionsSection
@@ -1707,15 +1677,12 @@ const DrawerSwitch = ({
   on,
   onToggle,
   style,
-  children,
 }: {
   title: string;
   detail: string;
   on: boolean;
   onToggle: () => void;
   style?: CSSProperties;
-  /** What the setting asks for while it is on. */
-  children?: ReactNode;
 }) => (
   <div className={styles.switchCard} style={style}>
     <button type="button" role="switch" aria-checked={on} aria-label={title} className={styles.switchRow} onClick={onToggle}>
@@ -1725,7 +1692,6 @@ const DrawerSwitch = ({
       </span>
       <span className={styles.switchTrack} aria-hidden />
     </button>
-    {children}
   </div>
 );
 

@@ -1,12 +1,11 @@
 // Modular › "Mix seat sizes" (owner 2026-12-31).
 //
 // A sofa is one seat size throughout, the tab at the top of its page. Switched on for a
-// sofa Model, each compartment can have a size of its own: 8213 as 1B 36" + L 32", with
-// the big cushion (BC08) on the 36" seat and the small one (BC07) on the 32".
+// sofa Model, each compartment can have a size of its own: 8213
+// as 1B 36" + L 32". Which cushions go on it stays the salesperson's choice, whatever the
+// size of the seat (owner 2026-12-31): the switch only allows, it ties nothing together.
 //
-// Stored on the sofa Model: allowed_options.mixed_seat_sizes = true, and
-// allowed_options.sofa_accessory_sizes = { <accessory Model id>: ['36'] }, the seat sizes a
-// ticked accessory is for (absent = every one). Houzs keeps both keys as sent.
+// Stored on the sofa Model: allowed_options.mixed_seat_sizes = true. Houzs keeps it as sent.
 //
 // A module of another size than its sofa's carries it as `Cell.depth`. What that means for
 // the price is sofa-build.ts's: each module at its own size's price, and a combo at the
@@ -17,7 +16,7 @@ import {
   type Cell, type Depth, type SofaModulePriceBook, type SofaPriceTier,
 } from '../index';
 
-type Options = { mixed_seat_sizes?: unknown; sofa_accessory_sizes?: unknown } | null | undefined;
+type Options = { mixed_seat_sizes?: unknown } | null | undefined;
 
 /** Whether the compartments of a sofa Model can be of different seat sizes. */
 export const readMixedSizes = (allowedOptions: unknown): boolean => (allowedOptions as Options)?.mixed_seat_sizes === true;
@@ -26,24 +25,6 @@ export const readMixedSizes = (allowedOptions: unknown): boolean => (allowedOpti
 export function writeMixedSizes<T extends object>(options: T, on: boolean): T & { mixed_seat_sizes?: boolean } {
   const { mixed_seat_sizes: _was, ...rest } = options as T & { mixed_seat_sizes?: boolean };
   return { ...rest, ...(on ? { mixed_seat_sizes: true } : {}) } as T & { mixed_seat_sizes?: boolean };
-}
-
-/** The seat sizes each accessory of a sofa Model is for. One not listed is for every size. */
-export function readAccessorySizes(allowedOptions: unknown): Record<string, string[]> {
-  const raw = (allowedOptions as Options)?.sofa_accessory_sizes;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  return Object.fromEntries(Object.entries(raw).flatMap(([id, sizes]) => {
-    const list = Array.isArray(sizes) ? sizes.filter((s): s is string => typeof s === 'string' && s !== '') : [];
-    return list.length > 0 ? [[id, list]] : [];
-  }));
-}
-
-/** The draft with one accessory's seat sizes changed: none = every one. */
-export function writeAccessorySizes<T extends object>(options: T, modelId: string, sizes: readonly string[]): T & { sofa_accessory_sizes?: Record<string, string[]> } {
-  const { [modelId]: _was, ...others } = readAccessorySizes(options);
-  const next = sizes.length > 0 ? { ...others, [modelId]: [...sizes] } : others;
-  const { sofa_accessory_sizes: _old, ...rest } = options as T & { sofa_accessory_sizes?: unknown };
-  return { ...rest, ...(Object.keys(next).length > 0 ? { sofa_accessory_sizes: next } : {}) } as T & { sofa_accessory_sizes?: Record<string, string[]> };
 }
 
 /** 36", or a size that is no number as it is. */
@@ -92,15 +73,3 @@ export const modulePricesOf = (book: SofaModulePriceBook, cells: unknown, depth:
   }
   return out;
 };
-
-/** Does this accessory go on seats of this size? `sizes`: readAccessorySizes. */
-export const goesOnSize = (sizes: Record<string, string[]>, modelId: string, size: string): boolean => !sizes[modelId] || sizes[modelId].includes(size);
-
-/** The draft with one seat size of an accessory flipped. The last one stays: a piece that
- *  is for no size is unticked on the sofa instead. `all`: the seat sizes the sofa sells. */
-export function toggleAccessorySize<T extends object>(options: T, modelId: string, size: string, all: readonly string[]): T {
-  const now = readAccessorySizes(options);
-  const next = all.filter((s) => goesOnSize(now, modelId, s) !== (s === size));
-  if (next.length === 0) return options;
-  return writeAccessorySizes(options, modelId, next.length === all.length ? [] : next);
-}
