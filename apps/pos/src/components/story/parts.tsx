@@ -44,7 +44,7 @@ export const Stage = ({ bg, fg, label, minHeight = 600, children }: { bg: string
 
 /* ── brand and price ──────────────────────────────────────────────────────── */
 
-export const Logo = ({ color }: { color: string }) => (
+const Logo = ({ color }: { color: string }) => (
   <span style={{ fontFamily: MARK, fontWeight: 900, fontSize: 24, letterSpacing: '-.04em', color, lineHeight: 1 }}>2990<sup style={{ fontSize: 10, marginLeft: 2 }}>S</sup></span>
 );
 
@@ -87,7 +87,7 @@ const Play = ({ size }: { size: number }) => (
 );
 
 /** The small mark on a video's tile. */
-export const VideoBadge = ({ m }: { m: StoryMedia | null }) => (m?.kind === 'video' ? (
+const VideoBadge = ({ m }: { m: StoryMedia | null }) => (m?.kind === 'video' ? (
   <span style={{ position: 'absolute', left: 4, bottom: 4, display: 'flex', alignItems: 'center', gap: 3, padding: '2px 6px 2px 4px', borderRadius: 6, background: 'rgba(22,16,14,.84)', color: '#FFFFFF', font: `500 12px/1.3 ${SANS}` }}>
     <Play size={11} />{videoLength(m.dur) || 'Video'}
   </span>

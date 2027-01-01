@@ -3,7 +3,7 @@
 // known of the one on the screen. What is chosen and said is story-homes.ts's.
 // A tablet has it as a part of the photo view; a phone, and a customer's link, on the long page.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { EVERY_HOME, coloursOf, homeCaption, homeRows, homesFor, shapesOf, type HomeChoice, type HomePick } from '@2990s/shared/pos/story-homes';
 import { homePhotoUrl } from '../../lib/product-story-api';
 import { Icon, ICON, outlined, useViewport } from './parts';
@@ -179,7 +179,7 @@ export const HomesScreen = ({ view }: { view: StoryView }) => {
 const FIRST = 6;
 
 /** On a phone one at a time, as the tablet has it; on a wider page side by side. */
-export const HomesPart = ({ view, phone, children }: { view: StoryView; phone: boolean; children?: ReactNode }) => {
+export const HomesPart = ({ view, phone }: { view: StoryView; phone: boolean }) => {
   const { homes, lost, lose } = useHomes(view);
   const { i, go } = useAt(homes);
   const [all, setAll] = useState(false);
@@ -187,7 +187,7 @@ export const HomesPart = ({ view, phone, children }: { view: StoryView; phone: b
   if (!h) return null;
   const at = { homes, i, go, lost, lose };
   return (
-    <section aria-label="In real homes" data-sec="homes" className={css.part} data-phone={phone || undefined} style={{ ...colours(view.series), '--paper': LOOK[view.series].pageBg } as CSSProperties}>
+    <section aria-label="In real homes" className={css.part} data-phone={phone || undefined} style={{ ...colours(view.series), '--paper': LOOK[view.series].pageBg } as CSSProperties}>
       <h2>In real homes</h2>
       {phone ? <><Viewer {...at} /><Strip {...at} /><Known h={h} /></> : (
         <>
@@ -202,7 +202,6 @@ export const HomesPart = ({ view, phone, children }: { view: StoryView; phone: b
           {!all && homes.length > FIRST && <button type="button" onClick={() => setAll(true)} style={{ ...outlined(view.series), marginTop: 40, padding: '0 28px' }}>Show all {homes.length}</button>}
         </>
       )}
-      {children}
     </section>
   );
 };
