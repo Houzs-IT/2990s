@@ -64,6 +64,10 @@ describe('the lists behind the report', () => {
     expect(all.backups?.rows[0]).toMatchObject({ status: 'not_measured', last_at: null });
   });
 
+  it('with the payment slips unread it does not say there was no error', () => {
+    expect(details(facts({ slipFailures24h: null, slipsExpired24h: null })).errors).toMatchObject({ status: 'not_measured', summary: 'The payment slips could not be read this time' });
+  });
+
   it('lists each document that moved no stock, with the true total', () => {
     const { backups } = details(facts({ stockCheck: found(70) }));
     expect(backups).toMatchObject({ status: 'warning', total: 72 });
