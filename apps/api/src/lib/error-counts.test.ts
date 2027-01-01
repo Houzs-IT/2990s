@@ -126,6 +126,7 @@ describe('the last 24 hours in the health report', () => {
         slipsExpired24h: 0,
         appErrors: { server: 0, screens, latest: [] },
         capacity: null,
+        stockCheck: null,
         problems: [],
       }).checks.find((c) => c.key === 'errors_24h')!.status;
     expect([at(9), at(10)]).toEqual(['ok', 'warning']);

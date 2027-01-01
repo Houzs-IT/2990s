@@ -11,9 +11,13 @@
 // ALWAYS moves stock but has ZERO matching inventory_movements rows — a silent
 // partial-write the operator can then re-post or investigate.
 //
-// Pure read-only + bounded (.limit on every read). Shared by:
-//   • routes/inventory.ts  GET /reconcile        (operator-facing detail)
-//   • routes/health.ts     GET /ledger           ("Inventory ledger integrity")
+// Pure read-only. Every read is paged, because PostgREST hands back at most 1000 rows
+// however large the .limit: a movement past the first 1000 would make a good document
+// look wrong. A read that fails, or a table too large to read whole, throws, so the
+// answer is never "all fine" from half the rows. Shared by:
+//   • routes/inventory.ts       GET /reconcile   (operator-facing detail)
+//   • routes/health.ts          GET /ledger      ("Inventory ledger integrity")
+//   • lib/health-stock-check.ts once a night, for the health report to the IT Hub
 //
 // Match key = `${source_doc_type}::${source_doc_id}` where source_doc_id is the
 // document HEADER's own id. The source_doc_type for each flow is the PRIMARY
@@ -22,6 +26,8 @@
 // always has at least its primary-label row, so matching on the primary label
 // alone never false-flags a doc that did move).
 // ----------------------------------------------------------------------------
+
+import { paginateAll } from './paginate-all';
 
 /** One flagged document — a posted/shipped doc with no matching movement. */
 export type LedgerIssue = { docType: string; id: string; docNo: string; status: string };
@@ -37,6 +43,20 @@ const DO_SHIPPED = ['DISPATCHED', 'IN_TRANSIT', 'SIGNED', 'DELIVERED', 'INVOICED
 // A row from any document header read below: id + a doc-number col + status.
 type DocRow = Record<string, string | null | undefined>;
 
+/** paginateAll stops at 50 pages of 1000 and says nothing, so a full 50,000 is not trusted. */
+const READ_MAX = 50_000;
+const READ_LIMIT_MS = 5_000;
+
+async function readAll(sb: any, table: string, columns: string, filter: (q: any) => any = (q) => q): Promise<DocRow[]> {
+  const { data, error } = await paginateAll<DocRow>((from, to) =>
+    filter(sb.from(table).select(columns)).order('id').range(from, to).abortSignal(AbortSignal.timeout(READ_LIMIT_MS)),
+  );
+  if (error) throw new Error(error.message);
+  const rows = data ?? [];
+  if (rows.length >= READ_MAX) throw new Error(`${table} has too many rows to check`);
+  return rows;
+}
+
 /**
  * Run the read-only ledger reconcile sweep against the supabase client.
  * `sb` is the public-schema supabase client downstream handlers read off
@@ -44,11 +64,8 @@ type DocRow = Record<string, string | null | undefined>;
  */
 export async function reconcileLedger(sb: any): Promise<ReconcileResult> {
   // All movements, indexed by `${type}::${doc_id}` so the per-doc check is O(1).
-  const { data: movRows, error: movErr } = await sb.from('inventory_movements')
-    .select('source_doc_type, source_doc_id').limit(200_000);
-  if (movErr) throw new Error(movErr.message);
   const hasMov = new Set<string>();
-  for (const m of (movRows ?? []) as Array<{ source_doc_type: string | null; source_doc_id: string | null }>) {
+  for (const m of await readAll(sb, 'inventory_movements', 'source_doc_type, source_doc_id')) {
     if (m.source_doc_id) hasMov.add(`${m.source_doc_type}::${m.source_doc_id}`);
   }
 
@@ -65,47 +82,47 @@ export async function reconcileLedger(sb: any): Promise<ReconcileResult> {
   };
 
   const [
-    grnsR, dosR, prsR, drsR,
-    transfersR, csNotesR, csReturnsR, pcReceivesR, pcReturnsR,
+    grns, dos, prs, drs,
+    transfers, csNotes, csReturns, pcReceives, pcReturns,
   ] = await Promise.all([
     // ── existing coverage (unchanged) ──────────────────────────────────────
-    sb.from('grns').select('id, grn_number, status').eq('status', 'POSTED').limit(10_000),
-    sb.from('delivery_orders').select('id, do_number, status').in('status', DO_SHIPPED).limit(10_000),
-    sb.from('purchase_returns').select('id, return_number, status').neq('status', 'CANCELLED').limit(10_000),
-    sb.from('delivery_returns').select('id, return_number, status').neq('status', 'CANCELLED').limit(10_000),
+    readAll(sb, 'grns', 'id, grn_number, status', (q) => q.eq('status', 'POSTED')),
+    readAll(sb, 'delivery_orders', 'id, do_number, status', (q) => q.in('status', DO_SHIPPED)),
+    readAll(sb, 'purchase_returns', 'id, return_number, status', (q) => q.neq('status', 'CANCELLED')),
+    readAll(sb, 'delivery_returns', 'id, return_number, status', (q) => q.neq('status', 'CANCELLED')),
     // ── new coverage (all remaining stock-moving document types) ───────────
     // Stock Transfer: only ever POSTED or CANCELLED (DRAFT dropped in mig 0078);
     // a POSTED transfer with qty>0 lines always writes paired OUT/IN movements
     // labelled STOCK_TRANSFER on the header id.
-    sb.from('stock_transfers').select('id, transfer_no, status').eq('status', 'POSTED').limit(10_000),
+    readAll(sb, 'stock_transfers', 'id, transfer_no, status', (q) => q.eq('status', 'POSTED')),
     // Consignment Note (dispatch, stock OUT): created directly at DISPATCHED and
     // only moves among DO_SHIPPED states or CANCELLED. The first ship-out writes
     // a CS_DO OUT on the header id (consignment_delivery_orders).
-    sb.from('consignment_delivery_orders').select('id, do_number, status').in('status', DO_SHIPPED).limit(10_000),
+    readAll(sb, 'consignment_delivery_orders', 'id, do_number, status', (q) => q.in('status', DO_SHIPPED)),
     // Consignment Return (stock IN): posts immediately on create (no DRAFT);
     // first IN is labelled CS_DR on the header id.
-    sb.from('consignment_delivery_returns').select('id, return_number, status').neq('status', 'CANCELLED').limit(10_000),
+    readAll(sb, 'consignment_delivery_returns', 'id, return_number, status', (q) => q.neq('status', 'CANCELLED')),
     // Purchase Consignment Receive (stock IN): posts immediately on create;
     // first IN labelled PC_RECEIVE on the header id.
-    sb.from('purchase_consignment_receives').select('id, receive_number, status').neq('status', 'CANCELLED').limit(10_000),
+    readAll(sb, 'purchase_consignment_receives', 'id, receive_number, status', (q) => q.neq('status', 'CANCELLED')),
     // Purchase Consignment Return (stock OUT): posts immediately on create;
     // first OUT labelled PC_RETURN on the header id.
-    sb.from('purchase_consignment_returns').select('id, return_number, status').neq('status', 'CANCELLED').limit(10_000),
+    readAll(sb, 'purchase_consignment_returns', 'id, return_number, status', (q) => q.neq('status', 'CANCELLED')),
   ]);
 
   // EXCLUDED — Stock Take (stock_takes): a posted take with NO counted variance
   // legitimately writes ZERO movements, so flagging zero-movement takes would be
   // a guaranteed false positive. Intentionally not swept here.
 
-  flag('GRN', 'GRN', (grnsR.data ?? []) as DocRow[], 'grn_number');
-  flag('Delivery Order', 'DO', (dosR.data ?? []) as DocRow[], 'do_number');
-  flag('Purchase Return', 'PURCHASE_RETURN', (prsR.data ?? []) as DocRow[], 'return_number');
-  flag('Delivery Return', 'DR', (drsR.data ?? []) as DocRow[], 'return_number');
-  flag('Stock Transfer', 'STOCK_TRANSFER', (transfersR.data ?? []) as DocRow[], 'transfer_no');
-  flag('Consignment Note', 'CS_DO', (csNotesR.data ?? []) as DocRow[], 'do_number');
-  flag('Consignment Return', 'CS_DR', (csReturnsR.data ?? []) as DocRow[], 'return_number');
-  flag('PC Receive', 'PC_RECEIVE', (pcReceivesR.data ?? []) as DocRow[], 'receive_number');
-  flag('PC Return', 'PC_RETURN', (pcReturnsR.data ?? []) as DocRow[], 'return_number');
+  flag('GRN', 'GRN', grns, 'grn_number');
+  flag('Delivery Order', 'DO', dos, 'do_number');
+  flag('Purchase Return', 'PURCHASE_RETURN', prs, 'return_number');
+  flag('Delivery Return', 'DR', drs, 'return_number');
+  flag('Stock Transfer', 'STOCK_TRANSFER', transfers, 'transfer_no');
+  flag('Consignment Note', 'CS_DO', csNotes, 'do_number');
+  flag('Consignment Return', 'CS_DR', csReturns, 'return_number');
+  flag('PC Receive', 'PC_RECEIVE', pcReceives, 'receive_number');
+  flag('PC Return', 'PC_RETURN', pcReturns, 'return_number');
 
   return { asOf: new Date().toISOString(), issueCount: issues.length, issues };
 }
