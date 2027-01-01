@@ -12,8 +12,7 @@
 // ----------------------------------------------------------------------------
 
 import {
-  analyzeSofa, computeSofaPrice, detectBundle, fabricTierAddon, groupSofas, orderSofaCellsLeftToRight, sofaCompartmentsFromPriceBook, sofaModulePriceBookFromSkus,
-  summarizeSofaCells, comboAtPwpPrices, type Cell, type Depth, type FabricTier, type SofaComboRow, type SofaProductPricing,
+  analyzeSofa, computeSofaPrice, detectBundle, fabricTierAddon, groupSofas, orderSofaCellsLeftToRight, summarizeSofaCells, comboAtPwpPrices, type Cell, type Depth, type FabricTier, type SofaComboRow, type SofaProductPricing,
 } from '@2990s/shared';
 import {
   sofaAccessoryConfig, sofaAccessoryLine, type BedframeConfigSnapshot, type CartConfig, type CartLine, type SizeConfigSnapshot, type SofaConfigSnapshot,
@@ -25,7 +24,7 @@ import {
 import { completeWithoutArms } from '@2990s/shared/pos/sofa-arms-optional';
 import { canonicalConversion } from '@2990s/shared/pos/sofa-canonical';
 import { comboName } from '@2990s/shared/pos/sofa-combo-rule';
-import { describeUnsold, seatInches, sofaOffer, unsoldModules, whereSold } from '@2990s/shared/pos/sofa-offer';
+import { describeUnsold, seatInches, sofaOffer, sofaPricingAt, unsoldModules, whereSold } from '@2990s/shared/pos/sofa-offer';
 import { bedframeTierOfFabric, sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { isMixed, sofaCodes, sofaSeatText } from '@2990s/shared/pos/sofa-mixed-sizes';
 import { priceSofaQuickPickLayout, quickPickSize, resizeModules, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
@@ -140,13 +139,8 @@ export function depthOf(p: Sofa, asked?: string): Depth {
 }
 
 /** What the engine prices a sofa of this Model with, at one seat size and in one fabric. `comboIds`: those a voucher pays for, at their PWP price. */
-export function pricingOf(p: Sofa, depth: Depth, tier: SofaProductPricing['fabricTier'], comboIds: string[] = []): SofaProductPricing {
-  const book = sofaModulePriceBookFromSkus(p.model.sellingRows, p.model.modelCode, depth);
-  return {
-    compartments: sofaCompartmentsFromPriceBook(book), compartmentsAt: (size) => sofaCompartmentsFromPriceBook(book.at!(size)), bundles: [], reclinerUpgradeSen: 0, seatUpgradeLabel: null, seatUpgradeFootrest: true,
-    combos: p.combos.map((c) => (comboIds.includes(c.id) ? comboAtPwpPrices(c) : c)), fabricTier: tier, comboHeight: depth, baseModel: '',
-  };
-}
+export const pricingOf = (p: Sofa, depth: Depth, tier: SofaProductPricing['fabricTier'], comboIds: string[] = []): SofaProductPricing =>
+  sofaPricingAt(p.model, p.combos.map((c) => (comboIds.includes(c.id) ? comboAtPwpPrices(c) : c)), depth, tier);
 
 type Options = ReadonlyMap<string, SofaAccessoryOption>;
 /** Put so many of one accessory on a sofa, each in the next place it can go. */

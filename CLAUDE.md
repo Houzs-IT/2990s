@@ -721,6 +721,16 @@ from a link (`/story/:token`, no sign-in). Tables `product_stories`, `product_st
   PDF and links, and in a window on the Catalog card of a product with no story.
 - **The portal's photos** are not in our bucket: `GET /product-stories/media/:file` passes them on, for
   a minute at most, because one that is taken down has to be gone.
+- **Start from this layout** (owner 2027-01-01), under a home: its compartments, seat size and fabric go
+  to Choose layout in the address, and are put on the Customize canvas there (`components/StartedFromHome.tsx`).
+  Whether it is still sold is asked of the pricing engine, with today's Modular and prices
+  (`packages/shared/src/pos/start-from-home.ts`): a compartment or a size that is not reads "Not sold now"
+  with the reason, and nothing is put in its place. A fabric that is not sold is left open, and said. No
+  button without the compartments (`parts`), or for a sofa in two seat sizes. Accessories do not come with
+  it. What the order cannot tell, such as which end of a 7FT + 6FT was turned, and what the canvas made of
+  the layout by itself, is said in the line above the canvas. Never show what that home paid.
+- 🔑 **What is put on the canvas from outside goes on after `clampDepth` in `Configurator.tsx`**, or its seat
+  size is put back to the smallest. The exchange and this both do.
 - **Practice version:** as the live POS is, with drawn homes (`simulation/marketing-view.ts`). Never put a real
   customer's photo in this repository.
 - **One rules file**: `apps/pos/src/components/story/story-model.ts` — series,

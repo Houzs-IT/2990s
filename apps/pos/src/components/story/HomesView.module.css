@@ -46,6 +46,11 @@ p.note { margin: 0 0 11px; padding: 9px 14px; border-radius: min(12px, var(--rou
 .known dt { color: var(--soft); font-size: 14px; }
 .known dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
 p.say { margin: 10px 0 0; color: var(--soft); font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+/* Start from this layout, and why not. */
+p.unsold { margin: 0; padding: 11px 14px; border-radius: min(12px, var(--round)); background: var(--ground); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.unsold b { display: block; font-size: 16px; font-weight: 600; }
+p.open { margin: 0 0 8px; font-size: 13px; line-height: 1.5; color: var(--soft); overflow-wrap: anywhere; }
+.act { margin-top: 24px; }
 p.none { margin: 0; font-size: 16px; line-height: 1.6; }
 
 /* On the long page. */

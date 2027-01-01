@@ -4,13 +4,13 @@
 // at once: the first of them is its cover.
 
 import type { ReactNode } from 'react';
-import { HomesPart } from './HomesView';
+import { HomesPart, type HomeAction } from './HomesView';
 import { Brand, Pic, Price } from './parts';
 import { SpecList } from './SpecList';
 import { LOOK, SANS, SERIF, coverOf, filledItems, fitTitle, fullName, isPhotosOnly, isPlain, leadOf, pageSections, veilCss, type StoryView } from './story-model';
 
-export const LongPage = ({ view, phone = false, onBack, top, foot }: {
-  view: StoryView; phone?: boolean; onBack?: () => void; top?: ReactNode; foot?: ReactNode;
+export const LongPage = ({ view, phone = false, homeAction, onBack, top, foot }: {
+  view: StoryView; phone?: boolean; homeAction?: HomeAction; onBack?: () => void; top?: ReactNode; foot?: ReactNode;
 }) => {
   const { series, content, modelName, price } = view;
   const k = LOOK[series];
@@ -32,7 +32,7 @@ export const LongPage = ({ view, phone = false, onBack, top, foot }: {
       {top}
     </div>
   );
-  const homes = <HomesPart view={view} phone={phone} />;
+  const homes = <HomesPart view={view} phone={phone} {...(homeAction ? { action: homeAction } : {})} />;
 
   return (
     <div style={{ boxSizing: 'border-box', width: '100%', background: k.pageBg, color: k.fg, fontFamily: SANS, overflow: 'hidden' }}>

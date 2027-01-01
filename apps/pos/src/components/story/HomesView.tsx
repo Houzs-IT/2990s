@@ -3,7 +3,7 @@
 // known of the one on the screen. What is chosen and said is story-homes.ts's.
 // A tablet has it as a part of the photo view; a phone, and a customer's link, on the long page.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { EVERY_HOME, coloursOf, homeCaption, homeRows, homesFor, shapesOf, type HomeChoice, type HomePick } from '@2990s/shared/pos/story-homes';
 import { homePhotoUrl } from '../../lib/product-story-api';
 import { Icon, ICON, outlined, useViewport } from './parts';
@@ -128,6 +128,9 @@ function useAt(homes: StoryHome[]) {
   return { i, go: (n: number) => setAt({ id: homes[n]!.id, i: n }), first: () => setAt({ id: '', i: 0 }) };
 }
 
+/** What can be done with the home on the screen. Left out on a customer's page. */
+export type HomeAction = (h: StoryHome) => ReactNode;
+
 /* ── the tablet's ─────────────────────────────────────────────────────────── */
 
 /** The rest opens: a sofa can have a dozen colours, and what is known of the home has to stay in sight. */
@@ -149,7 +152,7 @@ const Choices = ({ name, all, list, on, pick, counted = false }: { name: string;
 };
 
 /** Under the brand and above the row of items, on a screen 1180 wide. */
-export const HomesScreen = ({ view }: { view: StoryView }) => {
+export const HomesScreen = ({ view, action }: { view: StoryView; action?: HomeAction }) => {
   const { homes: every, lost, lose } = useHomes(view);
   const [pick, setPick] = useState<HomePick>(EVERY_HOME);
   const { homes, note } = useMemo(() => homesFor(every, pick), [every, pick]);
@@ -168,6 +171,7 @@ export const HomesScreen = ({ view }: { view: StoryView }) => {
           {h && note(h) && <p role="status" className={css.note}>{note(h)}</p>}
           {h && <Known h={h} />}
         </div>
+        {h && action?.(h)}
       </div>
     </section>
   );
@@ -179,7 +183,7 @@ export const HomesScreen = ({ view }: { view: StoryView }) => {
 const FIRST = 6;
 
 /** On a phone one at a time, as the tablet has it; on a wider page side by side. */
-export const HomesPart = ({ view, phone }: { view: StoryView; phone: boolean }) => {
+export const HomesPart = ({ view, phone, action }: { view: StoryView; phone: boolean; action?: HomeAction }) => {
   const { homes, lost, lose } = useHomes(view);
   const { i, go } = useAt(homes);
   const [all, setAll] = useState(false);
@@ -189,7 +193,7 @@ export const HomesPart = ({ view, phone }: { view: StoryView; phone: boolean }) 
   return (
     <section aria-label="In real homes" className={css.part} data-phone={phone || undefined} style={{ ...colours(view.series), '--paper': LOOK[view.series].pageBg } as CSSProperties}>
       <h2>In real homes</h2>
-      {phone ? <><Viewer {...at} /><Strip {...at} /><Known h={h} /></> : (
+      {phone ? <><Viewer {...at} /><Strip {...at} /><Known h={h} />{action && <div className={css.act}>{action(h)}</div>}</> : (
         <>
           <div className={css.grid}>
             {homes.slice(0, all ? undefined : FIRST).map((x) => (

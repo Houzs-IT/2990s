@@ -44,6 +44,8 @@ import { useMaintainAccess } from '../lib/houzs-perms';
 import { useMyQuickPicks, useDeletePersonalQuickPick } from '../lib/personal-quick-picks';
 import { cellsFromComboModules } from '../lib/sofa-combo-cells';
 import { planSwapSeed, clampDepth, reflowOnDepthChange, type SwapCellIn } from '../lib/sofa-swap-seed';
+import { readStartQuery } from '@2990s/shared/pos/start-from-home';
+import { StartedFromHome, type LandedSofa } from '../components/StartedFromHome';
 import { settleSizes, sofaSeatText } from '../lib/sofa-mixed-sizes';
 import { priceSofaQuickPickLayout, pricingAtSize, quickPickSize, resizeModules, resolveSofaQuickPickLayout, sofaTierExtras, type FabricPriceChange, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
 import { bedframeTierOfFabric, sofaTierOfFabric } from '../lib/sofa-price-tiers';
@@ -534,6 +536,10 @@ export const Configurator = () => {
   // "Same Model" seeds the canvas with the SO build's current cells (passed
   // via nav state — lost on a hard refresh, which simply starts blank).
   const swapSeededRef = useRef(false);
+  /* "Start from this layout" (owner 2027-01-01): the sofa of a customer's home, from In real homes. Until it
+     has landed there is nothing here to tap: a fabric chosen before it would be priced as the home's. */
+  const fromHome = useMemo(() => readStartQuery(searchParams), [searchParams]);
+  const [homeSofa, setHomeSofa] = useState<LandedSofa | null>(null);
   /* ── Add-product-to-placed-SO mode (Task 6, free-item-campaign) ────────
      Entered from My orders "Add product" — ?addToOrder=SO-XXXX carries the
      target SO. The primary button becomes "Add to this order"; the build is
@@ -1561,6 +1567,16 @@ export const Configurator = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSwapMode, modelLoading]);
 
+  // The sofa of a customer's home goes on here, and not as it is handed over: that can be in the
+  // same moment as the Model's own sizes, and clampDepth above would then put its seat size back.
+  useEffect(() => {
+    if (!homeSofa?.start?.ok) return;
+    setActiveDepth(homeSofa.start.depth);
+    setSofaCells(centerCellsInRoom(homeSofa.start.cells, homeSofa.start.depth));
+    if (homeSofa.fabric) setFabricSel(homeSofa.fabric);
+    setMode('custom');
+  }, [homeSofa]);
+
   // Build size rows once per data refresh (used by isSize render + topbar
   // action slot). Only sizes the Master Admin turned ON in Modular surface —
   // useProductSizes already drops sizes that are OFF in allowed_options /
@@ -2546,6 +2562,21 @@ export const Configurator = () => {
         {sofaCenterSlot}
       </div>
     )}
+    {isSofa && fromHome && <StartedFromHome from={fromHome} sku={p.id} onLand={setHomeSofa} />}
+    {isSofa && mode === 'quick' && homeSofa && !homeSofa.start?.ok && (
+      <div
+        role="status"
+        className={noticeClass}
+        style={{
+          position: 'fixed', left: '50%', transform: 'translateX(-50%)',
+          zIndex: 60, maxWidth: 620, padding: '10px 16px', borderRadius: 12,
+          background: '#fff', border: '1px solid #b3261e', color: '#b3261e',
+          fontFamily: 'var(--font-sans)', fontSize: 13, boxShadow: '0 4px 14px rgba(34,31,32,0.12)',
+        }}
+      >
+        {homeSofa.said}
+      </div>
+    )}
     {/* TBC sofa exchange — the only error surface in swap mode (the floor
         rule + server rejects land here, above the canvas). */}
     {isSwapMode && swapError && (
@@ -2702,7 +2733,8 @@ export const Configurator = () => {
         </header>
       )}
 
-      {isSofa && (
+      {isSofa && fromHome && !homeSofa && <p role="status" className={styles.empty}>Putting the sofa on the canvas…</p>}
+      {isSofa && (!fromHome || homeSofa) && (
         mode === 'quick' ? (
           <SofaQuickPick
             isLoading={bundles.isLoading}
@@ -2797,6 +2829,7 @@ export const Configurator = () => {
             setCells={setSofaCells}
             editingKey={isEditing && editKey ? editKey : undefined}
             initialFabric={fabricSel}
+            startedFrom={homeSofa?.start?.ok ? { said: homeSofa.said, parts: homeSofa.start.cells.map((c) => c.moduleId) } : undefined}
             initialAccessories={customAccessories}
             onAccessoriesChange={setCustomAccessories}
             modelCustomizer={modelCustomizerForDepth}

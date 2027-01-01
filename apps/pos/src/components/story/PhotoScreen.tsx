@@ -2,12 +2,12 @@
 // "In real homes". A product of which nothing is written yet has that alone.
 
 import { useState, type CSSProperties, type ReactNode } from 'react';
-import { HomesScreen } from './HomesView';
+import { HomesScreen, type HomeAction } from './HomesView';
 import { Brand, Fade, Price, Stage, see, solid } from './parts';
 import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, isPlain, leadOf, veilCss, visibleHomes, type StoryItem, type StoryView } from './story-model';
 
-export const PhotoScreen = ({ view, atHomes = false, onBack, onFull, onChoose, top }: {
-  view: StoryView; /** Open on the customers' homes. */ atHomes?: boolean; onBack: () => void; onFull: () => void; onChoose?: () => void;
+export const PhotoScreen = ({ view, atHomes = false, homeAction, onBack, onFull, onChoose, top }: {
+  view: StoryView; /** Open on the customers' homes. */ atHomes?: boolean; homeAction?: HomeAction; onBack: () => void; onFull: () => void; onChoose?: () => void;
   /** At the right of the brand. */ top?: ReactNode;
 }) => {
   const { series, content, modelName } = view;
@@ -108,7 +108,7 @@ export const PhotoScreen = ({ view, atHomes = false, onBack, onFull, onChoose, t
         <button type="button" onClick={onFull} style={{ flex: 'none', minHeight: 48, padding: 0, border: 0, borderTop: `1px solid ${k.line}`, background: 'transparent', color: k.fg, font: `500 15px ${SANS}`, textAlign: 'left', cursor: 'pointer' }}>Full story</button>
       </section>
 
-      {homes && <HomesScreen view={view} />}
+      {homes && <HomesScreen view={view} {...(homeAction ? { action: homeAction } : {})} />}
 
       <header style={{ position: 'absolute', left: 64, right: 64, top: atelier ? 26 : 22, minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', pointerEvents: 'none' }}>
         <span style={{ pointerEvents: 'auto' }}><Brand series={series} name={view.seriesName} onBack={read ? () => setReading(false) : onBack} /></span>
