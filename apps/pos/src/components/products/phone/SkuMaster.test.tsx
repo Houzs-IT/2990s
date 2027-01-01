@@ -225,6 +225,7 @@ describe('SKU Master on a phone', () => {
     const partly = await screen.findByRole('dialog', { name: 'Not every price was saved' });
     expect(partly).toHaveTextContent('Saved1A LHFNot saved1A RHF');
     expect(partly).toHaveTextContent('The price is now RM 1790.');
+    expect(partly).toHaveTextContent('1A RHF, if you save the rest tooPrice 2 · seat 24″: RM 1,590');
     fireEvent.click(within(partly).getByRole('button', { name: 'Save the rest too' }));
     await screen.findByText('Saved. Booqit 1A sells at RM 1,590');
     expect(rows.slice(0, 2).map((r) => (r.seat_height_prices as never as ReturnType<typeof cost>[])[0]!.sellingPriceSen)).toEqual([159_000, 159_000]);
@@ -241,7 +242,7 @@ describe('SKU Master on a phone', () => {
     rows = rows.map((r) => (r.id === 'c' ? { ...r, sell_price_sen: 11_900 } : r));
     refuseUnlessSeen('c', 11_900, { field: 'sellPriceSen' }, (was) => was.sellPriceSen as number);
     fireEvent.click(screen.getByRole('button', { name: 'Save 1 price' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('The price is now RM 119. Nothing was saved for this product. Choose the same file again to see its changes against the prices there now.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was saved. PILLOW: The price is now RM 119. Nothing was saved for this product. Choose the same file again to see its changes against the prices there now.');
     choose();
     expect(await screen.findByRole('cell', { name: 'RM 119' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save 1 price' }));

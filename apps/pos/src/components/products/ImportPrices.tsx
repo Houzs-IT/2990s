@@ -65,7 +65,7 @@ export function ImportPrices({ products, phone = false, onBusy }: {
       const changed = isPriceClash(error);
       if (changed && putsBack) setSaved((now) => now && { ...now, undo: afterRefusal(changes, error) });
       else if (changed) setRead(null);
-      setProblem(`Nothing was saved. ${serverWords(error)}${!changed ? '' : putsBack ? ' Press the button again to put the old prices back anyway.' : ' Choose the same file again to see its changes against the prices there now.'}`);
+      setProblem(`Nothing was saved. ${changed ? `${changes[0]!.name}: ` : ''}${serverWords(error)}${!changed ? '' : putsBack ? ' Press the button again to put the old prices back anyway.' : ' Choose the same file again to see its changes against the prices there now.'}`);
     } finally {
       setSaving(null);
       onBusy(false);

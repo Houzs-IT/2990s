@@ -2517,6 +2517,10 @@ const NotSold = ({ sets = [] }: { sets?: readonly string[] }) => (
   </span>
 );
 
+/** A window that opens while a cell is being typed in takes the focus from it. That is not the
+ *  person leaving the cell: what is half typed stays, unsaved, and the focus comes back after. */
+const leftForWindow = () => !!document.querySelector('dialog[open]');
+
 /* Free-text branding input for Mattress rows. Commits on blur or Enter. */
 const BrandingInput = ({
   value,
@@ -2536,7 +2540,7 @@ const BrandingInput = ({
       type="text"
       value={local}
       onChange={(e) => setLocal(e.target.value)}
-      onBlur={commit}
+      onBlur={() => { if (!leftForWindow()) commit(); }}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
       placeholder="e.g. Sealy"
       style={{
@@ -2588,7 +2592,7 @@ const PriceInput = ({
       placeholder={placeholder}
       onChange={(e) => setTyped({ text: e.target.value, seen: typed?.seen ?? shown })}
       // Something that is no number ("12-") reads as an empty field: not a price taken off.
-      onBlur={(e) => { if (!e.target.validity.badInput) commit(); }}
+      onBlur={(e) => { if (!e.target.validity.badInput && !leftForWindow()) commit(); }}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
       style={{
         width: 84,

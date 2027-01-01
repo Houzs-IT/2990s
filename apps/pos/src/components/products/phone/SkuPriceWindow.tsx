@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { bedframePriceAt, ORDINARY_SOFA_TIER, type SofaPriceTier } from '@2990s/shared';
 import { useSaveSkuPrices, type MfgProductRow } from '../../../lib/products/mfg-products-queries';
-import { atLevel, ontoPricesNow, type SkuChange } from '../../../lib/products/sku-prices';
+import { atLevel, isPriceClash, ontoPricesNow, typedIn, type SkuChange } from '../../../lib/products/sku-prices';
 import { serverWords } from '../../../lib/server-words';
 import { useMessage } from '../../phone/Message';
 import { PhoneButton } from '../../phone/PhoneButton';
@@ -22,7 +22,7 @@ export type SavePrices = (changes: readonly SkuChange[], said: string) => Promis
 export function useSaver(): { save: SavePrices; window: ReactNode } {
   const saveSkus = useSaveSkuPrices();
   const say = useMessage();
-  const [partly, setPartly] = useState<{ saved: SkuChange[]; rest: SkuChange[]; said: string; putsBack: boolean; words: string } | null>(null);
+  const [partly, setPartly] = useState<{ saved: SkuChange[]; rest: SkuChange[]; said: string; putsBack: boolean; clash: boolean; words: string } | null>(null);
 
   /** `saved`: what puts back the ones of this change that were saved before. */
   const save = async (changes: readonly SkuChange[], said: string, putsBack = false, saved: readonly SkuChange[] = []) => {
@@ -33,7 +33,7 @@ export function useSaver(): { save: SavePrices; window: ReactNode } {
     const all = [...saved, ...undo];
     if (error) {
       const [refused, ...later] = changes.slice(undo.length);
-      setPartly({ saved: all, rest: [ontoPricesNow(refused!, error), ...later], said, putsBack, words: serverWords(error) });
+      setPartly({ saved: all, rest: [ontoPricesNow(refused!, error), ...later], said, putsBack, clash: isPriceClash(error), words: serverWords(error) });
     } else say(said, putsBack ? undefined : () => void putBack(all));
   };
   const putBack = (undo: readonly SkuChange[]) =>
@@ -58,6 +58,12 @@ export function useSaver(): { save: SavePrices; window: ReactNode } {
           <dt>Not saved</dt><dd>{partly.rest.map((c) => c.name).join(', ')}</dd>
         </dl>
         <p role="alert" className={styles.words}>{partly.words}</p>
+        {partly.clash && (
+          <dl className={styles.partly}>
+            <dt>{partly.rest[0]!.name}, if you save the rest too</dt>
+            {typedIn(partly.rest[0]!).map(({ where, sen }) => <dd key={where}>{where}: {sen === null ? 'blank' : writeRm(sen)}</dd>)}
+          </dl>
+        )}
       </Window>
     ),
   };

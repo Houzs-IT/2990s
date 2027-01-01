@@ -245,6 +245,27 @@ describe('a price in SKU Master', () => {
       expect(sent()).toHaveLength(1);
     });
 
+    it('does not save the next price half typed when it is told', async () => {
+      let refuse: (error: Error) => void = () => {};
+      patch = () => new Promise((_, no) => { refuse = no; });
+      await show('cody', 'Bedframe', PRODUCTS);
+      chip('Edit Prices');
+      type(cells('cody')[0]!, '2490');
+      await waitFor(() => expect(sent()).toHaveLength(1));
+      const next = cells('cody')[1]!;
+      act(() => next.focus());
+      fireEvent.change(next, { target: { value: '14' } });
+      patch = async () => ({ ok: true, changed: 1 });
+      await act(async () => refuse(new Error(`409 : ${JSON.stringify({ error: 'price_changed', reason, clashes: [{ field: 'sellPriceSen', current: 179_000 }] })}`)));
+      await screen.findByRole('dialog');
+      expect(next).not.toHaveFocus();
+      expect(next).toHaveValue(14);
+      chip('Keep the price there now');
+      expect(sent()).toHaveLength(1);
+      type(next, '1490');
+      await waitFor(() => expect(sent()[1]).toEqual(['/mfg-products/cody', { pwpPriceSen: 149_000, was: { pwpPriceSen: null } }]));
+    });
+
     it('of a seat size does not take the one typed after it along', async () => {
       seats = ['24', '30'];
       let refuse: (error: Error) => void = () => {};

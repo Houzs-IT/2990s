@@ -3,31 +3,20 @@
 import { useId, useState } from 'react';
 import { Button } from '@2990s/design-system';
 import { useSaveSkuPrice } from '../../lib/products/mfg-products-queries';
-import { seatLabel } from '../../lib/products/seat-sizes';
-import { isPriceClash, ontoPricesNow, type SkuChange } from '../../lib/products/sku-prices';
+import { isPriceClash, ontoPricesNow, typedIn, type SkuChange } from '../../lib/products/sku-prices';
 import { serverWords } from '../../lib/server-words';
-import { SOFA_TIER_NAME } from '../../lib/sofa-price-tiers';
 import { useDialog } from '../phone/useDialog';
 import { writeRm } from './phone/BigPrice';
 import styles from './PriceRefused.module.css';
 
 export interface RefusedPrice { change: SkuChange; error: unknown }
 
-/** The one price a cell changes: "Price 2 · seat 24″", and the amount. */
-function typedIn({ seats, levels, price, pwp }: SkuChange): { where: string; sen: number | null } {
-  const seat = seats?.[0];
-  if (seat) return { where: `${SOFA_TIER_NAME[seat.tier]} · seat ${seatLabel(seat.size)}`, sen: seat.sen };
-  const level = levels?.[0];
-  const at = level ?? { price, pwp };
-  return { where: [at.pwp !== undefined ? 'PWP price' : 'Price', level && SOFA_TIER_NAME[level.tier]].filter(Boolean).join(' · '), sen: at.pwp ?? at.price ?? null };
-}
-
 export function PriceRefused({ refused, onDone }: { refused: RefusedPrice; onDone: () => void }) {
   const id = useId();
   const [{ change, error }, setRefused] = useState(refused);
   const [saving, setSaving] = useState(false);
   const savePrice = useSaveSkuPrice(change.id);
-  const { where, sen } = typedIn(change);
+  const { where, sen } = typedIn(change)[0]!; // a cell changes one price
   const again = async () => {
     setSaving(true);
     const next = ontoPricesNow(change, error);

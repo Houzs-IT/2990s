@@ -8,7 +8,8 @@ import { moduleGroup, splitHand, type Hand, type ModuleGroup } from '../sofa-mod
 import { serverAnswer } from '../server-words';
 import type { MfgProductRow } from './mfg-products-queries';
 import type { Product } from './products-list';
-import { seatSizesOf } from './seat-sizes';
+import { seatLabel, seatSizesOf } from './seat-sizes';
+import { SOFA_TIER_NAME } from '../sofa-price-tiers';
 import { sellingForHeightTier, upsertHeightTierSelling, type SeatHeightPrice } from './seat-height-selling';
 import { sofaModuleCharges } from './sofa-tier-charges';
 
@@ -94,6 +95,13 @@ export interface SkuChange extends Amounts {
   seats?: readonly { size: string; tier: SofaPriceTier; sen: number | null }[];
   levels?: readonly (Amounts & { tier: SofaPriceTier })[];
 }
+
+/** What was typed, for a person to read: "Price 2 · seat 24″" and its amount, null = blank. */
+export const typedIn = ({ seats = [], levels = [], price, pwp }: SkuChange): { where: string; sen: number | null }[] => [
+  ...seats.map((s) => ({ where: `${SOFA_TIER_NAME[s.tier]} · seat ${seatLabel(s.size)}`, sen: s.sen })),
+  ...[{ tier: null, price, pwp }, ...levels].flatMap((at) => ([['Price', at.price], ['PWP price', at.pwp]] as const)
+    .flatMap(([name, sen]) => (sen === undefined ? [] : [{ where: [name, at.tier && SOFA_TIER_NAME[at.tier]].filter(Boolean).join(' · '), sen }]))),
+];
 
 /** The price and the PWP price of an SKU at one level: Price 2 is where a product that has
  *  only one price keeps it. */
