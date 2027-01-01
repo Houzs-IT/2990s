@@ -1,5 +1,5 @@
 {
-  "about": "How 'In real homes' chooses its photos and what it says beside one. The same file stands in 2990s (packages/shared/src/pos/) and in Venture-Portal; each tests its own rules with it. Change the two together. Every home in it is made up.",
+  "about": "How 'In real homes' chooses its photos and what it says beside one. Every home in it is made up.",
   "homes": [
     { "id": "a", "facts": { "layout": "2A + L", "shape": "L-shape", "seatSize": "28", "fabricCode": "EM-05", "colour": "EM-05 Rosewood", "homeType": "Condo", "town": "Petaling Jaya", "deliveredMonth": "2026-11" } },
     { "id": "b", "facts": { "layout": "L + 2A", "shape": "L-shape", "seatSize": "30", "fabricCode": "CG-02", "colour": "CG-02 Sand", "homeType": "Landed", "town": "Shah Alam", "deliveredMonth": "2026-12" } },
