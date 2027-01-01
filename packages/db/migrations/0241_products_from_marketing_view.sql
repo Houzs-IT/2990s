@@ -258,7 +258,8 @@ RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $$
          WHERE h.e -> 'ok' = 'true'::jsonb AND jsonb_typeof(h.e -> 'photo') = 'object'), '[]'::jsonb) END)
 $$;
 
--- Does the story that was given stand here? A long page arranged here stays so until somebody arranges it there.
+-- Does the story that was given stand here? A long page arranged here alone is no difference, so the switch leaves it as it is; the first
+-- change of that story in Marketing View puts the page in order by itself again, or as it was arranged there.
 CREATE OR REPLACE FUNCTION vp_feed.story_stands(p jsonb)
 RETURNS boolean LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
   SELECT CASE WHEN jsonb_typeof(p -> 'story') IS DISTINCT FROM 'object'
