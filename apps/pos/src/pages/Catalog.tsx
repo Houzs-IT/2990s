@@ -19,7 +19,6 @@ import {
   ExternalLink,
   Store,
   Rocket,
-  BookOpen,
   Bot,
   type LucideIcon,
 } from 'lucide-react';
@@ -33,7 +32,7 @@ import { useMarketingState } from '../lib/marketing-api';
 import { useStories } from '../lib/product-story-api';
 import { useAiMe } from '../lib/ai-connector-api';
 import { SpecWindow } from '../components/story/SpecList';
-import { LOOK, isReady, seriesName, storyModels, type Series, type SpecLine } from '../components/story/story-model';
+import { LOOK, isReady, seriesName, type Series, type SpecLine } from '../components/story/story-model';
 import { authedFetchRaw, IS_HOUZS } from '../lib/apiClient';
 import { useCart, cartHasSofa, cartHasMainNonSofa, type FlatConfigSnapshot } from '../state/cart';
 import { fmtAccessoryPrice } from '../lib/sofa-accessories';
@@ -216,16 +215,14 @@ export const Catalog = () => {
   // catalog arrive before adding its request to the initial network traffic.
   const marketing = useMarketingState(canUseMarketing && catalog.data !== undefined);
   const pendingLaunches = (marketing.data?.requests ?? []).filter((r) => r.status === 'pending').length;
-  /* PRODUCT STORY (owner 2026-12-21): which cards offer "View story", and how
-     many products still have none — a count for who writes them here, so not once
-     Marketing View does. After the selling catalog, like Marketing's;
-     when it cannot load, the catalog simply shows no story rows. */
+  /* PRODUCT STORY (owner 2026-12-21): which cards offer "View story". After the
+     selling catalog, like Marketing's; when it cannot load, the catalog simply
+     shows no story rows. */
   const stories = useStories(catalog.data !== undefined);
   const storied = useMemo(
     () => new Set((stories.data?.stories ?? []).filter((s) => isReady(s.content)).map((s) => s.modelId)),
     [stories.data],
   );
-  const missingStories = stories.data && !stories.data.fromMarketing ? storyModels(models.data ?? []).filter((m) => !storied.has(m.id)).length : 0;
   /* AI CONNECTOR (owner 2026-12-25): for whoever runs it, and whoever it is open to. */
   const { data: ai } = useAiMe(catalog.data !== undefined);
   /* A card's badge is the product's series (owner 2026-12-25), or its brand when it
@@ -492,11 +489,6 @@ export const Catalog = () => {
           <BarChart3 size={16} strokeWidth={1.75} />
           <span className={styles.sideLabel}>Sales analysis</span>
         </Link>
-        <Link to="/marketing?tab=story" className={styles.sideItem}>
-          <BookOpen size={16} strokeWidth={1.75} />
-          <span className={styles.sideLabel}>Product story</span>
-          {missingStories > 0 && <span className={styles.sideBadge} aria-label={`${missingStories} products have no info yet`}>{missingStories}</span>}
-        </Link>
       </>
     )}
 
@@ -724,7 +716,6 @@ export const Catalog = () => {
                         old={(p.category === 'ACCESSORY' || p.category === 'SERVICE') && isLastAnswer(catalog.dataUpdatedAt)}
                         story={storied.has(p.modelKey)}
                         spec={stories.data?.specs?.[p.modelKey]}
-                        canEditStory={canUseMarketing && !stories.data?.fromMarketing}
                       />;
                     })}
                   </div>
@@ -757,7 +748,7 @@ interface SellingCardProps {
 
 /** A product with a story keeps its card exactly as it was, with a row under it
  *  that opens the story; one with specifications alone, a row that opens those. */
-const ProductCard = memo(function ProductCard({ story, spec, canEditStory, ...card }: SellingCardProps & { story: boolean; spec?: SpecLine[]; canEditStory: boolean }) {
+const ProductCard = memo(function ProductCard({ story, spec, ...card }: SellingCardProps & { story: boolean; spec?: SpecLine[] }) {
   const [reading, setReading] = useState(false);
   if (!story && !spec?.length) return <SellingCard {...card} />;
   return (
@@ -767,7 +758,6 @@ const ProductCard = memo(function ProductCard({ story, spec, canEditStory, ...ca
         {story ? <Link to={`/product-story/${card.p.modelKey}`} aria-label={`View story, ${card.p.name}`}>View story</Link>
           : <button type="button" aria-label={`Specifications, ${card.p.name}`} onClick={() => setReading(true)}>Specifications</button>}
         {reading && <SpecWindow name={card.p.name} spec={spec!} onClose={() => setReading(false)} />}
-        {story && canEditStory && <Link to={`/marketing/story/${card.p.modelKey}`} aria-label={`Edit info, ${card.p.name}`}>Edit info</Link>}
       </div>
     </div>
   );

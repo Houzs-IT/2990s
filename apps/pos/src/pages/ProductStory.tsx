@@ -1,20 +1,18 @@
-// Product story's three routes: what sales show (/product-story/:modelId), what
-// Marketing fills in (/marketing/story/:modelId) and what a customer's link opens
-// (/story/:token, no sign-in). The screens are in components/story.
+// Product story's two routes: what sales show (/product-story/:modelId) and what a
+// customer's link opens (/story/:token, no sign-in). The screens are in
+// components/story; the stories are written in Marketing View.
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
-import { usePublicStory, useStories, type StoriesState } from '../lib/product-story-api';
+import { usePublicStory, useStories } from '../lib/product-story-api';
 import { useProductModels } from '../lib/products/product-models-queries';
 import { useMfgCatalog } from '../lib/queries';
-import { useMarketingAccess } from '../lib/houzs-perms';
 import { LongPage } from '../components/story/LongPage';
 import { PhotoScreen } from '../components/story/PhotoScreen';
 import { SalesScreen } from '../components/story/SalesScreen';
 import { ShareMenu } from '../components/story/ShareMenu';
-import { StoryEditor } from '../components/story/StoryEditor';
 import { solid, useViewport } from '../components/story/parts';
-import { LOOK, WRITTEN_ELSEWHERE, ctaFor, isReady, priceOf, seriesName, storyModels, storySeries, type StoryView } from '../components/story/story-model';
+import { LOOK, ctaFor, isReady, priceOf, seriesName, storySeries, type StoryView } from '../components/story/story-model';
 import css from '../components/story/story.module.css';
 
 const Note = ({ children, onBack }: { children: ReactNode; onBack?: () => void }) => (
@@ -41,7 +39,6 @@ export const ProductStory = () => {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const { w } = useViewport();
-  const { canUseMarketing } = useMarketingAccess();
   const state = useStories();
   const models = useProductModels();
   const catalog = useMfgCatalog();
@@ -82,38 +79,7 @@ export const ProductStory = () => {
     );
   }
   if (view === 'photo') return <PhotoScreen view={shown} onBack={() => show(null)} onFull={() => show('full')} onChoose={choose} />;
-  return (
-    <SalesScreen view={shown} onBack={leave} onPhoto={() => show('photo')} onFull={() => show('full')} onChoose={choose}
-      {...(canUseMarketing && !state.data?.fromMarketing ? { onEdit: () => void navigate(`/marketing/story/${modelId}`) } : {})} />
-  );
-};
-
-export const ProductStoryEditor = () => {
-  const { modelId = '' } = useParams();
-  const navigate = useNavigate();
-  const models = useProductModels();
-  const state = useStories();
-  const atFirst = useRef(state);
-  const { refetch } = state;
-  /* Open on what is saved now, not on a copy from earlier. Whether it is still written here is
-     settled then, and not again: nobody's words go from under their hands. */
-  const [opened, setOpened] = useState<'here' | 'elsewhere' | null>(null);
-  useEffect(() => {
-    const open = (data: StoriesState | undefined) => setOpened(data?.fromMarketing ? 'elsewhere' : 'here');
-    if (Date.now() - atFirst.current.dataUpdatedAt < 2_000) { open(atFirst.current.data); return; }
-    let live = true;
-    void refetch().then((r) => { if (live) open(r.data); });
-    return () => { live = false; };
-  }, [refetch]);
-  const list = () => void navigate('/marketing?tab=story');
-  const error = state.error ?? models.error;
-  if (error) return <Note onBack={list}>Could not load this story: {error.message}</Note>;
-  if (!opened || !state.data || !models.data) return <Note>Loading…</Note>;
-  if (opened === 'elsewhere') return <Note onBack={list}>{WRITTEN_ELSEWHERE} What is published there is on the tablets within two minutes.</Note>;
-  return (
-    <StoryEditor key={modelId} models={storyModels(models.data, [modelId, ...state.data.stories.map((s) => s.modelId)])} state={state.data} modelId={modelId} story={state.data.stories.find((s) => s.modelId === modelId) ?? null}
-      onLeave={list} onOpen={(id) => void navigate(`/marketing/story/${id}`, { replace: true })} />
-  );
+  return <SalesScreen view={shown} onBack={leave} onPhoto={() => show('photo')} onFull={() => show('full')} onChoose={choose} />;
 };
 
 export const PublicStory = () => {

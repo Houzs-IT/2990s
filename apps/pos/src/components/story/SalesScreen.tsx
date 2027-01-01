@@ -7,8 +7,8 @@ import { Brand, Fade, ICON, Pic, Positions, Price, Stage, outlined, see, solid }
 import { SpecList } from './SpecList';
 import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, fullName, homeSpan, isPlain, leadOf, same, visibleHomes, type StoryView } from './story-model';
 
-export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, onEdit }: {
-  view: StoryView; startId?: string | null; onBack: () => void; onPhoto: () => void; onFull: () => void; onChoose?: () => void; onEdit?: () => void;
+export const SalesScreen = ({ view, onBack, onPhoto, onFull, onChoose }: {
+  view: StoryView; onBack: () => void; onPhoto: () => void; onFull: () => void; onChoose?: () => void;
 }) => {
   const { series, content, modelName } = view;
   const k = LOOK[series];
@@ -16,7 +16,7 @@ export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, 
   const items = filledItems(content);
   const cover = coverOf(content);
   const homes = visibleHomes(content);
-  const [open, setOpen] = useState<string | null>(() => (items.some((x) => x.id === startId) ? startId ?? null : items[0]?.id ?? null));
+  const [open, setOpen] = useState<string | null>(items[0]?.id ?? null);
   const [second, setSecond] = useState(true);
   const [reading, setReading] = useState(false);
   const atHomes = open === 'homes' && homes.length > 0;
@@ -71,9 +71,6 @@ export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, 
       )}
       <header style={{ position: 'absolute', left: 48, right: 48, top: 18, minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', pointerEvents: 'none' }}>
         <span style={{ pointerEvents: 'auto' }}><Brand series={series} name={view.seriesName} onBack={read ? () => setReading(false) : onBack} /></span>
-        {onEdit && (
-          <button type="button" onClick={onEdit} style={{ pointerEvents: 'auto', minHeight: sig ? 46 : 44, cursor: 'pointer', color: k.fg, font: `500 15px ${SANS}`, whiteSpace: 'nowrap', ...(sig ? { padding: '0 14px', border: '1px solid #DAD8D3', borderRadius: 999, background: '#FFFFFF' } : { padding: 0, border: 0, background: 'transparent' }) }}>Edit info</button>
-        )}
       </header>
 
       <div style={{ ...column, width, ...see(!read), transition: 'opacity .35s ease, visibility .35s' }}>
@@ -115,7 +112,6 @@ export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, 
               </div>
             );
           })}
-          {!items.length && <p style={{ margin: 0, padding: '14px 0', borderTop: `1px solid ${k.line}`, fontSize: 16, lineHeight: 1.65, color: k.soft }}>Add text to at least one item and it will appear here.</p>}
         </nav>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, paddingTop: 16 }}>
           <button type="button" onClick={onPhoto} style={outlined(series)}>Photo view</button>

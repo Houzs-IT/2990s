@@ -1,5 +1,5 @@
-// Product stories, read and written against 2990's own API
-// (apps/api/src/routes/product-stories.ts). A bare fetch with the bearer only —
+// Product stories, read from 2990's own API (apps/api/src/routes/product-stories.ts);
+// Marketing View writes them. A bare fetch with the bearer only —
 // lib/marketing-api.ts says why authedFetch cannot be used here.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -7,7 +7,7 @@ import { bearerToken } from './apiClient';
 import { withLastAnswer } from './last-answer';
 import { refusalMessage } from './marketing-api';
 import { storySeries } from '../components/story/story-model';
-import type { Series, SeriesInfo, SpecLine, StoryContent, StoryMedia, StoryView, SuggestionGroup } from '../components/story/story-model';
+import type { Series, SeriesInfo, SpecLine, StoryContent, StoryMedia, StoryView } from '../components/story/story-model';
 
 const API_URL = import.meta.env.VITE_API_URL as string | undefined;
 const BASE = `${API_URL ?? ''}/product-stories`;
@@ -17,7 +17,7 @@ export interface Story {
   content: StoryContent; updatedAt: string; updatedByName: string | null;
 }
 export interface StoriesState {
-  stories: Story[]; lists: Record<string, SuggestionGroup[]>;
+  stories: Story[];
   /** What is written about each series. */
   series: SeriesInfo[];
   /** Which series a product is in, by Model id, story or no story. Absent = Non-series. */
@@ -30,9 +30,6 @@ export interface StoriesState {
   /** All of it is written in Marketing View: here it is only read. */
   fromMarketing?: boolean;
 }
-/** `series` is sent only when this writer changed it: someone may have set the
- *  product's series from the list while the story was open. */
-export interface StoryDraft { modelId: string; modelName: string; category: string; series?: Series; content: StoryContent }
 
 const refuse = async (res: Response): Promise<never> => {
   const text = await res.text();
@@ -70,45 +67,7 @@ export const useStories = (enabled = true) => useQuery({
   ...withLastAnswer((ask) => ask<StoriesState>(''), { server: { name: '2990/product-stories', ask: (path, asSent) => call(path, undefined, asSent) } }),
 });
 
-export const useSaveStory = () => {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (v: { id: string | null; baseUpdatedAt: string | null; draft: StoryDraft }) =>
-      call<{ story: Story }>(v.id ? `/${v.id}` : '', {
-        method: v.id ? 'PUT' : 'POST',
-        body: JSON.stringify({ ...v.draft, baseUpdatedAt: v.baseUpdatedAt }),
-      }).then((r) => r.story),
-    onSuccess: (story) => {
-      qc.setQueryData<StoriesState>(KEY, (o) => o && ({
-        ...o, stories: [story, ...o.stories.filter((x) => x.id !== story.id)], seriesOf: { ...o.seriesOf, [story.modelId]: story.series },
-      }));
-    },
-  });
-};
-
-/** Put a product in a series. The list shows it at once, and puts it back if the
- *  save is refused. Saved one after another, so the last choice is the one kept. */
-export const useSetSeries = () => {
-  const qc = useQueryClient();
-  const show = (modelId: string, series: Series) => qc.setQueryData<StoriesState>(KEY, (o) => o && ({
-    ...o, seriesOf: { ...o.seriesOf, [modelId]: series }, stories: o.stories.map((x) => (x.modelId === modelId ? { ...x, series } : x)),
-  }));
-  return useMutation({
-    scope: { id: 'product-series' },
-    mutationFn: (v: { modelId: string; modelName: string; series: Series }) =>
-      call(`/models/${encodeURIComponent(v.modelId)}/series`, { method: 'PUT', body: JSON.stringify({ modelName: v.modelName, series: v.series }) }),
-    onMutate: async (v): Promise<Series> => {
-      await qc.cancelQueries({ queryKey: KEY });
-      const was = qc.getQueryData<StoriesState>(KEY)?.seriesOf[v.modelId] ?? 0;
-      show(v.modelId, v.series);
-      return was;
-    },
-    onSuccess: (_r, v) => { show(v.modelId, v.series); },
-    onError: (_e, v, was) => { show(v.modelId, was ?? 0); },
-  });
-};
-
-/** What an Atelier design is shown at, once its story is written in Marketing View. null: back to "From RM 4,990". */
+/** What an Atelier design is shown at. null: back to "From RM 4,990". */
 export const useSaveAtelierPrice = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -127,30 +86,6 @@ export const useSaveAtelierPrice = () => {
   });
 };
 
-/** Save what is written about a series. */
-export const useSaveSeries = () => {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ series, updatedAt, updatedByName: _, ...words }: SeriesInfo) =>
-      call<{ series: SeriesInfo }>(`/series/${series}`, { method: 'PUT', body: JSON.stringify({ ...words, baseUpdatedAt: updatedAt }) }).then((r) => r.series),
-    onSuccess: (info) => {
-      qc.setQueryData<StoriesState>(KEY, (o) => o && ({ ...o, series: [...o.series.filter((x) => x.series !== info.series), info] }));
-    },
-    // Refused because someone else saved it first: have theirs ready to reopen.
-    onError: () => { void qc.invalidateQueries({ queryKey: KEY }); },
-  });
-};
-
-export const useSaveList = () => {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (v: { category: string; groups: SuggestionGroup[] }) => call('/lists', { method: 'PUT', body: JSON.stringify(v) }),
-    onSuccess: (_r, v) => {
-      qc.setQueryData<StoriesState>(KEY, (o) => o && ({ ...o, lists: { ...o.lists, [v.category]: v.groups } }));
-    },
-  });
-};
-
 export const shareStory = (id: string, showPrice: boolean): Promise<{ token: string; url: string }> =>
   call(`/${id}/shares`, { method: 'POST', body: JSON.stringify({ showPrice }) });
 
@@ -164,74 +99,3 @@ export const usePublicStory = (token: string | undefined) => useQuery({
     return { ...story, spec: story.spec ?? [], seriesName: storySeries(story.series, story.seriesName), content: { ...story.content, photos: [] } };
   },
 });
-
-/** The photo the product already has, ready to use in its story. */
-export const modelPhoto = (photo: string): Promise<StoryMedia> =>
-  call('/media/model', { method: 'POST', body: JSON.stringify({ photo }) });
-
-/* ── uploading ────────────────────────────────────────────────────────────── */
-
-export const ACCEPT = 'image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm';
-/** R2 wants every part but the last the same size, 5 MB or more. */
-const PART = 10 * 1024 * 1024;
-const LONG_EDGE = 2400;
-
-const lengthOf = (file: File): Promise<number | undefined> => new Promise((done) => {
-  const v = document.createElement('video');
-  const url = URL.createObjectURL(file);
-  const end = (n?: number) => { URL.revokeObjectURL(url); done(n); };
-  const timer = window.setTimeout(() => end(), 8_000);
-  v.preload = 'metadata';
-  v.onloadedmetadata = () => { window.clearTimeout(timer); end(Number.isFinite(v.duration) ? v.duration : undefined); };
-  v.onerror = () => { window.clearTimeout(timer); end(); };
-  v.src = url;
-});
-
-/** A photo straight off a phone is far larger than any screen: send a JPEG with a
- *  2400-pixel long edge. It is also how an iPad's HEIC becomes a photo anyone can open. */
-async function lighter(file: File): Promise<Blob> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    const k = Math.min(1, LONG_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
-    const c = document.createElement('canvas');
-    c.width = Math.round(img.naturalWidth * k);
-    c.height = Math.round(img.naturalHeight * k);
-    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-    const out = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.88));
-    return out ?? file;
-  } catch {
-    throw new Error('This photo could not be opened. Use a JPG or PNG photo.');
-  } finally { URL.revokeObjectURL(url); }
-}
-
-const again = async <T,>(work: () => Promise<T>): Promise<T> => {
-  for (let i = 0; ; i++) {
-    try { return await work(); } catch (e) {
-      if (i >= 2 || (e instanceof Error && e.message.startsWith('401'))) throw e;
-      await new Promise((r) => setTimeout(r, 1_000 * (i + 1)));
-    }
-  }
-};
-
-/** Upload one photo or video in parts, so a long video is not held to one
- *  request's limit. `onProgress` gets 0 to 1. */
-export async function uploadMedia(file: File, onProgress: (done: number) => void): Promise<StoryMedia> {
-  const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|webm)$/i.test(file.name);
-  const body: Blob = isVideo ? file : await lighter(file);
-  const ext = file.name.split('.').pop()?.toLowerCase();
-  const contentType = body.type || (ext === 'mov' ? 'video/quicktime' : ext === 'webm' ? 'video/webm' : isVideo ? 'video/mp4' : 'image/jpeg');
-  const dur = isVideo ? await lengthOf(file) : undefined;
-  const up = await call<{ key: string; kind: 'image' | 'video'; uploadId: string }>('/media', { method: 'POST', body: JSON.stringify({ contentType }) });
-  const parts: Array<{ partNumber: number; etag: string }> = [];
-  for (let at = 0, n = 1; at < body.size; at += PART, n++) {
-    const q = new URLSearchParams({ key: up.key, uploadId: up.uploadId, part: String(n) });
-    parts.push(await again(() => call<{ partNumber: number; etag: string }>(`/media/part?${q}`, { method: 'PUT', body: body.slice(at, at + PART) })));
-    onProgress(Math.min(1, (at + PART) / body.size));
-  }
-  if (!parts.length) throw new Error('This file is empty.');
-  await call('/media/done', { method: 'POST', body: JSON.stringify({ key: up.key, uploadId: up.uploadId, parts }) });
-  return { key: up.key, kind: up.kind, ...(dur ? { dur } : {}) };
-}
