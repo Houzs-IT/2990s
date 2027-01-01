@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MfgProductRow } from './mfg-products-queries';
-import { atLevel, bodyOf, changedSen, changesSku, moduleRows, notOnPos, offeredSizes, skuAfter, soldWhenBlank, undoOf, type SkuChange } from './sku-prices';
+import { atLevel, bodyOf, changedSen, changesSku, moduleRows, notOnPos, offeredSizes, isPriceClash, ontoPricesNow, skuAfter, soldWhenBlank, undoOf, type SkuChange } from './sku-prices';
 import type { SeatHeightPrice } from './seat-height-selling';
 
 const sku = (module: string, seat_height_prices: SeatHeightPrice[] | null = [], more: Partial<MfgProductRow> = {}) => ({
@@ -33,14 +33,14 @@ describe('moduleRows', () => {
 describe('a changed price', () => {
   const seats = [p2('24', 149_000), { height: '24', tier: 'PRICE_3', priceSen: 70_000 }, p2('28', 159_000)] satisfies SeatHeightPrice[];
   const one = sku('1A(LHF)', seats);
-  const to = (sen: number | null, size = '24', tier: 'PRICE_2' | 'PRICE_3' | 'PRICE_4' = 'PRICE_2'): SkuChange => ({ id: one.id, name: '1A LHF', seats: [{ size, tier, sen }] });
+  const to = (sen: number | null, size = '24', tier: 'PRICE_2' | 'PRICE_3' | 'PRICE_4' = 'PRICE_2'): SkuChange => ({ id: one.id, name: '1A LHF', seen: one, seats: [{ size, tier, sen }] });
 
   it('sends the whole list back with that one selling price changed and every cost as it was', () => {
     const { seatHeightPrices } = bodyOf(to(159_000), one);
     expect(costs(seatHeightPrices)).toEqual(costs(seats));
     expect(seatHeightPrices!.map((p) => p.sellingPriceSen)).toEqual([159_000, undefined, 159_000]);
     expect(bodyOf(to(199_000, '24', 'PRICE_3'), one).seatHeightPrices![1]).toEqual({ height: '24', tier: 'PRICE_3', priceSen: 70_000, sellingPriceSen: 199_000 });
-    expect(Object.keys(bodyOf(to(159_000), one))).toEqual(['seatHeightPrices']);
+    expect(Object.keys(bodyOf(to(159_000), one))).toEqual(['seatHeightPrices', 'was']);
   });
 
   it('clears one with a null in its place: leaving it out would bring the old price back', () => {
@@ -59,10 +59,10 @@ describe('a changed price', () => {
 
   it('is the price and the PWP price of the others, where no PWP price is 0', () => {
     const king = sku('K', null, { category: 'MATTRESS', sell_price_sen: 169_000, pwp_price_sen: 149_000, base_price_sen: 80_000 });
-    const change: SkuChange = { id: 'K', name: 'King', price: 179_000, pwp: null };
-    expect(bodyOf(change, king)).toEqual({ sellPriceSen: 179_000, pwpPriceSen: 0 });
-    expect(bodyOf({ id: 'K', name: 'King', pwp: 139_000 }, king)).toEqual({ pwpPriceSen: 139_000 });
-    expect(undoOf(change, king)).toEqual({ id: 'K', name: 'King', price: 169_000, pwp: 149_000 });
+    const change: SkuChange = { id: 'K', name: 'King', seen: king, price: 179_000, pwp: null };
+    expect(bodyOf(change, king)).toEqual({ sellPriceSen: 179_000, pwpPriceSen: 0, was: { sellPriceSen: 169_000, pwpPriceSen: 149_000 } });
+    expect(bodyOf({ id: 'K', name: 'King', seen: king, pwp: 139_000 }, king)).toEqual({ pwpPriceSen: 139_000, was: { pwpPriceSen: 149_000 } });
+    expect(undoOf(change, king)).toMatchObject({ id: 'K', name: 'King', price: 169_000, pwp: 149_000, seen: { sell_price_sen: 179_000, pwp_price_sen: 0 } });
   });
 
   it('is only worth saving when it is another price', () => {
@@ -70,14 +70,51 @@ describe('a changed price', () => {
   });
 });
 
+describe('a price someone else may have changed meanwhile', () => {
+  const shown = sku('1A(LHF)', [p2('24', 149_000), p2('28', 159_000)]);
+  const change: SkuChange = { id: shown.id, name: '1A LHF', seen: shown, seats: [{ size: '24', tier: 'PRICE_2', sen: 169_000 }] };
+  /** Read again before it is sent: another seat size, another level and a cost are new. */
+  const now = sku('1A(LHF)', [p2('24', 149_000), p2('28', 199_000, 60_000), { height: '28', tier: 'PRICE_4', sellingPriceSen: 299_000 }]);
+  const refusal = (...clashes: object[]) => new Error(`409 : ${JSON.stringify({ error: 'price_changed', reason: 'It is now RM 1,790.00.', clashes })}`);
+
+  it('is sent with what the person saw, and differs from it in that one price only', () => {
+    const { seatHeightPrices, was } = bodyOf(change, now);
+    expect(was.seatHeightPrices).toEqual(now.seat_height_prices);
+    expect(seatHeightPrices!.filter((p, i) => JSON.stringify(p) !== JSON.stringify(was.seatHeightPrices![i]))).toEqual([p2('24', 169_000)]);
+  });
+
+  it('is held against what the person saw, never against what was read again', () => {
+    const changed = { ...now, seat_height_prices: [p2('24', 179_000)] };
+    expect(bodyOf(change, changed).was.seatHeightPrices).toEqual([p2('24', 149_000)]);
+  });
+
+  it('takes the price there now as the one it replaces, once the person was told', () => {
+    const again = ontoPricesNow(change, refusal({ field: 'seatHeightPrices', height: '24', tier: 'PRICE_2', part: 'sellingPriceSen', current: 179_000 }));
+    expect(again.seats).toEqual(change.seats);
+    expect(again.seen.seat_height_prices).toEqual([p2('24', 179_000), p2('28', 159_000)]);
+
+    const bed: SkuChange = { id: 'K', name: 'King', seen: sku('K', null, { sell_price_sen: 1, pwp_price_sen: 2, pos_tier_prices: { PRICE_4: { sellingPriceSen: 3, pwpPriceSen: 4 } } }), price: 9, pwp: 9 };
+    expect(ontoPricesNow(bed, refusal(
+      { field: 'sellPriceSen', current: null }, { field: 'pwpPriceSen', current: 20 }, { field: 'posTierPrices', tier: 'PRICE_4', part: 'pwpPriceSen', current: 40 },
+    )).seen).toMatchObject({ sell_price_sen: null, pwp_price_sen: 20, pos_tier_prices: { PRICE_4: { sellingPriceSen: 3, pwpPriceSen: 40 } } });
+  });
+
+  it('stays as it is after any other refusal', () => {
+    for (const error of [new Error('Failed to fetch'), new Error('403 : {"error":"forbidden"}'), new Error('502 : {not json')]) {
+      expect(isPriceClash(error)).toBe(false);
+      expect(ontoPricesNow(change, error)).toBe(change);
+    }
+  });
+});
+
 describe('a bedframe’s price at a level of its own', () => {
   const king = sku('K', null, { category: 'BEDFRAME', sell_price_sen: 169_000, pwp_price_sen: 149_000, pos_tier_prices: { PRICE_4: { sellingPriceSen: 299_000, pwpPriceSen: 249_000 } } });
-  const to = (over: Partial<SkuChange>): SkuChange => ({ id: 'K', name: 'King', ...over });
+  const to = (over: Partial<SkuChange>): SkuChange => ({ id: 'K', name: 'King', seen: king, ...over });
 
   it('is the SKU’s own two prices at Price 2, and is named by its level at the others', () => {
     expect(atLevel('PRICE_2', { price: 179_000 })).toEqual({ price: 179_000 });
-    expect(bodyOf(to(atLevel('PRICE_2', { price: 179_000 })), king)).toEqual({ sellPriceSen: 179_000 });
-    expect(bodyOf(to(atLevel('PRICE_HTL', { price: 259_000, pwp: null })), king)).toEqual({ posTierPrices: { PRICE_HTL: { sellingPriceSen: 259_000, pwpPriceSen: null } } });
+    expect(bodyOf(to(atLevel('PRICE_2', { price: 179_000 })), king)).toEqual({ sellPriceSen: 179_000, was: { sellPriceSen: 169_000 } });
+    expect(bodyOf(to(atLevel('PRICE_HTL', { price: 259_000, pwp: null })), king)).toEqual({ posTierPrices: { PRICE_HTL: { sellingPriceSen: 259_000, pwpPriceSen: null } }, was: { posTierPrices: { PRICE_HTL: {} } } });
   });
 
   it('leaves its other price and the other levels as they were, and can be put back', () => {

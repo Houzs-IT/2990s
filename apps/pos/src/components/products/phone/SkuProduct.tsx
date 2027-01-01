@@ -75,7 +75,7 @@ function SofaPrices({ product, readonly }: { product: Product; readonly: boolean
     const sen = ownPrice(row.skus[0]!, size, tier);
     if (sen === null) return [];
     const name = [row.hands.length === 1 ? skuName(row, 0) : row.name, sizes.length > 1 ? seatLabel(size) : ''].filter(Boolean).join(' · ');
-    return [{ name, group: row.group, size, sen, change: (to) => row.skus.map((sku, i) => ({ id: sku.id, name: skuName(row, i), seats: [{ size, tier, sen: to }] })) }];
+    return [{ name, group: row.group, size, sen, change: (to) => row.skus.map((sku, i) => ({ id: sku.id, name: skuName(row, i), seen: sku, seats: [{ size, tier, sen: to }] })) }];
   }));
 
   if (!at) {
@@ -201,7 +201,7 @@ function ModulePriceWindow({ product, combos, row, size, sizes, tier, save, onCl
         clear: 'Leave it blank',
       }]}
       onSave={({ price: sen = null }) => save(
-        picked.map(({ sku, name }) => ({ id: sku.id, name, seats: on.map((s) => ({ size: s, tier, sen })) })).filter((c) => changesSku(c, picked.find((p) => p.sku.id === c.id)!.sku)),
+        picked.map(({ sku, name }) => ({ id: sku.id, name, seen: sku, seats: on.map((s) => ({ size: s, tier, sen })) })).filter((c) => changesSku(c, picked.find((p) => p.sku.id === c.id)!.sku)),
         `Saved. ${product.name} ${row.name} ${sen === null ? 'is blank now' : `sells at ${writeRm(sen)}`}`,
       )}
       onClose={onClose}
@@ -223,7 +223,7 @@ function SizePrices({ product, readonly }: { product: Product; readonly: boolean
   const cells = product.skus.flatMap((sku): PriceCell[] => {
     const name = words.name(sku);
     const { sellSen } = bedframePriceAt(sku, tier);
-    return sellSen ? [{ name, group: name, size: '', sen: sellSen, change: (price) => [{ id: sku.id, name, ...atLevel(tier, { price }) }] }] : [];
+    return sellSen ? [{ name, group: name, size: '', sen: sellSen, change: (price) => [{ id: sku.id, name, seen: sku, ...atLevel(tier, { price }) }] }] : [];
   });
   const asked = asking && product.skus.find((s) => s.id === asking.id);
   return (

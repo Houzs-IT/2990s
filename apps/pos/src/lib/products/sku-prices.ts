@@ -5,9 +5,11 @@
 // besides Price 2 are `pos_tier_prices`, sent one level at a time.
 import { bedframePriceAt, moduleCodeFromSku, normalizeCompartmentCode, ORDINARY_SOFA_TIER, SOFA_PRICE_TIERS, type PosTierPrices, type SofaPriceTier } from '@2990s/shared';
 import { moduleGroup, splitHand, type Hand, type ModuleGroup } from '../sofa-module-words';
+import { serverAnswer } from '../server-words';
 import type { MfgProductRow } from './mfg-products-queries';
 import type { Product } from './products-list';
-import { seatSizesOf } from './seat-sizes';
+import { seatLabel, seatSizesOf } from './seat-sizes';
+import { SOFA_TIER_NAME } from '../sofa-price-tiers';
 import { sellingForHeightTier, upsertHeightTierSelling, type SeatHeightPrice } from './seat-height-selling';
 import { sofaModuleCharges } from './sofa-tier-charges';
 
@@ -77,6 +79,9 @@ export function soldWhenBlank(skus: readonly Sku[], picked: readonly string[], s
   return sold.length && sold.every((sen) => sen > 0) ? { low: Math.min(...sold), high: Math.max(...sold) } : null;
 }
 
+/** The prices of an SKU, as they were on the screen. */
+export type PricesShown = Pick<Sku, 'seat_height_prices' | 'sell_price_sen' | 'pwp_price_sen' | 'pos_tier_prices'>;
+
 type Amounts = { price?: number | null; pwp?: number | null };
 /** A change to one SKU: for a sofa some seat sizes at a Price 1-6, for the others the price
  *  and the PWP price, and for a bedframe those two at its other levels as well. null = blank;
@@ -85,19 +90,39 @@ export interface SkuChange extends Amounts {
   id: string;
   /** "1A LHF", "King": to say what was saved and what was not. */
   name: string;
+  /** What the person was looking at. Houzs refuses a price that someone else changed since. */
+  seen: PricesShown;
   seats?: readonly { size: string; tier: SofaPriceTier; sen: number | null }[];
   levels?: readonly (Amounts & { tier: SofaPriceTier })[];
 }
+
+/** What was typed, for a person to read: "Price 2 · seat 24″" and its amount, null = blank. */
+export const typedIn = ({ seats = [], levels = [], price, pwp }: SkuChange): { where: string; sen: number | null }[] => [
+  ...seats.map((s) => ({ where: `${SOFA_TIER_NAME[s.tier]} · seat ${seatLabel(s.size)}`, sen: s.sen })),
+  ...[{ tier: null, price, pwp }, ...levels].flatMap((at) => ([['Price', at.price], ['PWP price', at.pwp]] as const)
+    .flatMap(([name, sen]) => (sen === undefined ? [] : [{ where: [name, at.tier && SOFA_TIER_NAME[at.tier]].filter(Boolean).join(' · '), sen }]))),
+];
 
 /** The price and the PWP price of an SKU at one level: Price 2 is where a product that has
  *  only one price keeps it. */
 export const atLevel = (tier: SofaPriceTier, amounts: Amounts): Pick<SkuChange, 'price' | 'pwp' | 'levels'> =>
   (tier === ORDINARY_SOFA_TIER ? amounts : { levels: [{ tier, ...amounts }] });
 
-/** Selling prices as they are sent. Left out = not touched. */
-export interface SkuPrices { seatHeightPrices?: SeatHeightPrice[]; sellPriceSen?: number | null; pwpPriceSen?: number; posTierPrices?: PosTierPrices }
+interface SellingPrices { seatHeightPrices?: SeatHeightPrice[]; sellPriceSen?: number | null; pwpPriceSen?: number | null; posTierPrices?: PosTierPrices }
+/** Selling prices as they are sent, and under `was` what each of them was changed from. Left out = not touched. */
+export interface SkuPrices extends SellingPrices { was: SellingPrices }
 
-/** What is sent for it. A sofa's list goes back whole, with its costs. */
+/** The same prices as `change` has, as the person saw them. In a sofa's list everything else is as
+ *  it is sent, which tells Houzs that only these were changed. */
+const wasOf = (change: SkuChange, sku: Sku): SellingPrices => ({
+  ...(change.seats ? { seatHeightPrices: change.seats.reduce<SeatHeightPrice[]>((list, s) => upsertHeightTierSelling(list, s.size, s.tier, sellingForHeightTier(change.seen.seat_height_prices, s.size, s.tier)), sku.seat_height_prices ?? []) } : {}),
+  ...(change.price !== undefined ? { sellPriceSen: change.seen.sell_price_sen } : {}),
+  ...(change.pwp !== undefined ? { pwpPriceSen: change.seen.pwp_price_sen } : {}),
+  ...(change.levels ? { posTierPrices: Object.fromEntries(change.levels.map(({ tier }) => [tier, change.seen.pos_tier_prices?.[tier] ?? {}])) } : {}),
+});
+
+/** What is sent for it. A sofa's list goes back whole, with its costs: a Houzs that does not read
+ *  `was` takes a seat size that is left out as one without a cost. */
 export const bodyOf = (change: SkuChange, sku: Sku): SkuPrices => ({
   ...(change.seats ? { seatHeightPrices: change.seats.reduce<SeatHeightPrice[]>((list, s) => upsertHeightTierSelling(list, s.size, s.tier, s.sen), sku.seat_height_prices ?? []) } : {}),
   ...(change.price !== undefined ? { sellPriceSen: change.price } : {}),
@@ -107,6 +132,7 @@ export const bodyOf = (change: SkuChange, sku: Sku): SkuPrices => ({
     ...(price !== undefined ? { sellingPriceSen: price } : {}),
     ...(pwp !== undefined ? { pwpPriceSen: pwp } : {}),
   }])) } : {}),
+  was: wasOf(change, sku),
 });
 
 /** The SKU as it is once that was saved. */
@@ -125,6 +151,7 @@ export const skuAfter = (sku: Sku, body: SkuPrices): Sku => ({
 export const undoOf = (change: SkuChange, sku: Sku): SkuChange => ({
   id: change.id,
   name: change.name,
+  seen: skuAfter(sku, bodyOf(change, sku)),
   ...(change.seats ? { seats: change.seats.map((s) => ({ ...s, sen: ownPrice(sku, s.size, s.tier) })) } : {}),
   ...(change.price !== undefined ? { price: sku.sell_price_sen } : {}),
   ...(change.pwp !== undefined ? { pwp: sku.pwp_price_sen || null } : {}),
@@ -141,6 +168,26 @@ export const changesSku = (change: SkuChange, sku: Sku): boolean =>
     const { sellSen, pwpSen } = bedframePriceAt(sku, tier);
     return (price !== undefined && (price || 0) !== sellSen) || (pwp !== undefined && (pwp || 0) !== pwpSen);
   });
+
+/* ─────────────── Changed by someone else meanwhile ─────────────── */
+
+interface PriceClash { field: string; current?: number | null; height?: string; tier?: SofaPriceTier; part?: 'sellingPriceSen' | 'pwpPriceSen' }
+
+export const isPriceClash = (error: unknown): boolean => serverAnswer(error)?.error === 'price_changed';
+
+/** The same change once the person was told the price there now: saved again, it takes that one's place. */
+export function ontoPricesNow(change: SkuChange, error: unknown): SkuChange {
+  if (!isPriceClash(error)) return change;
+  const clashes = (serverAnswer(error)?.clashes ?? []) as PriceClash[];
+  const seen = clashes.reduce<PricesShown>((shown, { field, current = null, height, tier = ORDINARY_SOFA_TIER, part }) => {
+    if (field === 'sellPriceSen') return { ...shown, sell_price_sen: current };
+    if (field === 'pwpPriceSen') return { ...shown, pwp_price_sen: current };
+    if (field === 'seatHeightPrices' && height) return { ...shown, seat_height_prices: upsertHeightTierSelling(shown.seat_height_prices, height, tier, current) };
+    if (field === 'posTierPrices' && part) return { ...shown, pos_tier_prices: { ...shown.pos_tier_prices, [tier]: { ...shown.pos_tier_prices?.[tier], [part]: current } } };
+    return shown;
+  }, change.seen);
+  return { ...change, seen };
+}
 
 /* ─────────────── Change all ─────────────── */
 
