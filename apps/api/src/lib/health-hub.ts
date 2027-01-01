@@ -22,11 +22,14 @@
  *
  * Two rules this file exists to keep:
  *  - NOTHING PERSONAL EVER LEAVES. Counts, times and fixed sentences only — no
- *    name, key, address, customer or staff id. Every sentence in a problem comes
- *    from PROBLEM below, never from a database row.
+ *    name, key, address, customer or staff id. Every sentence in a problem is fixed
+ *    text, never a database row or an error's message.
  *  - A FAILED REPORT MUST NEVER DISTURB THE POS. One try per tick, 10 s timeout,
  *    and every path returns rather than throws.
  */
+
+import type { R2Bucket } from '@cloudflare/workers-types';
+import { readErrors, type ErrorTotals } from './error-counts';
 
 export type HealthStatus = 'ok' | 'warning' | 'critical' | 'off';
 
@@ -70,6 +73,8 @@ export interface HealthFacts {
   slipFailures24h: number | null;
   /** Payment slip uploads abandoned and cleared by the reaper — routine, not a fault. */
   slipsExpired24h: number | null;
+  /** 5xx answers and screen errors in the last 24 h (lib/error-counts.ts). */
+  appErrors: ErrorTotals | null;
   capacity: CapacityFacts | null;
   problems: HealthProblem[];
 }
@@ -82,6 +87,8 @@ const MAX_CHECKS = 40;
 const MAX_PROBLEMS = 30;
 
 const TIMEOUT_MS = 10_000;
+
+const SCREEN_WARNING = 10;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -188,10 +195,26 @@ export function buildHealthReport(facts: HealthFacts): HealthReport {
           summary: 'Orders and sales orders written here in 24 hours. This system counts no web requests.',
         };
 
-  // Only the content-check failures are faults. An abandoned upload the reaper cleared is
-  // the reaper working, so it is named in the line under the figure and not counted in it.
+  // Server errors, screen errors and payment slips that failed their content check. An
+  // abandoned upload the reaper cleared is the reaper working, so it is named in the line
+  // under the figure and not counted in it. A few screen errors in a day can be a tablet
+  // that lost its signal, so those alone warn from SCREEN_WARNING.
+  const server = facts.appErrors?.server ?? null;
+  const screens = facts.appErrors?.screens ?? null;
+  const total = (facts.slipFailures24h ?? 0) + (server ?? 0) + (screens ?? 0);
+  const unread = [
+    ...(server === null ? ['server and screen errors'] : []),
+    ...(facts.slipFailures24h === null ? ['payment slips'] : []),
+  ];
+  const parts = [
+    ...(server === null ? [] : [`Server errors ${server}, screen errors ${screens}`]),
+    ...(facts.slipFailures24h === null ? [] : [`payment slips that failed their check ${facts.slipFailures24h}`]),
+    ...(facts.slipsExpired24h ? [`${plural(facts.slipsExpired24h, 'abandoned upload')} cleared`] : []),
+    ...(unread.length ? [`${unread.join(' and ')} could not be counted`] : []),
+  ];
+  // With a part unread, nothing found is not the same as nothing wrong.
   const errors: HealthCheck =
-    facts.slipFailures24h === null
+    unread.length && total === 0
       ? {
           key: 'errors_24h',
           label: 'Errors in 24 h',
@@ -202,11 +225,10 @@ export function buildHealthReport(facts: HealthFacts): HealthReport {
       : {
           key: 'errors_24h',
           label: 'Errors in 24 h',
-          value: String(facts.slipFailures24h),
-          status: facts.slipFailures24h > 0 ? 'warning' : 'ok',
-          summary: `Payment slips that failed their check${
-            facts.slipsExpired24h ? ` · ${plural(facts.slipsExpired24h, 'abandoned upload')} cleared` : ''
-          }`,
+          value: String(total),
+          status:
+            (facts.slipFailures24h ?? 0) > 0 || (server ?? 0) > 0 || (screens ?? 0) >= SCREEN_WARNING ? 'warning' : 'ok',
+          summary: parts.join(' · '),
         };
 
   const capacity = capacityCheck(facts.capacity);
@@ -216,6 +238,8 @@ export function buildHealthReport(facts: HealthFacts): HealthReport {
   if (facts.salesOrders24h !== null) counts.sales_orders_24h = facts.salesOrders24h;
   if (facts.slipFailures24h !== null) counts.slip_failures_24h = facts.slipFailures24h;
   if (facts.slipsExpired24h !== null) counts.slip_uploads_cleared_24h = facts.slipsExpired24h;
+  if (server !== null) counts.server_errors_24h = server;
+  if (screens !== null) counts.screen_errors_24h = screens;
 
   const checks = [speed, load, errors, capacity].slice(0, MAX_CHECKS);
 
@@ -267,7 +291,7 @@ async function tryCapacity(db: Db): Promise<CapacityFacts | null> {
  * Measure this system now. Never reads a stored status, never throws: each measurement
  * is taken on its own and answers null when it cannot be taken.
  */
-export async function measureHealth(db: Db, now = new Date()): Promise<HealthReport> {
+export async function measureHealth(db: Db, bucket: R2Bucket | undefined, now = new Date()): Promise<HealthReport> {
   const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
 
   const started = Date.now();
@@ -281,10 +305,11 @@ export async function measureHealth(db: Db, now = new Date()): Promise<HealthRep
     }
   })();
 
-  const [orders24h, salesOrders24h, capacity] = await Promise.all([
+  const [orders24h, salesOrders24h, capacity, appErrors] = await Promise.all([
     tryCount(db, 'orders', since),
     tryCount(db, 'mfg_sales_orders', since),
     tryCapacity(db),
+    readErrors(bucket, now),
   ]);
 
   // `pending_slip_uploads` is the only table in this database that records a fault.
@@ -317,6 +342,7 @@ export async function measureHealth(db: Db, now = new Date()): Promise<HealthRep
     salesOrders24h,
     slipFailures24h: faults ? faults.length : null,
     slipsExpired24h: slips ? slips.length - (faults?.length ?? 0) : null,
+    appErrors,
     capacity,
     problems: (faults ?? []).slice(0, MAX_PROBLEMS).map((r) => ({
       at: r.created_at,
@@ -324,7 +350,15 @@ export async function measureHealth(db: Db, now = new Date()): Promise<HealthRep
       what: PROBLEM[r.error_msg ?? ''] ?? PROBLEM_FALLBACK,
       where: 'Payment slip upload',
       error: r.error_msg && PROBLEM[r.error_msg] ? r.error_msg : null,
-    })),
+    })).concat(
+      // Fixed sentences again; the place is an address reduced to plain words.
+      (appErrors?.latest ?? []).map((e) => ({
+        at: e.at,
+        what: e.source === 'api' ? 'A request failed on the server' : `A screen failed in the ${e.source === 'pos' ? 'POS' : 'office app'}`,
+        where: e.path,
+        error: [e.name, e.status, e.version && `version ${e.version}`, `${e.count} in one hour`].filter(Boolean).join(', '),
+      })),
+    ),
   });
 }
 
@@ -337,6 +371,7 @@ export type SendResult =
 export interface HealthHubEnv {
   IT_HUB_URL?: string;
   IT_HUB_API_KEY?: string;
+  SO_ITEM_PHOTOS?: R2Bucket;
 }
 
 /**
@@ -361,7 +396,7 @@ export async function sendHealthReport(env: HealthHubEnv, db: Db): Promise<SendR
   }
 
   try {
-    const report = await measureHealth(db);
+    const report = await measureHealth(db, env.SO_ITEM_PHOTOS);
     const res = await fetch(`${base}/api/v1/sys/health`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },

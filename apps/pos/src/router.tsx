@@ -13,7 +13,7 @@ import { LastAnswerGuard } from './lib/last-answer';
 import { lazyPage } from './lib/lazy-page';
 import { useAutoUpdate } from './lib/app-update';
 import { NewVersionBar } from './components/NewVersionBar';
-import { ScreenError } from './components/ScreenError';
+import { RouteScreenError } from './components/ScreenError';
 
 /* Code-splitting (perf, 2026-06-13) — the POS shipped as ONE ~1.2 MB JS chunk
    because every page was imported eagerly here, so the Configurator (sofa snap
@@ -87,7 +87,7 @@ function RootLayout() {
 export const router = createBrowserRouter([
   {
     element: <RootLayout />,
-    errorElement: <ScreenError />,
+    errorElement: <RouteScreenError />,
     children: [
   { path: '/login', element: <Login /> },
   /* Invited POS-side staff land here from the magic-link email. Must stay
