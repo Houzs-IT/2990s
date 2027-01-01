@@ -1085,6 +1085,10 @@ Model › **Mix seat sizes**, under Complete without arms. Rules: `packages/shar
   STORED order: `36_32` (`mixedSizeKey`, `storedSizeKey`). A mix with no price of its own is no set: its
   modules sell at their own prices.
 - The canonical auto-convert leaves a mixed sofa as it was laid out, and a preset bundle never prices one.
+- 🔑 **A Quick Pick saved in several sizes is sold only in those** (owner 2027-01-01: 8213 `1B` 36" + `L` 32" is
+  RM 3,990, and read 4,340 at 32" as a one-size sofa). Its card keeps its own sizes and price whatever size is
+  chosen, and choosing another size puts it down (`quickPickSize`). Other sizes are built in Customize. The AI
+  Connector prices it the same way.
 - On a Model's own card only; ⋯ › Edit several models keeps it as each Model has it.
 
 ## Sofa Accessories — pieces on the Custom build (2026-10-16)
