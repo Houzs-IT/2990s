@@ -750,9 +750,9 @@ sign-in). Tables `product_stories`, `product_story_shares`, `product_story_lists
   (`components/story/HomesView.tsx`). The sales view's row opens the same screen; the long page,
   links and the PDF (four at most) have it too. Photos are shown whole, never cut. Which are shown and
   what is said of them is `packages/shared/src/pos/story-homes.ts`: shape first, then colour; where
-  there is none of both the shape stays, and the nearest colour is shown and named. The Venture Portal
-  has these rules too: `story-homes.cases.json` stands in both repositories, the same bytes, and each
-  tests its own with it. Nobody is asked about consent here: Marketing uses a photo or does not.
+  there is none of both the shape stays, and the nearest colour is shown and named. Among equals the
+  order is Marketing's, as Marketing View gives them: never sort them otherwise. Nobody is asked about
+  consent here: Marketing uses a photo or does not.
 - 🔑 **What a home says of its sofa (`facts`) may be missing, all or any of it, and one that cannot be
   read is left out by itself.** Read strictly, one wrong field emptied the whole story.
 - 🔑 **A link and a PDF are passed on: never which town a home is in, or when it was delivered.**
