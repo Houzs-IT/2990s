@@ -115,23 +115,26 @@ describe('Catalog loading', () => {
 
     const item = (t: string) => ({ id: 'a', name: 'The name', h: '', t, f: '', two: false, b1: '', b2: '', m: null, p1: null });
     const story = (modelId: string, t: string) => ({ modelId, content: { photos: [], hero: null, items: [item(t)], sections: null, homesOn: true, homes: [] } });
-    mocks.stories = { stories: [story('ADDA', 'Words'), story('BELLA', '')], series: [], seriesOf: {} };
+    mocks.stories = { stories: [story('ADDA', 'Words'), story('BELLA', '')], series: [], seriesOf: {}, fromMarketing: true, specs: { ADDA: [{ name: 'Frame', text: 'Steel' }], BELLA: [{ name: 'Foam', text: 'High density' }] } };
     renderCatalog();
     expect(screen.getAllByRole('link', { name: /View story/ })).toHaveLength(1);
     expect(screen.getByRole('link', { name: 'View story, ADDA' })).toHaveAttribute('href', '/product-story/ADDA');
-    expect(screen.getByRole('link', { name: 'Edit info, ADDA' })).toHaveAttribute('href', '/marketing/story/ADDA');
 
-    // Written in Marketing View: the same card, with nothing to edit, and the specifications of one with no story.
-    cleanup();
-    mocks.stories = { ...(mocks.stories as object), fromMarketing: true, specs: { ADDA: [{ name: 'Frame', text: 'Steel' }], BELLA: [{ name: 'Foam', text: 'High density' }] } };
-    renderCatalog();
-    expect(screen.getByRole('link', { name: 'View story, ADDA' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /Edit info/ })).toBeNull();
+    // One with no story opens its specifications.
     expect(screen.queryByRole('button', { name: 'Specifications, ADDA' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Specifications, BELLA' }));
     expect(screen.getByRole('dialog', { name: 'BELLA' })).toHaveTextContent('FoamHigh density');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Nothing is written of it, and there are customers' homes: those open, beside the specifications.
+    cleanup();
+    const homes = [{ id: 'h', no: 1, photo: { key: 'product-stories/1.jpg', kind: 'image' }, area: '', lay: '', say: '', ok: true, okBy: null, okAt: null }];
+    mocks.stories = { ...(mocks.stories as object), stories: [{ modelId: 'BELLA', content: { photos: [], hero: null, items: [], sections: null, homesOn: true, homes } }] };
+    renderCatalog();
+    expect(screen.getByRole('link', { name: 'In real homes, BELLA' })).toHaveAttribute('href', '/product-story/BELLA');
+    expect(screen.getByRole('button', { name: 'Specifications, BELLA' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /View story/ })).toBeNull();
     expect(card()).toBe(before);
   });
 

@@ -11,7 +11,7 @@ export const Icon = ({ d, size = 18, w = 1.75, style }: { d: string; size?: numb
   </svg>
 );
 export const ICON = {
-  back: 'M20 12H4M11 5l-7 7 7 7', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', tick: 'M20 6 9 17l-5-5', cross: 'M18 6 6 18M6 6l12 12', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
+  back: 'M20 12H4M11 5l-7 7 7 7', prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', tick: 'M20 6 9 17l-5-5', cross: 'M18 6 6 18M6 6l12 12', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   share: 'M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6', down: 'M12 3v12M7 10l5 5 5-5M4 21h16',
 };
 
@@ -44,7 +44,7 @@ export const Stage = ({ bg, fg, label, minHeight = 600, children }: { bg: string
 
 /* ── brand and price ──────────────────────────────────────────────────────── */
 
-export const Logo = ({ color }: { color: string }) => (
+const Logo = ({ color }: { color: string }) => (
   <span style={{ fontFamily: MARK, fontWeight: 900, fontSize: 24, letterSpacing: '-.04em', color, lineHeight: 1 }}>2990<sup style={{ fontSize: 10, marginLeft: 2 }}>S</sup></span>
 );
 
@@ -85,13 +85,6 @@ const PLAY = 'M7 4.5v15l12.5-7.5z';
 const Play = ({ size }: { size: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style={{ flex: 'none' }}><path d={PLAY} /></svg>
 );
-
-/** The small mark on a video's tile. */
-export const VideoBadge = ({ m }: { m: StoryMedia | null }) => (m?.kind === 'video' ? (
-  <span style={{ position: 'absolute', left: 4, bottom: 4, display: 'flex', alignItems: 'center', gap: 3, padding: '2px 6px 2px 4px', borderRadius: 6, background: 'rgba(22,16,14,.84)', color: '#FFFFFF', font: `500 12px/1.3 ${SANS}` }}>
-    <Play size={11} />{videoLength(m.dur) || 'Video'}
-  </span>
-) : null);
 
 /** A photo or video filling its box. `live` false = faded out, so a video stops.
  *  `still` = a thumbnail, never played. `inset` keeps the play button clear of
