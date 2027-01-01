@@ -454,7 +454,7 @@ POS asked for everything again at each opening, category and letter typed.
   `mine`: it leaves the device when that person signs out. Never customers, orders, staff or permissions.
 - 🔑 **It is for looking at.** What saves back what it shows, or pays by it, waits for the new answer
   (`isLastAnswer`): SKU Master's Edit Prices, the commission report, an accessory added from its card, a product's
-  own page, Marketing's story list. Keeping one more list means checking every screen that reads it.
+  own page. Keeping one more list means checking every screen that reads it.
 - 🔑 **After a deploy the first answer a screen gets can be from before it**, without a field that was just added.
   A screen that fails on it starts again without what was kept (`LastAnswerGuard` in `router.tsx`); one that only
   reads the missing field as nothing shows that for a second.
@@ -696,55 +696,93 @@ modules the way the repo's bundle detection does (whole-piece 1S/2S/3S, 1B/2B as
 
 ## POS Product story — stored here (2026-12)
 
-The story behind a Model, written by Marketing (`/marketing?tab=story` →
-`/marketing/story/:modelId`), shown by sales (`/product-story/:modelId`, with
-`?view=photo|full`) and opened by a customer from a link (`/story/:token`, no
-sign-in). Tables `product_stories`, `product_story_shares`, `product_story_lists`
+The story behind a Model, written in Marketing View (the Venture Portal), shown by
+sales (`/product-story/:modelId`, with `?view=photo|full`) and opened by a customer
+from a link (`/story/:token`, no sign-in). Tables `product_stories`, `product_story_shares`, `product_story_lists`
 (migration `0229`, 2990's Supabase), photos and videos in R2 under
 `product-stories/`, API `apps/api/src/routes/product-stories.ts`.
 
-- 🔑 **Stories, specifications and series get written in Marketing View (the Venture Portal), and
-  are only read here** (owner 2026-12-27). Migration `0241`, built 2027-01-01, **switched off until
-  the owner says so**. This database asks the portal every 30 seconds (`vp_feed.pull_portal_products`)
-  and puts the answer into the tables above. The first answer sets `products_from_marketing.since`:
-  from then on the database refuses every write of a story, a series or an item's name in one
-  sentence (`WRITTEN_ELSEWHERE`), and so do the API and the ten tools of the AI Connector that write
-  them; the list and the editor only say where it is written. Turning it on, and back:
-  `docs/pos-sync/contract.md` in Venture-Portal. The same SQL file stands there under
-  `docs/pos-sync/2990s-side/`, where one test runs both halves together: change the two together.
+- 🔑 **Stories, specifications and series are written in Marketing View (the Venture Portal), and
+  only read here** (owner 2026-12-27), **since 2027-01-02, 01:32** (migrations `0241`, `0242`). This
+  database asks the portal every 30 seconds (`vp_feed.pull_portal_products`) and puts the answer into
+  the tables above. Since the first answer (`products_from_marketing.since`) the database refuses
+  every write of a story, a series or an item's name in one sentence (`WRITTEN_ELSEWHERE`), and so do
+  the API and the ten tools of the AI Connector that write them. The same SQL files stand in
+  Venture-Portal under `docs/pos-sync/2990s-side/`, where one test runs both halves together:
+  change the two together.
+- **The screens that wrote them here are gone** (Marketing › Product story and its editor, owner
+  2027-01-02). The way back, `docs/pos-sync/contract.md` in Venture-Portal, gives the POS its own
+  stories again; to write them here too, take back the pull request that removed those screens.
+- 🔑 **Which answer it has put in, the POS says in the address (`?have=`), never in a header alone.**
+  Vercel answers 304 at its own door and the portal's program does not see `If-None-Match`. By that
+  the switch turned here and not there, and nothing told of it: look at both sides
+  (`pos_feed_state.reads_since` on the portal's).
 - **Specifications** (`product_specs`) come only from there: in the sales view, on the long page, its
   PDF and links, and in a window on the Catalog card of a product with no story.
 - **The portal's photos** are not in our bucket: `GET /product-stories/media/:file` passes them on, for
   a minute at most, because one that is taken down has to be gone.
-- **Practice version:** `localStorage['2990:simulation:marketing-view'] = 'on'` is the POS after the switch.
+- **Start from this layout** (owner 2027-01-01), under a home: its compartments, seat size and fabric go
+  to Choose layout in the address, and are put on the Customize canvas there (`components/StartedFromHome.tsx`).
+  Whether it is still sold is asked of the pricing engine, with today's Modular and prices
+  (`packages/shared/src/pos/start-from-home.ts`): a compartment or a size that is not reads "Not sold now"
+  with the reason, and nothing is put in its place. A fabric that is not sold is left open, and said. No
+  button without the compartments (`parts`), or for a sofa in two seat sizes. Accessories do not come with
+  it. What the order cannot tell, such as which end of a 7FT + 6FT was turned, and what the canvas made of
+  the layout by itself, is said in the line above the canvas. Never show what that home paid.
+- 🔑 **What is put on the canvas from outside goes on after `clampDepth` in `Configurator.tsx`**, or its seat
+  size is put back to the smallest. The exchange and this both do.
+- **Practice version:** as the live POS is, with drawn homes (`simulation/marketing-view.ts`). Never put a real
+  customer's photo in this repository.
 - **One rules file**: `apps/pos/src/components/story/story-model.ts` — series,
   prices, colours, what counts as filled in, the long page's order. The sales
-  view, photo view, long page, customer page, editor preview and PDF all read it;
+  view, photo view, long page, customer page and PDF all read it;
   change a rule there, never in one screen.
 - **A series belongs to the product, not to its story** (owner 2026-12-25, migration
-  `0236`): 1 Signature / 2 Beyond / 3 Atelier / 0 Non-series, chosen on each row of the
-  Product story list, story or no story, or in the story editor. It has nothing to do
-  with category or price. `product_series_models` holds it (no row = Non-series) and a
-  story follows it; **`product_stories.series` is filled but never read**. The editor
-  sends the series only when it was changed there, so saving words does not undo a
-  choice made from the list meanwhile.
+  `0236`): 1 Signature / 2 Beyond / 3 Atelier / 0 Non-series, chosen in Marketing View,
+  story or no story. It has nothing to do with category or price.
+  `product_series_models` holds it (no row = Non-series) and a story follows it;
+  **`product_stories.series` is filled but never read**.
 - **What each series is called and says** (name, description, tone, features) is
-  `product_series`, edited from the four cards above the list. Renaming one renames it on
-  the story pages, links and PDF, less its "2990's", which the logo already says, and on
-  the Catalog cards' badge. The description, tone and features show only on those cards:
-  no customer page has them (owner 2026-12-25: not needed for now).
+  `product_series`, written in Marketing View. Renaming one renames it on the story pages,
+  links and PDF, less its "2990's", which the logo already says, and on the Catalog cards'
+  badge. The description, tone and features are on no screen here; the AI Connector tells them.
 - **A Catalog card's badge is the series** (owner 2026-12-25), in its story's colours; a
   product in none keeps its brand there. The sections, and the toolbar's "All series"
   filter, still go by BRANDING.
 - **The price a story shows** (`priceOf`, in both `story-model.ts` and the API): Signature
   2,990 and Beyond 3,990 for every product; **each Atelier design has its own**, typed in
-  the story editor (`content.price`, never under 4,990), and reads "From RM 4,990" until it
-  has one (owner 2026-12-25). Once Marketing View writes the stories it is typed in SKU Master ›
-  Atelier prices instead (`product_own_prices`); the portal is told it, and never sets one. Display only: orders still price from the SKU Master, so the
-  two must be kept the same by hand. A Non-series story wears Signature's design with no
+  SKU Master › Atelier prices (`product_own_prices`, never under 4,990), and reads "From RM
+  4,990" until it has one (owner 2026-12-25). The portal is told it, and never sets one.
+  Display only: orders still price from the SKU Master, so the two must be kept the same by hand. A Non-series story wears Signature's design with no
   series name and no price.
-- What a customer is sent is `publicStory`: no staff names, no home photo without
-  consent, and no price at all on a link made without it.
+- What a customer is sent is `publicStory`: no staff names, no home photo that Marketing
+  does not use, and no price at all on a link made without it.
+- **In real homes** (owner 2027-01-01): customers' homes, the last item of the photo view
+  (`components/story/HomesView.tsx`). The sales view's row opens the same screen; the long page,
+  links and the PDF (four at most) have it too. Photos are shown whole, never cut. Which are shown and
+  what is said of them is `packages/shared/src/pos/story-homes.ts`: shape first, then colour; where
+  there is none of both the shape stays, and the nearest colour is shown and named. Among equals the
+  order is Marketing's, as Marketing View gives them: never sort them otherwise. Nobody is asked about
+  consent here: Marketing uses a photo or does not.
+- 🔑 **A home's colour goes by its name, never by its code alone.** A series can be numbered anew: BROWNIE-06
+  was Forest, and is Caramel. Start from this layout takes the colour of that name in the series, or leaves
+  the fabric open. What a customer reads is the name on the showroom's card, "HOME-01 Cream" (owner
+  2026-12-03): a name with a number in it is shown as it came, BROWNIE-01 is the supplier's.
+- 🔑 **What a home says of its sofa (`facts`) may be missing, all or any of it, and one that cannot be
+  read is left out by itself.** Read strictly, one wrong field emptied the whole story.
+- 🔑 **A link and a PDF are passed on: never which town a home is in, or when it was delivered.**
+  `forCustomers` names what leaves; a field added later does not leave by itself.
+- 🔑 **Taken down, a photo is gone everywhere within two minutes**, and the portal and the database take
+  one and a half of them. An open story asks `/product-stories/stamp` every 20 seconds, which changes with
+  anything a story shows, a link is read again, and a photo that cannot be had is passed over, never shown
+  broken, and asked for again out of sight. Only a signed-in tablet keeps the ones it has shown, for when
+  it has no network (`?keep` in the address, the rule in `vite.config.ts`).
+- 🔑 **Our API answers with `Vary: Origin`, so a kept answer is only found again, or deleted, with
+  `ignoreVary`.** `cache.delete(url)` says false and the photo stays on the tablet for good.
+- **A product with customers' homes and nothing written opens on them** (`isPhotosOnly`): most sofas are
+  this. It is not `isReady`, which counts written stories; what a card, a link and the page ask is `canOpen`.
+  The portal tells of such products only to a POS that asks for them (`vp_feed.portal_products_state.homes`,
+  on since 2027-01-02); false again, and they go from the tablets.
 - `story.module.css` undoes the POS's element styles (`p`, `button`, box-sizing)
   inside a story, so the approved design stays exact.
 

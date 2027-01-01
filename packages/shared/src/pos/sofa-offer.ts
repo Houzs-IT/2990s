@@ -7,6 +7,8 @@ import {
   normalizeComboAccessories,
   normalizeComboModules,
   pickComboMatch,
+  sofaCompartmentsFromPriceBook,
+  sofaModulePriceBookFromSkus,
   type Cell,
   type Depth,
   type SofaComboRow,
@@ -14,6 +16,7 @@ import {
   type SofaPriceTier,
   type SofaProductPricing,
 } from '../index';
+import type { SofaModelData } from './catalogue';
 import { isMixed, seatSizeText } from './sofa-mixed-sizes';
 import { SOFA_TIER_NAME } from './sofa-price-tiers';
 
@@ -27,6 +30,22 @@ import { SOFA_TIER_NAME } from './sofa-price-tiers';
    at RM 0.
    Every question is put to the pricing engine itself, never answered by a second
    set of rules, so what shows and what is charged cannot differ. */
+
+/** What the engine prices a sofa of a Model with, at one seat size and in one fabric's level. */
+export function sofaPricingAt(
+  model: Pick<SofaModelData, 'sellingRows' | 'modelCode'>,
+  combos: SofaComboRow[],
+  depth: Depth,
+  tier: SofaProductPricing['fabricTier'],
+): SofaProductPricing {
+  const book = sofaModulePriceBookFromSkus(model.sellingRows, model.modelCode, depth);
+  return {
+    compartments: sofaCompartmentsFromPriceBook(book),
+    compartmentsAt: (size) => sofaCompartmentsFromPriceBook(book.at!(size)),
+    bundles: [], reclinerUpgradeSen: 0, seatUpgradeLabel: null, seatUpgradeFootrest: true,
+    combos, fabricTier: tier, comboHeight: depth, baseModel: '',
+  };
+}
 
 export interface SofaOffer {
   /** Compartment code → its own price in sen; null = none, sold only in a set. A

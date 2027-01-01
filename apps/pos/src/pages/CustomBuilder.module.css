@@ -285,6 +285,7 @@
   gap: 8px;
   align-items: center;
 }
+.startedFrom { flex: none; margin: 0; padding: 9px 14px; border-radius: var(--radius-md); background: #fff; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 
 .depthChip,
 .bundlePill,

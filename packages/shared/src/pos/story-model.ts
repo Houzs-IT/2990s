@@ -3,7 +3,11 @@
 // of each series. One copy, so the editor, the sales view, the long page, the
 // link, the PDF and the AI Connector can never disagree. Pure: no React, no fetch.
 
-export interface StoryMedia { key: string; kind: 'image' | 'video'; dur?: number }
+export interface StoryMedia {
+  key: string; kind: 'image' | 'video'; dur?: number;
+  /** The same photo about 640 pixels wide, to be there while the large one comes. */
+  small?: string;
+}
 export interface StoryItem {
   id: string; name: string; h: string; t: string; f: string;
   two: boolean; b1: string; b2: string;
@@ -17,9 +21,30 @@ export interface StorySection {
   id: string; own?: 'text' | 'pic'; h: string; t: string; m: StoryMedia | null;
   lay: SectionLayout; tint: boolean; hide: boolean;
 }
+/** What the customer's own order says of the sofa in the photo. Marketing View sends it, and any of it
+ *  may be missing. How it is read: story-homes.ts. */
+export interface HomeFacts {
+  /** The compartments from the sofa's left end to its right, by their POS codes: 2A(LHF), L(RHF). */
+  parts?: string[];
+  /** "2A + L" */
+  layout?: string;
+  /** "L-shape", "3-seater", "2-seater", "Corner" */
+  shape?: string;
+  /** "28"; "24/28" for a sofa in two; a sofa made in one size may say "Flat". */
+  seatSize?: string;
+  /** "EM-05", and "EM-05 Rosewood" */
+  fabricCode?: string; colour?: string;
+  leg?: string;
+  /** "Condo", "Landed" … */
+  homeType?: string; town?: string;
+  /** "2026-11" */
+  deliveredMonth?: string;
+}
 export interface StoryHome {
   id: string; no: number; photo: StoryMedia | null; area: string; lay: string; say: string;
+  /** Marketing chose to use the photo; `okBy` and `okAt` say who, and when. */
   ok: boolean; okBy: string | null; okAt: string | null;
+  facts?: HomeFacts;
 }
 export interface StoryContent {
   /** Saved as a draft: only Marketing sees it, until it is saved for sales. */
@@ -51,21 +76,6 @@ export const CATEGORIES: Array<[string, string, string]> = [
 ];
 export const categoryLabel = (c: string): string => CATEGORIES.find(([k]) => k === c)?.[1] ?? c;
 export const categoryPlural = (label: string): string => CATEGORIES.find(([, l]) => l === label)?.[2] ?? 'products';
-
-/** What gets a story (owner 2026-12-22): sofas, mattresses, bedframes and dining. */
-const STORY_CATEGORIES = ['Sofa', 'Mattress', 'Bedframe', 'Dining'];
-/** Those, and any other a product with a story is in. */
-export const storyCategories = (models: Array<{ category: string }>): string[] =>
-  [...new Set([...STORY_CATEGORIES, ...models.map((m) => categoryLabel(m.category))])];
-
-/** The Models a story is for: every one in use in these categories, on the POS
- *  shelf or not, plus any that already has a story, so its words can be reached. */
-export const storyModels = <M extends { id: string; category: string; active?: boolean }>(
-  models: M[], storied: Iterable<string> = [],
-): M[] => {
-  const has = new Set(storied);
-  return models.filter((m) => has.has(m.id) || (m.active !== false && STORY_CATEGORIES.includes(categoryLabel(m.category))));
-};
 
 /** What the main button of a customer screen says. */
 export const ctaFor = (label: string): string => {
@@ -106,9 +116,12 @@ export const isFilled = (x: StoryItem): boolean => !!(x.name.trim() && x.t.trim(
 export const filledItems = (c: StoryContent): StoryItem[] => c.items.filter(isFilled);
 /** Ready for sales: not a draft, and at least one item customers can see. */
 export const isReady = (c: StoryContent): boolean => !c.draft && c.items.some(isFilled);
-/** Homes customers can see: the part is on, the photo is there, the customer agreed. */
+/** Homes customers can see: the part is on, the photo is there, and Marketing uses it. */
 export const visibleHomes = (c: StoryContent): StoryHome[] => (c.homesOn ? c.homes.filter((h) => h.ok && h.photo) : []);
-export const homeCaption = (h: StoryHome): string => [h.area, h.lay].map((q) => q.trim()).filter(Boolean).join(', ');
+/** Nothing is written of it, and there are customers' homes to look at. */
+export const isPhotosOnly = (c: StoryContent): boolean => !c.draft && !c.items.some(isFilled) && visibleHomes(c).length > 0;
+/** Sales and customers can open it: for its words, or for the homes alone. */
+export const canOpen = (c: StoryContent): boolean => isReady(c) || isPhotosOnly(c);
 
 /** Each item has photos of its own. A story saved before that has only its choices. */
 export const picsOf = (x: StoryItem): StoryMedia[] =>
@@ -136,28 +149,19 @@ export const arrange = (c: StoryContent): StorySection[] => {
   return out;
 };
 
-export interface PageSection { id: string; lay: SectionLayout; tint: boolean; heading: string; text: string; media: StoryMedia | null; name: string }
-/** The sections customers can see, in order. `editing` keeps an own section that
- *  is still empty, so it can be tapped and filled in. */
-export const pageSections = (c: StoryContent, modelName: string, editing = false): PageSection[] =>
+export interface PageSection { id: string; lay: SectionLayout; tint: boolean; heading: string; text: string; media: StoryMedia | null }
+/** The sections customers can see, in order. */
+export const pageSections = (c: StoryContent, modelName: string): PageSection[] =>
   arrange(c).flatMap((e): PageSection[] => {
     if (e.hide) return [];
-    if (e.own) {
-      const has = !!(e.h.trim() || e.t.trim() || e.m);
-      if (!has && !editing) return [];
-      const ask = editing && e.own === 'text';
-      return [{ id: e.id, lay: e.lay, tint: e.tint, heading: e.h || (ask ? 'Your heading' : ''), text: e.t || (ask ? 'Your text' : ''), media: e.m, name: '' }];
-    }
+    if (e.own) return e.h.trim() || e.t.trim() || e.m ? [{ id: e.id, lay: e.lay, tint: e.tint, heading: e.h, text: e.t, media: e.m }] : [];
     const x = c.items.find((i) => i.id === e.id);
     if (!x || !isFilled(x)) return [];
     return [{
-      id: e.id, lay: e.lay, tint: e.tint, name: x.name, media: x.m ?? coverOf(c),
+      id: e.id, lay: e.lay, tint: e.tint, media: x.m ?? coverOf(c),
       heading: x.h.trim() && !same(x.h, modelName) ? x.h : x.name, text: x.f.trim() || x.t.trim(),
     }];
   });
-
-/** One shape for the "In real homes" gallery: an odd first photo is wide. */
-export const homeSpan = (i: number, count: number): 1 | 2 => (count === 2 || (count % 2 === 1 && i === 0) ? 2 : 1);
 
 export const videoLength = (dur?: number): string => {
   if (!dur) return '';
@@ -173,7 +177,7 @@ export const money = (n: number): string => n.toLocaleString('en-MY');
 
 /* ── the four series ──────────────────────────────────────────────────────── */
 
-/** A series as Marketing writes it, at the top of the Product story list. */
+/** A series as Marketing writes it. */
 export interface SeriesInfo { series: Series; name: string; description: string; tone: string; features: string; updatedAt: string; updatedByName: string | null }
 
 /** In the order they are listed. */
@@ -201,6 +205,7 @@ export interface Look {
   weight: 300 | 400; radius: number; round: number;
   outline: string; ctaBg: string; ctaFg: string; ctaLine: string; underline: string; scroll: string;
   segOn: string; segOnFg: string; segFg: string; segBg: string; segLine: string; segRadius: number; segIn: number;
+  /** The soft ground behind a home's photo. */
   homesBg: string; pageBg: string; tint: string; h2: number; body: number; lead: number; fade: string; wash: string;
 }
 const PLAIN: Look = {
@@ -224,7 +229,7 @@ export const LOOK: Record<Series, Look> = {
     bg: '#1B0A0D', fg: '#F6EADD', soft: '#D6BDB4', line: '#6E3D42', slot: '#34151A', brand: '#F6EADD', series: '#DDC18A',
     weight: 300, radius: 3, round: 0, outline: '#F6EADD', ctaBg: '#DDC18A', ctaFg: '#1B0A0D', ctaLine: '#F6EADD', underline: '#DDC18A', scroll: '#6E3D42',
     segOn: '#F6EADD', segOnFg: '#1B0A0D', segFg: '#F6EADD', segBg: 'rgba(27,10,13,.86)', segLine: '#6E3D42', segRadius: 4, segIn: 2,
-    homesBg: '#1B0A0D', pageBg: '#1B0A0D', tint: '#2C1216', h2: 36, body: 16, lead: 1.8,
+    homesBg: '#34151A', pageBg: '#1B0A0D', tint: '#2C1216', h2: 36, body: 16, lead: 1.8,
     fade: 'linear-gradient(90deg, #1B0A0D 0%, rgba(27,10,13,.92) 32%, rgba(27,10,13,0) 46%)',
     wash: 'linear-gradient(90deg, #1B0A0D 0%, #1B0A0D 36%, rgba(27,10,13,0) 56%)',
   },
