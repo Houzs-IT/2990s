@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock('./auth', () => ({ useAuth: () => ({ user: null }) }));
@@ -7,6 +7,7 @@ vi.mock('./apiClient', () => ({ authedFetchRaw: api, API_URL: 'https://example.t
 
 import { useCart, type CartLine } from '../state/cart';
 import { saveCartNow, useCartSync } from './cart-sync';
+import { openedAgain } from './houzs-opens';
 
 const line = (key: string): CartLine => ({
   key, qty: 1,
@@ -135,5 +136,27 @@ describe('saveCartNow: may the page reload without losing anything from the cart
 
     expect(await saveCartNow()).toBe(true);
     expect(saves()).toBe(0);
+  });
+});
+
+describe('the ERP opens again after maintenance', () => {
+  it('loads the cart that could not be loaded while it was closed', async () => {
+    api.mockImplementationOnce(async () => new Response('{}', { status: 503 }));
+    await open(false);
+    expect(useCart.getState().lines).toEqual([]);
+
+    act(openedAgain);
+
+    await waitFor(() => expect(keys(useCart.getState().lines)).toEqual(['sofa']));
+  });
+
+  it('keeps a loaded cart as it is here', async () => {
+    await open();
+    add('pillow');
+
+    act(openedAgain);
+    await Promise.resolve();
+
+    expect(keys(useCart.getState().lines)).toEqual(['sofa', 'pillow']);
   });
 });
