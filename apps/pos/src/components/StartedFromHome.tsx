@@ -2,6 +2,7 @@
 // the customer's home is handed over, to be put on the canvas. It shows nothing itself.
 
 import { useEffect, useRef } from 'react';
+import { colourCardText } from '@2990s/shared/pos/fabric-series-groups';
 import { homeSofaText, startFrom, type KnownSofa, type Start } from '@2990s/shared/pos/start-from-home';
 import { useFabricSeriesNames } from '../lib/fabric-series-queries';
 import { fabricOf, useSofaToday } from '../lib/start-from-home';
@@ -21,7 +22,8 @@ export const StartedFromHome = ({ from, sku, onLand }: { from: KnownSofa; sku: s
     if (!today) return onLand({ start: null, fabric: null, said: `${homeSofaText(from)} could not be put on the canvas, because today’s prices could not be read. Lay it out here, or go back and try again.` });
     const start = startFrom(from, today);
     const fabric = fabricOf(start, today, names.data ?? []);
-    const sofa = homeSofaText(fabric ? from : { parts: from.parts, seatSize: from.seatSize });
+    // Its fabric as it is called today: what the canvas says beside it.
+    const sofa = homeSofaText({ parts: from.parts, seatSize: from.seatSize, ...(start.ok && start.colour ? { colour: colourCardText(start.colour) } : {}) });
     onLand({
       start, fabric,
       said: start.ok ? [`From a customer’s home: ${sofa}.`, start.note && `${start.note} Choose a fabric.`, start.todo].filter(Boolean).join(' ') : `Not sold now. ${start.why}`,

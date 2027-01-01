@@ -11,7 +11,7 @@ import { cellsFromComboModules } from './sofa-combo-cells';
 import { seatInches, sofaPricingAt } from './sofa-offer';
 import { sofaTierOfFabric } from './sofa-price-tiers';
 import { newId, standing } from './sofa-standing';
-import { colourName } from './story-homes';
+import { colourName, colourWord } from './story-homes';
 import type { HomeFacts } from './story-model';
 
 /** What a home says that a sofa can be started from. */
@@ -65,6 +65,19 @@ const leftToDo = (parts: string[]): string => [
   parts.filter((p) => findModule(p)?.bare).length > 1 && 'It stands in a row here: turn one end if it is an L in the photo.',
 ].filter(Boolean).join(' ');
 
+/** The home's fabric among those sold today: by its code, as long as that is still the colour it came with. A
+ *  series can be numbered anew (BROWNIE-06 was Forest, and is Caramel), and then its name says which one it is.
+ *  Where no colour of the series has that name, nobody knows, and the fabric is left open. */
+function colourToday(f: HomeSofa, colours: readonly FabricColourRow[], sold: (c: FabricColourRow) => boolean): FabricColourRow | null {
+  // Where only its name was sent, the name begins with the code.
+  const code = plain(f.fabricCode || (f.colour ?? '').trim().split(/\s/)[0]!);
+  const word = plain(colourWord(f.colour ?? ''));
+  const words = (c: FabricColourRow): string[] => [c.label, c.cardName ?? ''].map((n) => plain(colourWord(n))).filter(Boolean);
+  const coded = colours.filter((c) => plain(c.colourId) === code);
+  return coded.find((c) => sold(c) && (!word || !words(c).length || words(c).includes(word)))
+    ?? colours.find((c) => sold(c) && !!word && words(c).includes(word) && coded.some((x) => x.fabricId === c.fabricId)) ?? null;
+}
+
 export function startFrom(f: KnownSofa, { name, model, combos, fabrics, colours }: SofaToday): Start {
   const no = (why: string, other: 'layout' | 'size'): Start => ({ ok: false, why: `${why} Use Choose layout to pick another ${other}.` });
   const parts = f.parts.map(normalizeCompartmentCode);
@@ -87,9 +100,7 @@ export function startFrom(f: KnownSofa, { name, model, combos, fabrics, colours 
     const ids = new Set(computeSofaPrice(cells, depth, sofaPricingAt(model, sets, depth, tier)).groups.flatMap((g) => g.unpricedCellIds));
     return [...new Set(cells.filter((c) => ids.has(c.id ?? '')).map((c) => c.moduleId))];
   };
-  // Where only its name was sent, the name begins with the code.
-  const code = plain(f.fabricCode || (f.colour ?? '').trim().split(/\s/)[0]!);
-  const colour = colours.find((c) => plain(c.colourId) === code && c.active && model.fabricIds.includes(c.colourId) && fabrics.some((x) => x.id === c.fabricId && x.active)) ?? null;
+  const colour = colourToday(f, colours, (c) => c.active && model.fabricIds.includes(c.colourId) && fabrics.some((x) => x.id === c.fabricId && x.active));
   if (colour && !unpriced(sofaTierOfFabric(colour, fabrics, colours)).length) return { ok: true, depth, cells, colour, note: '', todo };
   if (SOFA_PRICE_TIERS.some((tier) => !unpriced(tier).length)) {
     const fabric = colourName(f);

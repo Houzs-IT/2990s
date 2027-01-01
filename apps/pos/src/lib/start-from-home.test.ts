@@ -62,6 +62,21 @@ describe('a home’s sofa that is sold today', () => {
     expect(begin('NORDA', sofa('2S', '30', 'EZ005', 'Clay'))).toMatchObject({ colour: null, note: 'EZ005 Clay is not sold for NORDA now.' });
   });
 
+  it('goes by the name where a series was numbered anew, and never puts another colour on', () => {
+    const { model } = today('NORDA');
+    const row = (n: string, label: string, cardName: string): FabricColourRow => ({ fabricId: 'BROWNIE', colourId: `BROWNIE-${n}`, label, cardName, swatchHex: null, sortOrder: 0, active: true });
+    const brownie = [row('01', 'Cream', 'HOME-01 Cream'), row('02', 'empty', 'HOME-02 empty'), row('03', 'Sand', 'HOME-02 Sand'), row('06', 'Caramel', 'HOME-05 Caramel'), row('07', 'Forest', 'HOME-06 Forest')];
+    const now = {
+      model: { ...model, fabricIds: [...model.fabricIds, 'BROWNIE-01', 'BROWNIE-03', 'BROWNIE-06', 'BROWNIE-07'] },
+      fabrics: [...fabrics, { ...fabrics.find((f) => f.id === 'CG')!, id: 'BROWNIE', label: 'BROWNIE' }], colours: [...colours, ...brownie],
+    };
+    const found = (code: string, colour?: string) => { const s = begin('NORDA', sofa('2S', '30', code, colour), now); return typeof s === 'string' ? s : [s.colour, s.note]; };
+    expect([found('BROWNIE-01', 'Cream'), found('BROWNIE-01', 'HOME-01 Cream'), found('BROWNIE-06', 'Caramel'), found('BROWNIE-06')]).toEqual([['BROWNIE-01', ''], ['BROWNIE-01', ''], ['BROWNIE-06', ''], ['BROWNIE-06', '']]);
+    // From before: 06 was Forest, and 02 was Sand.
+    expect([found('BROWNIE-06', 'Forest'), found('BROWNIE-06', 'HOME-06 Forest'), found('BROWNIE-02', 'Sand')]).toEqual([['BROWNIE-07', ''], ['BROWNIE-07', ''], ['BROWNIE-03', '']]);
+    expect(found('BROWNIE-06', 'Plum')).toEqual([null, 'BROWNIE-06 Plum is not sold for NORDA now.']);
+  });
+
   it('knows a sofa made in one size by either of its names', () => {
     const { model } = today('NORDA');
     const one = { ...model, sizes: ['DEFAULT'], sellingRows: model.sellingRows.map((r) => ({ ...r, seatHeightPrices: [{ height: 'DEFAULT', tier: 'PRICE_2' as const, sellingPriceSen: 279000 }] })) };
