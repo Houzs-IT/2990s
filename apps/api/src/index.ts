@@ -204,7 +204,7 @@ app.route('/commission', commission);
    as /commission (lib/houzs-identity.ts); see routes/marketing.ts. */
 app.route('/marketing', marketing);
 
-/* /product-stories — POS Marketing › Product story and the public links to it
+/* /product-stories — the stories sales show, and the public links to them
    (owner 2026-12-21); see routes/product-stories.ts for who may do what. */
 app.route('/product-stories', productStories);
 /* /product-photos — a Model's photo, no larger than the POS draws it. Public, as it is on Houzs. */

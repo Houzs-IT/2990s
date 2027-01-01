@@ -1,5 +1,4 @@
-// What the practice version is told as Marketing View tells the live one, once that writes the stories
-// (see product-stories.ts for how to turn it on): NORDA has a story and customers' homes, BOOQIT its
+// What the practice version is told as Marketing View tells the live one: NORDA has a story and customers' homes, BOOQIT its
 // homes alone, LINEA a story of its own price. The homes are drawn and everybody in them is made up.
 //
 //   localStorage['2990:simulation:taken-down'] = 'n1,n2'

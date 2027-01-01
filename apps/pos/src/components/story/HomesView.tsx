@@ -183,7 +183,7 @@ export const HomesScreen = ({ view, action }: { view: StoryView; action?: HomeAc
 const FIRST = 6;
 
 /** On a phone one at a time, as the tablet has it; on a wider page side by side. */
-export const HomesPart = ({ view, phone, action, children }: { view: StoryView; phone: boolean; action?: HomeAction; children?: ReactNode }) => {
+export const HomesPart = ({ view, phone, action }: { view: StoryView; phone: boolean; action?: HomeAction }) => {
   const { homes, lost, lose } = useHomes(view);
   const { i, go } = useAt(homes);
   const [all, setAll] = useState(false);
@@ -191,7 +191,7 @@ export const HomesPart = ({ view, phone, action, children }: { view: StoryView; 
   if (!h) return null;
   const at = { homes, i, go, lost, lose };
   return (
-    <section aria-label="In real homes" data-sec="homes" className={css.part} data-phone={phone || undefined} style={{ ...colours(view.series), '--paper': LOOK[view.series].pageBg } as CSSProperties}>
+    <section aria-label="In real homes" className={css.part} data-phone={phone || undefined} style={{ ...colours(view.series), '--paper': LOOK[view.series].pageBg } as CSSProperties}>
       <h2>In real homes</h2>
       {phone ? <><Viewer {...at} /><Strip {...at} /><Known h={h} />{action && <div className={css.act}>{action(h)}</div>}</> : (
         <>
@@ -206,7 +206,6 @@ export const HomesPart = ({ view, phone, action, children }: { view: StoryView; 
           {!all && homes.length > FIRST && <button type="button" onClick={() => setAll(true)} style={{ ...outlined(view.series), marginTop: 40, padding: '0 28px' }}>Show all {homes.length}</button>}
         </>
       )}
-      {children}
     </section>
   );
 };

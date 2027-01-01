@@ -1,7 +1,7 @@
 // The long page: cover, sections, specifications, "In real homes", then the price. One component
-// for the full story in the POS, the preview Marketing arranges, and what a
-// customer's link opens (`phone` = laid out for a phone). A product of which nothing is
-// written yet starts with the homes at once: the first of them is its cover.
+// for the full story in the POS and what a customer's link opens (`phone` = laid
+// out for a phone). A product of which nothing is written yet starts with the homes
+// at once: the first of them is its cover.
 
 import type { ReactNode } from 'react';
 import { HomesPart, type HomeAction } from './HomesView';
@@ -9,9 +9,8 @@ import { Brand, Pic, Price } from './parts';
 import { SpecList } from './SpecList';
 import { LOOK, SANS, SERIF, coverOf, filledItems, fitTitle, fullName, isPhotosOnly, isPlain, leadOf, pageSections, veilCss, type StoryView } from './story-model';
 
-export const LongPage = ({ view, phone = false, editing = false, selected, onPick, homeAction, onBack, top, foot }: {
-  view: StoryView; phone?: boolean; editing?: boolean; selected?: string | null; onPick?: (id: string) => void; homeAction?: HomeAction;
-  onBack?: () => void; top?: ReactNode; foot?: ReactNode;
+export const LongPage = ({ view, phone = false, homeAction, onBack, top, foot }: {
+  view: StoryView; phone?: boolean; homeAction?: HomeAction; onBack?: () => void; top?: ReactNode; foot?: ReactNode;
 }) => {
   const { series, content, modelName, price } = view;
   const k = LOOK[series];
@@ -21,13 +20,11 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
   const cover = coverOf(content);
   const lead = leadOf(series, modelName, content);
   const intro = sig && lead !== modelName ? filledItems(content)[0]?.t : '';
-  const sections = pageSections(content, lead, editing);
+  const sections = pageSections(content, lead);
   const only = isPhotosOnly(content);
   const title = phone ? fitTitle(lead, atelier ? 84 : 44, 320) : fitTitle(lead, atelier ? 140 : 56, sig ? 480 : 1000);
   /* On a phone Signature's message is too tall to sit on the photo: the photo goes under it. */
   const stacked = phone && sig;
-  const ring = (id: string) => (editing && selected === id
-    ? <div style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', border: '4px solid #E86B3A', pointerEvents: 'none' }} /> : null);
 
   const head = (
     <div style={{ position: 'relative', zIndex: 20, padding: `${atelier ? 26 : 22}px ${pad}px${atelier ? '' : ' 0'}`, minHeight: 44, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -35,7 +32,7 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
       {top}
     </div>
   );
-  const homes = <HomesPart view={view} phone={phone} {...(homeAction ? { action: homeAction } : {})}>{ring('homes')}</HomesPart>;
+  const homes = <HomesPart view={view} phone={phone} {...(homeAction ? { action: homeAction } : {})} />;
 
   return (
     <div style={{ boxSizing: 'border-box', width: '100%', background: k.pageBg, color: k.fg, fontFamily: SANS, overflow: 'hidden' }}>
@@ -68,16 +65,15 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
 
       {sections.map((x) => {
         const side = !phone && (x.lay === 'left' || x.lay === 'right');
-        const pictured = x.lay !== 'text' && (!!x.media || editing);
+        const pictured = x.lay === 'text' ? null : x.media;
         const both = !!x.heading.trim() && !!x.text.trim();
         const wordPad = side ? 0 : phone ? (pictured ? '28px 24px 44px' : '52px 24px') : pictured ? '48px 72px 72px' : '88px 72px';
         return (
-          <section key={x.id} data-sec={x.id} onClick={onPick && (() => onPick(x.id))} style={{ position: 'relative', background: x.tint ? k.tint : 'transparent', cursor: onPick ? 'pointer' : 'default' }}>
+          <section key={x.id} style={{ position: 'relative', background: x.tint ? k.tint : 'transparent' }}>
             <div style={{ display: 'flex', flexDirection: side ? (x.lay === 'left' ? 'row' : 'row-reverse') : 'column', gap: side ? 72 : 0, alignItems: side ? 'center' : 'stretch', padding: side ? '56px 72px' : 0 }}>
               {pictured && (
                 <div style={{ position: 'relative', boxSizing: 'border-box', flex: side ? 1.3 : 'none', minWidth: 0, width: side ? 'auto' : '100%', height: phone ? 'min(76vw, 420px)' : side ? 500 : 600, overflow: 'hidden', borderRadius: side ? k.round : 0, background: k.slot }}>
-                  {x.media ? <Pic m={x.media} alt={x.heading || modelName} />
-                    : <div style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', padding: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', fontSize: 15 }}>Photo or video{x.name ? `: ${x.name}` : ''}</div>}
+                  <Pic m={pictured} alt={x.heading || modelName} />
                 </div>
               )}
               {(both || x.heading.trim() || x.text.trim()) && (
@@ -87,11 +83,10 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
                 </div>
               )}
             </div>
-            {ring(x.id)}
           </section>
         );
       })}
-      {!sections.length && !only && <div style={{ padding: pad, fontSize: 17, lineHeight: 1.6 }}>{editing ? 'Add text to at least one item and it will appear here.' : 'This story is being prepared.'}</div>}
+      {!sections.length && !only && <div style={{ padding: pad, fontSize: 17, lineHeight: 1.6 }}>This story is being prepared.</div>}
 
       {view.spec.length > 0 && (
         <section aria-label="Specifications" style={{ padding: phone ? '52px 24px' : '88px 72px' }}>

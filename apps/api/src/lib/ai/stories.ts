@@ -1,5 +1,5 @@
 // ----------------------------------------------------------------------------
-// Products, their series and their stories: Marketing › Product story, for the AI Connector.
+// Products, their series and their stories, for the AI Connector.
 // The rules are the story screens' own (packages/shared/src/pos/story-model.ts), and a save
 // is the one their editor makes. A photo or a video the person sent stands in the story under
 // a name of its own until they have said yes; only then is it sent (`settled`).
@@ -17,7 +17,7 @@ import {
   type Call, type Doing, type Kit, type Line, type SentFile, type Tool,
 } from './kit';
 
-/** The categories a story and a series are for, as the Product story screen has them. */
+/** The categories a story and a series are for. */
 const CATEGORY: Record<string, string> = { SOFA: 'Sofa', MATTRESS: 'Mattress', BEDFRAME: 'Bedframe', DINING: 'Dining' };
 interface Story { id: string; modelId: string; modelName: string; category: string; content: StoryContent; updatedAt: string; updatedByName: string | null }
 interface SeriesInfo { series: number; name: string; description: string; tone: string; features: string; updatedAt: string; updatedByName: string | null }
@@ -216,10 +216,9 @@ const linkTo = (k: Kit, token: string): string => `${k.site}/product-stories/ope
 async function pagesOf(k: Kit, p: Product): Promise<Record<string, unknown> | string> {
   const pos = (k.env.POS_PORTAL_URL || 'https://pos.2990shome.com').replace(/\/+$/, '');
   const all = opensMarketing(k.caller);
-  const edit = all ? { edit_it: `${pos}/marketing/story/${p.id}` } : {};
-  if (!p.story || !canOpen(p.story.content)) return all ? edit : 'There is no story to open yet.';
+  if (!p.story || !canOpen(p.story.content)) return 'There is no story to open yet.';
   return {
-    sales_view: `${pos}/product-story/${p.id}`, photo_view: `${pos}/product-story/${p.id}?view=photo`, full_story_with_download_pdf: `${pos}/product-story/${p.id}?view=full`, ...edit,
+    sales_view: `${pos}/product-story/${p.id}`, photo_view: `${pos}/product-story/${p.id}?view=photo`, full_story_with_download_pdf: `${pos}/product-story/${p.id}?view=full`,
     customers_links: (await openLinks(k, p.story.id)).map((l) => filled({ link: linkTo(k, l.token), shows_the_price: l.show_price ? 'Yes' : 'No', made_by: all ? l.created_by_name : '', made: dayOf(l.created_at) })),
   };
 }

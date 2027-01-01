@@ -42,7 +42,6 @@ const NewOrder = lazyPage('/new-order', () => import('./pages/NewOrder').then((m
 const ItSupport = lazyPage('/it-support', () => import('./pages/ItSupport').then((m) => ({ default: m.ItSupport })));
 const Marketing = lazyPage('/marketing', () => import('./pages/Marketing').then((m) => ({ default: m.Marketing })));
 const ProductStory = lazyPage('/product-story', () => import('./pages/ProductStory').then((m) => ({ default: m.ProductStory })));
-const ProductStoryEditor = lazyPage('/marketing/story', () => import('./pages/ProductStory').then((m) => ({ default: m.ProductStoryEditor })));
 const PublicStory = lazyPage('/story', () => import('./pages/ProductStory').then((m) => ({ default: m.PublicStory })));
 const AiConnector = lazyPage('/ai-connector', () => import('./pages/AiConnector').then((m) => ({ default: m.AiConnector })));
 const AiConnect = lazyPage('/ai-connect', () => import('./pages/AiConnect').then((m) => ({ default: m.AiConnect })));
@@ -140,10 +139,9 @@ export const router = createBrowserRouter([
   /* MARKETING (owner 2026-10-08): Showroom display · Product launching · Sales
      analysis. The marketing account OR the Maintain tier — MarketingGate. */
   { path: '/marketing', element: <AuthGate><MarketingGate><Marketing /></MarketingGate></AuthGate> },
-  /* PRODUCT STORY (owner 2026-12-21): Marketing fills it in, every sales person
-     shows it, and /story/:token is the customer's own link, deliberately
+  /* PRODUCT STORY (owner 2026-12-21): written in Marketing View, every sales person
+     shows it here, and /story/:token is the customer's own link, deliberately
      OUTSIDE AuthGate: a customer has no login. */
-  { path: '/marketing/story/:modelId', element: <AuthGate><MarketingGate><ProductStoryEditor /></MarketingGate></AuthGate> },
   { path: '/product-story/:modelId', element: <AuthGate><ProductStory /></AuthGate> },
   { path: '/story/:token', element: <PublicStory /> },
   /* OPEX ▸ Commission (Loo 2026-08-31). Guarded by HrGate, NOT MaintainGate:
