@@ -16,6 +16,7 @@ const facts = (over: Partial<HealthFacts> = {}): HealthFacts => ({
   slipsExpired24h: 2,
   appErrors: { server: 0, screens: 0, latest: [] },
   capacity: { sizeBytes: 0.5 * 1024 ** 3, connections: 12, maxConnections: 60 },
+  stockCheck: { triedAt: '2026-12-26T18:00:00.000Z', readAt: '2026-12-26T18:00:00.000Z', count: 0, issues: [] },
   problems: [],
   ...over,
 });
@@ -24,9 +25,9 @@ const byKey = (report: HealthReport, key: string): HealthCheck =>
   report.checks.find((c) => c.key === key)!;
 
 describe('buildHealthReport — the keys the hub reads the signals from', () => {
-  it('sends exactly the four keys the hub matches, every tick', () => {
+  it('sends the four keys the hub matches, and the stock check, every tick', () => {
     const report = buildHealthReport(facts());
-    expect(report.checks.map((c) => c.key)).toEqual(['db_speed', 'requests_24h', 'errors_24h', 'db_size']);
+    expect(report.checks.map((c) => c.key)).toEqual(['db_speed', 'requests_24h', 'errors_24h', 'db_size', 'stock_check']);
     expect([...HEALTH_CHECK_KEYS].sort()).toEqual(report.checks.map((c) => c.key).sort());
   });
 
@@ -206,6 +207,7 @@ describe('sendHealthReport — what goes over the wire', () => {
       'requests_24h',
       'errors_24h',
       'db_size',
+      'stock_check',
     ]);
     expect(body.checks[1]).toMatchObject({ value: 'Not measured', status: 'off' });
     expect(Object.keys(body.counts).filter((k) => k.includes('order'))).toEqual([]);

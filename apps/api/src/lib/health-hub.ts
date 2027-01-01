@@ -15,6 +15,7 @@
  *   load      traffic | requests                            -> requests_24h (sent off)
  *   errors    error | crash | problem | screens | fail       -> errors_24h
  *   speed     speed | latency | slow                         -> db_speed
+ *   (none)    shown on the page and warned about             -> stock_check
  *
  * Rename a key and its signal silently goes back to "not watched" — the hub says
  * nothing, the card just empties. A check sent with status "off" watches nothing
@@ -30,6 +31,8 @@
 
 import type { R2Bucket } from '@cloudflare/workers-types';
 import { readErrors, type ErrorTotals } from './error-counts';
+import { buildHealthDetails, rateStockCheck } from './health-details';
+import { CALM_MS, readStockCheck, runStockCheck, stockCheckDue, type StockCheck } from './health-stock-check';
 
 export type HealthStatus = 'ok' | 'warning' | 'critical' | 'off';
 
@@ -72,6 +75,8 @@ export interface HealthFacts {
   /** 5xx answers and screen errors in the last 24 h (lib/error-counts.ts). */
   appErrors: ErrorTotals | null;
   capacity: CapacityFacts | null;
+  /** Last night's stock check (lib/health-stock-check.ts). */
+  stockCheck: StockCheck | null;
   problems: HealthProblem[];
 }
 
@@ -135,7 +140,7 @@ const PROBLEM: Record<string, string> = {
 
 const PROBLEM_FALLBACK = 'A payment slip upload failed its check';
 
-export const HEALTH_CHECK_KEYS = ['db_speed', 'requests_24h', 'errors_24h', 'db_size'] as const;
+export const HEALTH_CHECK_KEYS = ['db_speed', 'requests_24h', 'errors_24h', 'db_size', 'stock_check'] as const;
 
 /**
  * The report, from the measurements. Pure: no clock, no network, no database — so the
@@ -215,6 +220,7 @@ export function buildHealthReport(facts: HealthFacts): HealthReport {
         };
 
   const capacity = capacityCheck(facts.capacity);
+  const stock: HealthCheck = { key: 'stock_check', label: 'Posted documents that moved no stock', ...rateStockCheck(facts.stockCheck, facts.time) };
 
   const counts: Record<string, number> = {};
   if (facts.slipFailures24h !== null) counts.slip_failures_24h = facts.slipFailures24h;
@@ -222,7 +228,7 @@ export function buildHealthReport(facts: HealthFacts): HealthReport {
   if (server !== null) counts.server_errors_24h = server;
   if (screens !== null) counts.screen_errors_24h = screens;
 
-  const checks = [speed, load, errors, capacity].slice(0, MAX_CHECKS);
+  const checks = [speed, load, errors, capacity, stock].slice(0, MAX_CHECKS);
 
   return {
     ok: db.ok && !checks.some((c) => c.status === 'critical'),
@@ -256,10 +262,10 @@ async function tryCapacity(db: Db): Promise<CapacityFacts | null> {
 }
 
 /**
- * Measure this system now. Never reads a stored status, never throws: each measurement
- * is taken on its own and answers null when it cannot be taken.
+ * Measure this system now. Never throws: each measurement is taken on its own and answers
+ * null when it cannot be taken. Only the stock check is read from last night.
  */
-export async function measureHealth(db: Db, bucket: R2Bucket | undefined, now = new Date()): Promise<HealthReport> {
+async function readFacts(db: Db, bucket: R2Bucket | undefined, now: Date): Promise<HealthFacts> {
   const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
 
   const started = Date.now();
@@ -273,9 +279,10 @@ export async function measureHealth(db: Db, bucket: R2Bucket | undefined, now = 
     }
   })();
 
-  const [capacity, appErrors] = await Promise.all([
+  const [capacity, appErrors, stockCheck] = await Promise.all([
     tryCapacity(db),
     readErrors(bucket, now),
+    readStockCheck(bucket),
   ]);
 
   // `pending_slip_uploads` is the only table in this database that records a fault.
@@ -301,13 +308,14 @@ export async function measureHealth(db: Db, bucket: R2Bucket | undefined, now = 
   // 'reaper: expired' is an abandoned upload, not a fault (lib/reaper.ts writes it).
   const faults = slips?.filter((r) => !(r.error_msg ?? '').startsWith('reaper: expired')) ?? null;
 
-  return buildHealthReport({
+  return {
     time: now.toISOString(),
     db: dbState,
     slipFailures24h: faults ? faults.length : null,
     slipsExpired24h: slips ? slips.length - (faults?.length ?? 0) : null,
     appErrors,
     capacity,
+    stockCheck,
     problems: (faults ?? []).slice(0, MAX_PROBLEMS).map((r) => ({
       at: r.created_at,
       // Fixed sentences, and a place that names no staff member, showroom or order.
@@ -323,7 +331,11 @@ export async function measureHealth(db: Db, bucket: R2Bucket | undefined, now = 
         error: [e.name, e.status, e.version && `version ${e.version}`, `${e.count} in one hour`].filter(Boolean).join(', '),
       })),
     ),
-  });
+  };
+}
+
+export async function measureHealth(db: Db, bucket: R2Bucket | undefined, now = new Date()): Promise<HealthReport> {
+  return buildHealthReport(await readFacts(db, bucket, now));
 }
 
 export type SendResult =
@@ -336,6 +348,16 @@ export interface HealthHubEnv {
   IT_HUB_URL?: string;
   IT_HUB_API_KEY?: string;
   SO_ITEM_PHOTOS?: R2Bucket;
+}
+
+/** Never throws. An older hub answers 404, which costs a log line. */
+async function sendDetails(post: (path: string, body: unknown) => Promise<Response>, facts: HealthFacts, report: HealthReport): Promise<void> {
+  try {
+    const res = await post('/details', buildHealthDetails(facts, report));
+    if (!res.ok) console.error(JSON.stringify({ ts: facts.time, event: 'hub_details_refused', status: res.status }));
+  } catch (err) {
+    console.error(JSON.stringify({ ts: facts.time, event: 'hub_details_error', message: err instanceof Error ? err.message : String(err) }));
+  }
 }
 
 /**
@@ -359,14 +381,19 @@ export async function sendHealthReport(env: HealthHubEnv, db: Db): Promise<SendR
     return { sent: false, reason: 'not_configured' };
   }
 
-  try {
-    const report = await measureHealth(db, env.SO_ITEM_PHOTOS);
-    const res = await fetch(`${base}/api/v1/sys/health`, {
+  const post = (path: string, body: unknown) =>
+    fetch(`${base}/api/v1/sys/health${path}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(report),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+
+  try {
+    const now = new Date();
+    const facts = await readFacts(db, env.SO_ITEM_PHOTOS, now);
+    const report = buildHealthReport(facts);
+    const res = await post('', report);
     if (!res.ok) {
       console.error(
         JSON.stringify({ ts: new Date().toISOString(), event: 'hub_health_refused', status: res.status }),
@@ -382,6 +409,11 @@ export async function sendHealthReport(env: HealthHubEnv, db: Db): Promise<SendR
         checks: report.checks.map((c) => `${c.key}:${c.status}`).join(','),
       }),
     );
+    // The report is out. Nothing after this line may change what it answers.
+    await sendDetails(post, facts, report);
+    if (env.SO_ITEM_PHOTOS && facts.db.ok && facts.db.latency_ms < CALM_MS && stockCheckDue(facts.stockCheck, now)) {
+      await runStockCheck(db, env.SO_ITEM_PHOTOS, facts.stockCheck, now);
+    }
     return { sent: true, ok: report.ok };
   } catch (err) {
     console.error(
