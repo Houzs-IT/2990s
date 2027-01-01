@@ -3,7 +3,11 @@
 // of each series. One copy, so the editor, the sales view, the long page, the
 // link, the PDF and the AI Connector can never disagree. Pure: no React, no fetch.
 
-export interface StoryMedia { key: string; kind: 'image' | 'video'; dur?: number }
+export interface StoryMedia {
+  key: string; kind: 'image' | 'video'; dur?: number;
+  /** The same photo about 640 pixels wide, to be there while the large one comes. */
+  small?: string;
+}
 export interface StoryItem {
   id: string; name: string; h: string; t: string; f: string;
   two: boolean; b1: string; b2: string;
@@ -17,9 +21,30 @@ export interface StorySection {
   id: string; own?: 'text' | 'pic'; h: string; t: string; m: StoryMedia | null;
   lay: SectionLayout; tint: boolean; hide: boolean;
 }
+/** What the customer's own order says of the sofa in the photo. Marketing View sends it, and any of it
+ *  may be missing. How it is read: story-homes.ts. */
+export interface HomeFacts {
+  /** The compartments from the sofa's left end to its right, by their POS codes: 2A(LHF), L(RHF). */
+  parts?: string[];
+  /** "2A + L" */
+  layout?: string;
+  /** "L-shape", "3-seater", "2-seater", "Corner" */
+  shape?: string;
+  /** "28"; "24/28" for a sofa in two; a sofa made in one size may say "Flat". */
+  seatSize?: string;
+  /** "EM-05", and "EM-05 Rosewood" */
+  fabricCode?: string; colour?: string;
+  leg?: string;
+  /** "Condo", "Landed" … */
+  homeType?: string; town?: string;
+  /** "2026-11" */
+  deliveredMonth?: string;
+}
 export interface StoryHome {
   id: string; no: number; photo: StoryMedia | null; area: string; lay: string; say: string;
+  /** Marketing chose to use the photo; `okBy` and `okAt` say who, and when. */
   ok: boolean; okBy: string | null; okAt: string | null;
+  facts?: HomeFacts;
 }
 export interface StoryContent {
   /** Saved as a draft: only Marketing sees it, until it is saved for sales. */
@@ -106,9 +131,12 @@ export const isFilled = (x: StoryItem): boolean => !!(x.name.trim() && x.t.trim(
 export const filledItems = (c: StoryContent): StoryItem[] => c.items.filter(isFilled);
 /** Ready for sales: not a draft, and at least one item customers can see. */
 export const isReady = (c: StoryContent): boolean => !c.draft && c.items.some(isFilled);
-/** Homes customers can see: the part is on, the photo is there, the customer agreed. */
+/** Homes customers can see: the part is on, the photo is there, and Marketing uses it. */
 export const visibleHomes = (c: StoryContent): StoryHome[] => (c.homesOn ? c.homes.filter((h) => h.ok && h.photo) : []);
-export const homeCaption = (h: StoryHome): string => [h.area, h.lay].map((q) => q.trim()).filter(Boolean).join(', ');
+/** Nothing is written of it, and there are customers' homes to look at. */
+export const isPhotosOnly = (c: StoryContent): boolean => !c.draft && !c.items.some(isFilled) && visibleHomes(c).length > 0;
+/** Sales and customers can open it: for its words, or for the homes alone. */
+export const canOpen = (c: StoryContent): boolean => isReady(c) || isPhotosOnly(c);
 
 /** Each item has photos of its own. A story saved before that has only its choices. */
 export const picsOf = (x: StoryItem): StoryMedia[] =>

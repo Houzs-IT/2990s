@@ -1,5 +1,5 @@
 // "In real homes": photos from customers' homes. One is shown only when the part
-// is on, the photo is there and the customer agreed (story-model visibleHomes).
+// is on, the photo is there and it is used (story-model visibleHomes).
 
 import { useRef, type CSSProperties } from 'react';
 import { Icon, ICON, Pic } from './parts';
@@ -53,7 +53,7 @@ export const HomesEditor = ({ content, change, busy, onBusy, onError }: {
               <label style={lab}>Customer’s own words (optional)<input type="text" value={h.say} maxLength={1000} onChange={(e) => set(h.id, { say: e.target.value })} placeholder="One sentence" style={inp} /></label>
               <button type="button" role="checkbox" aria-checked={h.ok} onClick={() => set(h.id, { ok: !h.ok })} style={{ minHeight: 48, padding: 0, border: 0, background: 'transparent', color: '#221F20', font: `500 14px/1.4 ${SANS}`, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10 }}>
                 <span style={{ flex: 'none', width: 24, height: 24, boxSizing: 'border-box', border: `2px solid ${h.ok ? '#2F5D4F' : '#8B8378'}`, borderRadius: 7, background: h.ok ? '#2F5D4F' : '#FFFFFF', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{h.ok && <Icon d={ICON.tick} size={15} w={3} />}</span>
-                Customer agreed to public use
+                Use this photo
               </button>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderTop: line, paddingTop: 4 }}>
                 <span role="status" style={{ fontSize: 13, color: !h.ok ? '#8A5300' : homesOn ? '#2F5D4F' : '#5C5455' }}>{!h.ok ? 'Not shown yet' : homesOn ? 'Shown to customers' : 'Hidden'}</span>

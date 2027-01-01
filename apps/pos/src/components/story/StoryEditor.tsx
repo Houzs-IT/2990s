@@ -98,7 +98,7 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
   const groups = state.lists[cat] ?? STARTING_LISTS[cat] ?? [];
   const ready = content.homes.filter((h) => h.ok && h.photo).length;
   const wait = content.homesOn ? content.homes.length - ready : 0;
-  const homesSay = !content.homesOn ? 'Off' : !content.homes.length ? 'None yet' : wait ? `${wait} waiting for consent` : `${visibleHomes(content).length} shown`;
+  const homesSay = !content.homesOn ? 'Off' : !content.homes.length ? 'None yet' : wait ? `${wait} not used yet` : `${visibleHomes(content).length} shown`;
   const view: StoryView = useMemo(() => ({
     spec: [],
     modelName: modelName || 'Product name', category: cat, series, seriesName: storySeries(series, seriesName(state.series, series)), ...priceOf(series, content), content,

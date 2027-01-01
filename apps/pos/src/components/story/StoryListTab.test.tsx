@@ -146,3 +146,11 @@ it('only reads once Marketing View writes the stories', () => {
   // It still says what the tablets have: the card, and the product in it.
   expect(screen.getAllByText("2990's Beyond")).toHaveLength(2);
 });
+
+it('tells a product with customers’ homes and no words from one with nothing', () => {
+  const home = { id: 'h', no: 1, photo: { key: 'product-stories/1.jpg', kind: 'image' as const }, area: '', lay: '', say: '', ok: true, okBy: null, okAt: null };
+  const stories = [{ id: 's', modelId: 'ADDA', modelName: 'ADDA', category: 'Sofa', series: 0, content: { ...emptyContent(), homes: [home] }, updatedAt: 'v1', updatedByName: null }] as Story[];
+  render(<MemoryRouter><StoryListTab models={sofas('ADDA', 'BELLA')} state={state({ fromMarketing: true, stories })} toast={toast} /></MemoryRouter>);
+  expect(screen.getAllByRole('listitem').map((x) => within(x).queryByText(/Photos only|No info yet/)?.textContent)).toEqual(['Photos only', 'No info yet']);
+  expect(screen.getByRole('link', { name: 'Sales view' })).toHaveAttribute('href', '/product-story/ADDA');
+});

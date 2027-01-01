@@ -5,8 +5,9 @@
 // a name of its own until they have said yes; only then is it sent (`settled`).
 // ----------------------------------------------------------------------------
 
+import { homeCaption, homeRows } from '@2990s/shared/pos/story-homes';
 import {
-  ATELIER_FROM, STARTING_LISTS, WRITTEN_ELSEWHERE, arrange, categoryPlural, coverOf, emptyContent, homeCaption, isFilled, isReady, pageSections, picsOf, positionNames, priceOf, videoLength, visibleHomes,
+  ATELIER_FROM, STARTING_LISTS, WRITTEN_ELSEWHERE, arrange, canOpen, categoryPlural, coverOf, emptyContent, isFilled, isPhotosOnly, isReady, pageSections, picsOf, positionNames, priceOf, videoLength, visibleHomes,
   type SectionLayout, type Series, type StoryContent, type StoryHome, type StoryItem, type SpecLine, type StoryMedia, type StorySection, type SuggestionGroup,
 } from '@2990s/shared/pos/story-model';
 import { z } from 'zod';
@@ -48,7 +49,7 @@ async function catalogue(k: Kit): Promise<{ products: Product[]; series: SeriesI
   const newest = rows.reduce((m, r) => (r.read_at > m ? r.read_at : m), '');
   const all = opensMarketing(k.caller);
   const unsigned = { updatedAt: '', updatedByName: null };
-  const readable = all ? s.stories : s.stories.filter((x) => isReady(x.content))
+  const readable = all ? s.stories : s.stories.filter((x) => canOpen(x.content))
     .map((x) => ({ ...x, ...unsigned, content: { ...x.content, items: x.content.items.filter(isFilled) } }));
   const stories = new Map(readable.map((x) => [x.modelId, x]));
   const product = (id: string, code: string, called: string, category: string, onPos: boolean): Product =>
@@ -68,7 +69,10 @@ const pickProduct = (list: Product[], asked: string): Product => pick(list, aske
 const pickSeries = (list: SeriesInfo[], asked: string): SeriesInfo =>
   pick(list, asked, (s) => [s.name, s.name.replace(/^2990.?s\s+/i, ''), String(s.series)], 'series');
 const nameOf = (list: SeriesInfo[], n: number): string => list.find((s) => s.series === n)?.name ?? 'Non-series';
-const storyState = (p: Product): string => (p.story?.content.draft ? 'Draft' : p.story && isReady(p.story.content) ? 'Ready for sales' : 'No info yet');
+const STATES = ['No info yet', 'Draft', 'Ready for sales', 'Photos only'] as const;
+/** 'Photos only': nothing is written yet, and there are customers' homes to look at. */
+const storyState = ({ story }: Product): (typeof STATES)[number] =>
+  (!story ? 'No info yet' : story.content.draft ? 'Draft' : isReady(story.content) ? 'Ready for sales' : isPhotosOnly(story.content) ? 'Photos only' : 'No info yet');
 /** What a story shows as its price: '' for a product in no series. */
 const sayPrice = (p: Product, c: StoryContent): string => { const { price, priceFrom } = priceOf(p.series, c); return price == null ? '' : `${priceFrom ? 'From ' : ''}${myr(price)}`; };
 
@@ -117,7 +121,7 @@ function shotsOf(c: StoryContent): Shot[] {
   for (const m of c.photos) if (!by.has(m.key)) put(m, `Other ${(others += 1)}`);
   return [...by.values()];
 }
-/** All there is to look at. A home's photo is named apart: it may only be shown as that home, once the customer agreed. */
+/** All there is to look at. A home's photo is named apart: it may only be shown as that home, once it is used. */
 function everyShot(c: StoryContent): Shot[] {
   const parts = (c.sections ?? []).filter((e) => e.own && e.m);
   return [...shotsOf(c), ...c.homes.flatMap((h) => (h.photo ? [{ m: h.photo, names: [`Home ${h.no}`] }] : [])), ...parts.map((e, i) => ({ m: e.m!, names: [`Long page ${i + 1}`] }))];
@@ -213,7 +217,7 @@ async function pagesOf(k: Kit, p: Product): Promise<Record<string, unknown> | st
   const pos = (k.env.POS_PORTAL_URL || 'https://pos.2990shome.com').replace(/\/+$/, '');
   const all = opensMarketing(k.caller);
   const edit = all ? { edit_it: `${pos}/marketing/story/${p.id}` } : {};
-  if (!p.story || !isReady(p.story.content)) return all ? edit : 'There is no story to open yet.';
+  if (!p.story || !canOpen(p.story.content)) return all ? edit : 'There is no story to open yet.';
   return {
     sales_view: `${pos}/product-story/${p.id}`, photo_view: `${pos}/product-story/${p.id}?view=photo`, full_story_with_download_pdf: `${pos}/product-story/${p.id}?view=full`, ...edit,
     customers_links: (await openLinks(k, p.story.id)).map((l) => filled({ link: linkTo(k, l.token), shows_the_price: l.show_price ? 'Yes' : 'No', made_by: all ? l.created_by_name : '', made: dayOf(l.created_at) })),
@@ -235,9 +239,17 @@ const behind = async (k: Kit, p: Product, c: StoryContent | undefined): Promise<
 
 const homeWords = {
   area: words(200, 'e.g. Petaling Jaya').optional(), layout: words(200, 'e.g. L shape').optional(), their_words: words(1000, 'One sentence of the customer\'s own').optional(),
-  customer_agreed: z.boolean().optional().describe('true only when the customer has agreed to public use. Without that the home is not shown'),
+  use: z.boolean().optional().describe('true uses the photo. Until then the home is not shown'),
 };
 const sayHome = (h: StoryHome): string => [homeCaption(h), h.say.trim() && `"${h.say.trim()}"`].filter(Boolean).join(', ');
+/** A home as the In real homes screen tells of it. The compartments and the fabric's code are what a sofa like it is made with. */
+const readHome = (h: StoryHome): Record<string, unknown> => {
+  const said = new Map(homeRows(h));
+  return {
+    home: h.no, layout: said.get('Layout'), compartments_left_to_right: h.facts?.parts?.join(' + '), seat_size: said.get('Seat size'), colour: said.get('Colour'), fabric_code: h.facts?.fabricCode,
+    area: said.get('Home'), delivered: said.get('Delivered'), their_words: h.say,
+  };
+};
 const partArg = name('A part of the long page, by its name or its number in get_story');
 
 /* ── the tools ────────────────────────────────────────────────────────────── */
@@ -250,7 +262,7 @@ export const STORY_TOOLS: Tool[] = [
       search: z.string().trim().max(100).optional().describe('Part of a name or code'),
       category: z.enum(['Sofa', 'Mattress', 'Bedframe', 'Dining']).optional(),
       series: seriesArg.optional(),
-      story: z.enum(['No info yet', 'Draft', 'Ready for sales']).optional().describe('Only products whose story is at this stage'),
+      story: z.enum(STATES).optional().describe('Only products whose story is at this stage'),
     },
     run: async (k, a) => {
       const { products, series } = await catalogue(k);
@@ -273,7 +285,7 @@ export const STORY_TOOLS: Tool[] = [
   read({
     name: 'get_story', title: 'Read a product story', area: AREA, who: but('drafts, unfinished items and how the page is arranged', MARKETING), may: anyone,
     about: 'One product\'s specifications and story: every item with its heading, short text, read more text and photos, and the homes of customers. For Marketing also how the long page is arranged, and the item names to choose from.',
-    hint: 'pages: true gives the addresses too: the sales view, the full story where the PDF is downloaded, and the links customers have.',
+    hint: 'pages: true gives the addresses too: the sales view, the full story where the PDF is downloaded, and the links customers have. For a sofa like the one in a home, give price_check, change_cart or save_quote its compartments as the layout, its seat size and its fabric code as the colour; say so if one of them is not sold now.',
     args: {
       product: productArg, pages: z.boolean().optional().describe('true: the addresses of its pages and links too'),
       pictures: z.array(words(200)).min(1).max(4).optional().describe('Look at these photos too, by the names given here, e.g. "Material 1"'),
@@ -295,7 +307,7 @@ export const STORY_TOOLS: Tool[] = [
         // Only an Atelier design is shown at a price of its own.
         own_price: p.series === ATELIER && c?.price ? `RM ${c.price}` : '', customer_homes: c && visibleHomes(c).length,
         homes: c && (all ? c.homes : visibleHomes(c)).map((h) => filled({
-          home: h.no, area: h.area, layout: h.lay, their_words: h.say, customer_agreed: !all ? '' : h.ok ? `Yes${h.okBy ? `, says ${h.okBy}` : ''}` : 'No, so it is not shown',
+          ...readHome(h), used: !all ? '' : h.ok ? `Yes${h.okBy ? `, chosen by ${h.okBy}` : ''}` : 'No, so it is not shown',
         })),
         [all ? 'long_page' : 'also_on_the_long_page']: c && partsOf(c, all), opens_on: c ? called(c, coverOf(c)) : '',
         photos: shots.map((s) => filled({ name: s.names[0], also_called: s.names.slice(1).join(', '), kind: s.m.kind === 'video' ? `Video ${videoLength(s.m.dur)}`.trim() : 'Photo', link: `${k.site}${mediaPath(s.m)}` })),
@@ -420,7 +432,7 @@ export const STORY_TOOLS: Tool[] = [
       const lines = mustChange([...gone.map((x) => ({ what: `${itemName(x)}, taken out`, from: [x.h, x.t].map((t) => t.trim()).filter(Boolean).join(': ') || 'No words yet', to: '' })), { what: 'Order of the items', from: names(left), to: names(items) }]);
       return {
         title: `${gone.length ? 'Take items out of' : 'Change the order of the items in'} the story of ${p.name}`, lines,
-        note: isReady(c) && !items.some(isFilled) ? 'Nothing is left to show, so sales no longer see this story.' : seen(p, 'the change'), calls: [saving(p, { ...c, items })],
+        note: isReady(c) && !items.some(isFilled) ? (canOpen({ ...c, items }) ? 'No words are left. Sales and customers still see the homes of customers.' : 'Nothing is left to show, so sales no longer see this story.') : seen(p, 'the change'), calls: [saving(p, { ...c, items })],
       };
     },
   }),
@@ -502,7 +514,7 @@ export const STORY_TOOLS: Tool[] = [
   writes({
     name: 'edit_customer_homes', title: 'Edit the customers\' homes of a story', area: AREA, who: MARKETING, may: opensMarketing, removes: true,
     about: 'Adds, changes or removes the photos from customers\' homes at the end of a story, or switches that part on or off.',
-    hint: 'A home is shown only once its customer has agreed to public use. Ask the person whether they did; never assume it.',
+    hint: 'A home is shown only once its photo is used. That is for the person to say; never assume it.',
     args: {
       product: productArg, show_to_customers: z.boolean().optional().describe('The whole part on or off. Off keeps the photos'),
       add: z.array(z.object({ photo_file: name('The file_id of the photo, from upload_link', 60), ...homeWords }).strict()).min(1).max(10).optional(),
@@ -521,23 +533,23 @@ export const STORY_TOOLS: Tool[] = [
       for (const w of a.change ?? []) {
         const was = the(w.home);
         if (gone.includes(was)) throw new Refusal(`Home ${was.no} cannot be changed and removed at once.`);
-        const now = { ...was, area: w.area ?? was.area, lay: w.layout ?? was.lay, say: w.their_words ?? was.say, ok: w.customer_agreed ?? was.ok };
+        const now = { ...was, area: w.area ?? was.area, lay: w.layout ?? was.lay, say: w.their_words ?? was.say, ok: w.use ?? was.ok };
         const of = `Home ${was.no}`;
-        lines.push({ what: `${of}, area`, from: was.area, to: now.area }, { what: `${of}, layout`, from: was.lay, to: now.lay }, { what: `${of}, their words`, from: was.say, to: now.say }, { what: `${of}, the customer agreed to public use`, from: was.ok ? 'Yes' : 'No', to: now.ok ? 'Yes' : 'No' });
+        lines.push({ what: `${of}, area`, from: was.area, to: now.area }, { what: `${of}, layout`, from: was.lay, to: now.lay }, { what: `${of}, their words`, from: was.say, to: now.say }, { what: `${of}, used`, from: was.ok ? 'Yes' : 'No', to: now.ok ? 'Yes' : 'No' });
         homes = homes.map((h) => (h.id === was.id ? now : h));
       }
       for (const w of a.add ?? []) {
         if (!FILE.test(w.photo_file)) throw new Refusal('A home needs a new photo: send its file_id from upload_link.');
         const { m, said } = await shotAsked(k, c, w.photo_file, waiting);
         if (m?.kind !== 'image') throw new Refusal('A home is shown with a photo, not a video.');
-        const h: StoryHome = { id: crypto.randomUUID(), no: Math.max(0, ...[...c.homes, ...homes].map((x) => x.no)) + 1, photo: m, area: w.area ?? '', lay: w.layout ?? '', say: w.their_words ?? '', ok: w.customer_agreed === true, okBy: null, okAt: null };
-        lines.push({ what: `Home ${h.no}`, from: '', to: [said, sayHome(h), h.ok ? 'the customer agreed to public use' : 'the customer has not agreed yet'].filter(Boolean).join(', ') });
+        const h: StoryHome = { id: crypto.randomUUID(), no: Math.max(0, ...[...c.homes, ...homes].map((x) => x.no)) + 1, photo: m, area: w.area ?? '', lay: w.layout ?? '', say: w.their_words ?? '', ok: w.use === true, okBy: null, okAt: null };
+        lines.push({ what: `Home ${h.no}`, from: '', to: [said, sayHome(h), h.ok ? 'used' : 'not used yet'].filter(Boolean).join(', ') });
         homes = [...homes, h];
       }
-      const agreed = homes.some((h) => h.ok && !c.homes.find((x) => x.id === h.id)?.ok);
+      const chosen = homes.some((h) => h.ok && !c.homes.find((x) => x.id === h.id)?.ok);
       return {
         title: `Change the customers' homes in the story of ${p.name}`, lines: mustChange(lines),
-        note: [agreed ? 'Your name is kept with the customer\'s agreement.' : '', homes.some((h) => !h.ok) ? 'A home is not shown until its customer has agreed.' : '', seen(p, 'the change')].filter(Boolean).join(' '),
+        note: [chosen ? 'Your name is kept with the photos you use.' : '', homes.some((h) => !h.ok) ? 'A home is not shown until its photo is used.' : '', seen(p, 'the change')].filter(Boolean).join(' '),
         run: async (d) => { await d.send(saving(p, await settled(d, { ...c, homes, homesOn: a.show_to_customers ?? c.homesOn }, waiting))); },
       };
     },
@@ -613,13 +625,14 @@ export const STORY_TOOLS: Tool[] = [
     args: { product: productArg, publish: z.boolean().describe('true shows it to sales and customers. false makes it a draft') },
     plan: async (k, a) => {
       const { p, c } = await storyOf(k, a.product);
-      if (a.publish && !c.items.some(isFilled)) throw new Refusal(`There is nothing to show yet: no item of ${p.name} has a short text.`);
+      const homes = visibleHomes(c).length;
+      if (a.publish && !canOpen({ ...c, draft: false })) throw new Refusal(`There is nothing to show yet: no item of ${p.name} has a short text.`);
       const waiting = c.items.filter((x) => !isFilled(x)).map(itemName);
       const price = sayPrice(p, c);
       return {
         title: a.publish ? `Publish the story of ${p.name}` : `Make the story of ${p.name} a draft again`,
-        lines: mustChange([{ what: 'Story', from: storyState(p), to: a.publish ? 'Ready for sales' : 'Draft' }]),
-        note: a.publish ? [`Sales and customers see ${c.items.length - waiting.length} of its ${c.items.length} items${price ? `, priced ${price.startsWith('From') ? price.replace('From', 'from') : `at ${price}`}` : ''}.`, waiting.length ? `Not shown until they have a short text: ${waiting.join(', ')}.` : ''].filter(Boolean).join(' ')
+        lines: mustChange([{ what: 'Story', from: storyState(p), to: a.publish ? storyState({ ...p, story: { ...p.story!, content: { ...c, draft: false } } }) : 'Draft' }]),
+        note: a.publish ? [`Sales and customers see ${[c.items.length && `${c.items.length - waiting.length} of its ${c.items.length} items`, homes && `${homes} ${homes === 1 ? 'home' : 'homes'} of customers`].filter(Boolean).join(' and ')}${price ? `, priced ${price.startsWith('From') ? price.replace('From', 'from') : `at ${price}`}` : ''}.`, waiting.length ? `Not shown until they have a short text: ${waiting.join(', ')}.` : ''].filter(Boolean).join(' ')
           : 'Sales no longer see it, and its links do not open until it is published again.',
         calls: [saving(p, { ...c, draft: !a.publish })],
       };
@@ -650,7 +663,7 @@ export const STORY_TOOLS: Tool[] = [
     args: { product: productArg, show_price: z.boolean().optional().describe('false: the customer does not see the price') },
     plan: async (k, a) => {
       const p = pickProduct((await catalogue(k)).products, a.product);
-      if (!p.story || !isReady(p.story.content)) throw new Refusal(`${p.name} has no story to send yet.${p.story?.content.draft ? ' It is a draft: publish it first with publish_story.' : ''}`);
+      if (!p.story || !canOpen(p.story.content)) throw new Refusal(`${p.name} has no story to send yet.${p.story?.content.draft ? ' It is a draft: publish it first with publish_story.' : ''}`);
       const { id, content } = p.story;
       const price = sayPrice(p, content);
       const showPrice = !!price && a.show_price !== false;
