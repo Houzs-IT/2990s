@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import cases from './story-homes.cases.json';
-import { EVERY_HOME, coloursOf, forCustomers, homeCaption, homeRows, homesFor, shapesOf } from './story-homes';
+import { EVERY_HOME, colourName, coloursOf, forCustomers, homeCaption, homeRows, homesFor, shapesOf } from './story-homes';
 import { canOpen, emptyContent, isPhotosOnly, isReady, type StoryContent, type StoryHome } from './story-model';
 
 const homes = cases.homes.map((h, i): StoryHome => ({ no: i + 1, photo: { key: `product-stories/${h.id}.jpg`, kind: 'image' }, area: '', lay: '', say: '', ok: true, okBy: null, okAt: null, ...h }));
@@ -22,6 +22,19 @@ describe('the cases that Marketing View answers too', () => {
   it.each(Object.entries(cases.customers))('tells a customer no town and no month of home %s', (id, want) => {
     expect(homeRows(forCustomers(home(id)))).toEqual(want);
   });
+});
+
+it('calls a colour what its card in the showroom does, and keeps two apart that had one code after the other', () => {
+  expect([['BROWNIE-01', 'HOME-01 Cream'], ['EM-05', 'EM-05 Rosewood'], ['EM-05', 'Rosewood'], ['MONZA FL 113', 'FULL LEATHER 113'], ['BF-11', ''], ['', 'Sand']]
+    .map(([fabricCode, colour]) => colourName({ fabricCode, colour }))).toEqual(['HOME-01 Cream', 'EM-05 Rosewood', 'EM-05 Rosewood', 'FULL LEATHER 113', 'BF-11', 'Sand']);
+  // Brownie was numbered anew: 06 was Forest, and is Caramel.
+  const of = (id: string, fabricCode: string, colour: string): StoryHome => ({ ...home('a'), id, facts: { shape: 'L-shape', fabricCode, colour } });
+  const brown = [of('old', 'BROWNIE-06', 'HOME-06 Forest'), of('caramel', 'BROWNIE-06', 'HOME-05 Caramel'), of('new', 'BROWNIE-07', 'HOME-06 Forest')];
+  expect(coloursOf(brown).map((x) => [x.name, x.count])).toEqual([['HOME-06 Forest', 2], ['HOME-05 Caramel', 1]]);
+  expect(homesFor(brown, { shape: '', colour: 'home-06 forest' }).homes.map((h) => h.id)).toEqual(['old', 'new']);
+  // Nearest to Caramel where there is none: the same series, whatever its number is called.
+  const near = [of('rose', 'EM-05', 'EM-05 Rosewood'), of('forest', 'BROWNIE-07', 'HOME-06 Forest')];
+  expect(homesFor([...near, { ...brown[1]!, facts: { ...brown[1]!.facts, shape: 'Corner' } }], { shape: 'l-shape', colour: 'home-05 caramel' }).homes.map((h) => h.id)).toEqual(['forest', 'rose']);
 });
 
 it('leaves nothing to choose where every photo is of the same', () => {

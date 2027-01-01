@@ -764,6 +764,10 @@ from a link (`/story/:token`, no sign-in). Tables `product_stories`, `product_st
   there is none of both the shape stays, and the nearest colour is shown and named. Among equals the
   order is Marketing's, as Marketing View gives them: never sort them otherwise. Nobody is asked about
   consent here: Marketing uses a photo or does not.
+- 🔑 **A home's colour goes by its name, never by its code alone.** A series can be numbered anew: BROWNIE-06
+  was Forest, and is Caramel. Start from this layout takes the colour of that name in the series, or leaves
+  the fabric open. What a customer reads is the name on the showroom's card, "HOME-01 Cream" (owner
+  2026-12-03): a name with a number in it is shown as it came, BROWNIE-01 is the supplier's.
 - 🔑 **What a home says of its sofa (`facts`) may be missing, all or any of it, and one that cannot be
   read is left out by itself.** Read strictly, one wrong field emptied the whole story.
 - 🔑 **A link and a PDF are passed on: never which town a home is in, or when it was delivered.**

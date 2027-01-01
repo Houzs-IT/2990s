@@ -5,16 +5,20 @@
 import type { HomeFacts, StoryHome } from './story-model';
 
 const said = (s: string | undefined): string => s?.trim() ?? '';
-/** "EM-05 Rosewood": the code stands before the name, also where the name came without it, or two fabrics
- *  with a Sand could not be told apart. */
+/** "EM-05 Rosewood": the code stands before a name that came without a number, or two fabrics with a Sand
+ *  could not be told apart. A name that has a number is told as it came: the showroom's card says "HOME-01
+ *  Cream" (owner 2026-12-03), and BROWNIE-01 is only what the supplier calls it. */
 export function colourName(f: Pick<HomeFacts, 'fabricCode' | 'colour'>): string {
   const [code, name] = [said(f.fabricCode), said(f.colour)];
-  return !code || name.toLowerCase().startsWith(code.toLowerCase()) ? name : `${code} ${name}`.trim();
+  return !code || /\d/.test(name) ? name : `${code} ${name}`.trim();
 }
+/** "Rosewood", without the number before it. */
+export const colourWord = (name: string): string => name.replace(/^\S*\d\S*\s*/, '').trim();
 export const colourOf = (h: StoryHome): string => colourName(h.facts ?? {});
 
-/* Two photos are of one colour when its fabric code is the same, however the name was typed. */
-const colourId = (h: StoryHome): string => (said(h.facts?.fabricCode) || said(h.facts?.colour)).toLowerCase();
+/* Two photos are of one colour when its name is the same. Not when its code is: a series can be numbered
+   anew, and BROWNIE-06 was Forest before it was Caramel. */
+const colourId = (h: StoryHome): string => colourOf(h).toLowerCase();
 const shapeId = (h: StoryHome): string => said(h.facts?.shape).toLowerCase();
 
 /* ── what there is to choose ──────────────────────────────────────────────── */
@@ -43,10 +47,7 @@ export const EVERY_HOME: HomePick = { shape: '', colour: '' };
 /** "EM" of EM-05: the colours of one fabric series share it. */
 const fabricOf = (h: StoryHome): string => said(h.facts?.fabricCode).replace(/[\s-]*\d+[a-z]?$/i, '').toLowerCase();
 /** "rosewood" of EM-05 Rosewood. */
-function wordOf(h: StoryHome): string {
-  const [code, name] = [said(h.facts?.fabricCode).toLowerCase(), said(h.facts?.colour).toLowerCase()];
-  return (name.startsWith(code) ? name.slice(code.length) : name).trim();
-}
+const wordOf = (h: StoryHome): string => colourWord(said(h.facts?.colour)).toLowerCase();
 
 export interface HomesShown { homes: StoryHome[]; /** Said beside a photo that is not of what was asked for; '' beside one that is. */ note: (h: StoryHome) => string }
 /** The photos of that shape and colour. Where there is none of both the shape is kept, and the nearest
