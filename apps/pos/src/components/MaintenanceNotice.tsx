@@ -9,7 +9,7 @@ import styles from './MaintenanceNotice.module.css';
 const time = (ms: number) =>
   new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kuala_Lumpur' }).format(ms);
 
-function Cover({ note, endsAt, late }: { note: string[]; endsAt: number | null; late: boolean }) {
+function Cover({ note, endsAt, late, signedIn }: { note: string[]; endsAt: number | null; late: boolean; signedIn: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -44,8 +44,10 @@ function Cover({ note, endsAt, late }: { note: string[]; endsAt: number | null; 
         ) : (
           <p>Expected to reopen around {time(endsAt)}.<span lang="zh">预计 {time(endsAt)} 左右重新开放。</span></p>
         ))}
-        <p className={styles.keep}>What you typed is still here. Please do not close this page.
-          <span lang="zh">你打的内容还在，请不要关闭这个页面。</span></p>
+        {signedIn && (
+          <p className={styles.keep}>What you typed is still here. Please do not close this page.
+            <span lang="zh">你打的内容还在，请不要关闭这个页面。</span></p>
+        )}
       </div>
     </dialog>
   );
@@ -59,7 +61,7 @@ export function MaintenanceNotice() {
   if (!status || status.state === 'open' || pathname.startsWith('/story/')) return null;
   if (covered) {
     const endsAt = status.expectedEndAt;
-    return <Cover note={status.note} endsAt={endsAt} late={endsAt !== null && now + status.clockAhead > endsAt} />;
+    return <Cover note={status.note} endsAt={endsAt} late={endsAt !== null && now + status.clockAhead > endsAt} signedIn={pathname !== '/login'} />;
   }
   if (status.startsAt === null) return null;
   const closes = time(status.startsAt);

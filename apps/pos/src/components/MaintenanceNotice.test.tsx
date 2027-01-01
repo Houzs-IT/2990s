@@ -94,6 +94,18 @@ describe('the tablet while the Houzs ERP is under maintenance', () => {
     expect(covered()).toBe(true);
   });
 
+  it('says that typing is kept, but not on the sign-in page', async () => {
+    answer = closing(T0 - MIN, 'closed');
+    open();
+    await pass(1_000);
+    expect(screen.getByText(/What you typed is still here/)).toBeInTheDocument();
+    cleanup();
+    open('/login');
+    await pass(1_000);
+    expect(covered()).toBe(true);
+    expect(screen.queryByText(/What you typed is still here/)).toBeNull();
+  });
+
   it('leaves a customer\'s story link alone', async () => {
     answer = closing(T0 - MIN, 'closed');
     open('/story/abc');

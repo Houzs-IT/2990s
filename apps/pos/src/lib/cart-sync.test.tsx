@@ -150,6 +150,17 @@ describe('the ERP opens again after maintenance', () => {
     await waitFor(() => expect(keys(useCart.getState().lines)).toEqual(['sofa']));
   });
 
+  it('keeps a cart begun here after the load failed', async () => {
+    api.mockImplementationOnce(async () => new Response('{}', { status: 500 }));
+    await open(false);
+    add('pillow');
+
+    act(openedAgain);
+    await Promise.resolve();
+
+    expect(keys(useCart.getState().lines)).toEqual(['pillow']);
+  });
+
   it('keeps a loaded cart as it is here', async () => {
     await open();
     add('pillow');

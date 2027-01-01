@@ -57,10 +57,15 @@ export function useCartSync(userId: string | null): void {
 
   // A cart that could not be loaded while the ERP was closed is loaded when it opens.
   const opens = useHouzsOpens();
+  const opensRef = useRef(opens);
 
   // Hydrate on login / staff switch.
   useEffect(() => {
-    if (userId && hydratedUserRef.current === userId) return;
+    // The ERP opened again, same person: a loaded cart stays, and so does one begun
+    // here after the load failed.
+    const samePerson = opensRef.current !== opens;
+    opensRef.current = opens;
+    if (samePerson && userId && (hydratedUserRef.current === userId || useCart.getState().lines.length > 0)) return;
     hydratedUserRef.current = null;       // block write-back until GET returns
     useCart.getState().clear();           // never show the previous person's cart
 
