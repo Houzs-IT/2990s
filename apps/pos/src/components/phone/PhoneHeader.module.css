@@ -1,6 +1,6 @@
 .header {
   position: sticky;
-  top: 0;
+  top: var(--top-line);
   z-index: 30;
   padding-top: var(--edge-top);
   border-bottom: 1px solid var(--line);
