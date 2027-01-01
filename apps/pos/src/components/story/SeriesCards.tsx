@@ -1,6 +1,7 @@
 // 2990's Collection, above the Product story list (owner 2026-12-25): the four
 // series, each in its own story's colours. A card opens what is written about
-// the series: its name, description, tone and features.
+// the series: its name, description, tone and features. Once Marketing View writes
+// them (`onlyRead`), a card only says it.
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Pencil } from 'lucide-react';
@@ -9,7 +10,7 @@ import { field, heading, label, line, quiet } from './editor-parts';
 import { LOOK, SANS, SERIES, SERIF, type Series, type SeriesInfo } from './story-model';
 import css from './story.module.css';
 
-export const SeriesCards = ({ list, count, toast }: { list: SeriesInfo[]; count: (s: Series) => number; toast: (t: string) => void }) => {
+export const SeriesCards = ({ list, count, toast, onlyRead = false }: { list: SeriesInfo[]; count: (s: Series) => number; toast: (t: string) => void; onlyRead?: boolean }) => {
   const [open, setOpen] = useState<SeriesInfo | null>(null);
   const from = useRef<HTMLButtonElement | null>(null);
   const close = () => { setOpen(null); from.current?.focus(); };
@@ -20,18 +21,21 @@ export const SeriesCards = ({ list, count, toast }: { list: SeriesInfo[]; count:
         {SERIES.flatMap((n) => list.find((x) => x.series === n) ?? []).map((x) => {
           const k = LOOK[x.series];
           const n = count(x.series);
-          return (
-            <button key={x.series} type="button" className={css.seriesCard} aria-label={`Edit ${x.name}`} onClick={(e) => { from.current = e.currentTarget; setOpen(x); }}
-              style={x.series ? { background: k.bg, color: k.fg, borderColor: k.line } : { background: 'transparent', color: '#221F20', borderColor: '#CFC4AE' }}>
+          const style = x.series ? { background: k.bg, color: k.fg, borderColor: k.line } : { background: 'transparent', color: '#221F20', borderColor: '#CFC4AE' };
+          const card = (
+            <>
               <span style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10 }}>
                 <span style={{ minWidth: 0, overflowWrap: 'anywhere', fontFamily: SERIF, fontSize: 18, lineHeight: 1.3, color: x.series ? k.series : 'inherit' }}>{x.name}</span>
-                <Pencil size={16} strokeWidth={1.75} aria-hidden="true" style={{ flex: 'none' }} />
+                {!onlyRead && <Pencil size={16} strokeWidth={1.75} aria-hidden="true" style={{ flex: 'none' }} />}
               </span>
               <span style={{ fontSize: 14, fontWeight: 600 }}>{n} {n === 1 ? 'product' : 'products'}</span>
               <span className={css.twoLines} style={{ fontSize: 14, lineHeight: 1.45, color: x.series ? k.soft : '#5C5455' }}>
                 {x.description.trim() || (x.series ? 'No description yet' : 'Products that are not in a series')}
               </span>
-            </button>
+            </>
+          );
+          return onlyRead ? <div key={x.series} className={css.seriesCard} style={{ ...style, cursor: 'default' }}>{card}</div> : (
+            <button key={x.series} type="button" className={css.seriesCard} aria-label={`Edit ${x.name}`} onClick={(e) => { from.current = e.currentTarget; setOpen(x); }} style={style}>{card}</button>
           );
         })}
       </div>

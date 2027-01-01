@@ -122,6 +122,7 @@ import { modularChipPools, seedModularOptions } from '../lib/products/modular-op
 import { renameOption, renamesIn, savesOfDraft } from '../lib/products/option-list-changes';
 import { useListVersions } from '../lib/products/useListVersions';
 import { serverWords } from '../lib/server-words';
+import { AtelierPrices } from '../components/products/AtelierPrices';
 import { DrawerShell } from '../components/products/DrawerShell';
 import { ImportPrices } from '../components/products/ImportPrices';
 import { ModularBulkDrawer, ModularCategoryMenu } from '../components/products/ModularBulkDrawer';
@@ -148,6 +149,7 @@ import { RuleTargetPicker, finalizeRuleTargets } from '../components/products/Ru
 import { ProductPhoto } from '../components/ProductPhoto';
 import { ACCESSORY_COMBO_TARGET_NOTICE, hasUnsupportedComboTargets } from '../lib/sofa-combo-rule-support';
 import { useSofaCombos } from '../lib/products/sofa-combos-queries';
+import { useStories } from '../lib/product-story-api';
 import { lazyScreen } from '../lib/lazy-page';
 import { formatSizeRich, formatSizeRichWithCfg, resolveSizeInfo } from '../lib/products/size-info';
 import { compareProductCategories, isSingleSkuCategory, productCategoryChips, productCategoryLabel } from '../lib/products/product-categories';
@@ -1935,6 +1937,9 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   const [newSkuOpen, setNewSkuOpen] = useState(false);
   const [suppliersRow, setSuppliersRow] = useState<MfgProductRow | null>(null);
   const [importing, setImporting] = useState<'open' | 'saving' | null>(null);
+  // Typed here once the stories are written in Marketing View; until then, in the story itself.
+  const atelierHere = useStories(canEdit).data?.fromMarketing === true;
+  const [atelier, setAtelier] = useState(false);
   // PR #73 — "+ New SKU" now opens the Model creation dialog (with the
   // active category filter pre-filled). The legacy single-SKU drawer
   // stays around in `newSkuOpen` for the ACCESSORY / SERVICE fall-back
@@ -2084,6 +2089,7 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
               <span>Import prices</span>
             </Button>
           )}
+          {canEdit && atelierHere && <Button variant="ghost" size="md" onClick={() => setAtelier(true)}>Atelier prices</Button>}
           {canAdd && (
             <Button variant="ghost" size="md" onClick={() => setNewModelOpen(true)}>
               <Plus {...ICON_PROPS} />
@@ -2298,6 +2304,7 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
           <ImportPrices products={everything} onBusy={(busy) => setImporting(busy ? 'saving' : 'open')} />
         </DrawerShell>
       )}
+      {atelier && <DrawerShell title="Atelier prices" onClose={() => setAtelier(false)}><AtelierPrices /></DrawerShell>}
     </>
   );
 };

@@ -6,13 +6,13 @@
 // ----------------------------------------------------------------------------
 
 import {
-  ATELIER_FROM, STARTING_LISTS, arrange, categoryPlural, coverOf, homeCaption, isFilled, isReady, pageSections, picsOf, positionNames, priceOf, videoLength, visibleHomes,
-  type SectionLayout, type Series, type StoryContent, type StoryHome, type StoryItem, type StoryMedia, type StorySection, type SuggestionGroup,
+  ATELIER_FROM, STARTING_LISTS, WRITTEN_ELSEWHERE, arrange, categoryPlural, coverOf, emptyContent, homeCaption, isFilled, isReady, pageSections, picsOf, positionNames, priceOf, videoLength, visibleHomes,
+  type SectionLayout, type Series, type StoryContent, type StoryHome, type StoryItem, type SpecLine, type StoryMedia, type StorySection, type SuggestionGroup,
 } from '@2990s/shared/pos/story-model';
 import { z } from 'zod';
 import { contentSchema } from '../../routes/product-stories';
 import {
-  EVERYONE, MARKETING, Refusal, WithPictures, anyone, but, change, changed, dayOf, filled, mustChange, myr, name, onOff, opensMarketing, pick, read, same, words,
+  EVERYONE, MAINTAIN, MARKETING, Refusal, WithPictures, anyone, but, change, changed, dayOf, filled, mustChange, myr, name, onOff, opensMaintain, opensMarketing, pick, read, same, words,
   type Call, type Doing, type Kit, type Line, type SentFile, type Tool,
 } from './kit';
 
@@ -20,14 +20,27 @@ import {
 const CATEGORY: Record<string, string> = { SOFA: 'Sofa', MATTRESS: 'Mattress', BEDFRAME: 'Bedframe', DINING: 'Dining' };
 interface Story { id: string; modelId: string; modelName: string; category: string; content: StoryContent; updatedAt: string; updatedByName: string | null }
 interface SeriesInfo { series: number; name: string; description: string; tone: string; features: string; updatedAt: string; updatedByName: string | null }
-interface Product { id: string; code: string; name: string; category: string; onPos: boolean; series: Series; story: Story | null }
-interface State { stories: Story[]; series: SeriesInfo[]; seriesOf: Record<string, number>; lists: Record<string, SuggestionGroup[]> }
+interface Product { id: string; code: string; name: string; category: string; onPos: boolean; series: Series; spec: SpecLine[]; story: Story | null }
+interface State {
+  stories: Story[]; series: SeriesInfo[]; seriesOf: Record<string, number>; lists: Record<string, SuggestionGroup[]>;
+  /** Out of Marketing View. `prices`: Atelier's own, which stay the POS's. */
+  specs: Record<string, SpecLine[]>; prices: Record<string, number>; fromMarketing: boolean;
+}
 const stateOf = (k: Kit): Promise<State> => k.get<State>('/product-stories');
+
+/** A change to what is written of the products. Once Marketing View writes that, no tool does. */
+const writes: typeof change = (t) => change({
+  ...t,
+  plan: async (k, a) => {
+    if ((await stateOf(k)).fromMarketing) throw new Refusal(`${WRITTEN_ELSEWHERE} It reaches the POS within two minutes of being published there.`);
+    return t.plan(k, a);
+  },
+});
 
 /** The products, the series and the stories, as far as the POS shows them to this person.
  *  What is not finished is Marketing's alone: a product not switched on in the POS, a draft,
  *  an item without its text, and what is written about a series. */
-async function catalogue(k: Kit): Promise<{ products: Product[]; series: SeriesInfo[] }> {
+async function catalogue(k: Kit): Promise<{ products: Product[]; series: SeriesInfo[]; prices: Record<string, number>; fromMarketing: boolean }> {
   const [dir, s] = await Promise.all([k.sb.from('product_directory').select('model_id, code, name, category, active, on_pos, read_at'), stateOf(k)]);
   if (dir.error) throw new Refusal('The product list could not be read. Please try again.');
   if (!dir.data?.length) throw new Refusal('The product list has not been read from Houzs yet. Open the Catalog in the POS once, then ask again.');
@@ -39,7 +52,7 @@ async function catalogue(k: Kit): Promise<{ products: Product[]; series: SeriesI
     .map((x) => ({ ...x, ...unsigned, content: { ...x.content, items: x.content.items.filter(isFilled) } }));
   const stories = new Map(readable.map((x) => [x.modelId, x]));
   const product = (id: string, code: string, called: string, category: string, onPos: boolean): Product =>
-    ({ id, code, name: called, category, onPos, series: (s.seriesOf[id] ?? 0) as Series, story: stories.get(id) ?? null });
+    ({ id, code, name: called, category, onPos, series: (s.seriesOf[id] ?? 0) as Series, spec: s.specs[id] ?? [], story: stories.get(id) ?? null });
   const live = rows.filter((r) => r.read_at === newest && r.active && (all || r.on_pos) && CATEGORY[r.category])
     .map((r) => product(r.model_id, r.code, r.name, CATEGORY[r.category]!, r.on_pos));
   const ids = new Set(live.map((p) => p.id));
@@ -48,6 +61,7 @@ async function catalogue(k: Kit): Promise<{ products: Product[]; series: SeriesI
   return {
     products: [...live, ...kept].sort((a, b) => a.name.localeCompare(b.name)),
     series: all ? s.series : s.series.map((x) => ({ ...x, ...unsigned, description: '', tone: '', features: '' })),
+    prices: s.prices, fromMarketing: s.fromMarketing,
   };
 }
 const pickProduct = (list: Product[], asked: string): Product => pick(list, asked, (p) => [p.name, p.code, p.id], 'product');
@@ -258,7 +272,7 @@ export const STORY_TOOLS: Tool[] = [
   }),
   read({
     name: 'get_story', title: 'Read a product story', area: AREA, who: but('drafts, unfinished items and how the page is arranged', MARKETING), may: anyone,
-    about: 'One product\'s story: every item with its heading, short text, read more text and photos, and the homes of customers. For Marketing also how the long page is arranged, and the item names to choose from.',
+    about: 'One product\'s specifications and story: every item with its heading, short text, read more text and photos, and the homes of customers. For Marketing also how the long page is arranged, and the item names to choose from.',
     hint: 'pages: true gives the addresses too: the sales view, the full story where the PDF is downloaded, and the links customers have.',
     args: {
       product: productArg, pages: z.boolean().optional().describe('true: the addresses of its pages and links too'),
@@ -273,6 +287,7 @@ export const STORY_TOOLS: Tool[] = [
       const button = (label: string, n: number, m: StoryMedia | null): string => `${label.trim() || `Button ${n}`}: ${c && m ? called(c, m) : 'no photo yet'}`;
       const found = filled({
         product: p.name, category: p.category, series: nameOf(series, p.series), story: storyState(p),
+        specifications: p.spec.map((x) => `${x.name}: ${x.text}`),
         items: c?.items.map((i) => filled({
           item_name: i.name, heading: i.h, short_text: i.t, read_more_text: i.f, has_photo: !!(i.m ?? i.p1), shows: i.two ? '' : called(c, i.m),
           first_button: i.two ? button(i.b1, 1, i.p1) : '', second_button: i.two ? button(i.b2, 2, i.m) : '',
@@ -295,7 +310,7 @@ export const STORY_TOOLS: Tool[] = [
       return new WithPictures({ ...found, pictures_in_this_order: asked.map((s) => s.names[0]) }, got.map((f, i) => ({ ...f, name: asked[i]!.names[0]! })));
     },
   }),
-  change({
+  writes({
     name: 'set_series', title: 'Put products in a series', area: AREA, who: MARKETING, may: opensMarketing,
     about: 'Moves one or more products into Signature, Beyond, Atelier or Non-series.',
     args: { products: z.array(productArg).min(1).max(30).describe('Up to 30 products'), series: seriesArg },
@@ -312,7 +327,7 @@ export const STORY_TOOLS: Tool[] = [
       };
     },
   }),
-  change({
+  writes({
     name: 'edit_series', title: 'Change what a series says', area: AREA, who: MARKETING, may: opensMarketing,
     about: 'Rewrites a series\'s name, description, tone or features.',
     hint: `Send only what should change. A new name shows on the Catalog badge and every story in the series. ${VOICE}`,
@@ -330,7 +345,7 @@ export const STORY_TOOLS: Tool[] = [
       return { title: `Change what ${s.name} says`, lines, calls: [{ method: 'PUT', path: `/product-stories/series/${s.series}`, body: { ...next, baseUpdatedAt: s.updatedAt } }] };
     },
   }),
-  change({
+  writes({
     name: 'write_story', title: 'Write a product story', area: AREA, who: MARKETING, may: opensMarketing,
     about: 'Writes or rewrites the words of a product\'s story, renames its items, or sets the price of an Atelier design. A new story is saved as a draft.',
     hint: `Read get_story first. An item with the same name is rewritten, a new name is added, and the rest stay. Send only the texts that change. For photos use set_story_photos; to show it to sales, publish_story. Never invent a material, size, warranty or price: ask. ${VOICE}`,
@@ -388,7 +403,7 @@ export const STORY_TOOLS: Tool[] = [
       };
     },
   }),
-  change({
+  writes({
     name: 'arrange_story_items', title: 'Move or remove story items', area: AREA, who: MARKETING, may: opensMarketing, removes: true,
     about: 'Puts the items of a product\'s story in another order, or takes items out with their words.',
     args: {
@@ -409,7 +424,7 @@ export const STORY_TOOLS: Tool[] = [
       };
     },
   }),
-  change({
+  writes({
     name: 'set_story_photos', title: 'Set the photos of a story', area: AREA, who: MARKETING, may: opensMarketing, removes: true,
     about: 'Puts photos or videos on an item of a story, gives it two buttons that switch between two, deletes its photos, or sets the photo the story opens on.',
     hint: 'For a new photo or video use upload_link first. get_story names the ones there are, and shows them with pictures.',
@@ -484,7 +499,7 @@ export const STORY_TOOLS: Tool[] = [
       return { title: `Change the photos of ${item ? `${itemName(pickItem(c, item))} in ` : ''}the story of ${p.name}`, lines: mustChange(lines), note: seen(p, 'the change'), run: async (d) => { await d.send(saving(p, await settled(d, next, waiting))); } };
     },
   }),
-  change({
+  writes({
     name: 'edit_customer_homes', title: 'Edit the customers\' homes of a story', area: AREA, who: MARKETING, may: opensMarketing, removes: true,
     about: 'Adds, changes or removes the photos from customers\' homes at the end of a story, or switches that part on or off.',
     hint: 'A home is shown only once its customer has agreed to public use. Ask the person whether they did; never assume it.',
@@ -527,7 +542,7 @@ export const STORY_TOOLS: Tool[] = [
       };
     },
   }),
-  change({
+  writes({
     name: 'arrange_long_page', title: 'Arrange the long page of a story', area: AREA, who: MARKETING, may: opensMarketing, removes: true,
     about: 'Changes how the full story is laid out: the order of its parts, where each picture sits, a tinted background, hiding a part, or texts and pictures added between the items.',
     hint: 'get_story lists the parts. The words and photos of an item itself are changed with write_story and set_story_photos.',
@@ -592,7 +607,7 @@ export const STORY_TOOLS: Tool[] = [
       return { title, lines: mustChange(lines), note: seen(p, 'the change'), run: async (d) => { await d.send(saving(p, await settled(d, { ...c, sections }, waiting))); } };
     },
   }),
-  change({
+  writes({
     name: 'publish_story', title: 'Publish a story, or make it a draft', area: AREA, who: MARKETING, may: opensMarketing,
     about: 'Shows a product\'s story to sales and customers, or makes it a draft again that only Marketing sees.',
     args: { product: productArg, publish: z.boolean().describe('true shows it to sales and customers. false makes it a draft') },
@@ -607,6 +622,24 @@ export const STORY_TOOLS: Tool[] = [
         note: a.publish ? [`Sales and customers see ${c.items.length - waiting.length} of its ${c.items.length} items${price ? `, priced ${price.startsWith('From') ? price.replace('From', 'from') : `at ${price}`}` : ''}.`, waiting.length ? `Not shown until they have a short text: ${waiting.join(', ')}.` : ''].filter(Boolean).join(' ')
           : 'Sales no longer see it, and its links do not open until it is published again.',
         calls: [saving(p, { ...c, draft: !a.publish })],
+      };
+    },
+  }),
+  change({
+    name: 'set_story_price', title: 'Set the price of an Atelier design', area: AREA, who: MAINTAIN, may: opensMaintain,
+    about: 'Sets the price that the story of an Atelier design shows, once stories are written in Marketing View. Orders go by the price list, which stays as it is.',
+    args: { product: productArg, price_rm: z.number().int().min(0).max(9_999_999).describe('RM 4,990 or more. 0 takes it off, so it reads "From RM 4,990"') },
+    plan: async (k, a) => {
+      const { products, series, prices, fromMarketing } = await catalogue(k);
+      const p = pickProduct(products, a.product);
+      if (!fromMarketing) throw new Refusal('This price is still written in the story itself. Use write_story.');
+      if (p.series !== ATELIER) throw new Refusal(`${p.name} is in ${nameOf(series, p.series)}. Only an Atelier design has a price of its own.`);
+      if (a.price_rm && a.price_rm < ATELIER_FROM) throw new Refusal(`The price starts from ${myr(ATELIER_FROM)}.`);
+      const at = (price: number | null): string => sayPrice(p, { ...emptyContent(), price });
+      return {
+        title: `Set the price of ${p.name}`, lines: mustChange([{ what: 'Price', from: at(prices[p.id] ?? null), to: at(a.price_rm || null) }]),
+        note: p.story ? 'Its story and its links show it at once.' : undefined,
+        calls: [{ method: 'PUT', path: `/product-stories/models/${encodeURIComponent(p.id)}/price`, body: { modelName: p.name, price: a.price_rm || null } }],
       };
     },
   }),
@@ -647,7 +680,7 @@ export const STORY_TOOLS: Tool[] = [
       };
     },
   }),
-  change({
+  writes({
     name: 'edit_story_item_names', title: 'Edit the item names to choose from', area: AREA, who: MARKETING, may: opensMarketing,
     about: 'Changes the list of item names offered when a story is written, for all products of one category.',
     hint: 'Send the whole new list. get_story of any product in the category shows the one there is.',
@@ -668,7 +701,7 @@ export const STORY_TOOLS: Tool[] = [
       };
     },
   }),
-  change({
+  writes({
     name: 'delete_story', title: 'Delete a product story', area: AREA, who: MARKETING, may: opensMarketing, removes: true,
     about: 'Takes a product\'s whole story away. To hide it for now, make it a draft with publish_story.',
     args: { product: productArg },

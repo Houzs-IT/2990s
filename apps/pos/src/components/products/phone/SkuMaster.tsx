@@ -10,6 +10,7 @@ import { seatSizesOf } from '../../../lib/products/seat-sizes';
 import { pricedElsewhere } from '../../../lib/products/service-prices';
 import { moduleCodeOf } from '../../../lib/products/sku-prices';
 import { sofaModuleCharges } from '../../../lib/products/sofa-tier-charges';
+import { useStories } from '../../../lib/product-story-api';
 import { useAllAddons } from '../../../lib/queries';
 import { serverWords } from '../../../lib/server-words';
 import { hasLevels } from '../../../lib/sofa-price-tiers';
@@ -18,6 +19,7 @@ import { MessageProvider, useMessage } from '../../phone/Message';
 import { PhoneHeader } from '../../phone/PhoneHeader';
 import { ListTitle } from '../../phone/RowList';
 import { Window } from '../../phone/Window';
+import { AtelierPrices } from '../AtelierPrices';
 import { ImportPrices } from '../ImportPrices';
 import { writeRm, writeSen } from './BigPrice';
 import { ListHead, ListNote, MenuNote, MenuRow, Page, ProductLine, ViewOnly, productAddress, useBack, useListFilter, type FilterChip, type PhonePageProps } from './parts';
@@ -45,7 +47,9 @@ function SkuList({ readonly }: PhonePageProps) {
   const addons = useAllAddons().data;
   const sizes = useSizeWords();
   const saver = useSaver();
-  const [more, setMore] = useState<'menu' | 'import' | 'saving' | null>(null);
+  const [more, setMore] = useState<'menu' | 'import' | 'saving' | 'atelier' | null>(null);
+  // Typed here once the stories are written in Marketing View; until then, in the story itself.
+  const atelierHere = useStories(!readonly).data?.fromMarketing === true;
   const [asking, setAsking] = useState<string | null>(null);
 
   // A Model whose SKUs were never made has no price to show.
@@ -127,7 +131,8 @@ function SkuList({ readonly }: PhonePageProps) {
               </section>
             )) : shown.map(productLine)}
       </Page>
-      {more === 'menu' && <MoreWindow products={list ?? []} onImport={readonly || !products ? undefined : () => setMore('import')} onClose={() => setMore(null)} />}
+      {more === 'menu' && <MoreWindow products={list ?? []} onImport={readonly || !products ? undefined : () => setMore('import')} onAtelier={atelierHere ? () => setMore('atelier') : undefined} onClose={() => setMore(null)} />}
+      {more === 'atelier' && <Window title="Atelier prices" sub="SKU Master" onClose={() => setMore(null)}><AtelierPrices /></Window>}
       {(more === 'import' || more === 'saving') && (
         <Window title="Import prices" sub="SKU Master" onClose={() => { if (more !== 'saving') setMore(null); }}>
           <ImportPrices phone products={products!} onBusy={(busy) => setMore(busy ? 'saving' : 'import')} />
@@ -148,7 +153,7 @@ function SkuList({ readonly }: PhonePageProps) {
   );
 }
 
-function MoreWindow({ products, onImport, onClose }: { products: readonly Product[]; /** Left out for someone who may only look. */ onImport?: () => void; onClose: () => void }) {
+function MoreWindow({ products, onImport, onAtelier, onClose }: { products: readonly Product[]; /** Left out for someone who may only look. */ onImport?: () => void; onAtelier?: () => void; onClose: () => void }) {
   const say = useMessage();
   const give = async () => {
     const file = skusCsvFile(products);
@@ -168,6 +173,7 @@ function MoreWindow({ products, onImport, onClose }: { products: readonly Produc
     <Window title="More" sub="SKU Master" onClose={onClose}>
       <MenuRow onClick={() => void give()}>Export the price list (CSV)</MenuRow>
       {onImport && <MenuRow onClick={onImport}>Import prices (CSV)</MenuRow>}
+      {onAtelier && <MenuRow onClick={onAtelier}>Atelier prices</MenuRow>}
       <MenuNote title="Only on the computer">
         Deleting, suppliers, unit (m³), branding, code and name. New SKUs are in Houzs ERP.
       </MenuNote>

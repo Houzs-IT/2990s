@@ -7,7 +7,7 @@ import { bearerToken } from './apiClient';
 import { withLastAnswer } from './last-answer';
 import { refusalMessage } from './marketing-api';
 import { storySeries } from '../components/story/story-model';
-import type { Series, SeriesInfo, StoryContent, StoryMedia, StoryView, SuggestionGroup } from '../components/story/story-model';
+import type { Series, SeriesInfo, SpecLine, StoryContent, StoryMedia, StoryView, SuggestionGroup } from '../components/story/story-model';
 
 const API_URL = import.meta.env.VITE_API_URL as string | undefined;
 const BASE = `${API_URL ?? ''}/product-stories`;
@@ -22,6 +22,13 @@ export interface StoriesState {
   series: SeriesInfo[];
   /** Which series a product is in, by Model id, story or no story. Absent = Non-series. */
   seriesOf: Record<string, Series>;
+  /* Absent in an answer from before migration 0241. */
+  /** What each product is made of, by Model id. */
+  specs?: Record<string, SpecLine[]>;
+  /** What an Atelier design is shown at, by Model id. */
+  prices?: Record<string, number>;
+  /** All of it is written in Marketing View: here it is only read. */
+  fromMarketing?: boolean;
 }
 /** `series` is sent only when this writer changed it: someone may have set the
  *  product's series from the list while the story was open. */
@@ -101,6 +108,25 @@ export const useSetSeries = () => {
   });
 };
 
+/** What an Atelier design is shown at, once its story is written in Marketing View. null: back to "From RM 4,990". */
+export const useSaveAtelierPrice = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ modelId, ...v }: { modelId: string; modelName: string; price: number | null }) =>
+      call(`/models/${encodeURIComponent(modelId)}/price`, { method: 'PUT', body: JSON.stringify(v) }),
+    onSuccess: (_r, v) => {
+      qc.setQueryData<StoriesState>(KEY, (o) => {
+        if (!o) return o;
+        const { [v.modelId]: _was, ...prices } = o.prices ?? {};
+        return {
+          ...o, prices: v.price === null ? prices : { ...prices, [v.modelId]: v.price },
+          stories: o.stories.map((x) => (x.modelId === v.modelId ? { ...x, content: { ...x.content, price: v.price } } : x)),
+        };
+      });
+    },
+  });
+};
+
 /** Save what is written about a series. */
 export const useSaveSeries = () => {
   const qc = useQueryClient();
@@ -135,7 +161,7 @@ export const usePublicStory = (token: string | undefined) => useQuery({
     const res = await fetch(`${BASE}/public/${encodeURIComponent(token!)}`, { cache: 'no-store' });
     if (!res.ok) return refuse(res);
     const { story } = (await res.json()) as { story: StoryView };
-    return { ...story, seriesName: storySeries(story.series, story.seriesName), content: { ...story.content, photos: [] } };
+    return { ...story, spec: story.spec ?? [], seriesName: storySeries(story.series, story.seriesName), content: { ...story.content, photos: [] } };
   },
 });
 

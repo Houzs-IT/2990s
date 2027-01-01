@@ -233,6 +233,35 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
   };
   for (const x of sections) await block(x);
 
+  /* Specifications, ruled, as many to a page as fit. */
+  if (view.spec.length) {
+    const nameW = (W - PAD * 2 - 16) * 0.38;
+    const nameIs: Style = { font: `500 17px ${SANS}`, color: k.fg, lead: 1.5, size: 17 };
+    const textIs: Style = { font: `400 17px ${SANS}`, color: k.soft, lead: 1.5, size: 17 };
+    const top = 88 + 42 * 1.2 + 32;
+    const all = view.spec.map((x) => {
+      const [name, text] = [lines(x.name, nameIs, nameW), lines(x.text, textIs, W - PAD * 2 - 16 - nameW)];
+      return { name, text, h: Math.max(tall(name.length, nameIs), tall(text.length, textIs)) + 32 };
+    });
+    for (let i = 0; i < all.length;) {
+      const start = i ? 88 : top;
+      const some = [all[i++]!];
+      let high = some[0]!.h;
+      while (i < all.length && start + high + all[i]!.h + 88 <= MAX_H) { high += all[i]!.h; some.push(all[i++]!); }
+      page(start + high + 88, k.pageBg, (g) => {
+        if (some[0] === all[0]) write(g, ['Specifications'], { ...h2, font: `${k.weight} 42px ${SERIF}`, size: 42 }, PAD, 88);
+        let y = start;
+        for (const x of some) {
+          g.fillStyle = k.line;
+          g.fillRect(PAD, y, W - PAD * 2, 1);
+          write(g, x.name, nameIs, PAD, y + 16);
+          write(g, x.text, textIs, PAD + nameW + 16, y + 16);
+          y += x.h;
+        }
+      });
+    }
+  }
+
   /* In real homes, two rows of three to a page. */
   const gap = 28;
   const cell = (W - PAD * 2 - gap * 2) / 3;

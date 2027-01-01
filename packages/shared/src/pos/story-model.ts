@@ -34,7 +34,11 @@ export interface StoryContent {
 export type Series = 0 | 1 | 2 | 3;
 /** What the customer screens draw. `price` null = not shown, `priceFrom` = where it
  *  starts; `seriesName` as it reads beside the logo, '' = none. */
-export interface StoryView { modelName: string; category: string; series: Series; seriesName: string; price: number | null; priceFrom: boolean; content: StoryContent }
+export interface StoryView { modelName: string; category: string; series: Series; seriesName: string; price: number | null; priceFrom: boolean; spec: SpecLine[]; content: StoryContent }
+/** One line of a product's specifications. They are written in Marketing View. */
+export interface SpecLine { name: string; text: string }
+/** To whoever still writes a story, a series or an item's name here: the database's own words (migration 0241). */
+export const WRITTEN_ELSEWHERE = 'Written in Marketing View now.';
 
 export const emptyContent = (): StoryContent => ({ draft: false, price: null, photos: [], hero: null, items: [], sections: null, homesOn: true, homes: [] });
 

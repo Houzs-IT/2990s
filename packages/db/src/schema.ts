@@ -3481,6 +3481,39 @@ export const productSeriesModels = pgTable('product_series_models', {
   updatedAt:     timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** Stories, specifications and series are written in Marketing View, in the Venture
+ *  Portal, and read from there (0241, owner 2026-12-27). `since` is set with the first
+ *  answer that is put in; from then on the database refuses them from anyone here.
+ *  What does the asking is in the schema vp_feed, and only in that migration. */
+export const productsFromMarketing = pgTable('products_from_marketing', {
+  id:    boolean('id').primaryKey().default(true),
+  since: timestamp('since', { withTimezone: true }),
+}, (t) => ({
+  oneChk: check('products_from_marketing_id_check', sql`${t.id}`),
+}));
+
+/** What Marketing View says a product is made of: [{ name, text }], in its order. */
+export const productSpecs = pgTable('product_specs', {
+  modelId:   text('model_id').primaryKey(),
+  modelName: text('model_name').notNull(),
+  spec:      jsonb('spec').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  specChk: check('product_specs_spec_check', sql`jsonb_typeof(${t.spec}) = 'array'`),
+}));
+
+/** What an Atelier design is shown at, in whole RM: the POS's own, and told to the portal. */
+export const productOwnPrices = pgTable('product_own_prices', {
+  modelId:       text('model_id').primaryKey(),
+  modelName:     text('model_name').notNull(),
+  price:         integer('price').notNull(),
+  updatedBy:     text('updated_by'),
+  updatedByName: text('updated_by_name'),
+  updatedAt:     timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  priceChk: check('product_own_prices_price_check', sql`${t.price} BETWEEN 1 AND 9999999`),
+}));
+
 /** AI Connector (0237, owner 2026-12-25): Claude or ChatGPT reaching 2990's as one
  *  signed-in person. One row: paused or not, the level of anyone not set by name,
  *  and the tools switched off for everyone. Levels: off | read | change. */

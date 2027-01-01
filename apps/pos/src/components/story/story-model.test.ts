@@ -1,8 +1,10 @@
+// @ts-expect-error tests run in Node, while this project's types are the browser's
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { LOOK, SERIES, VEIL, emptyContent, fullName, leadOf, priceOf, seriesName, shortName, storySeries, type Series, type StoryContent, type StoryView } from './story-model';
+import { LOOK, SERIES, VEIL, WRITTEN_ELSEWHERE, emptyContent, fullName, leadOf, priceOf, seriesName, shortName, storySeries, type Series, type StoryContent, type StoryView } from './story-model';
 
 const words: StoryContent = { ...emptyContent(), items: [{ id: 'a', name: 'About', h: 'A quiet corner', t: 'Words', f: '', two: false, b1: '', b2: '', m: null, p1: null }] };
-const view = (series: Series, name: string): StoryView => ({ modelName: 'BOOQIT', category: 'Sofa', series, seriesName: storySeries(series, name), ...priceOf(series, words), content: words });
+const view = (series: Series, name: string): StoryView => ({ modelName: 'BOOQIT', category: 'Sofa', series, seriesName: storySeries(series, name), ...priceOf(series, words), spec: [], content: words });
 
 it('has a design for each of the four series', () => {
   for (const s of SERIES) expect([LOOK[s], VEIL[s]]).toEqual([expect.anything(), expect.anything()]);
@@ -29,4 +31,12 @@ it('shows each Atelier design’s own price, and where they start until it has o
   expect(at(3, 6990)).toEqual({ price: 6990, priceFrom: false });
   // The other series have one price, whatever was typed while it was in Atelier.
   expect([1, 2, 0].map((s) => at(s as Series, 6990))).toEqual([2990, 3990, null].map((price) => ({ price, priceFrom: false })));
+});
+
+it('prices a story, and says where it is written, as the database does (migration 0241)', () => {
+  const sql = readFileSync('../../packages/db/migrations/0241_products_from_marketing_view.sql', 'utf8') as string;
+  expect(sql).toContain(`RAISE EXCEPTION '${WRITTEN_ELSEWHERE}'`);
+  // The prices it tells the portal.
+  const told = JSON.parse(/'series', '(\{[^']+\})'::jsonb/.exec(sql)![1]!) as Record<string, number>;
+  expect(told).toEqual(Object.fromEntries(([1, 2, 3] as Series[]).map((s) => [s, priceOf(s, words).price])));
 });

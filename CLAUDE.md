@@ -703,6 +703,20 @@ sign-in). Tables `product_stories`, `product_story_shares`, `product_story_lists
 (migration `0229`, 2990's Supabase), photos and videos in R2 under
 `product-stories/`, API `apps/api/src/routes/product-stories.ts`.
 
+- 🔑 **Stories, specifications and series get written in Marketing View (the Venture Portal), and
+  are only read here** (owner 2026-12-27). Migration `0241`, built 2027-01-01, **switched off until
+  the owner says so**. This database asks the portal every 30 seconds (`vp_feed.pull_portal_products`)
+  and puts the answer into the tables above. The first answer sets `products_from_marketing.since`:
+  from then on the database refuses every write of a story, a series or an item's name in one
+  sentence (`WRITTEN_ELSEWHERE`), and so do the API and the ten tools of the AI Connector that write
+  them; the list and the editor only say where it is written. Turning it on, and back:
+  `docs/pos-sync/contract.md` in Venture-Portal. The same SQL file stands there under
+  `docs/pos-sync/2990s-side/`, where one test runs both halves together: change the two together.
+- **Specifications** (`product_specs`) come only from there: in the sales view, on the long page, its
+  PDF and links, and in a window on the Catalog card of a product with no story.
+- **The portal's photos** are not in our bucket: `GET /product-stories/media/:file` passes them on, for
+  a minute at most, because one that is taken down has to be gone.
+- **Practice version:** `localStorage['2990:simulation:marketing-view'] = 'on'` is the POS after the switch.
 - **One rules file**: `apps/pos/src/components/story/story-model.ts` — series,
   prices, colours, what counts as filled in, the long page's order. The sales
   view, photo view, long page, customer page, editor preview and PDF all read it;
@@ -725,7 +739,8 @@ sign-in). Tables `product_stories`, `product_story_shares`, `product_story_lists
 - **The price a story shows** (`priceOf`, in both `story-model.ts` and the API): Signature
   2,990 and Beyond 3,990 for every product; **each Atelier design has its own**, typed in
   the story editor (`content.price`, never under 4,990), and reads "From RM 4,990" until it
-  has one (owner 2026-12-25). Display only: orders still price from the SKU Master, so the
+  has one (owner 2026-12-25). Once Marketing View writes the stories it is typed in SKU Master ›
+  Atelier prices instead (`product_own_prices`); the portal is told it, and never sets one. Display only: orders still price from the SKU Master, so the
   two must be kept the same by hand. A Non-series story wears Signature's design with no
   series name and no price.
 - What a customer is sent is `publicStory`: no staff names, no home photo without

@@ -1,0 +1,8 @@
+.note { margin: 0 0 16px; color: var(--fg-muted); font: 400 15px/1.5 var(--font-sans); }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line); font: 400 15px/1.4 var(--font-sans); }
+.row label { font-weight: 600; overflow-wrap: anywhere; }
+.amount { display: inline-flex; align-items: center; gap: 8px; color: var(--fg-muted); }
+.amount input { box-sizing: border-box; width: 104px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: #fff; color: var(--c-ink); font: 600 16px/1 var(--font-sans); text-align: right; }
+.row button { min-height: 44px; }
+.row small { grid-column: 1 / -1; color: var(--c-success); font-size: 14px; }
+.row small[data-bad] { color: var(--c-error); }
