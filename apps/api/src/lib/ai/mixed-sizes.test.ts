@@ -49,4 +49,17 @@ describe('a sofa of several seat sizes', () => {
     expect(await priced({ seat_sizes: ['24', '28'] })).not.toBe('RM 3,000');
     expect(await priced({ seat_size: '28' })).not.toBe('RM 3,000');
   });
+
+  // Owner 2027-01-01: 8213's Quick Pick is 1B 36" + L 32" for its combo price, and is sold as nothing else.
+  it('sells a Quick Pick of several sizes only as it was saved', async () => {
+    const boss = await app('boss');
+    await (await boss.propose('edit_product_options', { products: ['BOOQIT'], mix_seat_sizes: true })).yes();
+    await (await boss.propose('create_combo', { product: 'BOOQIT', layout: '2A(LHF) + 1A(RHF)', prices: [{ seat_size: '28 + 24', price_rm: 3000 }] })).yes();
+    await (await boss.propose('save_quick_pick', { product: 'BOOQIT', layout: '2A(LHF) + 1A(RHF)', seat_sizes: ['28', '24'], name: 'Two sizes' })).yes();
+    const facts = await boss.look('product_details', { product: 'BOOQIT' });
+    expect(facts.layouts.find((l: any) => l.name === 'Two sizes').price).toEqual({ 'seat 28″': 'RM 3,000' });
+    const ask = (more: object) => boss.look('price_check', { items: [{ product: 'BOOQIT', layout: 'Two sizes', fabric: 'CG', ...more }] });
+    expect((await ask({ seat_size: '28' })).products).toBe('RM 3,000');
+    expect((await ask({ seat_size: '24' })).refused).toMatch(/sold only as it was saved, 28" \+ 24"\. For that, say seat_size 28/);
+  });
 });
