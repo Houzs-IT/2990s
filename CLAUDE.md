@@ -703,15 +703,19 @@ sign-in). Tables `product_stories`, `product_story_shares`, `product_story_lists
 (migration `0229`, 2990's Supabase), photos and videos in R2 under
 `product-stories/`, API `apps/api/src/routes/product-stories.ts`.
 
-- 🔑 **Stories, specifications and series get written in Marketing View (the Venture Portal), and
-  are only read here** (owner 2026-12-27). Migration `0241`, built 2027-01-01, **switched off until
-  the owner says so**. This database asks the portal every 30 seconds (`vp_feed.pull_portal_products`)
-  and puts the answer into the tables above. The first answer sets `products_from_marketing.since`:
-  from then on the database refuses every write of a story, a series or an item's name in one
-  sentence (`WRITTEN_ELSEWHERE`), and so do the API and the ten tools of the AI Connector that write
-  them; the list and the editor only say where it is written. Turning it on, and back:
-  `docs/pos-sync/contract.md` in Venture-Portal. The same SQL file stands there under
-  `docs/pos-sync/2990s-side/`, where one test runs both halves together: change the two together.
+- 🔑 **Stories, specifications and series are written in Marketing View (the Venture Portal), and
+  only read here** (owner 2026-12-27), **since 2027-01-02, 01:32** (migrations `0241`, `0242`). This
+  database asks the portal every 30 seconds (`vp_feed.pull_portal_products`) and puts the answer into
+  the tables above. Since the first answer (`products_from_marketing.since`) the database refuses
+  every write of a story, a series or an item's name in one sentence (`WRITTEN_ELSEWHERE`), and so do
+  the API and the ten tools of the AI Connector that write them; the list and the editor only say
+  where it is written. The way back: `docs/pos-sync/contract.md` in Venture-Portal. The same SQL
+  files stand there under `docs/pos-sync/2990s-side/`, where one test runs both halves together:
+  change the two together.
+- 🔑 **Which answer it has put in, the POS says in the address (`?have=`), never in a header alone.**
+  Vercel answers 304 at its own door and the portal's program does not see `If-None-Match`. By that
+  the switch turned here and not there, and nothing told of it: look at both sides
+  (`pos_feed_state.reads_since` on the portal's).
 - **Specifications** (`product_specs`) come only from there: in the sales view, on the long page, its
   PDF and links, and in a window on the Catalog card of a product with no story.
 - **The portal's photos** are not in our bucket: `GET /product-stories/media/:file` passes them on, for
