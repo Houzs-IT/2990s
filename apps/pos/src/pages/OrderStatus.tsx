@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import { IconButton } from '@2990s/design-system';
 import { groupSoLinesForDisplay, sortSoLinesByGroupRank } from '@2990s/shared/so-line-display';
-import { splitSofaCode } from '@2990s/shared';
+import { splitSofaCode, todayMY as malaysiaToday } from '@2990s/shared';
 import { REQUIRED_VARIANT_AXES_BY_CATEGORY } from '@2990s/shared/so-variant-rule';
 import { PAYMENT_METHOD_CODES } from '@2990s/shared/payment-methods';
 import { meetsProceedGate } from '@2990s/shared/order-rules';
@@ -1935,11 +1935,10 @@ const OrderDetail = ({ order, isPhone, onClose }: {
     mutationFn: async () => {
       const amount = additionalPaid;
       if (amount <= 0 || (payProofNeeded && !paySlipSession)) return;
-      const today = new Date().toISOString().slice(0, 10);
       await authedFetch(`/mfg-sales-orders/${order.id}/payments`, {
         method: 'POST',
         body: JSON.stringify({
-          paidAt: today,
+          paidAt: malaysiaToday(),
           method: payMethod,
           // Houzs's paymentCreateSchema REQUIRES amountSen (Zod), so a body
           // carrying only amountCenti is rejected 400 — send the pair.
