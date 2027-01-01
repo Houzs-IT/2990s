@@ -25,11 +25,14 @@ body {
   --edge-top: max(4px, env(safe-area-inset-top, 0px));
   --edge-bottom: max(12px, env(safe-area-inset-bottom, 0px));
   --edge-bottom-fab: max(16px, env(safe-area-inset-bottom, 0px));
+  --top-line: 0px;
   --phone-dim: rgba(34, 31, 32, 0.38);
   --phone-tint: #FBE4D5;
   --phone-undo: #F6B08F;
   --phone-switch-off: rgba(34, 31, 32, 0.26);
 }
+/* The last minutes before maintenance (components/MaintenanceNotice) stay at the top; what sticks there sits under them. */
+:root:has([data-maintenance-soon]) { --top-line: calc(68px + env(safe-area-inset-top, 0px)); }
 /* The page behind a window (components/phone/useDialog) stands still. */
 html:has(dialog[data-phone-window][open]) { overflow: hidden; }
 

@@ -23,6 +23,7 @@
 
 import { supabase } from './supabase';
 import { clearHouzsSessionPass, getHouzsSessionPass, getHouzsToken, setHouzsSessionPass } from './houzsSession';
+import { noteRefusal } from './houzs-refused';
 import { posDeviceHeaders } from './pos-device';
 
 const ENV = import.meta.env as Record<string, string | undefined>;
@@ -166,6 +167,7 @@ export async function authedFetchRaw(path: string, init?: RequestInit, baseOverr
     ...(pass ? { redirect: 'error' as const } : {}),
     headers: Object.fromEntries(headers.entries()),
   });
+  if (IS_HOUZS) await noteRefusal(res, url, init?.method ?? 'GET');
   if (passOrigin && (!res.url || sessionPassOrigin(res.url) === passOrigin)) {
     if (res.status === 401 || res.status === 403) {
       clearHouzsSessionPass(token, passOrigin);

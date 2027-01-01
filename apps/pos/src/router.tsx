@@ -12,6 +12,7 @@ import { loadConfiguratorRoute } from './lib/configurator-route';
 import { LastAnswerGuard } from './lib/last-answer';
 import { lazyPage } from './lib/lazy-page';
 import { useAutoUpdate } from './lib/app-update';
+import { MaintenanceNotice } from './components/MaintenanceNotice';
 import { NewVersionBar } from './components/NewVersionBar';
 import { RouteScreenError } from './components/ScreenError';
 
@@ -73,6 +74,7 @@ function RootLayout() {
   return (
     <>
       <ScrollRestoration />
+      <MaintenanceNotice />
       <NewVersionBar />
       {/* One Suspense boundary covers every lazyPage() route element below. */}
       {switching ? <RouteFallback>Updating to the latest version…</RouteFallback> : (

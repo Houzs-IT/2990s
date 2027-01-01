@@ -1,4 +1,4 @@
-.which { position: sticky; top: calc(var(--edge-top) + 93px); z-index: 28; display: grid; gap: 8px; padding: 12px 16px 8px; background: #FAF6EC; }
+.which { position: sticky; top: calc(var(--top-line) + var(--edge-top) + 93px); z-index: 28; display: grid; gap: 8px; padding: 12px 16px 8px; background: #FAF6EC; }
 .which > div { display: flex; align-items: center; gap: 10px; }
 .which > div > span { flex: 0 0 auto; width: 34px; color: var(--fg-muted); font-size: 12px; font-weight: 600; }
 .which > div > div { flex: 1 1 auto; min-width: 0; }
