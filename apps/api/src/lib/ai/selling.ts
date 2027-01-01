@@ -19,7 +19,7 @@ import { isMixed, sofaCodes } from '@2990s/shared/pos/sofa-mixed-sizes';
 import { sofaOffer } from '@2990s/shared/pos/sofa-offer';
 import { bedframeTierOfFabric, sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { sizeAtLevel } from '@2990s/shared/pos/catalogue';
-import { makeSofaQuickPickLayout, priceSofaQuickPickLayout, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
+import { makeSofaQuickPickLayout, priceSofaQuickPickLayout, quickPickSize, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
 import { z } from 'zod';
 import { SO_FOR_OTHERS, callerHas } from '../houzs-identity';
 import { addonArg, basketOf, billOf, earliestDelivery, fill, giveBack, lineArg, newOnes, openPicks, pwpRules, sayAll, sayLine, saySpare, spentOn, titleOf, vouchersHold, withCodes, type AskedLine, type Basket } from './basket';
@@ -63,7 +63,7 @@ async function sofaFacts(k: Kit, p: Sofa, a: { seat_size?: string; fabric?: stri
   const saved = [
     ...p.quickPicks.map((q) => {
       const name = q.label ?? labelOf(q.modules);
-      return { name, kind: q.mine ? 'your Quick Pick' : 'Quick Pick', compartments: labelOf(q.modules), includes: [] as string[], build: (d: (typeof depths)[number]): Built => resolveSofaQuickPickLayout(q.modules, q.layout, d, false, options, q.depth as typeof d) };
+      return { name, kind: q.mine ? 'your Quick Pick' : 'Quick Pick', compartments: labelOf(q.modules), includes: [] as string[], build: (d: (typeof depths)[number]): Built => (quickPickSize(q, d) === d ? resolveSofaQuickPickLayout(q.modules, q.layout, d, false, options, q.depth as typeof d) : null) };
     }),
     ...p.combos.filter((c) => !p.quickPicks.some((q) => q.label && q.label === comboName(c))).map((c) => ({
       name: comboName(c), kind: 'combo', compartments: buildComboLabel(c.modules), includes: comesWith(c, options),
