@@ -1,7 +1,6 @@
 // "In real homes": photos of sofas in the homes of customers. Which there are, by shape and by colour;
 // the nearest where there is none of both; and what is said beside a photo. Every screen, the link and
-// the PDF ask here. Marketing View, in the Venture Portal, shows the same part by rules of its own:
-// story-homes.cases.json stands in both repositories, and each tests its rules with it.
+// the PDF ask here. Among equals the order is Marketing's, as Marketing View gives them, never ours.
 
 import type { HomeFacts, StoryHome } from './story-model';
 
