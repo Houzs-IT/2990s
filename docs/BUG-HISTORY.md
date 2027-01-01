@@ -6,6 +6,20 @@ Newest first. Each entry: what broke, root cause, fix (commit), how it was caugh
 
 ---
 
+## BUG-2027-01-01-002 — The health report counted orders in the old database, so it read 0 on a day with real sales
+
+**What broke:** the "Work written in 24 h" figure this system sends the IT Hub was 0 and marked fine while the POS was selling.
+
+**Root cause:** `apps/api/src/lib/health-hub.ts` was written on 27 Dec 2026 and counted `orders` and `mfg_sales_orders` here. The POS has saved its orders in Houzs ERP since 21 Jul 2026, so those tables no longer see them.
+
+**Fix (this PR):** the two counts are gone. The card says "Not measured" and is sent switched off, so the hub shows load as not watched. The true figure is not shown because this Worker holds no key to read orders in Houzs ERP.
+
+**Caught by:** review of 1 Jan 2027, comparing the hub's figure with the orders in Houzs ERP.
+
+**Prevention:** before a figure is counted from a table here, check that the live POS still writes that table.
+
+---
+
 ## BUG-2027-01-01-001 — A release looked green while its database step failed, and errors were not counted anywhere
 
 **What broke:** "Apply DB migrations" in `deploy.yml` fails on a refused database password, but the step is `continue-on-error`, so the run is green and a database change that nobody applies by hand never reaches the live system. Separately, 5xx answers and failed screens were counted nowhere, and no address let the IT Hub test the database.

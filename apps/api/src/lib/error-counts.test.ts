@@ -122,8 +122,6 @@ describe('the last 24 hours in the health report', () => {
       buildHealthReport({
         time: now.toISOString(),
         db: { ok: true, latency_ms: 1 },
-        orders24h: 0,
-        salesOrders24h: 0,
         slipFailures24h: 0,
         slipsExpired24h: 0,
         appErrors: { server: 0, screens, latest: [] },
