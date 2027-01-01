@@ -721,6 +721,8 @@ from a link (`/story/:token`, no sign-in). Tables `product_stories`, `product_st
   PDF and links, and in a window on the Catalog card of a product with no story.
 - **The portal's photos** are not in our bucket: `GET /product-stories/media/:file` passes them on, for
   a minute at most, because one that is taken down has to be gone.
+- **Practice version:** as the live POS is, with drawn homes (`simulation/marketing-view.ts`). Never put a real
+  customer's photo in this repository.
 - **One rules file**: `apps/pos/src/components/story/story-model.ts` — series,
   prices, colours, what counts as filled in, the long page's order. The sales
   view, photo view, long page, customer page and PDF all read it;
@@ -743,8 +745,30 @@ from a link (`/story/:token`, no sign-in). Tables `product_stories`, `product_st
   4,990" until it has one (owner 2026-12-25). The portal is told it, and never sets one.
   Display only: orders still price from the SKU Master, so the two must be kept the same by hand. A Non-series story wears Signature's design with no
   series name and no price.
-- What a customer is sent is `publicStory`: no staff names, no home photo without
-  consent, and no price at all on a link made without it.
+- What a customer is sent is `publicStory`: no staff names, no home photo that Marketing
+  does not use, and no price at all on a link made without it.
+- **In real homes** (owner 2027-01-01): customers' homes, the last item of the photo view
+  (`components/story/HomesView.tsx`). The sales view's row opens the same screen; the long page,
+  links and the PDF (four at most) have it too. Photos are shown whole, never cut. Which are shown and
+  what is said of them is `packages/shared/src/pos/story-homes.ts`: shape first, then colour; where
+  there is none of both the shape stays, and the nearest colour is shown and named. Among equals the
+  order is Marketing's, as Marketing View gives them: never sort them otherwise. Nobody is asked about
+  consent here: Marketing uses a photo or does not.
+- 🔑 **What a home says of its sofa (`facts`) may be missing, all or any of it, and one that cannot be
+  read is left out by itself.** Read strictly, one wrong field emptied the whole story.
+- 🔑 **A link and a PDF are passed on: never which town a home is in, or when it was delivered.**
+  `forCustomers` names what leaves; a field added later does not leave by itself.
+- 🔑 **Taken down, a photo is gone everywhere within two minutes**, and the portal and the database take
+  one and a half of them. An open story asks `/product-stories/stamp` every 20 seconds, which changes with
+  anything a story shows, a link is read again, and a photo that cannot be had is passed over, never shown
+  broken, and asked for again out of sight. Only a signed-in tablet keeps the ones it has shown, for when
+  it has no network (`?keep` in the address, the rule in `vite.config.ts`).
+- 🔑 **Our API answers with `Vary: Origin`, so a kept answer is only found again, or deleted, with
+  `ignoreVary`.** `cache.delete(url)` says false and the photo stays on the tablet for good.
+- **A product with customers' homes and nothing written opens on them** (`isPhotosOnly`): most sofas are
+  this. It is not `isReady`, which counts written stories; what a card, a link and the page ask is `canOpen`.
+  The portal tells of such products only to a POS that asks for them (`vp_feed.portal_products_state.homes`,
+  on since 2027-01-02); false again, and they go from the tablets.
 - `story.module.css` undoes the POS's element styles (`p`, `button`, box-sizing)
   inside a story, so the approved design stays exact.
 

@@ -126,6 +126,15 @@ describe('Catalog loading', () => {
     expect(screen.getByRole('dialog', { name: 'BELLA' })).toHaveTextContent('FoamHigh density');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Nothing is written of it, and there are customers' homes: those open, beside the specifications.
+    cleanup();
+    const homes = [{ id: 'h', no: 1, photo: { key: 'product-stories/1.jpg', kind: 'image' }, area: '', lay: '', say: '', ok: true, okBy: null, okAt: null }];
+    mocks.stories = { ...(mocks.stories as object), stories: [{ modelId: 'BELLA', content: { photos: [], hero: null, items: [], sections: null, homesOn: true, homes } }] };
+    renderCatalog();
+    expect(screen.getByRole('link', { name: 'In real homes, BELLA' })).toHaveAttribute('href', '/product-story/BELLA');
+    expect(screen.getByRole('button', { name: 'Specifications, BELLA' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /View story/ })).toBeNull();
     expect(card()).toBe(before);
   });
 

@@ -1,10 +1,15 @@
-// Photo view: one item at a time over its photo, chosen from the row below.
+// Photo view: one item at a time over its photo, chosen from the row below, and after them
+// "In real homes". A product of which nothing is written yet has that alone.
 
-import { useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
+import { HomesScreen } from './HomesView';
 import { Brand, Fade, Price, Stage, see, solid } from './parts';
-import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, isPlain, leadOf, veilCss, type StoryItem, type StoryView } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, isPlain, leadOf, veilCss, visibleHomes, type StoryItem, type StoryView } from './story-model';
 
-export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryView; onBack: () => void; onFull: () => void; onChoose?: () => void }) => {
+export const PhotoScreen = ({ view, atHomes = false, onBack, onFull, onChoose, top }: {
+  view: StoryView; /** Open on the customers' homes. */ atHomes?: boolean; onBack: () => void; onFull: () => void; onChoose?: () => void;
+  /** At the right of the brand. */ top?: ReactNode;
+}) => {
   const { series, content, modelName } = view;
   const k = LOOK[series];
   /* It opens on the main photo and the name. A first item that has a photo or
@@ -12,8 +17,13 @@ export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryVie
   const cover = coverOf(content);
   const filled = filledItems(content);
   const opening: StoryItem = { id: 'opening', name: modelName, h: '', t: '', f: '', two: false, b1: '', b2: '', m: null, p1: null };
-  const items = filled[0] && (!filled[0].m || filled[0].m.key === cover?.key) && !filled[0].two ? filled : [opening, ...filled];
-  const [at, setAt] = useState(0);
+  const some = visibleHomes(content).length > 0;
+  const items = !filled[0] && some ? [] : filled[0] && (!filled[0].m || filled[0].m.key === cover?.key) && !filled[0].two ? filled : [opening, ...filled];
+  /* By its id: the story can change under an open screen, and an item above this one may be gone. */
+  const [open, setOpen] = useState('');
+  const at = Math.max(0, items.findIndex((x) => x.id === open));
+  const [wantHomes, setWantHomes] = useState(atHomes);
+  const homes = some && (wantHomes || !items.length);
   const [second, setSecond] = useState(true);
   const [reading, setReading] = useState(false);
   const item = items[at];
@@ -28,7 +38,10 @@ export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryVie
     : first ? veilCss(2) : 'linear-gradient(90deg, #C3D2E3 0%, rgba(195,210,227,.92) 36%, rgba(195,210,227,0) 52%)';
   const wash = atelier ? 'linear-gradient(90deg, #1B0A0D 0%, rgba(27,10,13,.96) 34%, rgba(27,10,13,0) 60%)' : 'linear-gradient(90deg, #C3D2E3 0%, #C3D2E3 42%, rgba(195,210,227,0) 64%)';
   const link: CSSProperties = { alignSelf: 'flex-start', flex: 'none', minHeight: 46, padding: 0, border: 0, background: 'transparent', color: k.fg, font: `500 16px ${SANS}`, textDecoration: 'underline', textDecorationColor: k.underline, textUnderlineOffset: 7, cursor: 'pointer' };
-  const go = (i: number) => { setAt(i); setSecond(true); setReading(false); };
+  const go = (id: string) => { setOpen(id); setSecond(true); setReading(false); setWantHomes(false); };
+  const tab = (name: string, on: boolean, open: () => void, key: string) => (
+    <button key={key} type="button" onClick={open} aria-pressed={on} style={{ flex: 'none', minHeight: atelier ? 44 : 48, padding: 0, border: 0, borderBottom: `${atelier ? 1 : 2}px solid ${on ? k.underline : 'transparent'}`, background: 'transparent', color: on ? k.fg : k.soft, font: `${atelier ? 400 : 500} ${atelier ? 15 : 16}px ${SANS}`, cursor: 'pointer', whiteSpace: 'nowrap' }}>{name}</button>
+  );
   /* Percentages, so a shorter screen moves the words up instead of into the row below. */
   const spot = (i: number): CSSProperties => {
     const base: CSSProperties = { position: 'absolute', bottom: 124, overflowY: 'auto', scrollbarWidth: 'none', display: 'flex', flexDirection: 'column' };
@@ -63,7 +76,7 @@ export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryVie
       </div>
 
       {items.map((x, i) => {
-        const on = i === at && !read;
+        const on = i === at && !read && !homes;
         const middle = series === 2 && !i;
         const title = i ? x.h.trim() || x.name : leadOf(series, modelName, content);
         return (
@@ -95,14 +108,16 @@ export const PhotoScreen = ({ view, onBack, onFull, onChoose }: { view: StoryVie
         <button type="button" onClick={onFull} style={{ flex: 'none', minHeight: 48, padding: 0, border: 0, borderTop: `1px solid ${k.line}`, background: 'transparent', color: k.fg, font: `500 15px ${SANS}`, textAlign: 'left', cursor: 'pointer' }}>Full story</button>
       </section>
 
-      <header style={{ position: 'absolute', left: 64, top: atelier ? 26 : 22, minHeight: 44, display: 'flex', alignItems: 'center' }}>
-        <Brand series={series} name={view.seriesName} onBack={read ? () => setReading(false) : onBack} />
+      {homes && <HomesScreen view={view} />}
+
+      <header style={{ position: 'absolute', left: 64, right: 64, top: atelier ? 26 : 22, minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', pointerEvents: 'none' }}>
+        <span style={{ pointerEvents: 'auto' }}><Brand series={series} name={view.seriesName} onBack={read ? () => setReading(false) : onBack} /></span>
+        {top && <div style={{ pointerEvents: 'auto' }}>{top}</div>}
       </header>
       <footer style={{ position: 'absolute', left: atelier ? 64 : 0, right: atelier ? 64 : 0, bottom: atelier ? 36 : 0, height: atelier ? 'auto' : 92, boxSizing: 'border-box', padding: atelier ? 0 : '0 64px', background: atelier ? 'transparent' : k.bg, borderTop: sig ? '1px solid #DAD8D3' : 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 32 }}>
         <nav aria-label="Items" style={{ flex: 1, minWidth: 0, display: 'flex', gap: atelier ? 36 : 34, overflowX: 'auto', scrollbarWidth: 'thin', scrollbarColor: `${k.scroll} transparent` }}>
-          {items.map((x, i) => (
-            <button key={x.id} type="button" onClick={() => go(i)} aria-pressed={i === at} style={{ flex: 'none', minHeight: atelier ? 44 : 48, padding: 0, border: 0, borderBottom: `${atelier ? 1 : 2}px solid ${i === at ? k.underline : 'transparent'}`, background: 'transparent', color: i === at ? k.fg : k.soft, font: `${atelier ? 400 : 500} ${atelier ? 15 : 16}px ${SANS}`, cursor: 'pointer', whiteSpace: 'nowrap' }}>{x.name}</button>
-          ))}
+          {items.map((x, i) => tab(x.name, i === at && !homes, () => go(x.id), x.id))}
+          {some && tab('In real homes', homes, () => { setReading(false); setWantHomes(true); }, 'homes')}
         </nav>
         <div style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: atelier ? 32 : 28 }}>
           <Price series={series} amount={view.price} from={view.priceFrom} size={atelier ? 22 : 30} />

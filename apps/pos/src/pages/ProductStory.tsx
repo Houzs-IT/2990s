@@ -4,7 +4,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
-import { usePublicStory, useStories } from '../lib/product-story-api';
+import { usePublicStory, useStories, useStoriesKeptFresh } from '../lib/product-story-api';
 import { useProductModels } from '../lib/products/product-models-queries';
 import { useMfgCatalog } from '../lib/queries';
 import { LongPage } from '../components/story/LongPage';
@@ -12,7 +12,7 @@ import { PhotoScreen } from '../components/story/PhotoScreen';
 import { SalesScreen } from '../components/story/SalesScreen';
 import { ShareMenu } from '../components/story/ShareMenu';
 import { solid, useViewport } from '../components/story/parts';
-import { LOOK, ctaFor, isReady, priceOf, seriesName, storySeries, type StoryView } from '../components/story/story-model';
+import { LOOK, canOpen, ctaFor, isPhotosOnly, priceOf, seriesName, storySeries, type StoryView } from '../components/story/story-model';
 import css from '../components/story/story.module.css';
 
 const Note = ({ children, onBack }: { children: ReactNode; onBack?: () => void }) => (
@@ -40,30 +40,31 @@ export const ProductStory = () => {
   const navigate = useNavigate();
   const { w } = useViewport();
   const state = useStories();
+  useStoriesKeptFresh();
   const models = useProductModels();
   const catalog = useMfgCatalog();
   const view = params.get('view');
   /* Back from the full story goes to the screen it was opened from. */
-  const [from, setFrom] = useState<'photo' | null>(null);
-  const show = (v: 'photo' | 'full' | null) => {
-    if (v === 'full') setFrom(view === 'photo' ? 'photo' : null);
+  const [from, setFrom] = useState<'photo' | 'homes' | null>(null);
+  const show = (v: 'photo' | 'homes' | 'full' | null) => {
+    if (v === 'full') setFrom(view === 'photo' || view === 'homes' ? view : null);
     setParams(v ? { view: v } : {}, { replace: true });
   };
   const leave = () => { if ((window.history.state as { idx?: number } | null)?.idx) void navigate(-1); else void navigate('/catalog', { replace: true }); };
 
-  if (state.isLoading) return <Note>Loading…</Note>;
-  if (state.error) return <Note onBack={leave}>Could not load this story: {state.error.message}</Note>;
-  const story = state.data?.stories.find((s) => s.modelId === modelId);
-  if (!story || !isReady(story.content)) return <Note onBack={leave}>This product has no story yet.</Note>;
+  /* One that was read stays on the screen, also while it cannot be read again. */
+  if (!state.data) return state.error ? <Note onBack={leave}>Could not load this story: {state.error.message}</Note> : <Note>Loading…</Note>;
+  const story = state.data.stories.find((s) => s.modelId === modelId);
+  if (!story || !canOpen(story.content)) return <Note onBack={leave}>This product has no story yet.</Note>;
 
   const modelName = models.data?.find((m) => m.id === modelId)?.name ?? story.modelName;
   const shown: StoryView = { modelName, category: story.category, series: story.series, seriesName: storySeries(story.series, seriesName(state.data?.series, story.series)), ...priceOf(story.series, story.content), spec: state.data?.specs?.[modelId] ?? [], content: story.content };
   /* The same SKU the Catalog card opens. */
   const sku = catalog.data?.find((r) => r.modelId === modelId && !r.onSofa);
   const choose = () => void navigate(sku ? `/configure/${sku.id}` : '/catalog');
+  const share = { storyId: story.id, view: shown, price: shown.price };
 
   if (view === 'full' || w < 760) {
-    const share = { storyId: story.id, view: shown, price: shown.price };
     return (
       <Scroller bg={LOOK[story.series].pageBg} label={`${modelName}, full story`}>
         {(phone) => (
@@ -78,8 +79,10 @@ export const ProductStory = () => {
       </Scroller>
     );
   }
-  if (view === 'photo') return <PhotoScreen view={shown} onBack={() => show(null)} onFull={() => show('full')} onChoose={choose} />;
-  return <SalesScreen view={shown} onBack={leave} onPhoto={() => show('photo')} onFull={() => show('full')} onChoose={choose} />;
+  /* With nothing written there is no sales view to go back to, nor a full story to share it from. */
+  if (isPhotosOnly(story.content)) return <PhotoScreen view={shown} onBack={leave} onFull={() => show('full')} onChoose={choose} top={<ShareMenu {...share} at="header" />} />;
+  if (view === 'photo' || view === 'homes') return <PhotoScreen view={shown} atHomes={view === 'homes'} onBack={() => show(null)} onFull={() => show('full')} onChoose={choose} />;
+  return <SalesScreen view={shown} onBack={leave} onPhoto={() => show('photo')} onHomes={() => show('homes')} onFull={() => show('full')} onChoose={choose} />;
 };
 
 export const PublicStory = () => {

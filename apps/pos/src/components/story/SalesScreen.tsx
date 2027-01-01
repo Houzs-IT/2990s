@@ -1,25 +1,22 @@
 // The sales view (version A): the product's items as an opening list, its photo
-// beside them, then its specifications, and "In real homes" last.
+// beside them, then its specifications. "In real homes", last, opens the photo view there.
 
 import { useState, type CSSProperties } from 'react';
-import { homeCaption } from '@2990s/shared/pos/story-homes';
-import { Brand, Fade, ICON, Pic, Positions, Price, Stage, outlined, see, solid } from './parts';
+import { Brand, Fade, Icon, ICON, Positions, Price, Stage, outlined, see, solid } from './parts';
 import { SpecList } from './SpecList';
-import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, fullName, homeSpan, isPlain, leadOf, same, visibleHomes, type StoryView } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, fullName, isPlain, leadOf, same, visibleHomes, type StoryView } from './story-model';
 
-export const SalesScreen = ({ view, onBack, onPhoto, onFull, onChoose }: {
-  view: StoryView; onBack: () => void; onPhoto: () => void; onFull: () => void; onChoose?: () => void;
+export const SalesScreen = ({ view, onBack, onPhoto, onHomes, onFull, onChoose }: {
+  view: StoryView; onBack: () => void; onPhoto: () => void; onHomes: () => void; onFull: () => void; onChoose?: () => void;
 }) => {
   const { series, content, modelName } = view;
   const k = LOOK[series];
   const sig = isPlain(series);
   const items = filledItems(content);
   const cover = coverOf(content);
-  const homes = visibleHomes(content);
   const [open, setOpen] = useState<string | null>(items[0]?.id ?? null);
   const [second, setSecond] = useState(true);
   const [reading, setReading] = useState(false);
-  const atHomes = open === 'homes' && homes.length > 0;
   const item = items.find((x) => x.id === open) ?? null;
   const read = reading && !!item?.f.trim();
   const now = (item?.two && !second ? item.p1 : item?.m) ?? cover;
@@ -28,28 +25,14 @@ export const SalesScreen = ({ view, onBack, onPhoto, onFull, onChoose }: {
   const rows = [
     ...items.map((x) => ({ id: x.id, name: x.name, h: x.h, t: x.t, more: !!x.f.trim() })),
     ...(view.spec.length ? [{ id: 'spec', name: 'Specifications', h: '', t: '', more: false }] : []),
-    ...(homes.length ? [{ id: 'homes', name: 'In real homes', h: '', t: 'See how it looks in customers’ homes.', more: false }] : []),
   ];
   const pick = (id: string) => { setOpen(open === id ? null : id); setSecond(true); setReading(false); };
+  const rowStyle = (on: boolean): CSSProperties => ({ width: '100%', minHeight: 48, padding: '9px 2px 9px 0', border: 0, background: 'transparent', color: k.fg, opacity: on || !open ? 1 : 0.76, transition: 'opacity .4s ease', font: `500 18px ${SANS}`, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 });
   const column: CSSProperties = { position: 'absolute', left: 48, top: 88, bottom: 36, display: 'flex', flexDirection: 'column' };
 
   const media = (
     <Fade all={[cover, ...items.flatMap((x) => [x.m, x.two ? x.p1 : null])]} now={now}
       alt={`${modelName}${item ? `, ${item.name}` : ''}`} slow={series === 3 ? 1.1 : 0.9} inset={sig ? 0 : 420} />
-  );
-  const gallery = (
-    <div aria-label="In real homes" style={{ position: 'absolute', inset: 0, background: k.homesBg, ...see(atHomes), transition: 'opacity .5s ease, visibility .5s' }}>
-      <div tabIndex={0} role="region" aria-label="Photos" style={{ position: 'absolute', left: sig ? 40 : 470, right: 48, top: 88, bottom: 36, overflowY: 'auto', scrollbarWidth: 'thin', scrollbarColor: `${k.scroll} transparent`, display: 'grid', gridTemplateColumns: '1fr 1fr', gridAutoRows: homes.length > 4 ? '290px' : 'minmax(0, 1fr)', gap: 18 }}>
-        {homes.map((h, i) => (
-          <figure key={h.id} style={{ margin: 0, minWidth: 0, minHeight: 0, gridColumn: `span ${homeSpan(i, homes.length)}`, display: 'flex', flexDirection: 'column' }}>
-            <div style={{ position: 'relative', flex: 1, minHeight: 0, borderRadius: k.round, background: k.slot, overflow: 'hidden' }}>
-              {h.photo && <Pic m={h.photo} alt={homeCaption(h) || `In real homes ${h.no}`} live={atHomes} />}
-            </div>
-            {homeCaption(h) && <figcaption style={{ flex: 'none', marginTop: 8, fontSize: 14, fontWeight: 500, lineHeight: 1.5, color: k.fg, overflowWrap: 'anywhere' }}>{homeCaption(h)}</figcaption>}
-          </figure>
-        ))}
-      </div>
-    </div>
   );
   const positions = (
     <div style={{ position: 'absolute', left: sig ? 0 : 470, right: sig ? 0 : 48, bottom: sig ? 32 : 36, display: 'flex', justifyContent: 'center', pointerEvents: 'none', ...see(!!item?.two), transition: 'opacity .5s ease, visibility .5s' }}>
@@ -60,13 +43,12 @@ export const SalesScreen = ({ view, onBack, onPhoto, onFull, onChoose }: {
   return (
     <Stage bg={k.bg} fg={k.fg} label={`${modelName}, sales view`}>
       {sig ? (
-        <div style={{ position: 'absolute', left: 520, right: 0, top: 0, bottom: 0, overflow: 'hidden', background: k.slot }}>{media}{positions}{gallery}</div>
+        <div style={{ position: 'absolute', left: 520, right: 0, top: 0, bottom: 0, overflow: 'hidden', background: k.slot }}>{media}{positions}</div>
       ) : (
         <>
           <div style={{ position: 'absolute', inset: 0, background: k.slot }}>{media}</div>
           <div style={{ position: 'absolute', inset: 0, background: k.fade, pointerEvents: 'none' }} />
           <div style={{ position: 'absolute', inset: 0, background: k.wash, pointerEvents: 'none', ...see(read), transition: 'opacity .5s ease, visibility .5s' }} />
-          {gallery}
         </>
       )}
       <header style={{ position: 'absolute', left: 48, right: 48, top: 18, minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', pointerEvents: 'none' }}>
@@ -93,7 +75,7 @@ export const SalesScreen = ({ view, onBack, onPhoto, onFull, onChoose }: {
             const on = open === x.id;
             return (
               <div key={x.id} style={{ borderTop: `1px solid ${k.line}` }}>
-                <button type="button" onClick={() => pick(x.id)} aria-expanded={on} style={{ width: '100%', minHeight: 48, padding: '9px 2px 9px 0', border: 0, background: 'transparent', color: k.fg, opacity: on || !open ? 1 : 0.76, transition: 'opacity .4s ease', font: `500 18px ${SANS}`, textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+                <button type="button" onClick={() => pick(x.id)} aria-expanded={on} style={rowStyle(on)}>
                   <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{x.name}</span>
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true" style={{ flex: 'none' }}>
                     <path d={ICON.minus} /><path d="M12 5v14" style={{ transform: `scaleY(${on ? 0 : 1})`, transformOrigin: '12px 12px', transition: 'transform .45s cubic-bezier(.4, 0, .1, 1)' }} />
@@ -112,6 +94,11 @@ export const SalesScreen = ({ view, onBack, onPhoto, onFull, onChoose }: {
               </div>
             );
           })}
+          {visibleHomes(content).length > 0 && (
+            <div style={{ borderTop: `1px solid ${k.line}` }}>
+              <button type="button" onClick={onHomes} style={rowStyle(false)}>In real homes<Icon d={ICON.next} /></button>
+            </div>
+          )}
         </nav>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, paddingTop: 16 }}>
           <button type="button" onClick={onPhoto} style={outlined(series)}>Photo view</button>

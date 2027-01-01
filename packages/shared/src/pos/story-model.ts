@@ -163,9 +163,6 @@ export const pageSections = (c: StoryContent, modelName: string): PageSection[] 
     }];
   });
 
-/** One shape for the "In real homes" gallery: an odd first photo is wide. */
-export const homeSpan = (i: number, count: number): 1 | 2 => (count === 2 || (count % 2 === 1 && i === 0) ? 2 : 1);
-
 export const videoLength = (dur?: number): string => {
   if (!dur) return '';
   const s = Math.max(1, Math.round(dur));
@@ -208,6 +205,7 @@ export interface Look {
   weight: 300 | 400; radius: number; round: number;
   outline: string; ctaBg: string; ctaFg: string; ctaLine: string; underline: string; scroll: string;
   segOn: string; segOnFg: string; segFg: string; segBg: string; segLine: string; segRadius: number; segIn: number;
+  /** The soft ground behind a home's photo. */
   homesBg: string; pageBg: string; tint: string; h2: number; body: number; lead: number; fade: string; wash: string;
 }
 const PLAIN: Look = {
@@ -231,7 +229,7 @@ export const LOOK: Record<Series, Look> = {
     bg: '#1B0A0D', fg: '#F6EADD', soft: '#D6BDB4', line: '#6E3D42', slot: '#34151A', brand: '#F6EADD', series: '#DDC18A',
     weight: 300, radius: 3, round: 0, outline: '#F6EADD', ctaBg: '#DDC18A', ctaFg: '#1B0A0D', ctaLine: '#F6EADD', underline: '#DDC18A', scroll: '#6E3D42',
     segOn: '#F6EADD', segOnFg: '#1B0A0D', segFg: '#F6EADD', segBg: 'rgba(27,10,13,.86)', segLine: '#6E3D42', segRadius: 4, segIn: 2,
-    homesBg: '#1B0A0D', pageBg: '#1B0A0D', tint: '#2C1216', h2: 36, body: 16, lead: 1.8,
+    homesBg: '#34151A', pageBg: '#1B0A0D', tint: '#2C1216', h2: 36, body: 16, lead: 1.8,
     fade: 'linear-gradient(90deg, #1B0A0D 0%, rgba(27,10,13,.92) 32%, rgba(27,10,13,0) 46%)',
     wash: 'linear-gradient(90deg, #1B0A0D 0%, #1B0A0D 36%, rgba(27,10,13,0) 56%)',
   },

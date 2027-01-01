@@ -32,7 +32,7 @@ import { useMarketingState } from '../lib/marketing-api';
 import { useStories } from '../lib/product-story-api';
 import { useAiMe } from '../lib/ai-connector-api';
 import { SpecWindow } from '../components/story/SpecList';
-import { LOOK, isReady, seriesName, type Series, type SpecLine } from '../components/story/story-model';
+import { LOOK, isPhotosOnly, isReady, seriesName, type Series, type SpecLine } from '../components/story/story-model';
 import { authedFetchRaw, IS_HOUZS } from '../lib/apiClient';
 import { useCart, cartHasSofa, cartHasMainNonSofa, type FlatConfigSnapshot } from '../state/cart';
 import { fmtAccessoryPrice } from '../lib/sofa-accessories';
@@ -215,12 +215,17 @@ export const Catalog = () => {
   // catalog arrive before adding its request to the initial network traffic.
   const marketing = useMarketingState(canUseMarketing && catalog.data !== undefined);
   const pendingLaunches = (marketing.data?.requests ?? []).filter((r) => r.status === 'pending').length;
-  /* PRODUCT STORY (owner 2026-12-21): which cards offer "View story". After the
-     selling catalog, like Marketing's; when it cannot load, the catalog simply
-     shows no story rows. */
+  /* PRODUCT STORY (owner 2026-12-21): which cards offer "View story", or only its
+     customers' homes while nothing is written of it (2027-01-01). After the selling
+     catalog, like Marketing's; when it cannot load, the catalog simply shows no
+     story rows. */
   const stories = useStories(catalog.data !== undefined);
   const storied = useMemo(
     () => new Set((stories.data?.stories ?? []).filter((s) => isReady(s.content)).map((s) => s.modelId)),
+    [stories.data],
+  );
+  const homesOnly = useMemo(
+    () => new Set((stories.data?.stories ?? []).filter((s) => isPhotosOnly(s.content)).map((s) => s.modelId)),
     [stories.data],
   );
   /* AI CONNECTOR (owner 2026-12-25): for whoever runs it, and whoever it is open to. */
@@ -714,7 +719,7 @@ export const Catalog = () => {
                         }
                         addToOrder={addToOrderParam}
                         old={(p.category === 'ACCESSORY' || p.category === 'SERVICE') && isLastAnswer(catalog.dataUpdatedAt)}
-                        story={storied.has(p.modelKey)}
+                        story={storied.has(p.modelKey) ? 'View story' : homesOnly.has(p.modelKey) ? 'In real homes' : undefined}
                         spec={stories.data?.specs?.[p.modelKey]}
                       />;
                     })}
@@ -746,17 +751,18 @@ interface SellingCardProps {
   old: boolean;
 }
 
-/** A product with a story keeps its card exactly as it was, with a row under it
- *  that opens the story; one with specifications alone, a row that opens those. */
-const ProductCard = memo(function ProductCard({ story, spec, ...card }: SellingCardProps & { story: boolean; spec?: SpecLine[] }) {
+/** A product with a story keeps its card exactly as it was, with a row under it that
+ *  opens the story. Of one with no story yet it opens its customers' homes, its
+ *  specifications, or both. */
+const ProductCard = memo(function ProductCard({ story, spec, ...card }: SellingCardProps & { story?: 'View story' | 'In real homes'; spec?: SpecLine[] }) {
   const [reading, setReading] = useState(false);
   if (!story && !spec?.length) return <SellingCard {...card} />;
   return (
     <div className={storyCss.cardWrap}>
       <SellingCard {...card} />
       <div className={storyCss.cardRow}>
-        {story ? <Link to={`/product-story/${card.p.modelKey}`} aria-label={`View story, ${card.p.name}`}>View story</Link>
-          : <button type="button" aria-label={`Specifications, ${card.p.name}`} onClick={() => setReading(true)}>Specifications</button>}
+        {story && <Link to={`/product-story/${card.p.modelKey}`} aria-label={`${story}, ${card.p.name}`}>{story}</Link>}
+        {story !== 'View story' && !!spec?.length && <button type="button" aria-label={`Specifications, ${card.p.name}`} onClick={() => setReading(true)}>Specifications</button>}
         {reading && <SpecWindow name={card.p.name} spec={spec!} onClose={() => setReading(false)} />}
       </div>
     </div>

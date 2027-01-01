@@ -1,12 +1,13 @@
 // The long page: cover, sections, specifications, "In real homes", then the price. One component
 // for the full story in the POS and what a customer's link opens (`phone` = laid
-// out for a phone).
+// out for a phone). A product of which nothing is written yet starts with the homes
+// at once: the first of them is its cover.
 
 import type { ReactNode } from 'react';
-import { homeCaption } from '@2990s/shared/pos/story-homes';
+import { HomesPart } from './HomesView';
 import { Brand, Pic, Price } from './parts';
 import { SpecList } from './SpecList';
-import { LOOK, SANS, SERIF, coverOf, filledItems, fitTitle, fullName, isPlain, leadOf, pageSections, veilCss, visibleHomes, type StoryView } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, filledItems, fitTitle, fullName, isPhotosOnly, isPlain, leadOf, pageSections, veilCss, type StoryView } from './story-model';
 
 export const LongPage = ({ view, phone = false, onBack, top, foot }: {
   view: StoryView; phone?: boolean; onBack?: () => void; top?: ReactNode; foot?: ReactNode;
@@ -20,20 +21,30 @@ export const LongPage = ({ view, phone = false, onBack, top, foot }: {
   const lead = leadOf(series, modelName, content);
   const intro = sig && lead !== modelName ? filledItems(content)[0]?.t : '';
   const sections = pageSections(content, lead);
-  const homes = visibleHomes(content);
+  const only = isPhotosOnly(content);
   const title = phone ? fitTitle(lead, atelier ? 84 : 44, 320) : fitTitle(lead, atelier ? 140 : 56, sig ? 480 : 1000);
   /* On a phone Signature's message is too tall to sit on the photo: the photo goes under it. */
   const stacked = phone && sig;
 
+  const head = (
+    <div style={{ position: 'relative', zIndex: 20, padding: `${atelier ? 26 : 22}px ${pad}px${atelier ? '' : ' 0'}`, minHeight: 44, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <Brand series={series} name={view.seriesName} onBack={onBack} />
+      {top}
+    </div>
+  );
+  const homes = <HomesPart view={view} phone={phone} />;
+
   return (
     <div style={{ boxSizing: 'border-box', width: '100%', background: k.pageBg, color: k.fg, fontFamily: SANS, overflow: 'hidden' }}>
-      <section style={{ position: 'relative', ...(stacked ? { minHeight: 'max(560px, 88svh)', display: 'flex', flexDirection: 'column' } : { height: phone ? 'max(560px, 88svh)' : sig ? 860 : 820 }), overflow: 'hidden', background: k.slot }}>
+      {only ? (
+        <section style={{ marginBottom: phone ? -28 : -56 }}>
+          {head}
+          <h1 style={{ margin: 0, padding: `${phone ? 28 : 48}px ${pad}px 0`, fontFamily: SERIF, fontWeight: k.weight, fontSize: title, lineHeight: 1.2, letterSpacing: '-.01em', overflowWrap: 'anywhere' }}>{modelName}</h1>
+        </section>
+      ) : <section style={{ position: 'relative', ...(stacked ? { minHeight: 'max(560px, 88svh)', display: 'flex', flexDirection: 'column' } : { height: phone ? 'max(560px, 88svh)' : sig ? 860 : 820 }), overflow: 'hidden', background: k.slot }}>
         {!stacked && cover && <Pic m={cover} alt={modelName} />}
         {!stacked && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: veilCss(series) }} />}
-        <div style={{ position: 'relative', zIndex: 20, padding: `${atelier ? 26 : 22}px ${pad}px${atelier ? '' : ' 0'}`, minHeight: 44, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Brand series={series} name={view.seriesName} onBack={onBack} />
-          {top}
-        </div>
+        {head}
         {sig ? (
           <div style={{ ...(stacked ? { position: 'relative', margin: `54px ${pad}px 24px` } : { position: 'absolute', left: pad, top: 120, width: 480 }), pointerEvents: 'none' }}>
             {lead !== modelName && <div style={{ position: 'absolute', left: 0, bottom: 'calc(100% + 4px)', fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>{fullName(view)}</div>}
@@ -49,7 +60,8 @@ export const LongPage = ({ view, phone = false, onBack, top, foot }: {
           </>
         )}
         {stacked && cover && <div style={{ position: 'relative', flex: '1 0 300px' }}><Pic m={cover} alt={modelName} /></div>}
-      </section>
+      </section>}
+      {only && homes}
 
       {sections.map((x) => {
         const side = !phone && (x.lay === 'left' || x.lay === 'right');
@@ -74,7 +86,7 @@ export const LongPage = ({ view, phone = false, onBack, top, foot }: {
           </section>
         );
       })}
-      {!sections.length && <div style={{ padding: pad, fontSize: 17, lineHeight: 1.6 }}>This story is being prepared.</div>}
+      {!sections.length && !only && <div style={{ padding: pad, fontSize: 17, lineHeight: 1.6 }}>This story is being prepared.</div>}
 
       {view.spec.length > 0 && (
         <section aria-label="Specifications" style={{ padding: phone ? '52px 24px' : '88px 72px' }}>
@@ -83,24 +95,7 @@ export const LongPage = ({ view, phone = false, onBack, top, foot }: {
         </section>
       )}
 
-      {homes.length > 0 && (
-        <section aria-label="In real homes" style={{ position: 'relative', padding: phone ? '64px 24px' : '104px 72px' }}>
-          <h2 style={{ margin: 0, fontFamily: SERIF, fontWeight: k.weight, fontSize: phone ? 30 : 42, lineHeight: 1.2, letterSpacing: '-.01em' }}>In real homes</h2>
-          <div style={{ display: 'grid', gridTemplateColumns: phone ? 'minmax(0, 1fr)' : 'repeat(3, minmax(0, 1fr))', gap: 28, marginTop: phone ? 24 : 40 }}>
-            {homes.map((h) => (
-              <figure key={h.id} style={{ margin: 0, minWidth: 0 }}>
-                <div style={{ position: 'relative', height: phone ? 280 : 340, borderRadius: k.round, background: k.slot, overflow: 'hidden' }}>
-                  {h.photo && <Pic m={h.photo} alt={homeCaption(h) || `In real homes ${h.no}`} />}
-                </div>
-                <figcaption style={{ marginTop: 16, fontSize: 15, lineHeight: 1.6, overflowWrap: 'anywhere' }}>
-                  <span style={{ display: 'block', fontWeight: 500 }}>{homeCaption(h)}</span>
-                  {h.say.trim() && <span style={{ display: 'block', marginTop: 4, color: k.soft }}>{h.say}</span>}
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-        </section>
-      )}
+      {!only && homes}
 
       {(price != null || !!foot) && (
         <footer style={{ borderTop: `1px solid ${k.line}`, marginTop: 32, padding: `28px ${pad}px`, minHeight: 54, display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'center', justifyContent: 'space-between' }}>
