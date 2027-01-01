@@ -15,7 +15,7 @@ import { colourName } from './story-homes';
 import type { HomeFacts } from './story-model';
 
 /** What a home says that a sofa can be started from. */
-export type HomeSofa = Pick<HomeFacts, 'parts' | 'seatSize' | 'fabricCode' | 'colour' | 'shape'>;
+export type HomeSofa = Pick<HomeFacts, 'parts' | 'seatSize' | 'fabricCode' | 'colour'>;
 /** Its compartments have to be known, and one seat size for all of them. */
 export type KnownSofa = HomeSofa & { parts: string[]; seatSize: string };
 export const canStart = (f: HomeSofa | undefined): f is KnownSofa => !!f?.parts?.length && !!f.seatSize && !f.seatSize.includes('/');
@@ -27,10 +27,10 @@ export const homeSofaText = (f: HomeSofa): string => [layoutName(f.parts ?? []),
 
 /** It goes to Choose layout in the address, so a page that is loaded again still has it. */
 export const startQuery = (f: HomeSofa): string => new URLSearchParams({
-  from: (f.parts ?? []).join(' + '), seat: f.seatSize ?? '', ...(f.fabricCode ? { fabric: f.fabricCode } : {}), ...(f.colour ? { colour: f.colour } : {}), ...(f.shape ? { shape: f.shape } : {}),
+  from: (f.parts ?? []).join(' + '), seat: f.seatSize ?? '', ...(f.fabricCode ? { fabric: f.fabricCode } : {}), ...(f.colour ? { colour: f.colour } : {}),
 }).toString();
 export function readStartQuery(q: URLSearchParams): KnownSofa | null {
-  const f: HomeSofa = { parts: q.get('from')?.split(' + ').filter(Boolean), seatSize: q.get('seat') ?? undefined, fabricCode: q.get('fabric') ?? undefined, colour: q.get('colour') ?? undefined, shape: q.get('shape') ?? undefined };
+  const f: HomeSofa = { parts: q.get('from')?.split(' + ').filter(Boolean), seatSize: q.get('seat') ?? undefined, fabricCode: q.get('fabric') ?? undefined, colour: q.get('colour') ?? undefined };
   return canStart(f) ? f : null;
 }
 
@@ -59,10 +59,10 @@ function laidOut(parts: string[], depth: Depth): Cell[] {
   }
   return cells;
 }
-/** What cannot be read off the order: which seat a headrest was on, and, of a sofa made of lengths, which end was turned. */
-const leftToDo = (parts: string[], cells: Cell[], shape = ''): string => [
+/** What cannot be read off the order: which seat a headrest was on, and whether one of two lengths (7FT + 6FT) was turned to make an L. */
+const leftToDo = (parts: string[]): string => [
   parts.includes('HEADREST') && 'Put its headrest on.',
-  /^(l-shape|corner)$/i.test(shape) && cells.length > 1 && cells.every((c) => !c.rot) && !parts.some((p) => p.startsWith('L(')) && 'Turn one end for the L.',
+  parts.filter((p) => findModule(p)?.bare).length > 1 && 'It stands in a row here: turn one end if it is an L in the photo.',
 ].filter(Boolean).join(' ');
 
 export function startFrom(f: KnownSofa, { name, model, combos, fabrics, colours }: SofaToday): Start {
@@ -77,7 +77,7 @@ export function startFrom(f: KnownSofa, { name, model, combos, fabrics, colours 
   const depth = sizes.find((s) => plain(s) === plain(f.seatSize)) ?? (seatInches(f.seatSize) ? undefined : sizes.find((s) => !seatInches(s)));
   if (!depth) return no(`${seat} is not sold for ${name} now.`, 'size');
   const cells = laidOut(parts, depth);
-  const todo = leftToDo(parts, cells, f.shape);
+  const todo = leftToDo(parts);
 
   // A set that comes with cushions can be made on the canvas, where those are added.
   const pieces = new Set(model.accessories.map((a) => a.modelId));

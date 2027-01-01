@@ -75,9 +75,9 @@ describe('a home’s sofa that is sold today', () => {
     if (!start.ok) throw new Error(start.why);
     const groups = groupSofas(start.cells, start.depth);
     expect(groups.map((g) => [g.map((c) => c.moduleId).join('+'), analyzeSofa(g, start.depth).closed])).toEqual([['2A(LHF)+1A(RHF)', true], ['STOOL', true]]);
-    // Two lengths in a home's L: which of them was turned is in the photo, not in the order.
-    expect(todo('LINEA', { ...sofa('7FT 6FT', '24', 'CG-004'), shape: 'L-shape' })).toBe('Turn one end for the L.');
-    expect([todo('LINEA', { ...sofa('7FT', '24'), shape: '3-seater' }), todo('NORDA', { ...sofa('2A(LHF) L(RHF)', '30'), shape: 'L-shape' }), todo('BOOQIT', { ...sofa('1B(LHF) CNR 2A(RHF)', '28'), shape: 'Corner' })]).toEqual(['', '', '']);
+    // Of two lengths, whether one was turned is in the photo, not in the order.
+    expect(todo('LINEA', sofa('7FT 6FT', '24', 'CG-004'))).toBe('It stands in a row here: turn one end if it is an L in the photo.');
+    expect([todo('LINEA', sofa('7FT', '24')), todo('NORDA', sofa('2A(LHF) L(RHF)', '30')), todo('BOOQIT', sofa('1B(LHF) CNR 2A(RHF)', '28'))]).toEqual(['', '', '']);
     const { model } = today('BOOQIT');
     const withHeadrest = { ...model, compartments: [...model.compartments, { code: 'HEADREST', normalizedCode: 'HEADREST', label: '', priceSen: 1, imageKey: undefined, group: 'Accessory' as const }] };
     const s = sofa('1A(LHF) 1A(RHF) HEADREST', '28');
@@ -110,9 +110,9 @@ it('needs the compartments and one seat size', () => {
 });
 
 it('goes to Choose layout in the address, whole', () => {
-  const s: HomeSofa = { parts: ['2A(LHF)', 'CNR', '1A(P)(RHF)'], seatSize: '28', fabricCode: 'EM-05', colour: 'EM-05 Rosewood & Oak', shape: 'Corner' };
+  const s: HomeSofa = { parts: ['2A(LHF)', 'CNR', '1A(P)(RHF)'], seatSize: '28', fabricCode: 'EM-05', colour: 'EM-05 Rosewood & Oak' };
   expect(readStartQuery(new URLSearchParams(startQuery(s)))).toEqual(s);
-  expect(readStartQuery(new URLSearchParams(startQuery({ parts: ['2S'], seatSize: 'Flat' })))).toEqual({ parts: ['2S'], seatSize: 'Flat', fabricCode: undefined, colour: undefined, shape: undefined });
+  expect(readStartQuery(new URLSearchParams(startQuery({ parts: ['2S'], seatSize: 'Flat' })))).toEqual({ parts: ['2S'], seatSize: 'Flat', fabricCode: undefined, colour: undefined });
   expect(readStartQuery(new URLSearchParams('edit=x'))).toBeNull();
   expect(homeSofaText(s)).toBe('2A + CNR + 1A(P), 28″, EM-05 Rosewood & Oak');
   expect(homeSofaText({ parts: ['2S'], seatSize: 'DEFAULT' })).toBe('2S');
