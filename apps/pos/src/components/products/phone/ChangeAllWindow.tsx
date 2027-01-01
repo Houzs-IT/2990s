@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
-import { changedSen, type HowMuch, type SkuChange } from '../../../lib/products/sku-prices';
+import { changedSen, isPriceClash, type HowMuch, type SkuChange } from '../../../lib/products/sku-prices';
 import { serverWords } from '../../../lib/server-words';
 import { PhoneButton } from '../../phone/PhoneButton';
 import { Segment } from '../../phone/Segment';
@@ -68,11 +68,12 @@ export function ChangeAllWindow({ sub, name, cells, groupName, sizeWords = (size
   const go = async () => {
     setSaving(true);
     setProblem(null);
+    const changes = perSku(changing.flatMap((c) => c.changes));
     try {
-      await save(perSku(changing.flatMap((c) => c.changes)), `Saved. ${count} ${name} ${count === 1 ? 'price' : 'prices'} changed`);
+      await save(changes, `Saved. ${count} ${name} ${count === 1 ? 'price' : 'prices'} changed`);
       onClose();
     } catch (error) {
-      setProblem(serverWords(error));
+      setProblem(isPriceClash(error) ? `${changes[0]!.name}: ${serverWords(error)} The change below now starts from that price. Save again, or close this to leave it.` : serverWords(error));
       setSaving(false);
     }
   };

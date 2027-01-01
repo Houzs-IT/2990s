@@ -33,7 +33,8 @@ const KING = {
 };
 const MODEL = { id: 'm', model_code: 'TANNAH', name: 'TANNAH', category: 'SOFA', active: true, photo_url: null, allowed_options: { sizes: ['24'], compartments: ['2A(LHF)', '2A(RHF)', '1NA'] } };
 const SET = { id: 'c', baseModel: 'TANNAH', modules: [['1NA'], ['2A(LHF)', '2A(RHF)']], tier: 'PRICE_2', customerId: null, sellingPricesByHeight: {}, tierPrices: { PRICE_HTL: { sellingPricesByHeight: { 24: 480_000 }, pwpPricesByHeight: {} } }, label: 'Corner set', effectiveFrom: '2020-01-01', deletedAt: null };
-const patches = () => api.fetch.mock.calls.flatMap(([path, init]) => (init?.method === 'PATCH' ? [[path, JSON.parse(init.body)]] : []));
+/** What is sent to change, without what it was changed from (`was`, which has its own tests). */
+const patches = () => api.fetch.mock.calls.flatMap(([path, init]) => (init?.method === 'PATCH' ? [[path, { ...JSON.parse(init.body), was: undefined }]] : []));
 const row = (module: string) => screen.getByText(`TANNAH ${module}`).closest('tr')!;
 /** The cell of a sofa's first seat size. */
 const price = (name: string) => screen.getByText(name).closest('tr')!.cells[4]!;

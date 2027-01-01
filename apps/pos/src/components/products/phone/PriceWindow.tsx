@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { PhoneButton } from '../../phone/PhoneButton';
 import { Segment } from '../../phone/Segment';
 import { Window } from '../../phone/Window';
+import { isPriceClash } from '../../../lib/products/sku-prices';
 import { serverWords } from '../../../lib/server-words';
 import { BigPrice, writeRm, writeSen } from './BigPrice';
 import styles from './PriceWindow.module.css';
@@ -76,7 +77,7 @@ export function PriceWindow({ title, sub, fields, start, onSave, onClose, childr
       await onSave(changes);
       onClose();
     } catch (error) {
-      setProblem(serverWords(error));
+      setProblem(`${serverWords(error)}${isPriceClash(error) ? ' Save again to use your price instead, or close this to keep that one.' : ''}`);
       setSaving(false);
     }
   };

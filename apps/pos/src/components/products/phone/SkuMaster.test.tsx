@@ -19,7 +19,19 @@ const sku = (id: string, code: string, category: string, more: Partial<MfgProduc
 const cost = (height: string, sellingPriceSen: number, priceSen: number) => ({ height, tier: 'PRICE_2', priceSen, sellingPriceSen });
 let rows: ReturnType<typeof sku>[];
 let combos: object[];
-const patches = () => authedFetch.mock.calls.filter(([, init]) => init?.method === 'PATCH').map(([path, init]) => [path, JSON.parse(init.body as string)]);
+const sent = () => authedFetch.mock.calls.filter(([, init]) => init?.method === 'PATCH').map(([path, init]) => [path, JSON.parse(init.body as string)]);
+/** What is sent to change, without what it was changed from (`was`, which has its own tests). */
+const patches = () => sent().map(([path, body]) => [path, { ...body, was: undefined }]);
+/** Houzs's answer to an SKU whose price someone else changed, as long as `was` is not the price there now. */
+const refuseUnlessSeen = (id: string, now: number, clash: object, seen: (was: Record<string, unknown>) => number | null | undefined) => {
+  const answer = authedFetch.getMockImplementation()!;
+  authedFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (init?.method === 'PATCH' && path.endsWith(`/${id}`) && seen(JSON.parse(init.body as string).was) !== now) {
+      throw new Error(`409 : ${JSON.stringify({ error: 'price_changed', reason: `The price is now RM ${now / 100}. Nothing was saved for this product.`, clashes: [{ ...clash, current: now }] })}`);
+    }
+    return answer(path, init);
+  });
+};
 
 beforeEach(() => {
   combos = [];
@@ -185,6 +197,56 @@ describe('SKU Master on a phone', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save RM 199' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('You cannot change prices.');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('tells the price someone else saved meanwhile, keeps what was typed, and saves it over that one only when asked again', async () => {
+    open('/products/sku');
+    fireEvent.click(await screen.findByRole('button', { name: /PILLOW/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Price' }), { target: { value: '129' } });
+    rows = rows.map((r) => (r.id === 'c' ? { ...r, sell_price_sen: 11_900 } : r));
+    refuseUnlessSeen('c', 11_900, { field: 'sellPriceSen' }, (was) => was.sellPriceSen as number);
+    fireEvent.click(screen.getByRole('button', { name: 'Save RM 129' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The price is now RM 119. Nothing was saved for this product. Save again to use your price instead, or close this to keep that one.');
+    expect(sent()).toEqual([['/mfg-products/c', { sellPriceSen: 12_900, was: { sellPriceSen: 9_900 } }]]);
+    expect(screen.getByRole('textbox', { name: 'Price' })).toHaveValue('129');
+    expect(screen.getByText(/^Was RM 119/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save RM 129' }));
+    await screen.findByText('Saved. PILLOW sells at RM 129');
+    expect(sent()[1]).toEqual(['/mfg-products/c', { sellPriceSen: 12_900, was: { sellPriceSen: 11_900 } }]);
+  });
+
+  it('can save the rest as well when one hand’s price was changed meanwhile, and put all of them back', async () => {
+    open('/products/sku?m=m');
+    fireEvent.click(await screen.findByRole('button', { name: /^1A LHF \+ RHF, RM 1,490/ }));
+    rows = rows.map((r) => (r.id === 'b' ? { ...r, seat_height_prices: [cost('24', 179_000, 51_000), cost('28', 159_000, 61_000)] as never } : r));
+    refuseUnlessSeen('b', 179_000, { field: 'seatHeightPrices', height: '24', tier: 'PRICE_2', part: 'sellingPriceSen' }, (was) => (was.seatHeightPrices as ReturnType<typeof cost>[])[0]!.sellingPriceSen);
+    fireEvent.click(screen.getByRole('button', { name: 'Add RM 100' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save 2 prices' }));
+    const partly = await screen.findByRole('dialog', { name: 'Not every price was saved' });
+    expect(partly).toHaveTextContent('Saved1A LHFNot saved1A RHF');
+    expect(partly).toHaveTextContent('The price is now RM 1790.');
+    expect(partly).toHaveTextContent('1A RHF, if you save the rest tooPrice 2 · seat 24″: RM 1,590');
+    fireEvent.click(within(partly).getByRole('button', { name: 'Save the rest too' }));
+    await screen.findByText('Saved. Booqit 1A sells at RM 1,590');
+    expect(rows.slice(0, 2).map((r) => (r.seat_height_prices as never as ReturnType<typeof cost>[])[0]!.sellingPriceSen)).toEqual([159_000, 159_000]);
+  });
+
+  it('asks for the file again when a price in it was changed meanwhile, and then shows that one', async () => {
+    open('/products/sku');
+    await screen.findByText('PILLOW');
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Import prices (CSV)' }));
+    const choose = () => fireEvent.change(screen.getByLabelText('Price list'), { target: { files: [Object.assign(new File(['x'], 'prices.csv'), { text: async () => 'Code,Price\nPILLOW,129' })] } });
+    choose();
+    await screen.findByText('1 price on 1 SKU will change.');
+    rows = rows.map((r) => (r.id === 'c' ? { ...r, sell_price_sen: 11_900 } : r));
+    refuseUnlessSeen('c', 11_900, { field: 'sellPriceSen' }, (was) => was.sellPriceSen as number);
+    fireEvent.click(screen.getByRole('button', { name: 'Save 1 price' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was saved. PILLOW: The price is now RM 119. Nothing was saved for this product. Choose the same file again to see its changes against the prices there now.');
+    choose();
+    expect(await screen.findByRole('cell', { name: 'RM 119' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save 1 price' }));
+    expect(await screen.findByText('Saved: 1 price on 1 SKU.')).toBeInTheDocument();
   });
 
   it('is only to look at for someone who may not change prices', async () => {

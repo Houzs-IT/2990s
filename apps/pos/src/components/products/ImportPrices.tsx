@@ -5,7 +5,7 @@ import { Button } from '@2990s/design-system';
 import { maintValues } from '@2990s/shared';
 import { useMaintenanceConfig, useSaveSkuPrices } from '../../lib/products/mfg-products-queries';
 import type { Product } from '../../lib/products/products-list';
-import type { SkuChange } from '../../lib/products/sku-prices';
+import { isPriceClash, ontoPricesNow, type SkuChange } from '../../lib/products/sku-prices';
 import { readPriceList, type PriceImport } from '../../lib/products/skus-csv';
 import { serverWords } from '../../lib/server-words';
 import { PhoneButton } from '../phone/PhoneButton';
@@ -15,6 +15,8 @@ import styles from './ImportPrices.module.css';
 const Press = ({ phone, main, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { phone: boolean; main?: boolean }) => (phone
   ? <PhoneButton wide look={main ? 'ink' : 'line'} {...rest} />
   : <Button variant={main ? 'primary' : 'secondary'} {...rest} />);
+
+const afterRefusal = ([refused, ...later]: readonly SkuChange[], error: unknown): SkuChange[] => (refused ? [ontoPricesNow(refused, error), ...later] : []);
 
 const MOST_SHOWN = 400;
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-MY')} ${n === 1 ? one : many}`;
@@ -56,11 +58,14 @@ export function ImportPrices({ products, phone = false, onBusy }: {
       const { undo, error } = await saveSkus(changes);
       setRead(null);
       setSaved({
-        undo: putsBack ? [] : undo,
+        undo: putsBack ? afterRefusal(changes.slice(undo.length), error) : undo,
         words: !error ? words : `${count(undo.length, 'SKU')} of ${changes.length} ${putsBack ? 'put back' : 'saved'}. It stopped at ${changes[undo.length]!.name}: ${serverWords(error)}${putsBack ? '' : ' Choose the same file again to go on: what is saved already is skipped.'}`,
       });
     } catch (error) {
-      setProblem(`Nothing was saved. ${serverWords(error)}`);
+      const changed = isPriceClash(error);
+      if (changed && putsBack) setSaved((now) => now && { ...now, undo: afterRefusal(changes, error) });
+      else if (changed) setRead(null);
+      setProblem(`Nothing was saved. ${changed ? `${changes[0]!.name}: ` : ''}${serverWords(error)}${!changed ? '' : putsBack ? ' Press the button again to put the old prices back anyway.' : ' Choose the same file again to see its changes against the prices there now.'}`);
     } finally {
       setSaving(null);
       onBusy(false);

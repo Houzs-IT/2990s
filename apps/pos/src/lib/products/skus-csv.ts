@@ -149,7 +149,7 @@ export function readPriceList(text: string, products: readonly Product[], everyS
       const was = sofa ? ownPrice(sku, seat, tier) : (pwp ? saved.pwpSen : saved.sellSen) || null;
       if (now === was) continue;
       moves.push({ what: [where, level ? column : pwp ? 'PWP' : ''].filter(Boolean).join(' · '), was, now, ...(pwp ? { pwp } : {}) });
-      const change = changes.get(sku.id) ?? { id: sku.id, name: sku.code };
+      const change = changes.get(sku.id) ?? { id: sku.id, name: sku.code, seen: sku };
       const amount = pwp ? { pwp: now } : { price: now };
       changes.set(sku.id, sofa ? { ...change, seats: [...(change.seats ?? []), { size: seat, tier, sen: now }] }
         : tier === ORDINARY_SOFA_TIER ? { ...change, ...amount }
