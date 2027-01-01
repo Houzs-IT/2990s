@@ -75,10 +75,21 @@ jobs:
         # SKIPPED every deploy step below — so nothing actually shipped. Letting
         # it continue-on-error means the deploy proceeds; a genuine migration
         # failure still shows red in this step's log for follow-up.
+        id: migrate
         continue-on-error: true
         run: node scripts/db-migrate.mjs
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+
+      # The step above cannot fail the release, so a failed update used to look green.
+      # This puts a warning on the run page. It fails nothing and runs no database change.
+      - name: Warn about the database
+        continue-on-error: true
+        run: node scripts/warn-db-change.mjs
+        env:
+          MIGRATE_OUTCOME: ${{ steps.migrate.outcome }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
 
       - name: Deploy API to Workers
         working-directory: apps/api

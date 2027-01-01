@@ -28,6 +28,7 @@
     "./maintenance-pools": "./src/maintenance-pools.ts",
     "./marketing-access": "./src/marketing-access.ts",
     "./pos/*": "./src/pos/*.ts",
+    "./report-screen-error": "./src/report-screen-error.ts",
     "./quiet-moments": "./src/quiet-moments.ts"
   },
   "scripts": {

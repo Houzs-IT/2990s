@@ -3,6 +3,7 @@ import { Link, useRouteError, isRouteErrorResponse } from 'react-router';
 import { AlertTriangle, RefreshCw, Home } from 'lucide-react';
 import styles from './ErrorBoundary.module.css';
 import { isStaleChunkError, tryRecoverStaleChunk } from '../lib/use-version-check';
+import { screenErrors } from '../lib/screen-errors';
 
 // ---------------------------------------------------------------------------
 // Class component — catches render errors anywhere in its subtree. Pair with
@@ -41,6 +42,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return;
     }
     this.setState({ errorInfo });
+    screenErrors.report(error);
     // In production wire to Sentry here.
     // eslint-disable-next-line no-console
     console.error('[ErrorBoundary] caught:', error, errorInfo);
@@ -87,6 +89,8 @@ export const ErrorBoundaryRoot = () => {
   // deploy surfaces here; self-heal with a reload instead of the crash card.
   const stale = isStaleChunkError(err) || isStaleChunkError(error);
   useEffect(() => { if (stale) tryRecoverStaleChunk(err ?? error); }, [stale]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A stale file heals by reloading; anything else is a screen that failed.
+  useEffect(() => { if (!stale) screenErrors.report(err); }, [err, stale]);
   if (stale) return <UpdatingScreen />;
   // Router boundary has no per-component "reset" — going Home is the way out.
   return <ErrorFallback error={error} errorInfo={null} onReset={undefined} />;

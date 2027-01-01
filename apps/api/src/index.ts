@@ -81,6 +81,8 @@ import { hr } from './routes/hr';
 import { salesAnalysis } from './routes/sales-analysis';
 import { supabaseAuth } from './middleware/auth';
 import { readOnlyGuard } from './middleware/read-only';
+import { countServerErrors } from './middleware/count-errors';
+import { clientErrors } from './routes/client-errors';
 import { sweepUploads } from './lib/ai/files';
 import { reapOnce } from './lib/reaper';
 import { sendHealthReport } from './lib/health-hub';
@@ -88,6 +90,8 @@ import { sendHealthReport } from './lib/health-hub';
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 app.use('*', logger());
+// Counts 5xx answers for the health report to the IT Hub (lib/error-counts.ts).
+app.use('*', countServerErrors);
 
 app.use('*', async (c, next) => {
   const origins = c.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim());
@@ -113,6 +117,7 @@ app.use('*', async (c, next) => {
 app.use('*', readOnlyGuard);
 
 app.route('/health', health);
+app.route('/client-errors', clientErrors);
 app.route('/products', products);
 app.route('/quotes', quotes);
 app.route('/admin', admin);

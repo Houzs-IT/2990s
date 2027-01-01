@@ -6,6 +6,20 @@ Newest first. Each entry: what broke, root cause, fix (commit), how it was caugh
 
 ---
 
+## BUG-2027-01-01-001 — A release looked green while its database step failed, and errors were not counted anywhere
+
+**What broke:** "Apply DB migrations" in `deploy.yml` fails on a refused database password, but the step is `continue-on-error`, so the run is green and a database change that nobody applies by hand never reaches the live system. Separately, 5xx answers and failed screens were counted nowhere, and no address let the IT Hub test the database.
+
+**Root cause:** Nothing reported the step's outcome. `errors_24h` was filled from failed payment slips only.
+
+**Fix (this PR):** the release page now carries a warning when the step fails or a new migration file ships (`scripts/warn-db-change.mjs`). The password and the replay risk are NOT fixed here. 5xx answers and screen errors are counted into `errors_24h` (`apps/api/src/lib/error-counts.ts`), and `GET /health/db` exists.
+
+**Caught by:** health review of 1 Jan 2027, from release logs.
+
+**Prevention:** a step that may not fail the release must still say on the run page that it failed.
+
+---
+
 ## BUG-2026-06-24-001 — Excel export: every JSX-rendered column (doc-no, Total, Status) exported BLANK
 
 **What broke:** Exporting any doc list to Excel produced a sheet where the key columns were empty — the owner's `Purchase Orders 2026-06-23.xlsx` had **PO No. and Total blank on every row**, plus a junk leading empty-header column.

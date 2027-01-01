@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { createClient } from '@supabase/supabase-js';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
 import { reconcileLedger } from '../lib/reconcile-ledger';
@@ -15,6 +16,30 @@ health.get('/', (c) =>
     readOnly: c.env.READ_ONLY_MODE === 'true',
   }),
 );
+
+// GET /db — asked from outside by the IT Hub: one real read, 8 seconds at most, 200 or
+// 503. No sign-in and no details: only whether the database answered.
+export const DB_LIMIT_MS = 8_000;
+
+health.get('/db', async (c) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let ok = false;
+  try {
+    const sb = createClient(c.env.SUPABASE_URL, c.env.SUPABASE_SERVICE_ROLE_KEY);
+    ok = await Promise.race([
+      Promise.resolve(sb.from('showrooms').select('id').limit(1)).then(({ error }) => !error),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), DB_LIMIT_MS);
+      }),
+    ]);
+  } catch {
+    // not answered
+  } finally {
+    clearTimeout(timer ?? null);
+  }
+  c.header('cache-control', 'no-store');
+  return c.json({ ok }, ok ? 200 : 503);
+});
 
 // GET /ledger — "Inventory ledger integrity" health check. Runs the same
 // read-only reconcile sweep as GET /inventory/reconcile and reports it as a

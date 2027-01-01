@@ -15,6 +15,7 @@ import { loadOpenedPage } from './lib/lazy-page';
 import { keepListKeys } from './lib/select-keys';
 import { isSessionExpiredError, handleSessionExpired } from './lib/session-recovery';
 import { router } from './router';
+import { screenErrors } from './lib/screen-errors';
 
 // Global session-expiry recovery: a 401 from any POS query/mutation means our
 // Supabase session is dead server-side → sign out + redirect to /login, instead
@@ -50,6 +51,7 @@ const queryClient = new QueryClient({
 window.addEventListener('vite:preloadError', reloadForMissingFile);
 
 void watchForUpdates();
+screenErrors.watch();
 keepListKeys();
 
 const rootEl = document.getElementById('root');

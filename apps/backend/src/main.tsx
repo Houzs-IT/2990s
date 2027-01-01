@@ -13,6 +13,7 @@ import { registerDialogService, serviceNotify } from './lib/dialog-service';
 import { installCrossTabSync, broadcastDataChanged } from './lib/cross-tab-sync';
 import { NewVersionBanner, reloadForMissingFile } from './components/NewVersionBanner';
 import { router } from './router';
+import { screenErrors } from './lib/screen-errors';
 
 // Registers the live in-app confirm/notify dialogs into the module-level
 // dialog-service so non-React data-layer code (authedFetch, query onError) can
@@ -68,6 +69,7 @@ installCrossTabSync(queryClient);
    NewVersionBanner (the proactive update); this is the reactive rescue once a
    stale tab has already tripped. */
 window.addEventListener('vite:preloadError', reloadForMissingFile);
+screenErrors.watch();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('#root not found in index.html');

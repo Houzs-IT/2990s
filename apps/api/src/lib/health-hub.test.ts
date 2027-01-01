@@ -16,6 +16,7 @@ const facts = (over: Partial<HealthFacts> = {}): HealthFacts => ({
   salesOrders24h: 1,
   slipFailures24h: 0,
   slipsExpired24h: 2,
+  appErrors: { server: 0, screens: 0, latest: [] },
   capacity: { sizeBytes: 0.5 * 1024 ** 3, connections: 12, maxConnections: 60 },
   problems: [],
   ...over,
@@ -64,7 +65,7 @@ describe('buildHealthReport — the keys the hub reads the signals from', () => 
 
   it('a check that could not be measured is sent off, not as zero', () => {
     const report = buildHealthReport(
-      facts({ orders24h: null, salesOrders24h: null, slipFailures24h: null, slipsExpired24h: null }),
+      facts({ orders24h: null, salesOrders24h: null, slipFailures24h: null, slipsExpired24h: null, appErrors: null }),
     );
     expect(byKey(report, 'requests_24h').status).toBe('off');
     expect(byKey(report, 'errors_24h').status).toBe('off');
@@ -79,6 +80,8 @@ describe('buildHealthReport — the keys the hub reads the signals from', () => 
       sales_orders_24h: 1,
       slip_failures_24h: 0,
       slip_uploads_cleared_24h: 2,
+      server_errors_24h: 0,
+      screen_errors_24h: 0,
     });
   });
 });
@@ -227,6 +230,7 @@ describe('sendHealthReport — what goes over the wire', () => {
         { error_msg: 'hash_mismatch (size differ)', created_at: '2026-12-27T11:00:00.000Z' },
         { error_msg: 'reaper: expired', created_at: '2026-12-27T10:00:00.000Z' },
       ]),
+      undefined,
     );
     expect(report.problems).toEqual([
       {
@@ -239,7 +243,9 @@ describe('sendHealthReport — what goes over the wire', () => {
     // The abandoned upload is named under the figure, not counted as a fault.
     const errors = report.checks.find((c) => c.key === 'errors_24h')!;
     expect(errors.value).toBe('1');
-    expect(errors.summary).toBe('Payment slips that failed their check · 1 abandoned upload cleared');
+    expect(errors.summary).toBe(
+      'payment slips that failed their check 1 · 1 abandoned upload cleared · server and screen errors could not be counted',
+    );
   });
 
   it('an unreadable measurement does not hide the rest', async () => {
@@ -262,7 +268,7 @@ describe('sendHealthReport — what goes over the wire', () => {
         return { select: () => ({ gte: () => Promise.resolve({ count: 5, error: null }) }) };
       },
     };
-    const report = await measureHealth(db);
+    const report = await measureHealth(db, undefined);
     expect(report.db.ok).toBe(true);
     expect(byKey(report, 'requests_24h').value).toBe('10');
     expect(byKey(report, 'errors_24h').status).toBe('off');
@@ -270,7 +276,7 @@ describe('sendHealthReport — what goes over the wire', () => {
   });
 
   it('reads the size through the database function', async () => {
-    const report = await measureHealth(fakeDb());
+    const report = await measureHealth(fakeDb(), undefined);
     expect(byKey(report, 'db_size')).toMatchObject({ value: '1.00 GB', status: 'ok' });
   });
 });
