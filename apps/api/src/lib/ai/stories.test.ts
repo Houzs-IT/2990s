@@ -55,7 +55,7 @@ describe('reading a story', () => {
       ],
       homes: [{ home: 1, area: 'Petaling Jaya', layout: 'L shape', their_words: 'We live on it', customer_agreed: 'Yes, says Mei' }, { home: 2, customer_agreed: 'No, so it is not shown' }],
       long_page: [{ part: 1, name: 'Material', looks: 'Picture left' }, { part: 2, name: 'Recliner', looks: 'Text only, tinted background' }, { part: 3, name: 'Warranty', looks: 'Text only' }],
-      pages: { sales_view: 'https://pos.test/product-story/m-elke', full_story_with_download_pdf: 'https://pos.test/product-story/m-elke?view=full', edit_it: 'https://pos.test/marketing/story/m-elke', customers_links: [] },
+      pages: { sales_view: 'https://pos.test/product-story/m-elke', full_story_with_download_pdf: 'https://pos.test/product-story/m-elke?view=full', customers_links: [] },
     });
     expect(got.photos.map((x: { name: string; kind: string }) => [x.name, x.kind])).toEqual([
       ['Material 1', 'Photo'], ['Material 2', 'Video 0:32'], ['Main photo', 'Photo'], ['Other 1', 'Photo'], ['Home 1', 'Photo'], ['Home 2', 'Photo'],
@@ -73,7 +73,6 @@ describe('reading a story', () => {
     expect(got.homes).toEqual([{ home: 1, area: 'Petaling Jaya', layout: 'L shape', their_words: 'We live on it' }]);
     expect(got.also_on_the_long_page).toEqual([{ name: 'Made slowly', heading: 'Made slowly', text: 'By hand.' }]);
     expect(got.photos.map((x: { name: string }) => x.name)).toEqual(['Material 1', 'Main photo', 'Home 1']);
-    expect(got.pages).not.toHaveProperty('edit_it');
     expect(JSON.stringify(got)).not.toMatch(/Mei|Klang|Warranty|long_page_arranged|item_names/);
     expect((await sales.look('get_story', { product: 'ELKE', pictures: ['Home 2'] })).refused).toMatch(/No photo of this story matches "Home 2"/);
     await begin({ draft: true });

@@ -52,21 +52,6 @@ export const CATEGORIES: Array<[string, string, string]> = [
 export const categoryLabel = (c: string): string => CATEGORIES.find(([k]) => k === c)?.[1] ?? c;
 export const categoryPlural = (label: string): string => CATEGORIES.find(([, l]) => l === label)?.[2] ?? 'products';
 
-/** What gets a story (owner 2026-12-22): sofas, mattresses, bedframes and dining. */
-const STORY_CATEGORIES = ['Sofa', 'Mattress', 'Bedframe', 'Dining'];
-/** Those, and any other a product with a story is in. */
-export const storyCategories = (models: Array<{ category: string }>): string[] =>
-  [...new Set([...STORY_CATEGORIES, ...models.map((m) => categoryLabel(m.category))])];
-
-/** The Models a story is for: every one in use in these categories, on the POS
- *  shelf or not, plus any that already has a story, so its words can be reached. */
-export const storyModels = <M extends { id: string; category: string; active?: boolean }>(
-  models: M[], storied: Iterable<string> = [],
-): M[] => {
-  const has = new Set(storied);
-  return models.filter((m) => has.has(m.id) || (m.active !== false && STORY_CATEGORIES.includes(categoryLabel(m.category))));
-};
-
 /** What the main button of a customer screen says. */
 export const ctaFor = (label: string): string => {
   if (label === 'Bedframe' || label === 'Mattress') return 'Choose size';
@@ -136,22 +121,16 @@ export const arrange = (c: StoryContent): StorySection[] => {
   return out;
 };
 
-export interface PageSection { id: string; lay: SectionLayout; tint: boolean; heading: string; text: string; media: StoryMedia | null; name: string }
-/** The sections customers can see, in order. `editing` keeps an own section that
- *  is still empty, so it can be tapped and filled in. */
-export const pageSections = (c: StoryContent, modelName: string, editing = false): PageSection[] =>
+export interface PageSection { id: string; lay: SectionLayout; tint: boolean; heading: string; text: string; media: StoryMedia | null }
+/** The sections customers can see, in order. */
+export const pageSections = (c: StoryContent, modelName: string): PageSection[] =>
   arrange(c).flatMap((e): PageSection[] => {
     if (e.hide) return [];
-    if (e.own) {
-      const has = !!(e.h.trim() || e.t.trim() || e.m);
-      if (!has && !editing) return [];
-      const ask = editing && e.own === 'text';
-      return [{ id: e.id, lay: e.lay, tint: e.tint, heading: e.h || (ask ? 'Your heading' : ''), text: e.t || (ask ? 'Your text' : ''), media: e.m, name: '' }];
-    }
+    if (e.own) return e.h.trim() || e.t.trim() || e.m ? [{ id: e.id, lay: e.lay, tint: e.tint, heading: e.h, text: e.t, media: e.m }] : [];
     const x = c.items.find((i) => i.id === e.id);
     if (!x || !isFilled(x)) return [];
     return [{
-      id: e.id, lay: e.lay, tint: e.tint, name: x.name, media: x.m ?? coverOf(c),
+      id: e.id, lay: e.lay, tint: e.tint, media: x.m ?? coverOf(c),
       heading: x.h.trim() && !same(x.h, modelName) ? x.h : x.name, text: x.f.trim() || x.t.trim(),
     }];
   });
@@ -173,7 +152,7 @@ export const money = (n: number): string => n.toLocaleString('en-MY');
 
 /* ── the four series ──────────────────────────────────────────────────────── */
 
-/** A series as Marketing writes it, at the top of the Product story list. */
+/** A series as Marketing writes it. */
 export interface SeriesInfo { series: Series; name: string; description: string; tone: string; features: string; updatedAt: string; updatedByName: string | null }
 
 /** In the order they are listed. */
