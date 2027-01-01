@@ -6,8 +6,8 @@
 import { forCustomers, homeCaption } from '@2990s/shared/pos/story-homes';
 import { mediaUrl } from '../../lib/product-story-api';
 import {
-  LOOK, MARK, SANS, SERIF, VEIL, coverOf, filledItems, fitTitle, fullName, isPlain, leadOf, money, pageSections, visibleHomes,
-  type Look, type PageSection, type StoryMedia, type StoryView,
+  LOOK, MARK, SANS, SERIF, VEIL, coverOf, filledItems, fitTitle, fullName, isPhotosOnly, isPlain, leadOf, money, pageSections, visibleHomes,
+  type Look, type PageSection, type StoryHome, type StoryMedia, type StoryView,
 } from './story-model';
 
 const W = 1180;
@@ -16,6 +16,8 @@ const PAD = 72;
 const SCALE = 1.5;
 /** iPad Safari stops drawing beyond about 16 million pixels on one canvas. */
 const MAX_H = 5_800;
+/** It goes by WhatsApp: a few homes say it, and the link has them all. */
+const MAX_HOMES = 4;
 
 type Pen = CanvasRenderingContext2D;
 type Drawable = { el: CanvasImageSource; w: number; h: number };
@@ -78,7 +80,6 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
   ]);
   const lead = leadOf(series, modelName, content);
   const sections = pageSections(content, lead);
-  const homes = visibleHomes(content).map(forCustomers);
   const got = new Map<string, Promise<Drawable | null>>();
   const load = (m: StoryMedia | null): Promise<Drawable | null> => {
     if (!m) return Promise.resolve(null);
@@ -88,6 +89,13 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
     got.set(m.key, next);
     return next;
   };
+
+  /* In real homes: the first four whose photo can be had. */
+  const homes: Array<{ h: StoryHome; pic: Drawable }> = [];
+  for (const h of visibleHomes(content).map(forCustomers)) {
+    const pic = homes.length < MAX_HOMES && await load(h.photo);
+    if (pic) homes.push({ h, pic });
+  }
 
   const pages: Array<{ jpg: string; h: number }> = [];
   const page = (h: number, bg: string, draw: (g: Pen) => void) => {
@@ -117,16 +125,17 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
     g.font = s.font; g.fillStyle = s.color; g.textAlign = align;
     ls.forEach((l, i) => g.fillText(l, x, y + i * s.size * s.lead + s.size * (s.lead / 2 + 0.35)));
   };
-  const cover = (g: Pen, d: Drawable | null, x: number, y: number, w: number, h: number, r = 0) => {
+  /** `whole`: not cut at any side, on the soft ground of a home's photo. `to`: where it stands across its box. */
+  const cover = (g: Pen, d: Drawable | null, x: number, y: number, w: number, h: number, r = 0, whole = false, to = 0.5) => {
     g.save();
     g.beginPath();
     if (r) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h);
     g.clip();
-    g.fillStyle = k.slot;
+    g.fillStyle = whole ? k.homesBg : k.slot;
     g.fillRect(x, y, w, h);
     if (d?.w && d.h) {
-      const z = Math.max(w / d.w, h / d.h);
-      g.drawImage(d.el, x + (w - d.w * z) / 2, y + (h - d.h * z) / 2, d.w * z, d.h * z);
+      const z = Math[whole ? 'min' : 'max'](w / d.w, h / d.h);
+      g.drawImage(d.el, x + (w - d.w * z) * to, y + (h - d.h * z) / 2, d.w * z, d.h * z);
     }
     g.restore();
   };
@@ -159,7 +168,8 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
   const H = sig ? 860 : 820;
   const hero = await load(coverOf(content));
   page(H, k.slot, (g) => {
-    cover(g, hero, 0, 0, W, H);
+    /* One told by its customers' homes alone opens on the first, clear of the name. */
+    if (isPhotosOnly(content)) cover(g, homes[0]?.pic ?? null, 0, 0, W, H, 0, true, sig ? 1 : 0.5); else cover(g, hero, 0, 0, W, H);
     for (const [dir, rgb, stops] of VEIL[series]) {
       const v = dir === 'down' ? g.createLinearGradient(0, 0, 0, H) : g.createLinearGradient(0, H, 0, 0);
       for (const [at, a] of stops) v.addColorStop(at, `rgba(${rgb},${a})`);
@@ -235,8 +245,8 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
   };
   for (const x of sections) await block(x);
 
-  /* Specifications, ruled, as many to a page as fit. */
-  if (view.spec.length) {
+  /* Specifications, ruled, as many to a page as fit. After the homes of a product told by those alone. */
+  const specPages = () => {
     const nameW = (W - PAD * 2 - 16) * 0.38;
     const nameIs: Style = { font: `500 17px ${SANS}`, color: k.fg, lead: 1.5, size: 17 };
     const textIs: Style = { font: `400 17px ${SANS}`, color: k.soft, lead: 1.5, size: 17 };
@@ -262,34 +272,36 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
         }
       });
     }
-  }
+  };
+  if (!isPhotosOnly(content)) specPages();
 
-  /* In real homes, two rows of three to a page. */
+  /* In real homes, two to a row. */
   const gap = 28;
-  const cell = (W - PAD * 2 - gap * 2) / 3;
+  const across = Math.min(homes.length, 2);
+  const cell = (W - PAD * 2 - gap * (across - 1)) / across;
+  const high = across === 1 ? 640 : 420;
   const cap: Style = { font: `500 15px ${SANS}`, color: k.fg, lead: 1.6, size: 15 };
   const quote: Style = { font: `400 15px ${SANS}`, color: k.soft, lead: 1.6, size: 15 };
-  for (let i = 0; i < homes.length; i += 6) {
-    const six = await Promise.all(homes.slice(i, i + 6).map(async (h) => ({
-      pic: await load(h.photo), cap: homeCaption(h) ? lines(homeCaption(h), cap, cell) : [], say: h.say.trim() ? lines(h.say.trim(), quote, cell) : [],
-    })));
-    const rows = [six.slice(0, 3), six.slice(3)].filter((r) => r.length);
-    const high = rows.map((r) => 356 + Math.max(...r.map((c) => tall(c.cap.length, cap) + (c.say.length ? 4 + tall(c.say.length, quote) : 0))));
-    const start = i ? 72 : 104 + 42 * 1.2 + 40;
-    page(start + high.reduce((a, b) => a + b, 0) + gap * (rows.length - 1) + 104, k.pageBg, (g) => {
-      if (!i) write(g, ['In real homes'], { ...h2, font: `${k.weight} 42px ${SERIF}`, size: 42 }, PAD, 104);
+  if (homes.length) {
+    const all = homes.map(({ h, pic }) => ({ pic, cap: homeCaption(h) ? lines(homeCaption(h), cap, cell) : [], say: h.say.trim() ? lines(h.say.trim(), quote, cell) : [] }));
+    const rows = [all.slice(0, 2), all.slice(2)].filter((r) => r.length);
+    const deep = rows.map((r) => high + 16 + Math.max(...r.map((c) => tall(c.cap.length, cap) + (c.say.length ? 4 + tall(c.say.length, quote) : 0))));
+    const start = 104 + 42 * 1.2 + 40;
+    page(start + deep.reduce((a, b) => a + b, 0) + gap * (rows.length - 1) + 104, k.pageBg, (g) => {
+      write(g, ['In real homes'], { ...h2, font: `${k.weight} 42px ${SERIF}`, size: 42 }, PAD, 104);
       let y = start;
       rows.forEach((r, a) => {
         r.forEach((c, b) => {
           const x = PAD + b * (cell + gap);
-          cover(g, c.pic, x, y, cell, 340, k.round);
-          write(g, c.cap, cap, x, y + 356);
-          write(g, c.say, quote, x, y + 356 + tall(c.cap.length, cap) + 4);
+          cover(g, c.pic, x, y, cell, high, k.round, true);
+          write(g, c.cap, cap, x, y + high + 16);
+          write(g, c.say, quote, x, y + high + 16 + tall(c.cap.length, cap) + 4);
         });
-        y += high[a]! + gap;
+        y += deep[a]! + gap;
       });
     });
   }
+  if (isPhotosOnly(content)) specPages();
 
   if (price != null) {
     page(110, k.pageBg, (g) => {

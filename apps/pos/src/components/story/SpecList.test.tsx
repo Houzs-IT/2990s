@@ -14,7 +14,7 @@ const view = (over: Partial<StoryView> = {}): StoryView => ({
   spec: [{ name: 'Frame', text: 'Solid wood' }, { name: 'Warranty', text: 'Ten years' }],
   content: { ...emptyContent(), items: [{ id: 'a', name: 'About', h: '', t: 'Words', f: '', two: false, b1: '', b2: '', m: null, p1: null }] }, ...over,
 });
-const sales = (v: StoryView) => render(<SalesScreen view={v} onBack={vi.fn()} onPhoto={vi.fn()} onFull={vi.fn()} />);
+const sales = (v: StoryView) => render(<SalesScreen view={v} onBack={vi.fn()} onPhoto={vi.fn()} onHomes={vi.fn()} onFull={vi.fn()} />);
 
 it('stands in the sales view after the items, and opens like one', () => {
   sales(view());

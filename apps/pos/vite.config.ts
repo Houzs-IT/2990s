@@ -88,6 +88,18 @@ export default defineConfig(({ command, mode }) => {
               handler: 'StaleWhileRevalidate',
               options: { cacheName: 'api-products' },
             },
+            {
+              // Customers' homes that a signed-in tablet has shown (`?keep`), for when it has no network.
+              // With one the photo is always asked for: one that was taken down is not there any more.
+              // src/lib/product-story-api.ts clears out those that no story shows.
+              urlPattern: ({ url }) => url.pathname.startsWith('/product-stories/media/') && url.searchParams.has('keep'),
+              handler: 'NetworkFirst',
+              options: {
+                // Our API answers by origin (Vary): without these a kept photo is never let go of again.
+                cacheName: 'story-homes', networkTimeoutSeconds: 4, matchOptions: { ignoreVary: true },
+                cacheableResponse: { statuses: [200] }, expiration: { maxEntries: 300, maxAgeSeconds: 14 * 24 * 60 * 60, matchOptions: { ignoreVary: true } },
+              },
+            },
           ],
         },
       }),

@@ -3,10 +3,13 @@
 //
 //   localStorage['2990:simulation:marketing-view'] = 'on'
 //     as it is once Marketing View writes the stories (migration 0241): here they are only
-//     read, with specifications, and an Atelier design's price is typed in SKU Master.
+//     read, with specifications and customers' homes (marketing-view.ts), and an Atelier
+//     design's price is typed in SKU Master.
 
-import { WRITTEN_ELSEWHERE, type SpecLine } from '@2990s/shared/pos/story-model';
+import { forCustomers } from '@2990s/shared/pos/story-homes';
+import { WRITTEN_ELSEWHERE, canOpen, visibleHomes, type SpecLine, type StoryContent } from '@2990s/shared/pos/story-model';
 import { models } from './fixtures';
+import { TOLD_SERIES, toldStories } from './marketing-view';
 
 type Row = Record<string, any>;
 interface Store { stories: Row[]; lists: Row; series: Row[]; seriesOf: Record<string, number>; prices?: Record<string, number> }
@@ -40,20 +43,25 @@ const SPEC = [{ name: 'Frame', text: 'Solid wood' }, { name: 'Foam', text: 'High
 const specs = (): Record<string, SpecLine[]> => (fromMarketing() ? Object.fromEntries(models.filter((m) => m.category === 'SOFA').map((m) => [m.id, SPEC])) : {});
 const ownPrice = (s: Row): number | null => (fromMarketing() ? store.prices?.[s.modelId] ?? null : s.content.price);
 
+const stories = (): Row[] => (fromMarketing() ? toldStories() : store.stories);
+const seriesOf = (): Record<string, number> => (fromMarketing() ? { ...TOLD_SERIES, ...store.seriesOf } : store.seriesOf);
+const stamp = (): string => `${stories().length} ${stories().map((s) => s.updatedAt).sort().at(-1) ?? ''}`;
+
 /** As the server sends it: a story follows its product's series. */
-const wire = (s: Row): Row => ({ ...s, series: store.seriesOf[s.modelId] ?? 0, content: { ...s.content, price: ownPrice(s) } });
+const wire = (s: Row): Row => ({ ...s, series: seriesOf()[s.modelId] ?? 0, content: { ...s.content, price: ownPrice(s) } });
 const PRICE = [null, 2990, 3990, 4990];
 
 /** `canEdit` mirrors the server: anyone reads and shares, Marketing writes. */
 export function productStoriesDispatch(path: string, method: string, body: Row, canEdit: boolean): Response | null {
   if (!path.startsWith('/product-stories')) return null;
   const rest = path.slice('/product-stories'.length);
-  if (rest === '' && method === 'GET') return json({ ...store, stories: store.stories.map(wire), specs: specs(), prices: fromMarketing() ? store.prices ?? {} : {}, fromMarketing: fromMarketing() });
+  if (rest === '/stamp') return json({ stamp: stamp() });
+  if (rest === '' && method === 'GET') return json({ ...store, stamp: stamp(), stories: stories().map(wire), seriesOf: seriesOf(), specs: specs(), prices: fromMarketing() ? store.prices ?? {} : {}, fromMarketing: fromMarketing() });
   const open = /^\/public\/([01])-(.+)$/.exec(rest);
   if (open) {
-    const s = store.stories.find((x) => x.id === open[2]);
-    if (!s || s.content.draft) return json({ error: 'not_found', reason: 'This link is no longer open.' }, 404);
-    const homes = s.content.homesOn ? s.content.homes.filter((h: Row) => h.ok && h.photo) : [];
+    const s = stories().find((x) => x.id === open[2]);
+    if (!s || !canOpen(s.content as StoryContent)) return json({ error: 'not_found', reason: 'This link is no longer open.' }, 404);
+    const homes = visibleHomes(s.content as StoryContent).map(forCustomers);
     const n = wire(s).series as number;
     const own = n === 3 ? ownPrice(s) : null;
     const price = open[1] === '1' ? { price: own ?? PRICE[n], priceFrom: n === 3 && !own } : { price: null, priceFrom: false };

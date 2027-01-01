@@ -18,7 +18,7 @@ import {
 import { Choice, field, label, line, pill, quiet, text } from './editor-parts';
 
 type Panel = 'item' | 'add' | 'homes';
-type Over = null | 'sales' | 'photo' | 'long' | 'long-from-sales';
+type Over = null | 'sales' | 'photo' | 'homes' | 'long' | 'long-from-sales';
 interface Doc { modelId: string; series: Series; content: StoryContent }
 
 export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: {
@@ -184,12 +184,12 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
   );
   /* The order button leaves the story, so in a preview it says so instead. */
   const noOrder = () => setTold('This is a preview. The button works when sales open the saved story from the Catalog.');
-  if (over === 'sales' || over === 'photo') {
+  if (over === 'sales' || over === 'photo' || over === 'homes') {
     return (
       <>
         {over === 'sales'
-          ? <SalesScreen view={view} startId={cur} onBack={() => setOver(null)} onPhoto={() => setOver('photo')} onFull={() => setOver('long-from-sales')} onChoose={noOrder} />
-          : <PhotoScreen view={view} onBack={() => setOver('sales')} onFull={() => setOver('long-from-sales')} onChoose={noOrder} />}
+          ? <SalesScreen view={view} startId={cur} onBack={() => setOver(null)} onPhoto={() => setOver('photo')} onHomes={() => setOver('homes')} onFull={() => setOver('long-from-sales')} onChoose={noOrder} />
+          : <PhotoScreen view={view} atHomes={over === 'homes'} onBack={() => setOver('sales')} onFull={() => setOver('long-from-sales')} onChoose={noOrder} />}
         {notice}
       </>
     );

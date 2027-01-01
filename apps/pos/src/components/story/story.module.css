@@ -76,7 +76,7 @@
   display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 4px 16px;
   background: #fff; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-md) var(--radius-md); font-size: 14px;
 }
-.cardRow :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: 0; background: transparent; font: inherit; font-weight: 600; color: #a6471e; cursor: pointer; }
+.cardRow :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: 0; background: transparent; font: inherit; font-weight: 600; color: #a6471e; text-decoration: underline; cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
   .root, .root * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
