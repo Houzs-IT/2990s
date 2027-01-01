@@ -72,7 +72,6 @@ export const NAV_ITEMS: NavItem[] = [
 
   // Administration
   { label: 'Users', path: '/users', group: 'Administration', keywords: 'staff roles invite' },
-  { label: 'System Health', path: '/system-health', group: 'Administration', keywords: 'metrics latency observability' },
 ];
 
 /* Longest-prefix match → the NavItem owning a given pathname (for breadcrumbs

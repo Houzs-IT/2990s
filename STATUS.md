@@ -60,7 +60,7 @@ Last updated: 2026-06-24 · Reviewed 2026-08-03 · **Verified against prod + git
 |---|---|---|---|
 | **Consignment `.limit()` correctness** — orders-rollup drops category/branding pills + notes `has_children` mis-stamps (Edit/Cancel a note that already has a child) past 1000 child rows | HIGH | consignment-orders.ts ~235, consignment-notes.ts ~341 | ⏳ |
 | **reconcile-ledger lib + 4→9 doc-type coverage** (adds stock-transfer, both consignment, both PC) | HIGH | new lib reconcile-ledger.ts + inventory.ts `/reconcile` | ⏳ |
-| **Inventory ledger-integrity health endpoint `/ledger`** + real SystemHealth panel (replaces mock) | HIGH | health.ts, SystemHealth.tsx | ⏳ |
+| **Inventory ledger-integrity health endpoint `/ledger`** + nightly check in the IT Hub (System Health page moved there) | HIGH | health.ts, health-stock-check.ts | ⏳ |
 | **Purchase PO/GRN/PI list `.limit(500)`** (same 1000-row truncation class) | MED | mfg-purchase-orders.ts ~152, grns.ts ~386, purchase-invoices.ts ~168 | ⏳ |
 | **Inventory stock-transfers/takes/warehouse `.limit(5000)`** | LOW | stock-transfers.ts, stock-takes.ts, warehouse.ts | ⏳ |
 
