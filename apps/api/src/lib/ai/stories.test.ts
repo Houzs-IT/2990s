@@ -411,6 +411,46 @@ describe('the item names to choose from', () => {
   });
 });
 
+describe('once Marketing View writes them', () => {
+  const moved = async (series = 3) => {
+    await begin({}, series);
+    db.tables.products_from_marketing = [{ id: true, since: '2027-01-05T00:00:00Z' }];
+    db.tables.product_specs = [{ model_id: 'm-elke', model_name: 'ELKE', spec: [{ name: 'Frame', text: 'Solid wood' }] }];
+    db.tables.product_own_prices = [{ model_id: 'm-elke', model_name: 'ELKE', price: 5990 }];
+  };
+  it('reads the specifications, for sales too, and the price that stands beside the story', async () => {
+    await moved();
+    expect(await (await app('sales')).look('get_story', { product: 'ELKE' })).toMatchObject({ specifications: ['Frame: Solid wood'] });
+    expect(await (await app('mkt')).look('get_story', { product: 'ELKE' })).toMatchObject({ specifications: ['Frame: Solid wood'], price_shown: 'RM 5,990' });
+  });
+  it('writes none of it, and says where it is written', async () => {
+    await moved();
+    const mkt = await app('mkt');
+    const asked: Array<[string, object]> = [
+      ['set_series', { products: ['ELKE'], series: 'Beyond' }], ['edit_series', { series: 'Beyond', tone: 'Calm' }], ['write_story', { product: 'ELKE', items: [{ item_name: 'Seat', short_text: 'Soft' }] }],
+      ['arrange_story_items', { product: 'ELKE', remove: ['Warranty'] }], ['set_story_photos', { product: 'ELKE', main_photo: 'none' }], ['edit_customer_homes', { product: 'ELKE', remove: [1] }],
+      ['arrange_long_page', { product: 'ELKE', order: ['Recliner'] }], ['publish_story', { product: 'ELKE', publish: false }], ['edit_story_item_names', { category: 'Sofa', groups: [{ group: 'Comfort', names: ['Seat'] }] }], ['delete_story', { product: 'ELKE' }],
+    ];
+    for (const [tool, args] of asked) expect([tool, await mkt.refused(tool, args)]).toEqual([tool, expect.stringContaining('Written in Marketing View now.')]);
+  });
+  it('sets an Atelier design\'s price here, and only then', async () => {
+    await begin({}, 3);
+    expect(await (await app('boss')).refused('set_story_price', { product: 'ELKE', price_rm: 7990 })).toContain('Use write_story');
+    await moved();
+    const boss = await app('boss');
+    expect(await boss.refused('set_story_price', { product: 'ELKE', price_rm: 4000 })).toContain('RM 4,990');
+    expect(await boss.refused('set_story_price', { product: 'ELKE', price_rm: 5990 })).toContain('Nothing to change');
+    const p = await boss.propose('set_story_price', { product: 'ELKE', price_rm: 7990 });
+    expect(p.shown).toContain('Price: RM 5,990 → RM 7,990');
+    await p.yes();
+    expect(db.tables.product_own_prices).toMatchObject([{ model_id: 'm-elke', price: 7990 }]);
+    await (await boss.propose('set_story_price', { product: 'ELKE', price_rm: 0 })).yes();
+    expect(db.tables.product_own_prices).toEqual([]);
+    await moved(2);
+    expect(await (await app('boss')).refused('set_story_price', { product: 'ELKE', price_rm: 7990 })).toContain('Only an Atelier design');
+  });
+});
+
 describe('who may', () => {
   it('lets sales look and share, and nothing else', async () => {
     const sales = await app('sales');

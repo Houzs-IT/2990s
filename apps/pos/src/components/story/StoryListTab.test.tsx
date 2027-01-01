@@ -136,3 +136,13 @@ it('is for every sofa, mattress, bedframe and dining Model in use, and any that 
   const models = [m('sofa', 'SOFA'), m('mattress', 'MATTRESS'), m('bed', 'BEDFRAME'), m('dining', 'DINING'), m('pillow', 'ACCESSORY'), m('closed', 'SOFA', false), m('storied', 'ACCESSORY')];
   expect(storyModels(models, ['storied']).map((x) => x.id)).toEqual(['sofa', 'mattress', 'bed', 'dining', 'storied']);
 });
+
+it('only reads once Marketing View writes the stories', () => {
+  render(<MemoryRouter><StoryListTab models={sofas('ADDA', 'BELLA')} state={state({ fromMarketing: true, seriesOf: { ADDA: 2 } })} toast={toast} /></MemoryRouter>);
+  expect(screen.getByRole('note')).toHaveTextContent('Written in Marketing View now.');
+  expect(screen.queryAllByRole('link')).toEqual([]);
+  expect(screen.queryAllByRole('combobox')).toEqual([]);
+  expect(screen.queryByRole('button', { name: /^Edit/ })).toBeNull();
+  // It still says what the tablets have: the card, and the product in it.
+  expect(screen.getAllByText("2990's Beyond")).toHaveLength(2);
+});

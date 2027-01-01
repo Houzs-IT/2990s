@@ -8,11 +8,19 @@
 // a story follows it. Marketing writes each one's name, description, tone and
 // features (`product_series`). product_stories.series is filled but never read.
 //
+// ── WRITTEN IN MARKETING VIEW (migration 0241, owner 2026-12-27) ────────────
+// Stories, specifications, series and what those say are written in Marketing View, in the
+// Venture Portal, and the POS's database reads them there. Until the day it starts to
+// (`products_from_marketing.since`) they are written here, as before. From then on every
+// route that writes one answers 409 in the words the database itself refuses with; reading,
+// links and photos go on. An Atelier design's own price stays ours: PUT /models/:id/price.
+//
 // ── WHO MAY DO WHAT ─────────────────────────────────────────────────────────
 //   · read a story, make a link   any signed-in Houzs member (owner 2026-12-21:
 //                                 every sales person may share)
 //   · write, upload, remove,      the Marketing rule (`canUseMarketing`)
 //     and everything on series
+//   · an Atelier design's price   whoever may open Maintain
 //   · /public/:token, /open/:token, GET /media/*   anyone. A token is 128 random
 //                                 bits, a media key a random uuid; neither lists.
 //
@@ -28,7 +36,9 @@
 
 import { Hono, type Context } from 'hono';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { ATELIER_FROM, WRITTEN_ELSEWHERE, priceOf, type Series, type SpecLine } from '@2990s/shared/pos/story-model';
 import { z } from 'zod';
+import { opensMaintain } from '../lib/ai/kit';
 import { bearerOf, callerOf, type HouzsCaller } from '../lib/houzs-identity';
 import { refreshDirectory } from '../lib/product-directory';
 import { canUseMarketing } from './marketing';
@@ -57,6 +67,33 @@ async function editor(c: Ctx): Promise<Gate> {
     return { ok: false, res: c.json({ error: 'forbidden', reason: 'Only Marketing can change a product story.' }, 403) };
   }
   return g;
+}
+
+/** Who may still write here. */
+async function writer(c: Ctx): Promise<Gate> {
+  const g = await editor(c);
+  if (!g.ok) return g;
+  const { data } = await admin(c).from('products_from_marketing').select('since').maybeSingle();
+  return data?.since ? { ok: false, res: c.json({ error: 'written_elsewhere', reason: WRITTEN_ELSEWHERE }, 409) } : g;
+}
+
+/** What Marketing View gave beside the stories. `on`: the POS reads from there. `prices`: Atelier's own, kept here. */
+interface Told { on: boolean; specs: Record<string, SpecLine[]>; prices: Record<string, number> }
+const NOTHING_TOLD: Told = { on: false, specs: {}, prices: {} };
+const specSchema = z.array(z.object({ name: z.string(), text: z.string() }));
+
+/** Of every product, or of one. null when it cannot be read. */
+async function readTold(sb: SupabaseClient, modelId?: string): Promise<Told | null> {
+  const rows = (table: string) => { const q = sb.from(table).select('*'); return modelId ? q.eq('model_id', modelId) : q; };
+  const [moved, specs, prices] = await Promise.all([sb.from('products_from_marketing').select('since').maybeSingle(), rows('product_specs'), rows('product_own_prices')]);
+  const error = moved.error ?? specs.error ?? prices.error;
+  // The tables are not there until 0241 is run, and the API may be there first.
+  if (error) return ['42P01', 'PGRST205'].includes(error.code) ? NOTHING_TOLD : null;
+  return {
+    on: !!moved.data?.since,
+    specs: Object.fromEntries((specs.data ?? []).map((r) => [String(r.model_id), specSchema.safeParse(r.spec).data ?? []])),
+    prices: Object.fromEntries((prices.data ?? []).map((r) => [String(r.model_id), Number(r.price)])),
+  };
 }
 
 /* ── the story ────────────────────────────────────────────────────────────── */
@@ -152,12 +189,8 @@ const seriesInfoSchema = z.object({
 
 const SELECT = 'id, model_id, model_name, category, content, created_at, updated_at, updated_by_name';
 const SERIES_SELECT = 'series, name, description, tone, features, updated_at, updated_by_name';
-/** What a story shows. Signature and Beyond are one price each, and Non-series has
- *  none. Atelier only starts from its price: every design has its own, written in
- *  its story (owner 2026-12-25). */
+/** The one series whose designs have prices of their own. */
 const ATELIER = 3;
-const ATELIER_FROM = 4990;
-const PRICE: Record<number, number> = { 1: 2990, 2: 3990, [ATELIER]: ATELIER_FROM };
 
 /** Read stored content back; anything malformed reads as empty, never as a crash. */
 const contentOf = (raw: unknown): StoryContent => {
@@ -165,16 +198,20 @@ const contentOf = (raw: unknown): StoryContent => {
   return p.success ? p.data : contentSchema.parse({});
 };
 
-const toWire = (r: Record<string, unknown>, series: number) => ({
-  id: String(r.id),
-  modelId: String(r.model_id),
-  modelName: String(r.model_name),
-  category: String(r.category),
-  series,
-  content: contentOf(r.content),
-  updatedAt: String(r.updated_at),
-  updatedByName: r.updated_by_name == null ? null : String(r.updated_by_name),
-});
+const toWire = (r: Record<string, unknown>, series: number, told: Told = NOTHING_TOLD) => {
+  const content = contentOf(r.content);
+  return {
+    id: String(r.id),
+    modelId: String(r.model_id),
+    modelName: String(r.model_name),
+    category: String(r.category),
+    series,
+    // A story out of Marketing View carries no price: an Atelier design's stands apart from it.
+    content: told.on ? { ...content, price: told.prices[String(r.model_id)] ?? null } : content,
+    updatedAt: String(r.updated_at),
+    updatedByName: r.updated_by_name == null ? null : String(r.updated_by_name),
+  };
+};
 
 const seriesToWire = (r: Record<string, unknown>) => ({
   series: Number(r.series),
@@ -186,16 +223,12 @@ const seriesToWire = (r: Record<string, unknown>) => ({
   updatedByName: r.updated_by_name == null ? null : String(r.updated_by_name),
 });
 
-/** `priceFrom`: a design with no price of its own yet, so "From RM 4,990". */
-const priceOf = (series: number, c: StoryContent): { price: number | null; priceFrom: boolean } =>
-  (series === ATELIER && c.price != null ? { price: c.price, priceFrom: false } : { price: PRICE[series] ?? null, priceFrom: series === ATELIER });
-
 /** The series a product is in, and what it is called. */
 interface ProductSeries { series: number; name: string }
 
 /** What a customer may see. See the header. */
-export const publicStory = (r: Record<string, unknown>, of: ProductSeries, showPrice: boolean) => {
-  const s = toWire(r, of.series);
+export const publicStory = (r: Record<string, unknown>, of: ProductSeries, showPrice: boolean, told: Told = NOTHING_TOLD) => {
+  const s = toWire(r, of.series, told);
   const c = s.content;
   const filled = c.items.filter((x) => x.name.trim() && x.t.trim());
   const ids = new Set(filled.map((x) => x.id));
@@ -205,11 +238,13 @@ export const publicStory = (r: Record<string, unknown>, of: ProductSeries, showP
     series: s.series,
     // "Non-series" is a word for staff.
     seriesName: of.series ? of.name : '',
-    ...(showPrice ? priceOf(s.series, c) : { price: null, priceFrom: false }),
+    ...(showPrice ? priceOf(s.series as Series, c) : { price: null, priceFrom: false }),
+    spec: told.specs[s.modelId] ?? [],
     content: {
       hero: c.hero,
       items: filled.map(({ pics: _, ...x }) => x),
-      sections: c.sections?.filter((x) => !x.hide && (x.own || ids.has(x.id))) ?? null,
+      // An item that is hidden has to say so: the page puts in every item its arrangement does not name.
+      sections: c.sections?.filter((x) => (x.own ? !x.hide : ids.has(x.id))) ?? null,
       homesOn: c.homesOn,
       homes: c.homesOn
         ? c.homes.filter((h) => h.ok && h.photo).map((h) => ({ ...h, okBy: null, okAt: null }))
@@ -238,28 +273,32 @@ productStories.get('/', async (c) => {
   const sb = admin(c);
   // Every sales screen asks this, so it is what keeps the AI Connector's product list fresh.
   refreshDirectory(c, sb, bearerOf(c.req));
-  const [stories, lists, series, members] = await Promise.all([
+  const [stories, lists, series, members, told] = await Promise.all([
     sb.from('product_stories').select(SELECT).is('archived_at', null).order('updated_at', { ascending: false }),
     sb.from('product_story_lists').select('category, groups'),
     sb.from('product_series').select(SERIES_SELECT).order('series'),
     sb.from('product_series_models').select('model_id, series'),
+    readTold(sb),
   ]);
   const error = stories.error ?? lists.error ?? series.error ?? members.error;
-  if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
+  if (error || !told) return c.json({ error: 'fetch_failed', reason: error?.message ?? 'The stories could not be read. Please try again.' }, 500);
   const seriesOf: Record<string, number> = Object.fromEntries((members.data ?? []).map((r) => [String(r.model_id), Number(r.series)]));
   return c.json({
-    stories: (stories.data ?? []).map((r) => toWire(r as Record<string, unknown>, seriesOf[String(r.model_id)] ?? 0)),
+    stories: (stories.data ?? []).map((r) => toWire(r as Record<string, unknown>, seriesOf[String(r.model_id)] ?? 0, told)),
     lists: Object.fromEntries((lists.data ?? []).flatMap((r) => {
       const l = listSchema.safeParse(r);
       return l.success ? [[l.data.category, l.data.groups]] : [];
     })),
     series: (series.data ?? []).map((r) => seriesToWire(r as Record<string, unknown>)),
     seriesOf,
+    specs: told.specs,
+    prices: told.prices,
+    fromMarketing: told.on,
   });
 });
 
 productStories.put('/lists', async (c) => {
-  const g = await editor(c);
+  const g = await writer(c);
   if (!g.ok) return g.res;
   const body = listSchema.safeParse(await json(c));
   if (!body.success) return c.json({ error: 'validation_failed', reason: 'This list could not be read.' }, 400);
@@ -293,7 +332,7 @@ async function setSeries(sb: SupabaseClient, modelId: string, name: string, seri
 }
 
 productStories.put('/models/:modelId{[A-Za-z0-9_-]{1,64}}/series', async (c) => {
-  const g = await editor(c);
+  const g = await writer(c);
   if (!g.ok) return g.res;
   const body = z.object({ modelName, series: seriesNo }).safeParse(await json(c));
   if (!body.success) return c.json({ error: 'validation_failed', reason: 'Choose one of the four series.', issues: issues(body.error) }, 400);
@@ -302,8 +341,31 @@ productStories.put('/models/:modelId{[A-Za-z0-9_-]{1,64}}/series', async (c) => 
   return c.json({ ok: true });
 });
 
+/** What an Atelier design is shown at, once its story is written in Marketing View: until then it is typed in the story. */
+productStories.put('/models/:modelId{[A-Za-z0-9_-]{1,64}}/price', async (c) => {
+  const g = await staff(c);
+  if (!g.ok) return g.res;
+  if (!opensMaintain(g.caller)) return c.json({ error: 'forbidden', reason: 'Only those who can open Maintain can set this price.' }, 403);
+  const body = z.object({ modelName, price: z.number().int().min(ATELIER_FROM).max(9_999_999).nullable() }).safeParse(await json(c));
+  if (!body.success) return c.json({ error: 'price_too_low', reason: 'The price starts from RM 4,990.', issues: issues(body.error) }, 400);
+  const sb = admin(c);
+  const modelId = c.req.param('modelId');
+  const [of, told] = await Promise.all([readSeries(sb, modelId), readTold(sb, modelId)]);
+  if (!of || !told) return c.json({ error: 'fetch_failed', reason: 'Not saved. Please try again.' }, 500);
+  if (!told.on) return c.json({ error: 'in_the_story', reason: 'This price is written in its story, in Marketing.' }, 409);
+  if (of.series !== ATELIER) return c.json({ error: 'not_atelier', reason: 'Only an Atelier design has a price of its own.' }, 409);
+  const by = byOf(g.caller);
+  const { error } = body.data.price === null
+    ? await sb.from('product_own_prices').delete().eq('model_id', modelId)
+    : await sb.from('product_own_prices').upsert({
+      model_id: modelId, model_name: body.data.modelName, price: body.data.price, updated_by: by.id, updated_by_name: by.name, updated_at: new Date().toISOString(),
+    }, { onConflict: 'model_id' });
+  if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
+  return c.json({ ok: true });
+});
+
 productStories.put('/series/:series{[0-3]}', async (c) => {
-  const g = await editor(c);
+  const g = await writer(c);
   if (!g.ok) return g.res;
   const parsed = seriesInfoSchema.safeParse(await json(c));
   if (!parsed.success) return c.json({ error: 'validation_failed', reason: 'This series could not be read. It needs a name.', issues: issues(parsed.error) }, 400);
@@ -320,7 +382,7 @@ productStories.put('/series/:series{[0-3]}', async (c) => {
 /* ── saving a story ───────────────────────────────────────────────────────── */
 
 async function save(c: Ctx, storyId: string | null): Promise<Response> {
-  const g = await editor(c);
+  const g = await writer(c);
   if (!g.ok) return g.res;
   const parsed = saveSchema.safeParse(await json(c));
   if (!parsed.success) return c.json({ error: 'validation_failed', reason: 'This story could not be read.', issues: issues(parsed.error) }, 400);
@@ -362,7 +424,7 @@ productStories.post('/', (c) => save(c, null));
 productStories.put('/:id{[0-9a-f-]{36}}', (c) => save(c, c.req.param('id')));
 
 productStories.delete('/:id{[0-9a-f-]{36}}', async (c) => {
-  const g = await editor(c);
+  const g = await writer(c);
   if (!g.ok) return g.res;
   const sb = admin(c);
   const at = new Date().toISOString();
@@ -428,8 +490,9 @@ async function shared(c: Ctx, token: string): Promise<ReturnType<typeof publicSt
   const s = share.data as { story_id: string; show_price: boolean };
   const story = await sb.from('product_stories').select(SELECT).eq('id', s.story_id).is('archived_at', null).maybeSingle();
   if (story.error || !story.data || contentOf((story.data as Record<string, unknown>).content).draft) return null;
-  const of = await readSeries(sb, String(story.data.model_id));
-  return of && publicStory(story.data as Record<string, unknown>, of, s.show_price === true);
+  const modelId = String(story.data.model_id);
+  const [of, told] = await Promise.all([readSeries(sb, modelId), readTold(sb, modelId)]);
+  return of && told && publicStory(story.data as Record<string, unknown>, of, s.show_price === true, told);
 }
 
 productStories.get('/public/:token', async (c) => {
@@ -468,7 +531,7 @@ ${pic ? `<meta property="og:image" content="${esc(`${origin}/product-stories/med
 const partQuery = z.object({ key: z.string().regex(KEY_RE), uploadId: z.string().min(1).max(2000) });
 
 productStories.post('/media', async (c) => {
-  const g = await editor(c);
+  const g = await writer(c);
   if (!g.ok) return g.res;
   const body = z.object({ contentType: z.string() }).safeParse(await json(c));
   const type = body.success ? TYPES[body.data.contentType] : undefined;
@@ -485,7 +548,7 @@ const MODEL_PHOTO_RE = /^\/product-models\/[\w-]{1,64}\/photo\/[\w%.-]{1,400}$/;
 const MODEL_PHOTO_MAX = 10 * 1024 * 1024;
 
 productStories.post('/media/model', async (c) => {
-  const g = await editor(c);
+  const g = await writer(c);
   if (!g.ok) return g.res;
   const none = (status: 400 | 404) => c.json({ error: 'no_photo', reason: 'This product photo could not be used.' }, status);
   const body = z.object({ photo: z.string().max(1000) }).safeParse(await json(c));
@@ -513,7 +576,7 @@ productStories.post('/media/model', async (c) => {
 });
 
 productStories.put('/media/part', async (c) => {
-  const g = await editor(c);
+  const g = await writer(c);
   if (!g.ok) return g.res;
   const q = partQuery.extend({ part: z.coerce.number().int().min(1).max(10_000) }).safeParse(c.req.query());
   if (!q.success) return c.json({ error: 'validation_failed', reason: 'This upload could not be read.' }, 400);
@@ -524,7 +587,7 @@ productStories.put('/media/part', async (c) => {
 });
 
 productStories.post('/media/done', async (c) => {
-  const g = await editor(c);
+  const g = await writer(c);
   if (!g.ok) return g.res;
   const body = partQuery.extend({
     parts: z.array(z.object({ partNumber: z.number().int().min(1), etag: z.string().min(1).max(200) })).min(1).max(10_000),
@@ -534,21 +597,38 @@ productStories.post('/media/done', async (c) => {
   return c.json({ ok: true });
 });
 
+const mediaHeaders = (type: string, keep: string): Headers => new Headers({
+  'Content-Type': type,
+  'Cache-Control': keep,
+  'Accept-Ranges': 'bytes',
+  'Access-Control-Allow-Origin': '*',
+  'Cross-Origin-Resource-Policy': 'cross-origin',
+  'X-Content-Type-Options': 'nosniff',
+});
+
+/** Marketing View's public copies. One it takes back is gone from there at once, so nobody keeps it for longer than a minute. */
+const PORTAL_MEDIA = 'https://cdn.houzsventure.com/product-stories/';
+async function fromPortal(c: Ctx, file: string, asked: string | undefined): Promise<Response> {
+  const res = await fetch(PORTAL_MEDIA + file, { redirect: 'manual', headers: asked ? { range: asked } : {} }).catch(() => null);
+  const type = Object.entries(TYPES).find(([, t]) => file.endsWith(`.${t.ext}`))?.[0];
+  if (!res || !type || (res.status !== 200 && res.status !== 206)) {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: 'not_found' }, 404);
+  }
+  const headers = mediaHeaders(type, 'public, max-age=60');
+  for (const h of ['content-length', 'content-range']) { const v = res.headers.get(h); if (v) headers.set(h, v); }
+  return new Response(res.body, { status: res.status, headers });
+}
+
 /** Public, and in ranges: a long video plays while it loads. */
 productStories.get('/media/:file', async (c) => {
-  const key = MEDIA_PREFIX + c.req.param('file');
+  const file = c.req.param('file');
+  const key = MEDIA_PREFIX + file;
   if (!KEY_RE.test(key)) return c.json({ error: 'not_found' }, 404);
   const asked = c.req.header('range');
   const obj = await c.env.SO_ITEM_PHOTOS.get(key, asked ? { range: c.req.raw.headers } : undefined);
-  if (!obj) return c.json({ error: 'not_found' }, 404);
-  const headers = new Headers({
-    'Content-Type': obj.httpMetadata?.contentType ?? 'application/octet-stream',
-    'Cache-Control': 'public, max-age=31536000, immutable',
-    'Accept-Ranges': 'bytes',
-    'Access-Control-Allow-Origin': '*',
-    'Cross-Origin-Resource-Policy': 'cross-origin',
-    'X-Content-Type-Options': 'nosniff',
-  });
+  if (!obj) return fromPortal(c, file, asked);
+  const headers = mediaHeaders(obj.httpMetadata?.contentType ?? 'application/octet-stream', 'public, max-age=31536000, immutable');
   const r = obj.range as { offset?: number; length?: number; suffix?: number } | undefined;
   if (asked && r) {
     const start = r.suffix != null ? Math.max(0, obj.size - r.suffix) : r.offset ?? 0;
