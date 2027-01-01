@@ -12,7 +12,7 @@
  * (backend/src/services/health/signals.ts in Houzs-IT/houzs-hub):
  *
  *   capacity  db_size | storage | disk | capacity | quota   -> db_size
- *   load      traffic | requests                            -> requests_24h
+ *   load      traffic | requests                            -> requests_24h (sent off)
  *   errors    error | crash | problem | screens | fail       -> errors_24h
  *   speed     speed | latency | slow                         -> db_speed
  *
@@ -65,10 +65,6 @@ export interface HealthReport {
 export interface HealthFacts {
   time: string;
   db: { ok: boolean; latency_ms: number };
-  /** Rows written to `orders` in the last 24 h. */
-  orders24h: number | null;
-  /** Rows written to `mfg_sales_orders` in the last 24 h. */
-  salesOrders24h: number | null;
   /** Payment slip uploads that failed their content check (hash/size mismatch). */
   slipFailures24h: number | null;
   /** Payment slip uploads abandoned and cleared by the reaper — routine, not a fault. */
@@ -170,30 +166,17 @@ export function buildHealthReport(facts: HealthFacts): HealthReport {
         summary: 'The database did not answer. Nothing can be read or saved.',
       };
 
-  const written =
-    facts.orders24h === null && facts.salesOrders24h === null
-      ? null
-      : (facts.orders24h ?? 0) + (facts.salesOrders24h ?? 0);
-
-  // No request counter exists in this system — nothing counts HTTP calls — so load is
-  // the work it recorded: orders and sales orders written in the last 24 h. Said plainly
-  // on the card, because the key has to contain "requests" for the hub to read it as load.
-  const load: HealthCheck =
-    written === null
-      ? {
-          key: 'requests_24h',
-          label: 'Work written in 24 h',
-          value: '—',
-          status: 'off',
-          summary: 'Could not be counted this time. Counted again in 5 minutes.',
-        }
-      : {
-          key: 'requests_24h',
-          label: 'Work written in 24 h',
-          value: String(written),
-          status: 'ok',
-          summary: 'Orders and sales orders written here in 24 hours. This system counts no web requests.',
-        };
+  // Since 21 Jul 2026 the POS saves its orders in Houzs ERP, not in this database, and
+  // this Worker holds no key to read them there (a Houzs call needs a signed-in person's
+  // session). Counting the order tables here read 0 on a day with real sales, so the
+  // check is sent switched off and the hub shows load as not watched, the true state.
+  const load: HealthCheck = {
+    key: 'requests_24h',
+    label: 'Orders in 24 h',
+    value: 'Not measured',
+    status: 'off',
+    summary: '2990 orders are saved in Houzs ERP. This report cannot count them there yet.',
+  };
 
   // Server errors, screen errors and payment slips that failed their content check. An
   // abandoned upload the reaper cleared is the reaper working, so it is named in the line
@@ -234,8 +217,6 @@ export function buildHealthReport(facts: HealthFacts): HealthReport {
   const capacity = capacityCheck(facts.capacity);
 
   const counts: Record<string, number> = {};
-  if (facts.orders24h !== null) counts.orders_24h = facts.orders24h;
-  if (facts.salesOrders24h !== null) counts.sales_orders_24h = facts.salesOrders24h;
   if (facts.slipFailures24h !== null) counts.slip_failures_24h = facts.slipFailures24h;
   if (facts.slipsExpired24h !== null) counts.slip_uploads_cleared_24h = facts.slipsExpired24h;
   if (server !== null) counts.server_errors_24h = server;
@@ -258,19 +239,6 @@ type Db = {
   from: (table: string) => any;
   rpc: (fn: string) => any;
 };
-
-/** One measurement, or null when it could not be taken. A sick database must not hide the rest. */
-async function tryCount(db: Db, table: string, since: string): Promise<number | null> {
-  try {
-    const { count, error } = await db
-      .from(table)
-      .select('*', { count: 'exact', head: true })
-      .gte('created_at', since);
-    return error ? null : (count ?? 0);
-  } catch {
-    return null;
-  }
-}
 
 async function tryCapacity(db: Db): Promise<CapacityFacts | null> {
   try {
@@ -305,9 +273,7 @@ export async function measureHealth(db: Db, bucket: R2Bucket | undefined, now = 
     }
   })();
 
-  const [orders24h, salesOrders24h, capacity, appErrors] = await Promise.all([
-    tryCount(db, 'orders', since),
-    tryCount(db, 'mfg_sales_orders', since),
+  const [capacity, appErrors] = await Promise.all([
     tryCapacity(db),
     readErrors(bucket, now),
   ]);
@@ -338,8 +304,6 @@ export async function measureHealth(db: Db, bucket: R2Bucket | undefined, now = 
   return buildHealthReport({
     time: now.toISOString(),
     db: dbState,
-    orders24h,
-    salesOrders24h,
     slipFailures24h: faults ? faults.length : null,
     slipsExpired24h: slips ? slips.length - (faults?.length ?? 0) : null,
     appErrors,

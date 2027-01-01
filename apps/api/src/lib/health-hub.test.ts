@@ -12,8 +12,6 @@ import {
 const facts = (over: Partial<HealthFacts> = {}): HealthFacts => ({
   time: '2026-12-27T12:00:00.000Z',
   db: { ok: true, latency_ms: 19 },
-  orders24h: 3,
-  salesOrders24h: 1,
   slipFailures24h: 0,
   slipsExpired24h: 2,
   appErrors: { server: 0, screens: 0, latest: [] },
@@ -65,19 +63,20 @@ describe('buildHealthReport — the keys the hub reads the signals from', () => 
 
   it('a check that could not be measured is sent off, not as zero', () => {
     const report = buildHealthReport(
-      facts({ orders24h: null, salesOrders24h: null, slipFailures24h: null, slipsExpired24h: null, appErrors: null }),
+      facts({ slipFailures24h: null, slipsExpired24h: null, appErrors: null }),
     );
     expect(byKey(report, 'requests_24h').status).toBe('off');
     expect(byKey(report, 'errors_24h').status).toBe('off');
     expect(report.counts).toEqual({});
   });
 
-  it('counts the work written and keeps the figures out of nothing', () => {
-    const report = buildHealthReport(facts({ orders24h: 3, salesOrders24h: 1 }));
-    expect(byKey(report, 'requests_24h').value).toBe('4');
+  // 2990 orders are saved in Houzs ERP since 21 Jul 2026. The order tables here are empty
+  // on a day with real sales, so no figure from them may leave, least of all a 0.
+  it('says orders are not measured, never 0 and never fine', () => {
+    const report = buildHealthReport(facts());
+    expect(byKey(report, 'requests_24h')).toMatchObject({ value: 'Not measured', status: 'off' });
+    expect(byKey(report, 'requests_24h').summary).toContain('Houzs ERP');
     expect(report.counts).toEqual({
-      orders_24h: 3,
-      sales_orders_24h: 1,
       slip_failures_24h: 0,
       slip_uploads_cleared_24h: 2,
       server_errors_24h: 0,
@@ -91,7 +90,7 @@ describe('buildHealthReport — critical pages IT, so only a broken database may
     const cases: HealthFacts[] = [
       facts({ slipFailures24h: 7 }),
       facts({ db: { ok: true, latency_ms: 9000 } }),
-      facts({ orders24h: null, salesOrders24h: null, slipFailures24h: null }),
+      facts({ slipFailures24h: null }),
       facts({ slipFailures24h: 99, db: { ok: true, latency_ms: 4000 } }),
     ];
     for (const f of cases) {
@@ -182,8 +181,7 @@ function fakeDb(rows: { error_msg: string | null; created_at: string }[] = []) {
         };
         return { select: () => chain };
       }
-      const counted: any = { gte: () => Promise.resolve({ count: 2, error: null }) };
-      return { select: () => counted };
+      throw new Error(`the report must not read ${table}`);
     },
   };
 }
@@ -209,7 +207,8 @@ describe('sendHealthReport — what goes over the wire', () => {
       'errors_24h',
       'db_size',
     ]);
-    expect(body.counts.orders_24h).toBe(2);
+    expect(body.checks[1]).toMatchObject({ value: 'Not measured', status: 'off' });
+    expect(Object.keys(body.counts).filter((k) => k.includes('order'))).toEqual([]);
   });
 
   it('a refusal or an outage is answered, never thrown — the POS must not feel it', async () => {
@@ -265,12 +264,11 @@ describe('sendHealthReport — what goes over the wire', () => {
           };
           return { select: () => chain };
         }
-        return { select: () => ({ gte: () => Promise.resolve({ count: 5, error: null }) }) };
+        throw new Error(`the report must not read ${table}`);
       },
     };
     const report = await measureHealth(db, undefined);
     expect(report.db.ok).toBe(true);
-    expect(byKey(report, 'requests_24h').value).toBe('10');
     expect(byKey(report, 'errors_24h').status).toBe('off');
     expect(byKey(report, 'db_size').status).toBe('off');
   });
