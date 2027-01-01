@@ -1,10 +1,12 @@
 // The full story as a PDF. Each part of the long page is drawn on a canvas and
 // becomes one page of its own height, so nothing is cut in half and any language
-// or font prints as it looks on screen. Same rules as the page (story-model.ts).
+// or font prints as it looks on screen. Same rules as the page (story-model.ts), but
+// it is passed on, as a link is: of someone's home it says as little (`forCustomers`).
 
+import { forCustomers, homeCaption } from '@2990s/shared/pos/story-homes';
 import { mediaUrl } from '../../lib/product-story-api';
 import {
-  LOOK, MARK, SANS, SERIF, VEIL, coverOf, filledItems, fitTitle, fullName, homeCaption, isPlain, leadOf, money, pageSections, visibleHomes,
+  LOOK, MARK, SANS, SERIF, VEIL, coverOf, filledItems, fitTitle, fullName, isPlain, leadOf, money, pageSections, visibleHomes,
   type Look, type PageSection, type StoryMedia, type StoryView,
 } from './story-model';
 
@@ -76,7 +78,7 @@ export async function storyPdf(view: StoryView): Promise<Blob> {
   ]);
   const lead = leadOf(series, modelName, content);
   const sections = pageSections(content, lead);
-  const homes = visibleHomes(content);
+  const homes = visibleHomes(content).map(forCustomers);
   const got = new Map<string, Promise<Drawable | null>>();
   const load = (m: StoryMedia | null): Promise<Drawable | null> => {
     if (!m) return Promise.resolve(null);

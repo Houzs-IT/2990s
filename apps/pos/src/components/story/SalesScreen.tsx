@@ -2,9 +2,10 @@
 // beside them, then its specifications, and "In real homes" last.
 
 import { useState, type CSSProperties } from 'react';
+import { homeCaption } from '@2990s/shared/pos/story-homes';
 import { Brand, Fade, ICON, Pic, Positions, Price, Stage, outlined, see, solid } from './parts';
 import { SpecList } from './SpecList';
-import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, fullName, homeCaption, homeSpan, isPlain, leadOf, same, visibleHomes, type StoryView } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, fullName, homeSpan, isPlain, leadOf, same, visibleHomes, type StoryView } from './story-model';
 
 export const SalesScreen = ({ view, onBack, onPhoto, onFull, onChoose }: {
   view: StoryView; onBack: () => void; onPhoto: () => void; onFull: () => void; onChoose?: () => void;

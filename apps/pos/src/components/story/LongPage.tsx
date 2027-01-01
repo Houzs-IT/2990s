@@ -3,9 +3,10 @@
 // out for a phone).
 
 import type { ReactNode } from 'react';
+import { homeCaption } from '@2990s/shared/pos/story-homes';
 import { Brand, Pic, Price } from './parts';
 import { SpecList } from './SpecList';
-import { LOOK, SANS, SERIF, coverOf, filledItems, fitTitle, fullName, homeCaption, isPlain, leadOf, pageSections, veilCss, visibleHomes, type StoryView } from './story-model';
+import { LOOK, SANS, SERIF, coverOf, filledItems, fitTitle, fullName, isPlain, leadOf, pageSections, veilCss, visibleHomes, type StoryView } from './story-model';
 
 export const LongPage = ({ view, phone = false, onBack, top, foot }: {
   view: StoryView; phone?: boolean; onBack?: () => void; top?: ReactNode; foot?: ReactNode;

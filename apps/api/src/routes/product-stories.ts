@@ -25,9 +25,10 @@
 //                                 bits, a media key a random uuid; neither lists.
 //
 // ── WHAT A CUSTOMER IS SENT ─────────────────────────────────────────────────
-// Only `publicStory`'s fields. It drops staff names, consent records, a home
-// photo without consent, the whole homes part when it is switched off, and —
-// on a link made without the price — the price itself, not merely its display.
+// Only `publicStory`'s fields. It drops staff names, a home's photo that is not used,
+// the whole homes part when it is switched off, which town a home is in and when it was
+// delivered (`forCustomers`), and — on a link made without the price — the price itself,
+// not merely its display.
 //
 // ── UPLOADS ─────────────────────────────────────────────────────────────────
 // Photos and videos go to R2 in parts, so a video may be longer than one request
@@ -36,7 +37,8 @@
 
 import { Hono, type Context } from 'hono';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { ATELIER_FROM, WRITTEN_ELSEWHERE, priceOf, type Series, type SpecLine } from '@2990s/shared/pos/story-model';
+import { forCustomers } from '@2990s/shared/pos/story-homes';
+import { ATELIER_FROM, WRITTEN_ELSEWHERE, priceOf, visibleHomes, type Series, type SpecLine } from '@2990s/shared/pos/story-model';
 import { z } from 'zod';
 import { opensMaintain } from '../lib/ai/kit';
 import { bearerOf, callerOf, type HouzsCaller } from '../lib/houzs-identity';
@@ -77,9 +79,17 @@ async function writer(c: Ctx): Promise<Gate> {
   return data?.since ? { ok: false, res: c.json({ error: 'written_elsewhere', reason: WRITTEN_ELSEWHERE }, 409) } : g;
 }
 
+/** How many rows of a table there are, and when one of them last changed. */
+interface Mark { count: number; newest: string }
+const NO_MARK: Mark = { count: 0, newest: '' };
+const markOf = (rows: ReadonlyArray<{ updated_at?: unknown }> | null | undefined): Mark =>
+  ({ count: rows?.length ?? 0, newest: (rows ?? []).reduce((at, r) => (String(r.updated_at ?? '') > at ? String(r.updated_at) : at), '') });
+/** The tables are not there until 0241 is run, and the API may be there first. */
+const notThere = (error: { code: string } | null): boolean => !!error && ['42P01', 'PGRST205'].includes(error.code);
+
 /** What Marketing View gave beside the stories. `on`: the POS reads from there. `prices`: Atelier's own, kept here. */
-interface Told { on: boolean; specs: Record<string, SpecLine[]>; prices: Record<string, number> }
-const NOTHING_TOLD: Told = { on: false, specs: {}, prices: {} };
+interface Told { on: boolean; specs: Record<string, SpecLine[]>; prices: Record<string, number>; marks: Mark[] }
+const NOTHING_TOLD: Told = { on: false, specs: {}, prices: {}, marks: [NO_MARK, NO_MARK] };
 const specSchema = z.array(z.object({ name: z.string(), text: z.string() }));
 
 /** Of every product, or of one. null when it cannot be read. */
@@ -87,12 +97,12 @@ async function readTold(sb: SupabaseClient, modelId?: string): Promise<Told | nu
   const rows = (table: string) => { const q = sb.from(table).select('*'); return modelId ? q.eq('model_id', modelId) : q; };
   const [moved, specs, prices] = await Promise.all([sb.from('products_from_marketing').select('since').maybeSingle(), rows('product_specs'), rows('product_own_prices')]);
   const error = moved.error ?? specs.error ?? prices.error;
-  // The tables are not there until 0241 is run, and the API may be there first.
-  if (error) return ['42P01', 'PGRST205'].includes(error.code) ? NOTHING_TOLD : null;
+  if (error) return notThere(error) ? NOTHING_TOLD : null;
   return {
     on: !!moved.data?.since,
     specs: Object.fromEntries((specs.data ?? []).map((r) => [String(r.model_id), specSchema.safeParse(r.spec).data ?? []])),
     prices: Object.fromEntries((prices.data ?? []).map((r) => [String(r.model_id), Number(r.price)])),
+    marks: [markOf(specs.data), markOf(prices.data)],
   };
 }
 
@@ -113,6 +123,8 @@ const file = z.object({
   key: z.string().regex(KEY_RE), kind: z.enum(['image', 'video']),
   /** A video's length in seconds, for its badge. */
   dur: z.number().min(0).max(86_400).optional(),
+  /** The same photo, small. */
+  small: z.string().regex(KEY_RE).optional().catch(undefined),
 });
 const media = file.nullable().default(null);
 const id = z.string().min(1).max(64);
@@ -132,11 +144,20 @@ const section = z.object({
   id, own: z.enum(['text', 'pic']).optional(), h: line, t: text, m: media,
   lay: z.enum(['text', 'wide', 'left', 'right']), tint: z.boolean().default(false), hide: z.boolean().default(false),
 });
+/* What the portal says of a home's sofa, off the customer's order (HomeFacts). Any of it may be missing. One
+   that does not read is left out by itself: read strictly, it would take the whole story with it. */
+const fact = (max: number) => z.string().trim().min(1).max(max).optional().catch(undefined);
+const facts = z.object({
+  parts: z.array(z.string().trim().min(1).max(40)).min(1).max(40).optional().catch(undefined),
+  layout: fact(200), shape: fact(40), seatSize: fact(40), fabricCode: fact(60), colour: fact(200), leg: fact(60),
+  homeType: fact(60), town: fact(200), deliveredMonth: fact(7),
+}).optional().catch(undefined);
 const home = z.object({
   id, no: z.number().int().min(1), photo: media, area: line, lay: line, say: z.string().max(1000).default(''),
   ok: z.boolean().default(false),
   okBy: z.string().max(200).nullable().default(null),
   okAt: z.string().max(40).nullable().default(null),
+  facts,
 });
 export const contentSchema = z.object({
   /** Still being written: sales are not shown it, and its links do not open. */
@@ -246,16 +267,14 @@ export const publicStory = (r: Record<string, unknown>, of: ProductSeries, showP
       // An item that is hidden has to say so: the page puts in every item its arrangement does not name.
       sections: c.sections?.filter((x) => (x.own ? !x.hide : ids.has(x.id))) ?? null,
       homesOn: c.homesOn,
-      homes: c.homesOn
-        ? c.homes.filter((h) => h.ok && h.photo).map((h) => ({ ...h, okBy: null, okAt: null }))
-        : [],
+      homes: visibleHomes(c).map(forCustomers),
     },
   };
 };
 
-/** Who agreed and when is the server's to say: stamped when the tick goes on,
- *  kept while it stays, cleared when it comes off. */
-export const stampConsent = (next: StoryContent, prev: StoryContent | null, by: string, at: string): StoryContent => ({
+/** Who chose to use a home's photo, and when, is the server's to say: stamped when
+ *  the tick goes on, kept while it stays, cleared when it comes off. */
+export const stampUse = (next: StoryContent, prev: StoryContent | null, by: string, at: string): StoryContent => ({
   ...next,
   homes: next.homes.map((h) => {
     if (!h.ok) return { ...h, okBy: null, okAt: null };
@@ -263,6 +282,11 @@ export const stampConsent = (next: StoryContent, prev: StoryContent | null, by: 
     return { ...h, okBy: was?.okBy ?? by, okAt: was?.okAt ?? at };
   }),
 });
+
+/** What there is, and as of when: the stories, the series and which products are in them, the specifications and
+ *  Atelier's own prices. An open screen asks for it three times a minute, and reads all of it again when it is
+ *  another one: a photo that is taken down has to leave it. */
+const stampOf = (marks: Mark[]): string => marks.map((m) => `${m.count} ${m.newest}`).join(' | ');
 
 const json = async (c: Ctx): Promise<unknown> => c.req.json().catch(() => undefined);
 const issues = (e: z.ZodError) => e.issues.map((i) => ({ path: i.path, message: i.message }));
@@ -277,13 +301,14 @@ productStories.get('/', async (c) => {
     sb.from('product_stories').select(SELECT).is('archived_at', null).order('updated_at', { ascending: false }),
     sb.from('product_story_lists').select('category, groups'),
     sb.from('product_series').select(SERIES_SELECT).order('series'),
-    sb.from('product_series_models').select('model_id, series'),
+    sb.from('product_series_models').select('model_id, series, updated_at'),
     readTold(sb),
   ]);
   const error = stories.error ?? lists.error ?? series.error ?? members.error;
   if (error || !told) return c.json({ error: 'fetch_failed', reason: error?.message ?? 'The stories could not be read. Please try again.' }, 500);
   const seriesOf: Record<string, number> = Object.fromEntries((members.data ?? []).map((r) => [String(r.model_id), Number(r.series)]));
   return c.json({
+    stamp: stampOf([markOf(stories.data), markOf(series.data), markOf(members.data), ...told.marks]),
     stories: (stories.data ?? []).map((r) => toWire(r as Record<string, unknown>, seriesOf[String(r.model_id)] ?? 0, told)),
     lists: Object.fromEntries((lists.data ?? []).flatMap((r) => {
       const l = listSchema.safeParse(r);
@@ -295,6 +320,17 @@ productStories.get('/', async (c) => {
     prices: told.prices,
     fromMarketing: told.on,
   });
+});
+
+productStories.get('/stamp', async (c) => {
+  const g = await staff(c);
+  if (!g.ok) return g.res;
+  const sb = admin(c);
+  const newest = (table: string) => sb.from(table).select('updated_at', { count: 'exact' }).order('updated_at', { ascending: false }).limit(1);
+  const got = await Promise.all([newest('product_stories').is('archived_at', null), ...['product_series', 'product_series_models', 'product_specs', 'product_own_prices'].map(newest)]);
+  const error = got.map((r) => r.error).find((e) => e && !notThere(e));
+  if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
+  return c.json({ stamp: stampOf(got.map((r) => (r.error ? NO_MARK : { count: r.count ?? 0, newest: String(r.data?.[0]?.updated_at ?? '') }))) });
 });
 
 productStories.put('/lists', async (c) => {
@@ -406,7 +442,7 @@ async function save(c: Ctx, storyId: string | null): Promise<Response> {
   const row = {
     // `series` here is the old column: it takes 1 to 3, and nothing reads it (0236).
     model_id: v.modelId, model_name: v.modelName, category: v.category, series: series || 1,
-    content: stampConsent(v.content, prev, by.name, at),
+    content: stampUse(v.content, prev, by.name, at),
     updated_by: by.id, updated_by_name: by.name, updated_at: at,
   };
   const q = storyId
@@ -516,13 +552,15 @@ productStories.get('/open/:token', async (c) => {
   if (!story) return c.html('<!doctype html><meta name="viewport" content="width=device-width"><title>2990’s</title><p style="font:16px sans-serif;padding:32px">This link is no longer open. Please ask your 2990’s sales person for a new one.</p>', 404);
   const origin = new URL(c.req.url).origin;
   const { content } = story;
-  const pic = [content.hero, ...content.items.flatMap((x) => [x.m, x.p1])].find((m) => m?.kind === 'image');
+  // A product told by its customers' homes alone is known by the first of them, in the size a message shows.
+  const own = [content.hero, ...content.items.flatMap((x) => [x.m, x.p1])].find((m) => m?.kind === 'image');
+  const pic = own?.key ?? content.homes[0]?.photo?.small ?? content.homes[0]?.photo?.key;
   const title = `${story.modelName} | 2990’s`;
-  const about = content.items[0]?.h || content.items[0]?.t.slice(0, 160) || 'The story behind the product';
+  const about = content.items[0]?.h || content.items[0]?.t.slice(0, 160) || (content.homes.length ? 'In real homes' : 'The story behind the product');
   const to = `${(c.env.POS_PORTAL_URL || 'https://pos.2990shome.com').replace(/\/+$/, '')}/story/${token}`;
   return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>
 <meta property="og:type" content="website"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(about)}">
-${pic ? `<meta property="og:image" content="${esc(`${origin}/product-stories/media/${pic.key.slice(MEDIA_PREFIX.length)}`)}"><meta name="twitter:card" content="summary_large_image">` : ''}
+${pic ? `<meta property="og:image" content="${esc(`${origin}/product-stories/media/${pic.slice(MEDIA_PREFIX.length)}`)}"><meta name="twitter:card" content="summary_large_image">` : ''}
 <meta http-equiv="refresh" content="0;url=${esc(to)}"></head><body><a href="${esc(to)}">Open the story</a></body></html>`);
 });
 

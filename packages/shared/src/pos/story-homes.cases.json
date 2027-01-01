@@ -1,0 +1,39 @@
+{
+  "about": "How 'In real homes' chooses its photos and what it says beside one. Every home in it is made up.",
+  "homes": [
+    { "id": "a", "facts": { "layout": "2A + L", "shape": "L-shape", "seatSize": "28", "fabricCode": "EM-05", "colour": "EM-05 Rosewood", "homeType": "Condo", "town": "Petaling Jaya", "deliveredMonth": "2026-11" } },
+    { "id": "b", "facts": { "layout": "L + 2A", "shape": "L-shape", "seatSize": "30", "fabricCode": "CG-02", "colour": "CG-02 Sand", "homeType": "Landed", "town": "Shah Alam", "deliveredMonth": "2026-12" } },
+    { "id": "c", "facts": { "layout": "1A + 2A", "shape": "3-seater", "seatSize": "24/28", "fabricCode": "EM-02", "colour": "EM-02 Sand", "homeType": "Other", "town": "Cheras", "deliveredMonth": "2026-12" } },
+    { "id": "d", "facts": { "layout": "2S", "shape": "3-seater", "seatSize": "Flat", "fabricCode": "KN09", "colour": "KN09 Moss", "homeType": "Apartment" } },
+    { "id": "e", "area": "Klang", "lay": "L shape" },
+    { "id": "f", "facts": { "layout": "1A + CNR + 2A", "shape": "Corner", "seatSize": "28", "fabricCode": "EM-05", "colour": "EM-05 rosewood", "town": "Ipoh", "deliveredMonth": "2027-13" } },
+    { "id": "g", "facts": { "shape": "L-shape", "fabricCode": "BF-11" } },
+    { "id": "h", "facts": { "shape": "3-seater", "fabricCode": "CG-05", "colour": "Sand" } }
+  ],
+  "shapes": [["L-shape", 3], ["3-seater", 3], ["Corner", 1]],
+  "colours": [["EM-05 Rosewood", 2], ["CG-02 Sand", 1], ["EM-02 Sand", 1], ["KN09 Moss", 1], ["BF-11", 1], ["CG-05 Sand", 1]],
+  "shown": [
+    { "why": "all of them, as they stand", "shape": "", "colour": "", "homes": "abcdefgh", "note": "" },
+    { "why": "one shape", "shape": "L-shape", "colour": "", "homes": "abg", "note": "" },
+    { "why": "one colour, whatever the shape, by its fabric code", "shape": "", "colour": "EM-05 Rosewood", "homes": "af", "note": "" },
+    { "why": "both", "shape": "3-seater", "colour": "KN09 Moss", "homes": "d", "note": "" },
+    { "why": "none of both: the shape stays. The same series first, then the same name, then the rest", "shape": "L-shape", "colour": "EM-02 Sand", "homes": "abg", "note": "No L-shape in EM-02 Sand yet. This home has EM-05 Rosewood." },
+    { "why": "the same series before the same name, and that before the rest", "shape": "3-seater", "colour": "CG-02 Sand", "homes": "hcd", "note": "No 3-seater in CG-02 Sand yet. This home has CG-05 Sand." },
+    { "why": "the same name before the rest", "shape": "L-shape", "colour": "CG-05 Sand", "homes": "bag", "note": "No L-shape in CG-05 Sand yet. This home has CG-02 Sand." },
+    { "why": "nothing near: as they stand", "shape": "L-shape", "colour": "KN09 Moss", "homes": "abg", "note": "No L-shape in KN09 Moss yet. This home has EM-05 Rosewood." }
+  ],
+  "rows": {
+    "a": [["Layout", "2A + L"], ["Seat size", "28″"], ["Colour", "EM-05 Rosewood"], ["Home", "Condo, Petaling Jaya"], ["Delivered", "November 2026"]],
+    "c": [["Layout", "1A + 2A"], ["Seat size", "24″ / 28″"], ["Colour", "EM-02 Sand"], ["Home", "Cheras"], ["Delivered", "December 2026"]],
+    "d": [["Layout", "2S"], ["Colour", "KN09 Moss"], ["Home", "Apartment"]],
+    "e": [["Layout", "L shape"], ["Home", "Klang"]],
+    "f": [["Layout", "1A + CNR + 2A"], ["Seat size", "28″"], ["Colour", "EM-05 rosewood"], ["Home", "Ipoh"]],
+    "g": [["Colour", "BF-11"]],
+    "h": [["Colour", "CG-05 Sand"]]
+  },
+  "customers": {
+    "a": [["Layout", "2A + L"], ["Seat size", "28″"], ["Colour", "EM-05 Rosewood"], ["Home", "Condo"]],
+    "c": [["Layout", "1A + 2A"], ["Seat size", "24″ / 28″"], ["Colour", "EM-02 Sand"]],
+    "e": [["Layout", "L shape"]]
+  }
+}

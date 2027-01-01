@@ -53,7 +53,7 @@ describe('reading a story', () => {
         { item_name: 'Recliner', first_button: 'Upright: Material 1', second_button: 'Reclined: no photo yet' },
         { item_name: 'Warranty', has_photo: false },
       ],
-      homes: [{ home: 1, area: 'Petaling Jaya', layout: 'L shape', their_words: 'We live on it', customer_agreed: 'Yes, says Mei' }, { home: 2, customer_agreed: 'No, so it is not shown' }],
+      homes: [{ home: 1, area: 'Petaling Jaya', layout: 'L shape', their_words: 'We live on it', used: 'Yes, chosen by Mei' }, { home: 2, used: 'No, so it is not shown' }],
       long_page: [{ part: 1, name: 'Material', looks: 'Picture left' }, { part: 2, name: 'Recliner', looks: 'Text only, tinted background' }, { part: 3, name: 'Warranty', looks: 'Text only' }],
       pages: { sales_view: 'https://pos.test/product-story/m-elke', full_story_with_download_pdf: 'https://pos.test/product-story/m-elke?view=full', customers_links: [] },
     });
@@ -77,6 +77,19 @@ describe('reading a story', () => {
     expect((await sales.look('get_story', { product: 'ELKE', pictures: ['Home 2'] })).refused).toMatch(/No photo of this story matches "Home 2"/);
     await begin({ draft: true });
     expect(await (await app('sales')).look('get_story', { product: 'ELKE', pages: true })).toMatchObject({ story: 'No info yet', pages: 'There is no story to open yet.' });
+  });
+
+  it('tells sales of a home what its screen does, and what a sofa like it is made with', async () => {
+    const facts = { parts: ['2A(LHF)', 'L(RHF)'], layout: '2A + L', shape: 'L-shape', seatSize: '28', fabricCode: 'EM-05', colour: 'EM-05 Rosewood', homeType: 'Condo', town: 'Ipoh', deliveredMonth: '2026-11' };
+    // Nothing is written of it: the photos alone are worth a look, and a link.
+    await begin({ items: [], hero: null, photos: [], homes: [{ ...ELKE.homes[0]!, area: '', lay: '', say: '', facts }, ELKE.homes[1]!] });
+    const sales = await app('sales');
+    expect(await sales.look('get_story', { product: 'ELKE', pages: true })).toMatchObject({
+      story: 'Photos only', customer_homes: 1, pages: { sales_view: 'https://pos.test/product-story/m-elke' },
+      homes: [{ home: 1, layout: '2A + L', compartments_left_to_right: '2A(LHF) + L(RHF)', seat_size: '28″', colour: 'EM-05 Rosewood', fabric_code: 'EM-05', area: 'Condo, Ipoh', delivered: 'November 2026' }],
+    });
+    expect((await sales.look('list_products', { story: 'Photos only' })).products.map((x: { name: string }) => x.name)).toEqual(['ELKE']);
+    expect(await (await sales.propose('share_story', { product: 'ELKE' })).yes()).toMatch(/The link: https:/);
   });
 
   it('shows its photos, and gives the link of a video instead', async () => {
@@ -138,21 +151,26 @@ describe('writing a story', () => {
     expect(p.shown).toContain('Order of the items: Material, Warranty → Warranty, Material.');
     await p.yes();
     expect(saved().items.map((x) => x.name)).toEqual(['Warranty', 'Material']);
-    expect((await mkt.propose('arrange_story_items', { product: 'ELKE', remove: ['Material'] })).shown).toContain('sales no longer see this story');
+    expect((await mkt.propose('arrange_story_items', { product: 'ELKE', remove: ['Material'] })).shown).toContain('No words are left. Sales and customers still see the homes of customers.');
     expect(await mkt.refused('arrange_story_items', { product: 'ELKE', order: ['Warranty', 'Material'] })).toMatch(/Nothing to change/);
+    await begin({ homes: [] });
+    expect((await (await app('mkt')).propose('arrange_story_items', { product: 'ELKE', remove: ['Material', 'Recliner'] })).shown).toContain('Nothing is left to show, so sales no longer see this story.');
   });
 
   it('publishes a draft, and says what stays hidden', async () => {
     await begin({ draft: true });
     const mkt = await app('mkt');
     const p = await mkt.propose('publish_story', { product: 'ELKE', publish: true });
-    expect(p.shown).toBe('Publish the story of ELKE. Story: Draft → Ready for sales. Sales and customers see 2 of its 3 items, priced at RM 2,990. Not shown until they have a short text: Warranty.');
+    expect(p.shown).toBe('Publish the story of ELKE. Story: Draft → Ready for sales. Sales and customers see 2 of its 3 items and 1 home of customers, priced at RM 2,990. Not shown until they have a short text: Warranty.');
     await p.yes();
     expect(saved().draft).toBe(false);
     await (await mkt.propose('publish_story', { product: 'ELKE', publish: false })).yes();
     expect(saved()).toMatchObject({ draft: true, items: ELKE.items });
-    await begin({ draft: true, items: [item('Seat')] });
+    await begin({ draft: true, items: [item('Seat')], homes: [] });
     expect(await (await app('mkt')).refused('publish_story', { product: 'ELKE', publish: true })).toBe('There is nothing to show yet: no item of ELKE has a short text.');
+    // The homes of customers are worth opening without a word.
+    await begin({ draft: true, items: [] });
+    expect((await (await app('mkt')).propose('publish_story', { product: 'ELKE', publish: true })).shown).toBe('Publish the story of ELKE. Story: Draft → Photos only. Sales and customers see 1 home of customers, priced at RM 2,990.');
   });
 
   it('deletes a story, and its links stop opening', async () => {
@@ -278,13 +296,13 @@ describe('the photos of a story', () => {
 });
 
 describe('the homes of customers', () => {
-  it('adds one, shown only with the customer\'s agreement, in the name of whoever says so', async () => {
+  it('adds one, shown only once it is used, in the name of whoever says so', async () => {
     const mkt = await app('mkt');
-    const p = await mkt.propose('edit_customer_homes', { product: 'ELKE', add: [{ photo_file: await mkt.file('image/jpeg', 'hall.jpg'), area: 'Ipoh', their_words: 'So soft', customer_agreed: true }], change: [{ home: 2, layout: '3 seater' }], remove: [1] });
-    expect(p.shown).toContain('Home 1: Petaling Jaya, L shape, "We live on it" → empty.');
+    const p = await mkt.propose('edit_customer_homes', { product: 'ELKE', add: [{ photo_file: await mkt.file('image/jpeg', 'hall.jpg'), area: 'Ipoh', their_words: 'So soft', use: true }], change: [{ home: 2, layout: '3 seater' }], remove: [1] });
+    expect(p.shown).toContain('Home 1: L shape, Petaling Jaya, "We live on it" → empty.');
     expect(p.shown).toContain('Home 2, layout: empty → 3 seater.');
-    expect(p.shown).toContain('Home 3: empty → a new photo, "hall.jpg", Ipoh, "So soft", the customer agreed to public use.');
-    expect(p.shown).toContain("Your name is kept with the customer's agreement. A home is not shown until its customer has agreed.");
+    expect(p.shown).toContain('Home 3: empty → a new photo, "hall.jpg", Ipoh, "So soft", used.');
+    expect(p.shown).toContain('Your name is kept with the photos you use. A home is not shown until its photo is used.');
     await p.yes();
     expect(saved().homes).toMatchObject([{ no: 2, lay: '3 seater', ok: false, okBy: null }, { no: 3, area: 'Ipoh', say: 'So soft', ok: true, okBy: 'Mei', photo: { kind: 'image' } }]);
     expect(await inR2(saved().homes[1]!.photo)).toEqual({ type: 'image/jpeg', size: 7 });

@@ -86,13 +86,6 @@ const Play = ({ size }: { size: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style={{ flex: 'none' }}><path d={PLAY} /></svg>
 );
 
-/** The small mark on a video's tile. */
-const VideoBadge = ({ m }: { m: StoryMedia | null }) => (m?.kind === 'video' ? (
-  <span style={{ position: 'absolute', left: 4, bottom: 4, display: 'flex', alignItems: 'center', gap: 3, padding: '2px 6px 2px 4px', borderRadius: 6, background: 'rgba(22,16,14,.84)', color: '#FFFFFF', font: `500 12px/1.3 ${SANS}` }}>
-    <Play size={11} />{videoLength(m.dur) || 'Video'}
-  </span>
-) : null);
-
 /** A photo or video filling its box. `live` false = faded out, so a video stops.
  *  `still` = a thumbnail, never played. `inset` keeps the play button clear of
  *  the words on the left. */

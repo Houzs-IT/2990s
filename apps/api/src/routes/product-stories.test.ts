@@ -15,20 +15,20 @@ vi.mock('@supabase/supabase-js', () => ({
     from: (table: string) => {
       const obj: Record<string, unknown> = {};
       const held: Record<string, unknown> = {};
-      for (const m of ['select', 'order', 'is']) obj[m] = () => obj;
+      for (const m of ['select', 'order', 'is', 'limit']) obj[m] = () => obj;
       obj.eq = (k: string, v: unknown) => { held[k] = v; return obj; };
       const write = (p: Record<string, unknown>) => { db.written = p; db.writes.push({ table, values: p, held }); return obj; };
       obj.insert = write; obj.update = write; obj.upsert = write; obj.delete = () => write({ deleted: true });
       const not = db.missing.includes(table) ? { data: null, error: { code: 'PGRST205', message: `no ${table}` } } : null;
       obj.maybeSingle = async () => not ?? ({ data: db.rows[table] ?? null, error: null });
-      obj.then = (resolve: (v: unknown) => unknown) => resolve(not ?? { data: db.lists[table] ?? [], error: null });
+      obj.then = (resolve: (v: unknown) => unknown) => resolve(not ?? { data: db.lists[table] ?? [], count: db.lists[table]?.length ?? 0, error: null });
       return obj;
     },
   }),
 }));
 
 import { WRITTEN_ELSEWHERE, pageSections, type StoryContent } from '@2990s/shared/pos/story-model';
-import { contentSchema, productStories, publicStory, stampConsent } from './product-stories';
+import { contentSchema, productStories, publicStory, stampUse } from './product-stories';
 
 const KEY = 'product-stories/11111111-1111-1111-1111-111111111111.jpg';
 const ID = '22222222-2222-2222-2222-222222222222';
@@ -77,10 +77,11 @@ describe('publicStory', () => {
     expect(publicStory(row(), ATELIER, true)).toMatchObject({ series: 3, seriesName: "2990's Atelier" });
     expect(publicStory(row(), { series: 0, name: 'Non-series' }, true)).toMatchObject({ series: 0, seriesName: '', price: null });
   });
-  it('sends only homes with consent, and never who recorded it', () => {
-    const s = publicStory(row(), ATELIER, true);
-    expect(s.content.homes.map((h) => h.id)).toEqual(['h1']);
-    expect(JSON.stringify(s)).not.toContain('Mei');
+  it('sends only the homes that are used, and never who chose them, which town they are in or when', () => {
+    const facts = { layout: '2A + L', seatSize: '28', colour: 'EM-05 Rosewood', homeType: 'Condo', town: 'Petaling Jaya', deliveredMonth: '2026-11', parts: ['2A(LHF)', 'L(RHF)'] };
+    const s = publicStory(row({ homes: [{ ...home('h1', true), facts }, home('h2', false)] }), ATELIER, true);
+    expect(s.content.homes).toEqual([{ id: 'h1', no: 1, photo, area: '', lay: 'L shape', say: '', ok: true, okBy: null, okAt: null, facts: { layout: '2A + L', seatSize: '28', colour: 'EM-05 Rosewood', homeType: 'Condo' } }]);
+    expect(JSON.stringify(s)).not.toMatch(/Mei|Petaling|2026-11|LHF/);
   });
   it('keeps the photos an item has but does not show to Marketing', () => {
     const items = [{ id: 'a', name: 'Material', t: 'Leather', m: photo, pics: [photo] }];
@@ -99,17 +100,35 @@ describe('publicStory', () => {
   });
 });
 
-describe('stampConsent', () => {
+describe('what is said of a home’s sofa', () => {
+  const read = (over: object) => contentSchema.parse({ homes: [{ ...home('h1', true), ...over }] }).homes[0]!;
+  const facts = { parts: ['2A(LHF)', 'L(RHF)'], layout: '2A + L', shape: 'L-shape', seatSize: '28', fabricCode: 'EM-05', colour: 'EM-05 Rosewood', leg: '6"', homeType: 'Condo', town: 'Ipoh', deliveredMonth: '2026-11' };
+  it('is kept as it came, and may be missing, all or any of it', () => {
+    expect(read({ facts }).facts).toEqual(facts);
+    expect(read({ facts: { shape: 'Corner' } }).facts).toEqual({ shape: 'Corner' });
+    expect(read({}).facts).toBeUndefined();
+    const small = KEY.replace(/1/g, '4');
+    expect(read({ photo: { ...photo, small } }).photo).toEqual({ ...photo, small });
+  });
+  it('loses only the one that cannot be read, never the photo or the story', () => {
+    expect(read({ facts: { ...facts, seatSize: 28, shape: null, parts: 'L', town: ' ', colour: { name: 'x' }, unheardOf: 1 } }).facts)
+      .toEqual({ layout: '2A + L', fabricCode: 'EM-05', leg: '6"', homeType: 'Condo', deliveredMonth: '2026-11' });
+    for (const facts of ['L-shape', null, 7, []]) expect(read({ facts })).toEqual({ ...home('h1', true), facts: undefined });
+    expect(read({ photo: { ...photo, small: 'https://elsewhere.test/x.jpg' } }).photo).toEqual(photo);
+  });
+});
+
+describe('stampUse', () => {
   it('stamps a new tick, keeps an old one, clears a removed one', () => {
     const prev = content();
     const next = { ...prev, homes: [home('h1', true), { ...home('h2', true), okBy: 'forged' }] };
-    const out = stampConsent(next, prev, 'Bernard', 'now').homes;
+    const out = stampUse(next, prev, 'Bernard', 'now').homes;
     expect([out[0]?.okBy, out[1]?.okBy, out[1]?.okAt]).toEqual(['Mei', 'Bernard', 'now']);
-    expect(stampConsent({ ...prev, homes: [home('h1', true)].map((h) => ({ ...h, ok: false })) }, prev, 'x', 'y').homes[0]?.okBy).toBeNull();
+    expect(stampUse({ ...prev, homes: [home('h1', true)].map((h) => ({ ...h, ok: false })) }, prev, 'x', 'y').homes[0]?.okBy).toBeNull();
   });
-  it('asks again when the photo behind a tick is changed', () => {
+  it('starts again when the photo behind a tick is changed', () => {
     const other = { key: KEY.replace(/1/g, '3'), kind: 'image' as const };
-    expect(stampConsent({ ...content(), homes: [{ ...home('h1', true), photo: other }] }, content(), 'Bernard', 'now').homes[0]?.okBy).toBe('Bernard');
+    expect(stampUse({ ...content(), homes: [{ ...home('h1', true), photo: other }] }, content(), 'Bernard', 'now').homes[0]?.okBy).toBe('Bernard');
   });
 });
 
@@ -182,6 +201,25 @@ describe('series', () => {
     expect(body.stories.map((s) => s.series)).toEqual([2, 0]);
     expect(body.seriesOf).toEqual({ m1: 2, m9: 3 });
     expect(body.series).toEqual([expect.objectContaining({ series: 2, name: "2990's Beyond" })]);
+  });
+  it('tell an open screen whether anything has changed, by the same stamp as the stories themselves', async () => {
+    as(null);
+    expect((await app.request('/product-stories/stamp', {}, env)).status).toBe(401);
+    as('Sales Executive');
+    const both = async (stories: object[], rest: Record<string, object[]> = {}) => {
+      db.lists = { product_stories: stories, ...rest };
+      const [all, check] = await Promise.all(['', '/stamp'].map(async (path) => (await (await app.request(`/product-stories${path}`, { headers: { authorization: 'Bearer t' } }, env)).json()) as { stamp: string }));
+      expect(check).toEqual({ stamp: all!.stamp });
+      return all!.stamp;
+    };
+    const at = (updated_at: string) => [{ model_id: 'm1', series: 2, spec: [], price: 4990, updated_at }];
+    const stamps = [await both([]), await both([row()]), await both([row(), row()]), await both([{ ...row(), updated_at: '2026-12-22' }, row()])];
+    // What Marketing View changes beside a story counts as well: a screen that is open shows it.
+    for (const table of ['product_series', 'product_series_models', 'product_specs', 'product_own_prices']) stamps.push(await both([row()], { [table]: at('2026-12-23') }), await both([row()], { [table]: at('2026-12-24') }));
+    expect(new Set(stamps).size).toBe(12);
+    // Before the migration there is nothing to say of its tables, and no fault either.
+    db.missing = ['products_from_marketing', 'product_specs', 'product_own_prices'];
+    await both([row()]);
   });
   it('is changed by a story only when its writer chose another', async () => {
     as('Sales Marketing'); db.rows = { product_stories: row(), product_series_models: inSeries(2, "2990's Beyond") };
@@ -324,6 +362,19 @@ describe('a customer opening a link', () => {
     expect(html).toContain('Hoolu &lt;b&gt;');
     expect(html).toContain(`https://pos.test/story/${TOKEN}`);
     expect(html).not.toMatch(/4,?990/);
+  });
+  it('previews a product told by its homes alone with the first of them', async () => {
+    const other = { key: KEY.replace(/1/g, '5'), kind: 'image' as const };
+    db.rows = { product_story_shares: { story_id: ID, show_price: false }, product_stories: row({ hero: null, items: [], homes: [{ ...home('h1', false), photo: other }, home('h2', true)] }) };
+    const html = async () => (await app.request(`/product-stories/open/${TOKEN}`, {}, env)).text();
+    const shows = (key: string) => `<meta property="og:image" content="http://localhost/product-stories/media/${key.slice('product-stories/'.length)}">`;
+    expect(await html()).toContain(shows(KEY));
+    expect(await html()).toContain('<meta property="og:description" content="In real homes">');
+    expect(await html()).not.toContain('55555555');
+    // Its small copy, where there is one: a message shows it no larger.
+    const small = KEY.replace(/1/g, '6');
+    db.rows.product_stories = row({ hero: null, items: [], homes: [{ ...home('h2', true), photo: { ...photo, small } }] });
+    expect(await html()).toContain(shows(small));
   });
 });
 
