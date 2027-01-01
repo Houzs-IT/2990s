@@ -26,7 +26,6 @@ import {
   ShieldCheck,
   ChevronDown,
   ListTree,
-  Activity,
   Handshake,
   Wallet,
   KeyRound,
@@ -331,7 +330,6 @@ export const Sidebar = () => {
           <>
             <div className={styles.navGroup}>Administration</div>
             {renderLink({ to: '/users', icon: <ShieldCheck {...ICON_PROPS} />, label: 'Users' })}
-            {renderLink({ to: '/system-health', icon: <Activity {...ICON_PROPS} />, label: 'System Health' })}
           </>
         )}
       </nav>

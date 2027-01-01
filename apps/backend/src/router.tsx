@@ -136,7 +136,7 @@ const PaymentVoucherDetail = lazyRetry(() => import('./pages/PaymentVoucherDetai
 const PurchaseReturnNew = lazyRetry(() => import('./pages/PurchaseReturnNew').then(m => ({ default: m.PurchaseReturnNew })));
 const Outstanding = lazyRetry(() => import('./pages/Outstanding').then(m => ({ default: m.Outstanding })));
 const Mrp = lazyRetry(() => import('./pages/Mrp').then(m => ({ default: m.Mrp })));
-const SystemHealth = lazyRetry(() => import('./pages/SystemHealth').then(m => ({ default: m.SystemHealth })));
+const SystemHealthMoved = lazyRetry(() => import('./pages/SystemHealthMoved').then(m => ({ default: m.SystemHealthMoved })));
 const Placeholder = lazyRetry(() => import('./pages/Placeholder').then(m => ({ default: m.Placeholder })));
 const SalesOrderDetailListing = lazyRetry(() => import('./pages/SalesOrderDetailListing').then(m => ({ default: m.SalesOrderDetailListing })));
 const DeliveryOrderDetailListing = lazyRetry(() => import('./pages/DeliveryOrderDetailListing').then(m => ({ default: m.DeliveryOrderDetailListing })));
@@ -334,8 +334,8 @@ export const router = createBrowserRouter([
       { path: 'hr/settings', element: <HrSettings /> },
       // Migration 0086 — Users management (invite + edit + deactivate).
       { path: 'users', element: <Users /> },
-      // Admin observability dashboard (ported from HOOKKA, 2026-05-29).
-      { path: 'system-health', element: <SystemHealth /> },
+      // Old bookmarks: the page moved to the IT Hub.
+      { path: 'system-health', element: <SystemHealthMoved /> },
     ],
   },
   { path: '*', element: <Navigate to="/dashboard" replace /> },
