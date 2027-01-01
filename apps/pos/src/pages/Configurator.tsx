@@ -47,7 +47,7 @@ import { planSwapSeed, clampDepth, reflowOnDepthChange, type SwapCellIn } from '
 import { readStartQuery } from '@2990s/shared/pos/start-from-home';
 import { StartedFromHome, type LandedSofa } from '../components/StartedFromHome';
 import { settleSizes, sofaSeatText } from '../lib/sofa-mixed-sizes';
-import { priceSofaQuickPickLayout, resizeModules, resolveSofaQuickPickLayout, sofaTierExtras, type FabricPriceChange, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
+import { priceSofaQuickPickLayout, pricingAtSize, quickPickSize, resizeModules, resolveSofaQuickPickLayout, sofaTierExtras, type FabricPriceChange, type SofaQuickPickLayout } from '../lib/sofa-quick-pick-layout';
 import { bedframeTierOfFabric, sofaTierOfFabric } from '../lib/sofa-price-tiers';
 import { describeUnsold, whereSold } from '../lib/sofa-offer';
 import {
@@ -406,7 +406,7 @@ export const Configurator = () => {
   // When non-null, the hero shows the pick's cells and "Add to Cart" builds
   // from its modules. A Quick Pick is a LAYOUT (Chairman 2026-05-31); its price
   // is computed by the engine (à-la-carte, or a matched Combo's price).
-  const [pickedQP, setPickedQP] = useState<QuickPickItem | null>(null);
+  const [chosenQP, setPickedQP] = useState<QuickPickItem | null>(null);
   const [pickedSizeId, setPickedSizeId] = useState<string | null>(null);
   const [pillowExtras, setPillowExtras] = useState<Record<string, number>>({});
   const [mode, setMode] = useState<'quick' | 'custom'>('quick');
@@ -421,6 +421,8 @@ export const Configurator = () => {
   // surface in the topbar action slot per UI_REFERENCE.md.
   const [quickFlip, setQuickFlip] = useState<'L' | 'R'>('R');
   const [activeDepth, setActiveDepth] = useState<Depth>('24');
+  // A pick saved in several seat sizes is that one sofa: another size puts it down.
+  const pickedQP = chosenQP && quickPickSize(chosenQP, activeDepth) === activeDepth ? chosenQP : null;
   // Quick Pick L↔R mirror (2026-06-01). Per-order toggle on the selected saved
   // Quick Pick; reset whenever a different pick is selected. Only meaningful for
   // asymmetric layouts (canMirror) — the card hides the control otherwise.
@@ -1197,9 +1199,10 @@ export const Configurator = () => {
   );
   // Saved picks carry geometry and pieces, but always read current prices.
   const priceForLayout = useCallback((modules: string[][], layout?: SofaQuickPickLayout | null, savedDepth?: string): number | null => {
-    const resolved = resolveSofaQuickPickLayout(modules, layout, activeDepth, false, sofaAccessoryOptions, savedDepth as Depth | undefined);
+    const size = quickPickSize({ layout, depth: savedDepth }, activeDepth);
+    const resolved = resolveSofaQuickPickLayout(modules, layout, size, false, sofaAccessoryOptions, savedDepth as Depth | undefined);
     if (resolved.cells.length === 0) return null;
-    const { totalSen, unsold } = priceSofaQuickPickLayout(resolved, activeDepth, effectiveSofaPricing, sofaAccessoryOptions);
+    const { totalSen, unsold } = priceSofaQuickPickLayout(resolved, size, pricingAtSize(effectiveSofaPricing, size), sofaAccessoryOptions);
     return totalSen > 0 && unsold.length === 0 ? totalSen / 100 : null;
   }, [activeDepth, effectiveSofaPricing, sofaAccessoryOptions]);
 
@@ -3816,8 +3819,9 @@ export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFl
   // LARGEST seat size so toggling the seat WIDENS the sofa left-right instead of
   // shrinking the whole plan-view (the single-PNG hero already does this via
   // scaleX). pickedQPRow → saved-layout hero; heroCells → console/corner preset.
+  const qpAnchorSize = pickedQPRow ? quickPickSize(pickedQPRow, maxDepth) : maxDepth;
   const qpAnchorAspect = pickedQPRow
-    ? layoutAnchorAspect(resolveSofaQuickPickLayout(pickedQPRow.modules, pickedQPRow.layout, maxDepth, qpMirror, accessoryOptions, pickedQPRow.depth as Depth).cells, maxDepth)
+    ? layoutAnchorAspect(resolveSofaQuickPickLayout(pickedQPRow.modules, pickedQPRow.layout, qpAnchorSize, qpMirror, accessoryOptions, pickedQPRow.depth as Depth).cells, qpAnchorSize)
     : undefined;
   const heroLayout = pickedQPRow
     ? resolveSofaQuickPickLayout(pickedQPRow.modules, pickedQPRow.layout, depth, qpMirror, accessoryOptions, pickedQPRow.depth as Depth)
@@ -3913,7 +3917,8 @@ export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFl
             <div className={styles.qpGrid}>
               {items.map((item) => {
                 const priceRm = priceForLayout?.(item.modules, item.layout, item.depth) ?? null;
-                const layout = resolveSofaQuickPickLayout(item.modules, item.layout, depth, false, accessoryOptions, item.depth as Depth);
+                const size = quickPickSize(item, depth);
+                const layout = resolveSofaQuickPickLayout(item.modules, item.layout, size, false, accessoryOptions, item.depth as Depth);
                 /* Same label rule as the topbar: curated names survive,
                    code-join labels re-read in walk order — otherwise the card
                    under the topbar would show the rejected slot order. */
@@ -3935,7 +3940,7 @@ export const SofaQuickPick = ({ isLoading, rows, picked, onPick, quickFlip, onFl
                       title={qpWalkLabel(item.modules, depth) ?? item.modules.map((s) => s[0] ?? '').join(' + ')}
                     >
                     <div className={styles.qpCardArt}>
-                      <SofaCellsPreview cells={layout.cells} depth={depth} accessories={layout.accessories} accessoryOptions={accessoryOptions} />
+                      <SofaCellsPreview cells={layout.cells} depth={size} accessories={layout.accessories} accessoryOptions={accessoryOptions} />
                     </div>
                     <div className={styles.qpCardBody}>
                       <span className={styles.qpCardLabel}>{label}</span>
