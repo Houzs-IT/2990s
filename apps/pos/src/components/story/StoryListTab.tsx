@@ -1,5 +1,6 @@
 // Marketing → Product story: 2990's Collection, then every product with the
-// series it is in and whether it has its story yet.
+// series it is in and whether it has its story yet. Once Marketing View writes them,
+// this only says what the tablets have.
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router';
@@ -10,7 +11,7 @@ import { ProductPhoto } from '../ProductPhoto';
 import { SeriesCards } from './SeriesCards';
 import { Icon, Pic } from './parts';
 import { field, label } from './editor-parts';
-import { LOOK, SANS, SERIES, categoryLabel, categoryPlural, coverOf, isReady, seriesName, storyCategories, type Series } from './story-model';
+import { LOOK, SANS, SERIES, WRITTEN_ELSEWHERE, categoryLabel, categoryPlural, coverOf, isReady, seriesName, storyCategories, type Series } from './story-model';
 import css from './story.module.css';
 
 type Status = 'all' | 'none' | 'draft' | 'ready';
@@ -100,9 +101,12 @@ export const StoryListTab = ({ models, state, toast }: { models: ProductModelRow
     } catch (e) { toast(`${m.name} was not changed. ${e instanceof Error ? e.message : 'Please try again.'}`); }
   };
 
+  const onlyRead = !!state.fromMarketing;
+
   return (
     <div className={css.root} style={{ color: '#221F20' }}>
-      <SeriesCards list={state.series} count={(n) => all.filter((m) => seriesOf(m) === n).length} toast={toast} />
+      {onlyRead && <p role="note" style={{ margin: '0 0 20px', padding: '14px 18px', borderRadius: 12, background: '#F3EDE0', fontSize: 15, lineHeight: 1.5 }}>{WRITTEN_ELSEWHERE} What is published there is on the tablets within two minutes.</p>}
+      <SeriesCards list={state.series} count={(n) => all.filter((m) => seriesOf(m) === n).length} toast={toast} onlyRead={onlyRead} />
       <div className={css.drops}>
         <Drop name="Category" value={cat} onChange={pickCat} options={[['', 'All categories'], ...storyCategories(models).map((t): [string, string] => [t, t])]} />
         <Drop name="Model" value={model} onChange={setModel} search options={[['', 'All models'], ...[...inCat].sort((a, b) => a.name.localeCompare(b.name)).map((m): [string, string] => [m.id, m.name])]} />
@@ -121,15 +125,15 @@ export const StoryListTab = ({ models, state, toast }: { models: ProductModelRow
               <div style={{ fontSize: 14, color: '#5C5455' }}>{categoryLabel(m.category)}</div>
             </div>
             <div className={css.storyRowSeries}>
-              <select aria-label={`Series of ${m.name}`} value={of} onChange={(e) => void put(m, Number(e.target.value) as Series)}
+              {onlyRead ? <span style={{ fontSize: 15, ...(of ? { fontWeight: 600 } : { color: '#5C5455' }) }}>{nameOf(of)}</span> : <select aria-label={`Series of ${m.name}`} value={of} onChange={(e) => void put(m, Number(e.target.value) as Series)}
                 style={{ ...field, padding: '0 10px', cursor: 'pointer', ...(of ? { fontWeight: 600 } : { color: '#5C5455' }) }}>
                 {SERIES.map((n) => <option key={n} value={n}>{nameOf(n)}</option>)}
-              </select>
+              </select>}
             </div>
             <div className={css.storyRowState} style={{ fontSize: 14, fontWeight: 500, color: STATE[is][1] }}>{STATE[is][0]}</div>
             <div className={css.storyRowActions}>
               {is === 'ready' && <Link to={`/product-story/${m.id}`} style={{ ...btn, border: '1.5px solid #CFC4AE', color: '#221F20' }}>Sales view</Link>}
-              <Link to={`/marketing/story/${m.id}`} style={is !== 'none' ? { ...btn, border: '1.5px solid #A6471E', color: '#A6471E' } : { ...btn, background: '#A6471E', color: '#FFF9EB' }}>{is !== 'none' ? 'Edit info' : 'Add info'}</Link>
+              {!onlyRead && <Link to={`/marketing/story/${m.id}`} style={is !== 'none' ? { ...btn, border: '1.5px solid #A6471E', color: '#A6471E' } : { ...btn, background: '#A6471E', color: '#FFF9EB' }}>{is !== 'none' ? 'Edit info' : 'Add info'}</Link>}
             </div>
           </li>
         ))}

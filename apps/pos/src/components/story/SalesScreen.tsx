@@ -1,8 +1,9 @@
 // The sales view (version A): the product's items as an opening list, its photo
-// beside them, and "In real homes" last.
+// beside them, then its specifications, and "In real homes" last.
 
 import { useState, type CSSProperties } from 'react';
 import { Brand, Fade, ICON, Pic, Positions, Price, Stage, outlined, see, solid } from './parts';
+import { SpecList } from './SpecList';
 import { LOOK, SANS, SERIF, coverOf, ctaFor, filledItems, fitTitle, fullName, homeCaption, homeSpan, isPlain, leadOf, same, visibleHomes, type StoryView } from './story-model';
 
 export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, onEdit }: {
@@ -25,6 +26,7 @@ export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, 
   const width = sig ? 428 : series === 3 ? 336 : 316;
   const rows = [
     ...items.map((x) => ({ id: x.id, name: x.name, h: x.h, t: x.t, more: !!x.f.trim() })),
+    ...(view.spec.length ? [{ id: 'spec', name: 'Specifications', h: '', t: '', more: false }] : []),
     ...(homes.length ? [{ id: 'homes', name: 'In real homes', h: '', t: 'See how it looks in customers’ homes.', more: false }] : []),
   ];
   const pick = (id: string) => { setOpen(open === id ? null : id); setSecond(true); setReading(false); };
@@ -102,7 +104,8 @@ export const SalesScreen = ({ view, startId, onBack, onPhoto, onFull, onChoose, 
                 <div style={{ display: 'grid', gridTemplateRows: on ? '1fr' : '0fr', transition: 'grid-template-rows .6s cubic-bezier(.4, 0, .1, 1)' }}>
                   <div style={{ minHeight: 0, overflow: 'hidden', paddingRight: 12, ...see(on), transition: `opacity .45s ease ${on ? '.15s' : '0s'}, visibility .6s` }}>
                     {x.h.trim() && !same(x.h, lead) && <h2 style={{ fontFamily: SERIF, fontSize: 25, letterSpacing: '-.01em', textWrap: 'balance', fontWeight: k.weight, lineHeight: 1.32, margin: '2px 0 10px', overflowWrap: 'anywhere' }}>{x.h}</h2>}
-                    <p style={{ margin: 0, textWrap: 'pretty', fontSize: 16, lineHeight: 1.65, color: k.soft, overflowWrap: 'anywhere' }}>{x.t}</p>
+                    {x.id === 'spec' ? <SpecList spec={view.spec} series={series} />
+                      : <p style={{ margin: 0, textWrap: 'pretty', fontSize: 16, lineHeight: 1.65, color: k.soft, overflowWrap: 'anywhere' }}>{x.t}</p>}
                     <div style={{ paddingBottom: 14 }}>
                       {x.more && <button type="button" onClick={() => setReading(true)} style={{ minHeight: 46, padding: 0, border: 0, background: 'transparent', color: k.fg, font: `500 15px ${SANS}`, textDecoration: 'underline', textDecorationColor: k.underline, textUnderlineOffset: 6, cursor: 'pointer' }}>Read more</button>}
                     </div>
