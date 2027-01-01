@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useAuth } from './auth';
 import { useCart, type CartLine } from '../state/cart';
+import { useHouzsOpens } from './houzs-opens';
 import { API_URL, authedFetchRaw } from './apiClient';
 
 const DEBOUNCE_MS = 800;
@@ -54,8 +55,17 @@ export function useCartSync(userId: string | null): void {
   // The lines the server is known to hold: as loaded, or as last saved.
   const savedRef = useRef<CartLine[]>([]);
 
+  // A cart that could not be loaded while the ERP was closed is loaded when it opens.
+  const opens = useHouzsOpens();
+  const opensRef = useRef(opens);
+
   // Hydrate on login / staff switch.
   useEffect(() => {
+    // The ERP opened again, same person: a loaded cart stays, and so does one begun
+    // here after the load failed.
+    const samePerson = opensRef.current !== opens;
+    opensRef.current = opens;
+    if (samePerson && userId && (hydratedUserRef.current === userId || useCart.getState().lines.length > 0)) return;
     hydratedUserRef.current = null;       // block write-back until GET returns
     useCart.getState().clear();           // never show the previous person's cart
 
@@ -82,7 +92,7 @@ export function useCartSync(userId: string | null): void {
     })();
 
     return () => { cancelled = true; };
-  }, [userId]);
+  }, [userId, opens]);
 
   // Write cart changes back to the server (debounced), once hydrated.
   useEffect(() => {
