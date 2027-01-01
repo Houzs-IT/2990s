@@ -767,6 +767,8 @@ from a link (`/story/:token`, no sign-in). Tables `product_stories`, `product_st
   `ignoreVary`.** `cache.delete(url)` says false and the photo stays on the tablet for good.
 - **A product with customers' homes and nothing written opens on them** (`isPhotosOnly`): most sofas are
   this. It is not `isReady`, which counts written stories; what a card, a link and the page ask is `canOpen`.
+  The portal tells of such products only to a POS that asks for them (`vp_feed.portal_products_state.homes`,
+  on since 2027-01-02); false again, and they go from the tablets.
 - `story.module.css` undoes the POS's element styles (`p`, `button`, box-sizing)
   inside a story, so the approved design stays exact.
 
