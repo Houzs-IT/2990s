@@ -71,8 +71,9 @@ export type ComboFilters = {
   customerId?: string | null;  // null = '__all__' scope; undefined = no filter
 };
 
-export function useSofaCombos(filters: ComboFilters = {}) {
+export function useSofaCombos(filters: ComboFilters = {}, { enabled = true } = {}) {
   return useQuery({
+    enabled,
     queryKey: ['sofa-combos', filters],
     queryFn: () => {
       const params = new URLSearchParams();

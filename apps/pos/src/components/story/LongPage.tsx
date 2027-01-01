@@ -4,13 +4,13 @@
 // written yet starts with the homes at once: the first of them is its cover.
 
 import type { ReactNode } from 'react';
-import { HomesPart } from './HomesView';
+import { HomesPart, type HomeAction } from './HomesView';
 import { Brand, Pic, Price } from './parts';
 import { SpecList } from './SpecList';
 import { LOOK, SANS, SERIF, coverOf, filledItems, fitTitle, fullName, isPhotosOnly, isPlain, leadOf, pageSections, veilCss, type StoryView } from './story-model';
 
-export const LongPage = ({ view, phone = false, editing = false, selected, onPick, onBack, top, foot }: {
-  view: StoryView; phone?: boolean; editing?: boolean; selected?: string | null; onPick?: (id: string) => void;
+export const LongPage = ({ view, phone = false, editing = false, selected, onPick, homeAction, onBack, top, foot }: {
+  view: StoryView; phone?: boolean; editing?: boolean; selected?: string | null; onPick?: (id: string) => void; homeAction?: HomeAction;
   onBack?: () => void; top?: ReactNode; foot?: ReactNode;
 }) => {
   const { series, content, modelName, price } = view;
@@ -35,7 +35,7 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
       {top}
     </div>
   );
-  const homes = <HomesPart view={view} phone={phone}>{ring('homes')}</HomesPart>;
+  const homes = <HomesPart view={view} phone={phone} {...(homeAction ? { action: homeAction } : {})}>{ring('homes')}</HomesPart>;
 
   return (
     <div style={{ boxSizing: 'border-box', width: '100%', background: k.pageBg, color: k.fg, fontFamily: SANS, overflow: 'hidden' }}>

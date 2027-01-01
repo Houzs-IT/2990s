@@ -10,6 +10,7 @@ vi.mock('../lib/product-story-api', () => ({
 }));
 vi.mock('../lib/products/product-models-queries', () => ({ useProductModels: () => ({ data: [{ id: 'm1', name: 'NORDA' }] }) }));
 vi.mock('../lib/queries', () => ({ useMfgCatalog: () => ({ data: [{ id: 'sku-1', modelId: 'm1' }] }) }));
+vi.mock('../lib/start-from-home', () => ({ useSofaToday: () => ({ today: null, failed: false }) }));
 vi.mock('../lib/houzs-perms', () => ({ useMarketingAccess: () => ({ canUseMarketing: false }) }));
 vi.mock('../components/story/StoryEditor', () => ({ StoryEditor: () => null }));
 

@@ -10,6 +10,7 @@ vi.mock('../lib/product-story-api', () => ({
 }));
 vi.mock('../lib/products/product-models-queries', () => ({ useProductModels: () => ({ data: [] }) }));
 vi.mock('../lib/queries', () => ({ useMfgCatalog: vi.fn() }));
+vi.mock('../lib/start-from-home', () => ({ useSofaToday: vi.fn() }));
 vi.mock('../lib/houzs-perms', () => ({ useMarketingAccess: vi.fn() }));
 vi.mock('../components/story/StoryEditor', () => ({ StoryEditor: () => <p>The editor</p> }));
 

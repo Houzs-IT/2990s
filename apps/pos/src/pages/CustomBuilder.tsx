@@ -36,6 +36,7 @@ import {
   type SofaProductPricing,
 } from '@2990s/shared';
 import { buildSeamlessRun, renderSeamlessSofa, renderSeamlessGroup, isDrawnAsGroup, isFunctionalSeat, SOFA_BAND, SOFA_INK, type SeamlessRun } from '../lib/sofa-seamless';
+import { layoutName } from '@2990s/shared/pos/start-from-home';
 import { canonicalConversion, canonicalMatchesCells } from '../lib/sofa-canonical';
 import { useCart, type SofaConfigSnapshot } from '../state/cart';
 import { useProductFabrics, useFabricLibrary, useFabricColours, useFabricTierAddonConfig, useModelFabricTierOverrides, useCompartmentFabricTierOverrides, useCreateSofaQuickPick, type SofaCustomizerData, type ProductFabricRow, type SpecialAddonRow } from '../lib/queries';
@@ -325,6 +326,8 @@ interface CustomBuilderProps {
   editingKey?: string;
   /** Fabric to restore on entry or when editing a line snapshot. */
   initialFabric?: FabricSelection | null;
+  /** The layout began as the one in a customer's home: which, in one line, and its compartments. */
+  startedFrom?: { said: string; parts: string[] } | undefined;
   /** PR — Commander 2026-05-28: when present, the palette filters to ONLY the
    *  compartments commander ticked on this Model (Backend → Products →
    *  Modular → [Model] → Allowed Options), and per-row images resolve from
@@ -469,7 +472,7 @@ const PALETTE_GROUPS: SofaModuleSpec['group'][] = [
   'Accessory',
 ];
 
-export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, depth, cells, setCells, onAdded, onFabricChange, editingKey, initialFabric, modelCustomizer, modelCustomizerState = 'ready', onRetryCustomizer, enabledFabricCodes, sellingDataReady = true, baseModel, modelId = null, pwpBlock, voucher, legBlock, legHeight = null, legSurchargeRm = 0, remarkBlock, remark = '', extraAddonNote = '', extraAmountRm = 0, specialAddons, specialSel = [], onSpecialSelChange, pwpCode = null, pwpComboIds = [], onSwapConfirm, swapPending = false, onAddToOrderConfirm, addToOrderPending = false, addEligible = true, layoutOnly, initialAccessories, onAccessoriesChange, orderPieces = null }: CustomBuilderProps) => {
+export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, depth, cells, setCells, onAdded, onFabricChange, editingKey, initialFabric, startedFrom, modelCustomizer, modelCustomizerState = 'ready', onRetryCustomizer, enabledFabricCodes, sellingDataReady = true, baseModel, modelId = null, pwpBlock, voucher, legBlock, legHeight = null, legSurchargeRm = 0, remarkBlock, remark = '', extraAddonNote = '', extraAmountRm = 0, specialAddons, specialSel = [], onSpecialSelChange, pwpCode = null, pwpComboIds = [], onSwapConfirm, swapPending = false, onAddToOrderConfirm, addToOrderPending = false, addEligible = true, layoutOnly, initialAccessories, onAccessoriesChange, orderPieces = null }: CustomBuilderProps) => {
   const PriceBarTag = toolbarTarget ? 'div' : 'footer';
   // On a phone (owner 2026-12-27) the palette is two windows, "Add module" and "Fabric &
   // options"; + joins a module to the sofa, a tap picks the whole sofa and Edit its modules.
@@ -1239,6 +1242,8 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
     const apply = (base: Cell[]): Cell[] => {
       let next = base;
       for (const op of ops) {
+        // Already rewritten: a second time would put the same sofa down twice.
+        if (!next.some((c) => c.id != null && op.removeIds.has(c.id))) continue;
         next = next.filter((c) => c.id == null || !op.removeIds.has(c.id));
         next = next.concat(op.addCells);
       }
@@ -2067,6 +2072,14 @@ export const CustomBuilder = ({ toolbarTarget, productId, productName, pricing, 
             )}
           </div>
         </header>
+
+        {startedFrom && cells.length > 0 && (
+          <p className={styles.startedFrom} role="status">
+            {startedFrom.said}
+            {/* The canvas tidies 2A + 1A into 1A + 2A by itself, and the salesperson changes what they like. */}
+            {[...startedFrom.parts].sort().join() !== cells.map((c) => c.moduleId).sort().join() && ` Now on the canvas: ${layoutName(orderSofaCellsLeftToRight(cells, depth).map((c) => c.moduleId))}.`}
+          </p>
+        )}
 
         <RoomPlacement phone={isPhone} slot={roomSlot}>
         <div

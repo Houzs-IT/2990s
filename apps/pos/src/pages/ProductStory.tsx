@@ -12,6 +12,8 @@ import { LongPage } from '../components/story/LongPage';
 import { PhotoScreen } from '../components/story/PhotoScreen';
 import { SalesScreen } from '../components/story/SalesScreen';
 import { ShareMenu } from '../components/story/ShareMenu';
+import { StartFromHome } from '../components/story/StartFromHome';
+import type { HomeAction } from '../components/story/HomesView';
 import { StoryEditor } from '../components/story/StoryEditor';
 import { solid, useViewport } from '../components/story/parts';
 import { LOOK, WRITTEN_ELSEWHERE, canOpen, ctaFor, isPhotosOnly, priceOf, seriesName, storyModels, storySeries, type StoryView } from '../components/story/story-model';
@@ -66,12 +68,14 @@ export const ProductStory = () => {
   const sku = catalog.data?.find((r) => r.modelId === modelId && !r.onSofa);
   const choose = () => void navigate(sku ? `/configure/${sku.id}` : '/catalog');
   const share = { storyId: story.id, view: shown, price: shown.price };
+  /* Not while the Catalog is still being read: a product that is not in it yet is not one that is off the POS. */
+  const homeAction: HomeAction = (h) => (story.category === 'Sofa' && catalog.data ? <StartFromHome h={h} sku={sku?.id} name={modelName} series={story.series} /> : null);
 
   if (view === 'full' || w < 760) {
     return (
       <Scroller bg={LOOK[story.series].pageBg} label={`${modelName}, full story`}>
         {(phone) => (
-          <LongPage view={shown} phone={phone} onBack={phone ? leave : () => show(from)} top={<ShareMenu {...share} at="header" />}
+          <LongPage view={shown} phone={phone} homeAction={homeAction} onBack={phone ? leave : () => show(from)} top={<ShareMenu {...share} at="header" />}
             foot={(
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
                 {!phone && <><ShareMenu {...share} kind="pdf" at="footer" /><ShareMenu {...share} at="footer" /></>}
@@ -83,8 +87,8 @@ export const ProductStory = () => {
     );
   }
   /* With nothing written there is no sales view to go back to, nor a full story to share it from. */
-  if (isPhotosOnly(story.content)) return <PhotoScreen view={shown} onBack={leave} onFull={() => show('full')} onChoose={choose} top={<ShareMenu {...share} at="header" />} />;
-  if (view === 'photo' || view === 'homes') return <PhotoScreen view={shown} atHomes={view === 'homes'} onBack={() => show(null)} onFull={() => show('full')} onChoose={choose} />;
+  if (isPhotosOnly(story.content)) return <PhotoScreen view={shown} homeAction={homeAction} onBack={leave} onFull={() => show('full')} onChoose={choose} top={<ShareMenu {...share} at="header" />} />;
+  if (view === 'photo' || view === 'homes') return <PhotoScreen view={shown} atHomes={view === 'homes'} homeAction={homeAction} onBack={() => show(null)} onFull={() => show('full')} onChoose={choose} />;
   return (
     <SalesScreen view={shown} onBack={leave} onPhoto={() => show('photo')} onHomes={() => show('homes')} onFull={() => show('full')} onChoose={choose}
       {...(canUseMarketing && !state.data?.fromMarketing ? { onEdit: () => void navigate(`/marketing/story/${modelId}`) } : {})} />
