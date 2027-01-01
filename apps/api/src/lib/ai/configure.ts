@@ -28,7 +28,7 @@ import { comboName } from '@2990s/shared/pos/sofa-combo-rule';
 import { describeUnsold, seatInches, sofaOffer, unsoldModules, whereSold } from '@2990s/shared/pos/sofa-offer';
 import { bedframeTierOfFabric, sofaTierOfFabric } from '@2990s/shared/pos/sofa-price-tiers';
 import { isMixed, sofaCodes, sofaSeatText } from '@2990s/shared/pos/sofa-mixed-sizes';
-import { priceSofaQuickPickLayout, resizeModules, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
+import { priceSofaQuickPickLayout, quickPickSize, resizeModules, resolveSofaQuickPickLayout, type SofaQuickPickLayout } from '@2990s/shared/pos/sofa-quick-pick-layout';
 import { sofaBuildCompartments, specialSelSurchargeRM, specialSelsSurcharge, type SpecialSel } from '@2990s/shared/pos/special-addons';
 import { z } from 'zod';
 import { BED_SIZES, SIZE_NAME, fabricAddons, fabrics, overrideFor, pickCard, pickFabric, productOf, type Card, type Fabric, type Product } from './catalogue';
@@ -244,6 +244,8 @@ function layoutOf(p: Sofa, a: Asked, depth: Depth, options: Options): Picked {
   const { q, c, name: called } = pick(saved, a.layout, (x) => [x.name, labelOf(x.modules)], `Quick Pick or combo of ${p.card.name}`);
   if (c) return comboCalled(p, c, a, depth, options);
   if (a.turned) throw new Refusal('A Quick Pick stands as it was saved. To turn an end, write the layout as its compartments.');
+  const own = quickPickSize(q!, depth);
+  if (own !== depth && !a.seat_sizes) throw new Refusal(`The Quick Pick ${called} is sold only as it was saved, ${sofaSeatText(q!.layout!.cells, own)}. For that, say seat_size ${seatName(own)}.`);
   const layout = resolveSofaQuickPickLayout(q!.modules, q!.layout, depth, a.mirrored === true, options, q!.depth as Depth | undefined);
   return { layout, label: a.mirrored ? labelOf(layout.cells.map((x) => [x.moduleId])) : called, saved: true };
 }

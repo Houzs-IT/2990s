@@ -1,6 +1,7 @@
 import { ORDINARY_SOFA_TIER, cellBbox, cellEdges, cellsBbox, combosAtTier, computeSofaPrice, edgeContacts, findModule, mirrorCode, mirrorModules, type Cell, type Depth, type SofaPriceTier, type SofaProductPricing } from '../index';
 import { cellsFromComboModules } from './sofa-combo-cells';
 import { accessoriesTotalSen, pricedAccessories, type PlacedAccessory, type SofaAccessoryOption } from './sofa-accessories';
+import { isMixed } from './sofa-mixed-sizes';
 import { unsoldModules } from './sofa-offer';
 
 /** Saved geometry keeps accessory attachments stable, including repeated modules. */
@@ -136,6 +137,16 @@ export function sofaTierExtras(
     return usual == null ? 'varies' : (at - usual) / 100;
   };
 }
+
+/** The seat size a saved Quick Pick is drawn and priced at while `depth` is chosen: that one.
+ *  One saved in several sizes (1B 36" + L 32") is sold as just that sofa, so it keeps the size
+ *  it was saved at, whatever is chosen (owner 2027-01-01). */
+export const quickPickSize = (pick: { layout?: SofaQuickPickLayout | null; depth?: string | null }, depth: Depth): Depth =>
+  (pick.depth && pick.layout && isMixed(pick.layout.cells, pick.depth as Depth) ? pick.depth as Depth : depth);
+
+/** The same prices, read for a sofa of another seat size. */
+export const pricingAtSize = (pricing: SofaProductPricing, size: Depth): SofaProductPricing => (pricing.comboHeight === size
+  ? pricing : { ...pricing, compartments: pricing.compartmentsAt?.(size) ?? [], comboHeight: size });
 
 /** Legacy rows have only modules. New rows retain their exact geometry and IDs. */
 export function resolveSofaQuickPickLayout(
