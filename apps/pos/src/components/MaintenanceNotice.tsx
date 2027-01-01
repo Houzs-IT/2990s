@@ -1,15 +1,17 @@
-// Says that the Houzs ERP closes soon, or covers the screen while it is closed.
-// The screen underneath stays as it is: nothing typed is lost, and nothing reloads.
+// Says that the Houzs ERP closes, days ahead and shortly before, or covers the
+// screen while it is closed. The screen underneath stays as it is: nothing typed
+// is lost, and nothing reloads.
 
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import { useHouzsClosed } from '../lib/houzs-closed';
+import { pressRefused } from '../lib/houzs-refused';
+import { getHouzsToken } from '../lib/houzsSession';
+import { lineSeen, maintenanceLine } from '../lib/maintenance-line';
+import { cancelledOn, clockTime, minutesLeft, plannedOn, WORDS } from '../lib/maintenance-words';
 import styles from './MaintenanceNotice.module.css';
 
-const time = (ms: number) =>
-  new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kuala_Lumpur' }).format(ms);
-
-function Cover({ note, endsAt, late, signedIn }: { note: string[]; endsAt: number | null; late: boolean; signedIn: boolean }) {
+function Cover({ note, endsAt, now, signedIn }: { note: string; endsAt: number | null; now: number; signedIn: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -32,48 +34,62 @@ function Cover({ note, endsAt, late, signedIn }: { note: string[]; endsAt: numbe
       dialog.close?.();
     };
   }, []);
+  const back = endsAt !== null && endsAt > now ? clockTime(endsAt, now) : null;
   return (
     <dialog ref={ref} className={styles.cover} aria-labelledby="maintenance-title">
-      <div className={styles.card}>
-        <h1 id="maintenance-title" tabIndex={-1}>Under maintenance<span lang="zh">系统维护中</span></h1>
-        <p>We are upgrading the system. Please wait, it will open by itself.
-          <span lang="zh">我们正在升级系统，请稍等，完成后会自动打开。</span></p>
-        {note.map((line) => <p key={line} className={styles.note}>{line}</p>)}
-        {endsAt !== null && (late ? (
-          <p>It is taking a little longer than expected.<span lang="zh">比预计的时间久一点，请再等等。</span></p>
-        ) : (
-          <p>Expected to reopen around {time(endsAt)}.<span lang="zh">预计 {time(endsAt)} 左右重新开放。</span></p>
-        ))}
-        {signedIn && (
-          <p className={styles.keep}>What you typed is still here. Please do not close this page.
-            <span lang="zh">你打的内容还在，请不要关闭这个页面。</span></p>
+      <div className={styles.name}>{WORDS.name}</div>
+      <div className={styles.main}>
+        <h1 id="maintenance-title" tabIndex={-1}>{WORDS.title}</h1>
+        {endsAt !== null && (
+          <div className={styles.back} data-long={back?.includes(',') || undefined}>
+            {back ? <><div>{WORDS.back}</div><strong>{back}</strong></> : WORDS.late}
+          </div>
         )}
+        {note && <p className={styles.note}>{note}</p>}
+        <p>{WORDS.text}</p>
+        {signedIn && <p className={styles.strong}>{WORDS.typed}</p>}
+        {signedIn && pressRefused() && <p className={styles.strong}>{WORDS.refused}</p>}
       </div>
+      <div />
     </dialog>
   );
 }
 
-export function MaintenanceNotice() {
-  const { status, covered, now } = useHouzsClosed();
-  const { pathname } = useLocation();
-  const [seen, setSeen] = useState<number | null>(null);
-  // A customer's story link does not use the Houzs ERP.
-  if (!status || status.state === 'open' || pathname.startsWith('/story/')) return null;
-  if (covered) {
-    const endsAt = status.expectedEndAt;
-    return <Cover note={status.note} endsAt={endsAt} late={endsAt !== null && now + status.clockAhead > endsAt} signedIn={pathname !== '/login'} />;
-  }
-  if (status.startsAt === null) return null;
-  const closes = time(status.startsAt);
+function Bar({ strong, more, onOk }: { strong: string; more: string | null; onOk: (() => void) | null }) {
   return (
-    <div className={styles.bar} role="status">
-      {seen === status.startsAt ? <span>Closes at {closes}</span> : (
-        <>
-          <span>This system closes for maintenance at {closes}. Please save your work now.
-            <span lang="zh">系统将在 {closes} 开始维护，请现在先保存。</span></span>
-          <button type="button" onClick={() => setSeen(status.startsAt)}>OK</button>
-        </>
-      )}
+    <div className={styles.bar}>
+      <div role="status"><strong>{strong}</strong>{more && <> <span>{more}</span></>}</div>
+      {onOk && <button type="button" onClick={onOk}>OK</button>}
     </div>
+  );
+}
+
+export function MaintenanceNotice() {
+  const { status, covered, reopened, now } = useHouzsClosed();
+  const { pathname } = useLocation();
+  const [, setSeen] = useState(0);
+  // A customer's story link does not use the Houzs ERP.
+  if (!status || pathname.startsWith('/story/')) return null;
+  const there = now + status.clockAhead;
+  const signedIn = getHouzsToken() !== null;
+  if (covered) return <Cover note={status.note} endsAt={status.expectedEndAt} now={there} signedIn={signedIn} />;
+  if (reopened) return signedIn ? <Bar strong={WORDS.reopened} more={null} onOk={null} /> : null;
+  if (status.state === 'soon' && status.startsAt !== null) {
+    return (
+      <div className={`${styles.bar} ${styles.soon}`}>
+        <div role="status"><strong>{WORDS.save}</strong> <span>Maintenance starts at {clockTime(status.startsAt, there)}.</span></div>
+        <div className={styles.left}>{minutesLeft(status.startsAt - there)}</div>
+      </div>
+    );
+  }
+  const line = maintenanceLine(status, there, pathname, signedIn);
+  if (!line) return null;
+  const planned = line.kind === 'planned';
+  return (
+    <Bar
+      strong={planned ? plannedOn(line.startsAt, line.endsAt) : cancelledOn(line.startsAt)}
+      more={planned ? WORDS.prepare : WORDS.workOn}
+      onOk={() => { lineSeen(line, there); setSeen(there); }}
+    />
   );
 }
