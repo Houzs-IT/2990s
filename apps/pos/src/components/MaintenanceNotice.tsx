@@ -76,7 +76,7 @@ export function MaintenanceNotice() {
   if (reopened) return signedIn ? <Bar strong={WORDS.reopened} more={null} onOk={null} /> : null;
   if (status.state === 'soon' && status.startsAt !== null) {
     return (
-      <div className={`${styles.bar} ${styles.soon}`}>
+      <div className={`${styles.bar} ${styles.soon}`} data-maintenance-soon>
         <div role="status"><strong>{WORDS.save}</strong> <span>Maintenance starts at {clockTime(status.startsAt, there)}.</span></div>
         <div className={styles.left}>{minutesLeft(status.startsAt - there)}</div>
       </div>

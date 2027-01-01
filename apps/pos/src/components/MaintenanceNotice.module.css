@@ -7,7 +7,8 @@
   gap: 8px 20px;
   position: sticky;
   top: 0;
-  z-index: 2000;
+  /* Over the headers, under every sheet and drawer: their own close and save buttons stay in reach. */
+  z-index: 39;
   padding: calc(10px + env(safe-area-inset-top, 0px)) 20px 10px;
   background: #f6efd9;
   color: #4f370d;
@@ -29,7 +30,7 @@
   font: inherit;
   font-weight: 600;
 }
-.soon { background: #8f3d19; color: #fff; }
+.soon { min-height: calc(68px + env(safe-area-inset-top, 0px)); background: #8f3d19; color: #fff; }
 .soon strong { font-size: 17px; }
 .left { font-size: 26px; font-weight: 600; white-space: nowrap; }
 .cover {

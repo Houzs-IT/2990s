@@ -1,3 +1,5 @@
+// @ts-expect-error tests run in Node, while this project's types are the browser's
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
@@ -80,6 +82,19 @@ describe('the tablet while the Houzs ERP is under maintenance', () => {
     expect(line()).toBe('The system is open again. Please save your work.');
     await pass(31_000);
     expect(line()).toBeNull();
+  });
+
+  it('stays under every sheet and drawer, and the headers sit below the last-minutes bar', async () => {
+    answer = closing(T0 + 5 * MIN, 'soon');
+    const { container } = open();
+    await pass(1_000);
+    expect(container.querySelector('[data-maintenance-soon]')).not.toBeNull();
+    const css = (file: string) => readFileSync(`src/${file}`, 'utf8') as string;
+    expect(css('main.css')).toMatch(/:root:has\(\[data-maintenance-soon\]\) \{ --top-line: calc\(68px/);
+    for (const head of ['components/Topbar.module.css', 'components/phone/PhoneHeader.module.css']) expect(css(head)).toContain('top: var(--top-line);');
+    const layer = Number(/\.bar \{[^}]*z-index: (\d+)/.exec(css('components/MaintenanceNotice.module.css'))?.[1]);
+    const sheet = Number(/\.backdrop \{[^}]*z-index: (\d+)/.exec(css('components/CustomerOrderSheet.module.css'))?.[1]);
+    expect(layer).toBeLessThan(sheet);
   });
 
   it('waits for an order that is being saved, and no longer than the ERP does', async () => {
