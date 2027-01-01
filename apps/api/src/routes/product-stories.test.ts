@@ -6,6 +6,8 @@ const db = vi.hoisted(() => ({
   /** What reading one row, or a list, of a table answers. */
   rows: {} as Record<string, unknown>, lists: {} as Record<string, unknown[]>,
   /** The last write, and every one with the filters it was held to. */
+  /** Tables that have not been made. */
+  missing: [] as string[],
   written: null as Record<string, unknown> | null, writes: [] as Array<{ table: string; values: Record<string, unknown>; held: Record<string, unknown> }>,
 }));
 vi.mock('@supabase/supabase-js', () => ({
@@ -16,14 +18,16 @@ vi.mock('@supabase/supabase-js', () => ({
       for (const m of ['select', 'order', 'is']) obj[m] = () => obj;
       obj.eq = (k: string, v: unknown) => { held[k] = v; return obj; };
       const write = (p: Record<string, unknown>) => { db.written = p; db.writes.push({ table, values: p, held }); return obj; };
-      obj.insert = write; obj.update = write; obj.upsert = write;
-      obj.maybeSingle = async () => ({ data: db.rows[table] ?? null, error: null });
-      obj.then = (resolve: (v: unknown) => unknown) => resolve({ data: db.lists[table] ?? [], error: null });
+      obj.insert = write; obj.update = write; obj.upsert = write; obj.delete = () => write({ deleted: true });
+      const not = db.missing.includes(table) ? { data: null, error: { code: 'PGRST205', message: `no ${table}` } } : null;
+      obj.maybeSingle = async () => not ?? ({ data: db.rows[table] ?? null, error: null });
+      obj.then = (resolve: (v: unknown) => unknown) => resolve(not ?? { data: db.lists[table] ?? [], error: null });
       return obj;
     },
   }),
 }));
 
+import { WRITTEN_ELSEWHERE, pageSections, type StoryContent } from '@2990s/shared/pos/story-model';
 import { contentSchema, productStories, publicStory, stampConsent } from './product-stories';
 
 const KEY = 'product-stories/11111111-1111-1111-1111-111111111111.jpg';
@@ -51,7 +55,7 @@ const as = (title: string | null) => vi.stubGlobal('fetch', vi.fn(async () => ne
 const send = (method: string, body: unknown) => ({ method, headers: { authorization: 'Bearer t', 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const save = { modelId: 'm1', modelName: 'Hoolu', category: 'Sofa', series: 3, content: content() };
 
-beforeEach(() => { db.rows = {}; db.lists = {}; db.written = null; db.writes = []; });
+beforeEach(() => { db.rows = {}; db.lists = {}; db.missing = []; db.written = null; db.writes = []; });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('publicStory', () => {
@@ -86,10 +90,12 @@ describe('publicStory', () => {
   it('sends no homes at all when the part is off', () => {
     expect(publicStory(row({ homesOn: false }), ATELIER, true).content.homes).toEqual([]);
   });
-  it('drops items with no text and hidden sections', () => {
+  it('drops items with no text and the hidden sections of its own, and says which item is hidden', () => {
     const s = publicStory(row({ sections: [{ id: 'a', lay: 'left', hide: true }, { id: 'b', lay: 'text' }, { id: 'x', own: 'text', t: 'Hi', lay: 'text' }] }), ATELIER, true);
     expect(s.content.items.map((x) => x.id)).toEqual(['a']);
-    expect(s.content.sections?.map((x) => x.id)).toEqual(['x']);
+    // Left out, the page would put the item in by itself: what Marketing hid would be shown.
+    expect(s.content.sections?.map((x) => [x.id, x.hide])).toEqual([['a', true], ['x', false]]);
+    expect(pageSections(s.content as unknown as StoryContent, 'Hoolu').map((x) => x.id)).toEqual(['x']);
   });
 });
 
@@ -188,6 +194,108 @@ describe('series', () => {
     expect(db.writes[1]).toMatchObject({ table: 'product_series_models', values: { model_id: 'm1', series: 0 } });
     // The old column takes 1 to 3 only.
     expect(db.writes[2]).toMatchObject({ table: 'product_stories', values: { series: 1 } });
+  });
+});
+
+describe('once Marketing View writes them (0241)', () => {
+  const SPEC = [{ name: 'Frame', text: 'Solid wood' }, { name: 'Warranty', text: 'Ten years' }];
+  /** The database as it stands from the switch on. */
+  const moved = () => {
+    db.rows = { products_from_marketing: { since: '2027-01-05T00:00:00Z' }, product_stories: row(), product_series_models: inSeries(3, "2990's Atelier") };
+    db.lists = { product_stories: [row({ price: 5990 })], product_series_models: [{ model_id: 'm1', series: 3 }], product_specs: [{ model_id: 'm1', spec: SPEC }, { model_id: 'm2', spec: [{ name: 'Broken' }] }], product_own_prices: [{ model_id: 'm1', price: 6990 }] };
+  };
+  const list = async () => (await app.request('/product-stories', { headers: { authorization: 'Bearer t' } }, env)).json() as Promise<Record<string, never> & { stories: Array<{ content: { price: number | null } }> }>;
+
+  it('reads as before until then, also where the migration has not been run', async () => {
+    as('Sales Executive');
+    db.lists = { product_stories: [row({ price: 5990 })], product_series_models: [{ model_id: 'm1', series: 3 }] };
+    expect(await list()).toMatchObject({ stories: [{ content: { price: 5990 } }], specs: {}, prices: {}, fromMarketing: false });
+    db.missing = ['products_from_marketing', 'product_specs', 'product_own_prices'];
+    expect(await list()).toMatchObject({ stories: [{ content: { price: 5990 } }], specs: {}, fromMarketing: false });
+    db.rows = { product_story_shares: { story_id: ID, show_price: true }, product_stories: row() };
+    expect((await app.request(`/product-stories/public/${TOKEN}`, {}, env)).status).toBe(200);
+  });
+  it('gives the specifications, and the price that stands beside the story', async () => {
+    as('Sales Executive'); moved();
+    expect(await list()).toMatchObject({ stories: [{ content: { price: 6990 } }], specs: { m1: SPEC, m2: [] }, prices: { m1: 6990 }, fromMarketing: true });
+  });
+  it('gives them to a customer too, the price only where the link shows it', async () => {
+    moved();
+    db.rows.product_story_shares = { story_id: ID, show_price: true };
+    const open = async () => (await (await app.request(`/product-stories/public/${TOKEN}`, {}, env)).json()) as { story: object };
+    expect(await open()).toMatchObject({ story: { spec: SPEC, price: 6990, priceFrom: false } });
+    db.rows.product_story_shares = { story_id: ID, show_price: false };
+    const hidden = await open();
+    expect(hidden).toMatchObject({ story: { spec: SPEC, price: null } });
+    expect(JSON.stringify(hidden)).not.toContain('6990');
+  });
+  it('refuses whoever still writes, in the words the database refuses with', async () => {
+    as('Sales Marketing'); moved();
+    const series = { name: 'x', baseUpdatedAt: 'v1' };
+    const asked: Array<[string, string, unknown]> = [
+      ['PUT', '/lists', { category: 'Sofa', groups: [] }], ['PUT', '/models/m1/series', { modelName: 'Hoolu', series: 2 }], ['PUT', '/series/2', series], ['POST', '', save],
+      ['PUT', `/${ID}`, { ...save, baseUpdatedAt: '2026-12-21' }], ['DELETE', `/${ID}`, {}], ['POST', '/media', { contentType: 'image/png' }], ['POST', '/media/model', { photo: '/x' }], ['PUT', '/media/part', {}], ['POST', '/media/done', {}],
+    ];
+    for (const [method, path, body] of asked) {
+      const res = await app.request(`/product-stories${path}`, send(method, body), env);
+      expect([path, res.status, await res.json()]).toEqual([path, 409, { error: 'written_elsewhere', reason: WRITTEN_ELSEWHERE }]);
+    }
+    expect(db.writes).toEqual([]);
+    // Links go on, both ways.
+    expect((await app.request(`/product-stories/${ID}/shares`, send('POST', { showPrice: false }), env)).status).toBe(200);
+    expect((await app.request(`/product-stories/${ID}/shares`, send('DELETE', {}), env)).status).toBe(200);
+  });
+  it('keeps one thing to write here: what an Atelier design is shown at', async () => {
+    const price = (v: number | null) => app.request('/product-stories/models/m1/price', send('PUT', { modelName: 'Hoolu', price: v }), env);
+    as('Sales Marketing'); moved();
+    expect((await price(7990)).status).toBe(403);
+    as('Sales Director');
+    expect((await price(4989)).status).toBe(400);
+    expect((await price(7990)).status).toBe(200);
+    expect(db.writes.at(-1)).toMatchObject({ table: 'product_own_prices', values: { model_id: 'm1', model_name: 'Hoolu', price: 7990, updated_by_name: 'Bernard' } });
+    expect((await price(null)).status).toBe(200);
+    expect(db.writes.at(-1)).toMatchObject({ table: 'product_own_prices', values: { deleted: true }, held: { model_id: 'm1' } });
+    db.rows.product_series_models = inSeries(2, "2990's Beyond");
+    expect(await (await price(7990)).json()).toMatchObject({ reason: 'Only an Atelier design has a price of its own.' });
+    db.rows = { product_series_models: inSeries(3, "2990's Atelier") };
+    expect((await price(7990)).status).toBe(409);
+    expect(db.writes).toHaveLength(2);
+  });
+  it('takes a product as the portal gives it', () => {
+    const given = { hero: null, sections: [{ id: 'i1', lay: 'left', tint: false, hide: false, h: '', t: '', m: null }], homesOn: true, draft: false,
+      items: [{ id: 'i1', name: 'About', h: '', t: 'From Selat', f: '', two: false, b1: '', b2: '', m: photo, p1: null }], homes: [{ id: 'h1', no: 1, photo, area: 'Muar', lay: 'Condo', say: '', ok: true }] };
+    expect(contentSchema.parse(given)).toMatchObject(given);
+  });
+});
+
+describe('a photo out of Marketing View', () => {
+  const FILE = KEY.replace('product-stories/', '');
+  const r2 = { ...env, SO_ITEM_PHOTOS: { get: async () => null } } as unknown as Env;
+  const get = (headers: Record<string, string> = {}) => app.request(`/product-stories/media/${FILE}`, { headers }, r2);
+
+  it('is passed on from the portal, for a minute at most', async () => {
+    const f = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'text/html', 'content-length': '3' } }));
+    vi.stubGlobal('fetch', f);
+    const res = await get();
+    expect(f).toHaveBeenCalledWith(`https://cdn.houzsventure.com/product-stories/${FILE}`, { redirect: 'manual', headers: {} });
+    expect([res.status, res.headers.get('content-type'), res.headers.get('cache-control'), res.headers.get('access-control-allow-origin')]).toEqual([200, 'image/jpeg', 'public, max-age=60', '*']);
+    expect((await res.arrayBuffer()).byteLength).toBe(3);
+  });
+  it('is passed on in parts, as a video is asked for', async () => {
+    const f = vi.fn(async () => new Response(new Uint8Array([2]), { status: 206, headers: { 'content-range': 'bytes 1-1/3' } }));
+    vi.stubGlobal('fetch', f);
+    const res = await get({ range: 'bytes=1-1' });
+    expect(f).toHaveBeenCalledWith(expect.any(String), { redirect: 'manual', headers: { range: 'bytes=1-1' } });
+    expect([res.status, res.headers.get('content-range')]).toEqual([206, 'bytes 1-1/3']);
+  });
+  it('is gone here once it is gone there, and that is not kept', async () => {
+    for (const status of [404, 302, 500]) {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status })));
+      const res = await get();
+      expect([res.status, res.headers.get('cache-control')]).toEqual([404, 'no-store']);
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('no network'); }));
+    expect((await get()).status).toBe(404);
   });
 });
 

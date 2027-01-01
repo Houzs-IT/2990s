@@ -1364,7 +1364,7 @@
   /* Seat sizes and Quick Pick / Customize: a row that stays under the header. */
   .mobileControls {
     position: sticky;
-    top: calc(var(--edge-top) + 49px);
+    top: calc(var(--top-line) + var(--edge-top) + 49px);
     z-index: 29;
     display: flex;
     flex-wrap: wrap;

@@ -21,7 +21,7 @@
      through a long catalog. Modals (sheet 60, drift 1000) + FAB (40) sit above
      this z-index, so it never bleeds through them. */
   position: sticky;
-  top: 0;
+  top: var(--top-line);
   z-index: 30;
 }
 

@@ -1,9 +1,10 @@
-// The long page: cover, sections, "In real homes", then the price. One component
+// The long page: cover, sections, specifications, "In real homes", then the price. One component
 // for the full story in the POS, the preview Marketing arranges, and what a
 // customer's link opens (`phone` = laid out for a phone).
 
 import type { ReactNode } from 'react';
 import { Brand, Pic, Price } from './parts';
+import { SpecList } from './SpecList';
 import { LOOK, SANS, SERIF, coverOf, filledItems, fitTitle, fullName, homeCaption, isPlain, leadOf, pageSections, veilCss, visibleHomes, type StoryView } from './story-model';
 
 export const LongPage = ({ view, phone = false, editing = false, selected, onPick, onBack, top, foot }: {
@@ -78,6 +79,13 @@ export const LongPage = ({ view, phone = false, editing = false, selected, onPic
         );
       })}
       {!sections.length && <div style={{ padding: pad, fontSize: 17, lineHeight: 1.6 }}>{editing ? 'Add text to at least one item and it will appear here.' : 'This story is being prepared.'}</div>}
+
+      {view.spec.length > 0 && (
+        <section aria-label="Specifications" style={{ padding: phone ? '52px 24px' : '88px 72px' }}>
+          <h2 style={{ margin: 0, fontFamily: SERIF, fontWeight: k.weight, fontSize: phone ? 30 : 42, lineHeight: 1.2, letterSpacing: '-.01em' }}>Specifications</h2>
+          <div style={{ marginTop: phone ? 20 : 32 }}><SpecList spec={view.spec} series={series} large /></div>
+        </section>
+      )}
 
       {homes.length > 0 && (
         <section aria-label="In real homes" data-sec="homes" style={{ position: 'relative', padding: phone ? '64px 24px' : '104px 72px' }}>

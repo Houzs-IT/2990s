@@ -100,6 +100,7 @@ export const StoryEditor = ({ models, state, story, modelId, onLeave, onOpen }: 
   const wait = content.homesOn ? content.homes.length - ready : 0;
   const homesSay = !content.homesOn ? 'Off' : !content.homes.length ? 'None yet' : wait ? `${wait} waiting for consent` : `${visibleHomes(content).length} shown`;
   const view: StoryView = useMemo(() => ({
+    spec: [],
     modelName: modelName || 'Product name', category: cat, series, seriesName: storySeries(series, seriesName(state.series, series)), ...priceOf(series, content), content,
   }), [modelName, cat, series, state.series, content]);
 
