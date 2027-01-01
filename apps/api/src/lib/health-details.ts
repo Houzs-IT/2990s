@@ -57,7 +57,9 @@ function errorsSection(facts: HealthFacts, report: HealthReport): DetailSection 
   const own = report.checks.find((c) => c.key === 'errors_24h');
   return {
     status: own && own.status !== 'off' ? own.status : 'not_measured',
-    summary: rows.length ? `${own?.summary ?? ''}. One line for each hour and app, with the latest error of that hour`.slice(0, 300) : 'No error in 24 hours',
+    summary: rows.length
+      ? `${own?.summary ?? ''}. One line for each hour and app, with the latest error of that hour`.slice(0, 300)
+      : facts.slipFailures24h === null ? 'The payment slips could not be read this time' : 'No error in 24 hours',
     read_at: facts.time,
     total: rows.length,
     rows: rows.slice(0, 100),
