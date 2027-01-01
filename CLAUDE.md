@@ -495,6 +495,11 @@ Owner 2026-12-27: 49 phone screens approved from drawings and built, **below 768
   in `lib/products/`. A product opened from a list has its own address (`?m=<model id>`).
 - 🔑 **A sofa's price there** goes through `useSaveSkuPrices`: it reads the SKUs again, changes one slot
   of `seat_height_prices` with `upsertHeightTierSelling` and sends the whole list, one SKU after the other.
+- 🔑 **Every price save in Products, tablet and phone, carries `was`**: the price the person was looking at
+  (`SkuChange.seen` → `bodyOf` in `lib/products/sku-prices.ts`). Houzs (#7203) refuses the save when someone
+  else changed that price since (409 `price_changed`, with the price there now); what was typed stays, and
+  saving again replaces that price (`ontoPricesNow`). A sofa's list still goes whole, because a Houzs without
+  #7203 takes the cost off a seat size that is left out. Never fill `seen` from a list read again at save time.
 - 🔑 **Option lists (heights, sizes, compartments …) are one block in Houzs**, and a version that waits
   for a later day has every list as it was when it was made. So a save, on the phone, in the tablet's
   Maintenance or through the AI Connector, writes the change into the waiting versions as well

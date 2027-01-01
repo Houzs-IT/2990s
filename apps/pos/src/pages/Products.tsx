@@ -44,7 +44,7 @@
 //   [Combo Pricing]   — sofa combo deals (per-customer override prices)
 // ----------------------------------------------------------------------------
 
-import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
 import {
   Download,
   Upload,
@@ -87,7 +87,8 @@ import {
 } from '@2990s/shared';
 import {
   useMfgProducts,
-  useUpdateMfgProductPrices,
+  useSaveSkuPrice,
+  useUpdateMfgProduct,
   useCreateMfgProduct,
   useDeleteMfgProduct,
   useMaintenanceConfig,
@@ -103,13 +104,7 @@ import {
   type SofaPriceTier,
   type ProductSupplierRow,
 } from '../lib/products/mfg-products-queries';
-// Retail (sellingPriceSen) read/write pair for the sofa grid. Lives in its own
-// module because a DB trigger enforces its clear-writes-explicit-null contract
-// — see the header there before changing either function.
-import {
-  sellingForHeightTier,
-  upsertHeightTierSelling,
-} from '../lib/products/seat-height-selling';
+import { sellingForHeightTier } from '../lib/products/seat-height-selling';
 import { useFabricTrackings } from '../lib/products/fabric-queries';
 import { resolvePhotoUrl } from '../lib/queries';
 import { resolveCompartmentImageSrc, SOFA_COMPARTMENT_API_PREFIX } from '../lib/products/product-photos';
@@ -141,7 +136,8 @@ import { FabricAllowedSection } from '../components/products/FabricAllowedSectio
 import { SofaComboTab } from '../components/products/SofaComboTab';
 import { SofaTierHint, SofaTierToggle } from '../components/products/SofaTierToggle';
 import { hasLevels, SOFA_TIER_SHORT } from '../lib/sofa-price-tiers';
-import { atLevel, bodyOf, offeredSizes, skuAfter, type SkuPrices } from '../lib/products/sku-prices';
+import { PriceRefused, type RefusedPrice } from '../components/products/PriceRefused';
+import { atLevel, bodyOf, offeredSizes, skuAfter, type PricesShown, type SkuChange } from '../lib/products/sku-prices';
 import { whenBlank } from '../lib/products/sofa-tier-charges';
 import { productsOf } from '../lib/products/products-list';
 import { exportSkusCsv } from '../lib/products/skus-csv';
@@ -1863,6 +1859,10 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
   // (owner 2026-12-25 and 12-27: the fabric chosen decides which one is charged).
   const [tierPicked, setTier] = useState<SofaPriceTier>(ORDINARY_SOFA_TIER);
 
+  /** Prices that were not saved, each told in a window of its own. */
+  const [refused, setRefused] = useState<readonly (RefusedPrice & { key: number })[]>([]);
+  const addRefused = useCallback((one: RefusedPrice) => setRefused((all) => [...all, { ...one, key: (all.at(-1)?.key ?? 0) + 1 }]), []);
+
   const { data: products, isLoading, error, old } = useMfgProducts({
     category: category === 'all' ? undefined : category,
     search: search.trim() || undefined,
@@ -2252,6 +2252,7 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
                       showSelectCol={canEdit}
                       selected={selectedIds.has(row.id)}
                       onToggleSelected={toggleRow}
+                      onRefused={addRefused}
                     />
                   )}
                 />
@@ -2280,6 +2281,7 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
         )}
       </div>
 
+      {refused[0] && <PriceRefused key={refused[0].key} refused={refused[0]} onDone={() => setRefused((all) => all.slice(1))} />}
       {newSkuOpen && <NewSkuDrawer onClose={() => setNewSkuOpen(false)} />}
       {/* New Model dialog deferred from the POS port — it pulls in the supplier
           multi-picker dependency tree that isn't worth duplicating on the
@@ -2302,7 +2304,7 @@ export const SkuMasterTab = ({ mode = 'view' }: { mode?: ProductsMode }) => {
 
 const ProductRow = memo(({
   row, editMode, isSofaView, isMattressView, sofaSizes, tier, blankPrice, offered, onOpenSuppliers,
-  showSelectCol = true, selected, onToggleSelected, ...place
+  showSelectCol = true, selected, onToggleSelected, onRefused, ...place
 }: RowPlace & {
   row: MfgProductRow;
   editMode: boolean;
@@ -2323,6 +2325,8 @@ const ProductRow = memo(({
       the checkbox + reports clicks. */
   selected:         boolean;
   onToggleSelected: (id: string) => void;
+  /** The row may be out of sight, and gone, by the time Houzs answers: the tab tells it. */
+  onRefused: (refused: RefusedPrice) => void;
 }) => {
   // Per-SKU catalog visibility is no longer toggled here — it follows the
   // Master Admin's Modular ON/OFF (allowed_options), which the server mirrors
@@ -2330,29 +2334,32 @@ const ProductRow = memo(({
   // removed so Modular is the single source of truth.
   // Prices on their way to Houzs, in the order they were typed: shown until the list has them, and
   // a sofa's next seat size is saved together with them. Refused, the cells show what is saved again.
-  const [sent, setSent] = useState<readonly SkuPrices[]>([]);
+  const [sent, setSent] = useState<readonly SkuChange[]>([]);
   const [draftBranding, setDraftBranding] = useState<string | null>(null);
-  const update = useUpdateMfgProductPrices();
-  const save = (prices: SkuPrices) => {
-    setSent((before) => [...before, prices]);
-    update.mutate({ id: row.id, ...prices }, { onSettled: () => setSent([]) });
+  const update = useUpdateMfgProduct();
+  const savePrice = useSaveSkuPrice(row.id);
+  const save = (seen: PricesShown, prices: Pick<SkuChange, 'seats' | 'price' | 'pwp' | 'levels'>) => {
+    const change = { id: row.id, name: row.code, seen, ...prices };
+    setSent((before) => [...before, change]);
+    void savePrice(change)
+      .catch((error: unknown) => onRefused({ change, error }))
+      .finally(() => setSent((before) => before.filter((c) => c !== change)));
   };
   /* Only selling prices are shown and saved here. base_price_sen and price1_sen are COST: they
      stood in for a missing price until 2026-12-27, and a tap in and out of the cell would have
      saved the cost as the price. */
-  const sku = sent.reduce<MfgProductRow>((s, prices) => skuAfter(s, prices), row);
+  const sku = sent.reduce<MfgProductRow>((s, change) => skuAfter(s, bodyOf(change, s)), row);
   const seatArr = sku.seat_height_prices ?? [];
   // The price and the PWP (换购) price of everything but a sofa, at the level shown.
   const { sellSen, pwpSen } = bedframePriceAt(sku, tier);
-  const commit = (amounts: { price?: number | null; pwp?: number | null }) => save(bodyOf({ id: row.id, name: row.code, ...atLevel(tier, amounts) }, sku));
   const priceCells = (
     <>
       <td className={sellSen ? styles.price : styles.priceEmpty}>
-        {editMode ? <PriceInput key={tier} valueSen={sellSen || null} onCommit={(price) => commit({ price })} />
+        {editMode ? <PriceInput key={tier} valueSen={sellSen || null} shown={sku} onCommit={(price, seen) => save(seen, atLevel(tier, { price }))} />
           : !sellSen && row.category === 'BEDFRAME' ? <NotSold /> : fmtRm(sellSen || null)}
       </td>
       <td className={pwpSen ? styles.price : styles.priceEmpty}>
-        {editMode ? <PriceInput key={tier} valueSen={pwpSen || null} onCommit={(pwp) => commit({ pwp })} /> : fmtRm(pwpSen || null)}
+        {editMode ? <PriceInput key={tier} valueSen={pwpSen || null} shown={sku} onCommit={(pwp, seen) => save(seen, atLevel(tier, { pwp }))} /> : fmtRm(pwpSen || null)}
       </td>
     </>
   );
@@ -2458,8 +2465,8 @@ const ProductRow = memo(({
                     key={tier}
                     valueSen={sen}
                     placeholderSen={otherHand}
-                    // The cost Houzs keeps in the same entry stays as it is.
-                    onCommit={(v) => save({ seatHeightPrices: upsertHeightTierSelling(seatArr, s, tier, v) })}
+                    shown={sku}
+                    onCommit={(sen, seen) => save(seen, { seats: [{ size: s, tier, sen }] })}
                   />
                 ) : sen ? fmtRm(sen)
                   : otherHand ? <span title="Blank: sells at its other hand's price">{fmtRm(otherHand)}</span>
@@ -2549,21 +2556,25 @@ const BrandingInput = ({
 /* Compact RM input — accepts blank (= clear). Commits on blur or Enter. */
 const PriceInput = ({
   valueSen,
+  shown,
   onCommit,
   placeholderSen,
 }: {
   valueSen: number | null;
-  onCommit: (v: number | null) => void;
+  /** The prices of its SKU as they are on the screen. */
+  shown: PricesShown;
+  /** `seen`: those prices when the typing began, which the list may have changed under it since. */
+  onCommit: (v: number | null, seen: PricesShown) => void;
   /** What it sells at while left blank: its other hand's price. */
   placeholderSen?: number | null;
 }) => {
   // What was typed and is not saved. null: the cell shows what is saved, and leaving it saves nothing.
-  const [typed, setTyped] = useState<string | null>(null);
+  const [typed, setTyped] = useState<{ text: string; seen: PricesShown } | null>(null);
   const commit = () => {
     if (typed === null) return;
-    const sen = typed.trim() === '' ? null : Math.round(Number(typed) * 100);
+    const sen = typed.text.trim() === '' ? null : Math.round(Number(typed.text) * 100);
     if (sen !== null && !Number.isFinite(sen)) return;
-    if (sen !== valueSen) onCommit(sen);
+    if (sen !== valueSen) onCommit(sen, typed.seen);
     setTyped(null);
   };
 
@@ -2573,9 +2584,9 @@ const PriceInput = ({
     <input
       type="number"
       step="0.01"
-      value={typed ?? (valueSen == null ? '' : (valueSen / 100).toFixed(2))}
+      value={typed?.text ?? (valueSen == null ? '' : (valueSen / 100).toFixed(2))}
       placeholder={placeholder}
-      onChange={(e) => setTyped(e.target.value)}
+      onChange={(e) => setTyped({ text: e.target.value, seen: typed?.seen ?? shown })}
       // Something that is no number ("12-") reads as an empty field: not a price taken off.
       onBlur={(e) => { if (!e.target.validity.badInput) commit(); }}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}

@@ -65,11 +65,11 @@ describe('reading one', () => {
     ]);
     expect(changes).toHaveLength(3);
     // What goes to Houzs: a sofa's whole list with its costs, a bedframe's one level.
-    expect(bodyOf(changes[0]!, PRODUCTS[0]!.skus[0]!)).toEqual({ seatHeightPrices: [
+    expect(bodyOf(changes[0]!, PRODUCTS[0]!.skus[0]!)).toMatchObject({ seatHeightPrices: [
       seat('24', 'PRICE_2', 159_000), { ...seat('24', 'PRICE_4', 0), sellingPriceSen: null }, { height: '24', tier: 'PRICE_HTL', sellingPriceSen: 249_000 }, { height: '30', tier: 'PRICE_2', sellingPriceSen: 169_050 },
     ] });
-    expect(bodyOf(changes[1]!, PRODUCTS[1]!.skus[0]!)).toEqual({ posTierPrices: { PRICE_4: { sellingPriceSen: 319_000, pwpPriceSen: 249_000 } } });
-    expect(bodyOf(changes[2]!, PRODUCTS[2]!.skus[0]!)).toEqual({ sellPriceSen: 289_000 });
+    expect(bodyOf(changes[1]!, PRODUCTS[1]!.skus[0]!)).toEqual({ posTierPrices: { PRICE_4: { sellingPriceSen: 319_000, pwpPriceSen: 249_000 } }, was: { posTierPrices: { PRICE_4: { sellingPriceSen: 299_000 } } } });
+    expect(bodyOf(changes[2]!, PRODUCTS[2]!.skus[0]!)).toEqual({ sellPriceSen: 289_000, was: { sellPriceSen: 299_000 } });
   });
 
   it('leaves out what it cannot read, and says which line and why', () => {

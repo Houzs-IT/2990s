@@ -9,7 +9,7 @@
 // ----------------------------------------------------------------------------
 
 import { useMemo } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { MaintPoolEntry, PosTierPrices, SofaPriceTier } from '@2990s/shared';
 import type { SeatHeightPrice } from '@2990s/shared/pos/seat-height-selling';
 import type { MaintenanceConfig, MaintenanceHistoryRow, PricedOption } from '@2990s/shared/pos/product-models';
@@ -134,45 +134,45 @@ export function useMfgProducts(opts?: { category?: MfgCategory; search?: string;
   return { data, old: isLastAnswer(dataUpdatedAt), isLoading, isSuccess, isError, error, refetch };
 }
 
-export function useUpdateMfgProductPrices() {
+/** A SKU's code, description or branding. Its selling prices go through useSaveSkuPrice. */
+export function useUpdateMfgProduct() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (args: {
-      id: string;
-      basePriceSen?: number | null;
-      price1Sen?: number | null;
-      costPriceSen?: number | null;
-      sellPriceSen?: number | null;
-      pwpPriceSen?: number | null;
-      seatHeightPrices?: SeatHeightPrice[];
-      /** Only the levels and prices named change; null clears one. */
-      posTierPrices?: PosTierPrices;
-      branding?: string | null;
-      subAssemblies?: string[];
-      pieces?: { count: number; names: string[] } | null;
-      defaultVariants?: Record<string, unknown>;
-      notes?: string;
-      /* PR #89 — SKU Master inline edit. Shared with the price PATCH
-         endpoint since they all hit /mfg-products/:id. */
-      code?: string;
-      name?: string;
-    }) => {
-      const { id, ...body } = args;
-      return authedFetch<{ ok: boolean; changed: number }>(`/mfg-products/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify(body),
-      });
-    },
-    onSuccess: (_, { id, code, name, branding, seatHeightPrices, sellPriceSen, pwpPriceSen, posTierPrices }) => {
+    mutationFn: ({ id, ...body }: { id: string; branding?: string | null; code?: string; name?: string }) =>
+      authedFetch<{ ok: boolean; changed: number }>(`/mfg-products/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    onSuccess: (_, { id, code, name, branding }) => {
       // The row shows what was saved from now on: scrolled out of sight and back, it is drawn
       // from the list again, which Houzs answers a moment later.
       qc.setQueryData<MfgProductRow[]>(skusQuery.queryKey, (all) => all?.map((r) => (r.id === id ? {
-        ...skuAfter(r, { seatHeightPrices, sellPriceSen, pwpPriceSen: pwpPriceSen ?? undefined, posTierPrices }),
-        ...(code !== undefined ? { code } : {}), ...(name !== undefined ? { name } : {}), ...(branding !== undefined ? { branding } : {}),
+        ...r, ...(code !== undefined ? { code } : {}), ...(name !== undefined ? { name } : {}), ...(branding !== undefined ? { branding } : {}),
       } : r)));
       void qc.invalidateQueries({ queryKey: ['mfg-products'] });
     },
   });
+}
+
+/** Sends one change and shows it in the list at once. */
+async function sendPrices(qc: QueryClient, change: SkuChange, sku: MfgProductRow): Promise<MfgProductRow> {
+  const body = bodyOf(change, sku);
+  await authedFetch<{ ok: boolean; changed: number }>(`/mfg-products/${sku.id}`, { method: 'PATCH', body: JSON.stringify(body) });
+  const after = skuAfter(sku, body);
+  qc.setQueryData<MfgProductRow[]>(skusQuery.queryKey, (old) => old?.map((r) => (r.id === sku.id ? after : r)));
+  return after;
+}
+
+/** One selling price of an SKU, for the tablet's SKU Master. Those of the same SKU go one after the
+ *  other: at the same time, the second would be refused for the price the first one just saved. */
+export function useSaveSkuPrice(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    scope: { id: `sku-price-${id}` },
+    mutationFn: async (change: SkuChange) => {
+      const sku = qc.getQueryData<MfgProductRow[]>(skusQuery.queryKey)?.find((r) => r.id === id);
+      if (!sku) throw new Error(`${change.name} is no longer in the list.`);
+      await sendPrices(qc, change, sku);
+    },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: ['mfg-products'] }); },
+  }).mutateAsync;
 }
 
 /**
@@ -182,7 +182,8 @@ export function useUpdateMfgProductPrices() {
  * `onSaved`: how many SKUs are saved so far.
  *
  * The list is read again first. A sofa's prices go back whole, so a price someone else
- * changed meanwhile would otherwise be put back to what this phone still shows.
+ * changed meanwhile would otherwise be put back to what this phone still shows. What is being
+ * changed is still held against what the person saw (`seen`), never against what was read here.
  */
 export function useSaveSkuPrices(onSaved?: (done: number) => void) {
   const qc = useQueryClient();
@@ -194,13 +195,9 @@ export function useSaveSkuPrices(onSaved?: (done: number) => void) {
         for (const change of changes) {
           const sku = rows.get(change.id);
           if (!sku) throw new Error(`${change.name} is no longer in the list.`);
-          const body = bodyOf(change, sku);
-          await authedFetch<{ ok: boolean; changed: number }>(`/mfg-products/${sku.id}`, { method: 'PATCH', body: JSON.stringify(body) });
+          rows.set(sku.id, await sendPrices(qc, change, sku));
           undo.push(undoOf(change, sku));
           onSaved?.(undo.length);
-          const after = skuAfter(sku, body);
-          rows.set(sku.id, after);
-          qc.setQueryData<MfgProductRow[]>(skusQuery.queryKey, (old) => old?.map((r) => (r.id === sku.id ? after : r)));
         }
         return { undo, error: null };
       } catch (error) {

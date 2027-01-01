@@ -26,7 +26,9 @@ const annsa = sku('annsa', 'SOFA', { seat_height_prices: [{ height: '24', tier: 
 const PRODUCTS = [annsa, sku('cody', 'BEDFRAME', { barcode: '955123' }), sku('akka', 'MATTRESS', { description: 'Firm support' })];
 
 const asked = () => api.fetch.mock.calls.flatMap(([path, init]) => (init?.method ? [] : [path as string])).filter((p) => p.startsWith('/mfg-products'));
-const patches = () => api.fetch.mock.calls.flatMap(([path, init]) => (init?.method === 'PATCH' ? [[path, JSON.parse(init.body)]] : []));
+const sent = () => api.fetch.mock.calls.flatMap(([path, init]) => (init?.method === 'PATCH' ? [[path, JSON.parse(init.body)]] : []));
+/** What is sent to change, without what it was changed from (`was`, which has its own tests). */
+const patches = () => sent().map(([path, body]) => [path, { ...body, was: undefined }]);
 const names = () => screen.getAllByText(/^The /).map((e) => e.textContent);
 let products: () => Promise<unknown>;
 let patch: () => Promise<unknown>;
@@ -50,6 +52,7 @@ const open = (lastVisit?: unknown[]) => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   if (lastVisit) qc.setQueryData(['mfg-products', 'all'], lastVisit, { updatedAt: LAST_VISIT });
   render(<QueryClientProvider client={qc}><SkuMasterTab mode="full" /></QueryClientProvider>);
+  return qc;
 };
 const chip = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
@@ -107,9 +110,10 @@ describe('a price in SKU Master', () => {
   const type = (cell: HTMLElement, value: string) => { fireEvent.focus(cell); fireEvent.change(cell, { target: { value } }); fireEvent.blur(cell); };
   const show = async (name: string, list: string, all: unknown[]) => {
     products = async () => ({ products: all });
-    open();
+    const qc = open();
     await screen.findByText(`The ${name}`);
     chip(list);
+    return qc;
   };
 
   it.each([['MATTRESS', 'Mattress'], ['ACCESSORY', 'Accessory']])('is blank for a %s that has none, whatever it costs', async (category, list) => {
@@ -141,18 +145,25 @@ describe('a price in SKU Master', () => {
 
   it('of one seat size is saved together with the one typed just before it', async () => {
     seats = ['24', '30'];
-    patch = () => new Promise(() => {});
+    let answer: (body: unknown) => void = () => {};
+    patch = () => new Promise((r) => { answer = r; });
     await show('annsa', 'Sofa', [annsa]);
     chip('Edit Prices');
     type(cells('annsa')[0]!, '2190');
     type(cells('annsa')[1]!, '2590');
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    products = () => new Promise(() => {});
+    expect(cells('annsa').map((c) => (c as HTMLInputElement).value)).toEqual(['2190.00', '2590.00']);
+    // One at a time: together, the second would be refused for the price the first one just saved.
+    await act(async () => answer({ ok: true, changed: 1 }));
     await waitFor(() => expect(patches()).toHaveLength(2));
     expect(patches()[1]![1].seatHeightPrices.map((p: { height: string; sellingPriceSen: number }) => [p.height, p.sellingPriceSen])).toEqual([['24', 219_000], ['30', 259_000]]);
     expect(cells('annsa').map((c) => (c as HTMLInputElement).value)).toEqual(['2190.00', '2590.00']);
   });
 
   it('of a bedframe is its own at each level, and with none there it is not sold', async () => {
-    patch = () => new Promise(() => {});
+    let answer: (body: unknown) => void = () => {};
+    patch = () => new Promise((r) => { answer = r; });
     await show('cody', 'Bedframe', [sku('cody', 'BEDFRAME', { pwp_price_sen: 80_000, pos_tier_prices: { PRICE_4: { sellingPriceSen: 299_000 } } })]);
     const shown = () => cells('cody').map((c) => (c as HTMLInputElement).value);
     expect(row('cody')).toHaveTextContent('RM 1,000.00');
@@ -161,6 +172,9 @@ describe('a price in SKU Master', () => {
     chip('Edit Prices');
     type(cells('cody')[0]!, '2490');
     type(cells('cody')[1]!, '1490');
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    products = () => new Promise(() => {});
+    await act(async () => answer({ ok: true, changed: 1 }));
     await waitFor(() => expect(patches()).toEqual([
       ['/mfg-products/cody', { posTierPrices: { PRICE_HTL: { sellingPriceSen: 249_000 } } }],
       ['/mfg-products/cody', { posTierPrices: { PRICE_HTL: { pwpPriceSen: 149_000 } } }],
@@ -180,5 +194,72 @@ describe('a price in SKU Master', () => {
     type(cells('cody')[0]!, '2490');
     await waitFor(() => expect(patches()).toHaveLength(1));
     await waitFor(() => expect(cells('cody')[0]).toHaveValue(1000));
+    // It used to go back without a word.
+    const told = await screen.findByRole('dialog');
+    expect(told).toHaveTextContent('CODY: price not saved');
+    expect(told).toHaveTextContent('403 forbidden');
+    chip('Do not save it');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  describe('that someone else changed meanwhile', () => {
+    const clash = (body: object) => async () => { throw new Error(`409 : ${JSON.stringify({ error: 'price_changed', ...body })}`); };
+    const reason = 'Someone else changed this product while you were editing. The selling price is now RM 1,790.00. Nothing was saved for this product.';
+    const refused = clash({ reason, clashes: [{ field: 'sellPriceSen', current: 179_000 }] });
+
+    it('is sent with the price it was typed over, even when the list was read again while typing', async () => {
+      const qc = await show('cody', 'Bedframe', PRODUCTS);
+      chip('Edit Prices');
+      fireEvent.change(cells('cody')[0]!, { target: { value: '2' } });
+      products = async () => ({ products: [sku('cody', 'BEDFRAME', { sell_price_sen: 179_000 })] });
+      await act(() => qc.refetchQueries({ queryKey: ['mfg-products'] }));
+      type(cells('cody')[0]!, '2490');
+      await waitFor(() => expect(sent().at(-1)).toEqual(['/mfg-products/cody', { sellPriceSen: 249_000, was: { sellPriceSen: 100_000 } }]));
+    });
+
+    it('is told with the price there now, and what was typed is saved over it only when asked', async () => {
+      patch = refused;
+      await show('cody', 'Bedframe', PRODUCTS);
+      chip('Edit Prices');
+      type(cells('cody')[0]!, '2490');
+      const told = await screen.findByRole('dialog');
+      expect(told).toHaveTextContent(reason);
+      expect(told).toHaveTextContent('You typedRM 2,490Price');
+      expect(sent()).toHaveLength(1);
+      patch = async () => ({ ok: true, changed: 1 });
+      chip('Save RM 2,490');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(sent()[1]).toEqual(['/mfg-products/cody', { sellPriceSen: 249_000, was: { sellPriceSen: 179_000 } }]);
+    });
+
+    it('stays when the person keeps it', async () => {
+      patch = refused;
+      await show('cody', 'Bedframe', PRODUCTS);
+      chip('Edit Prices');
+      products = async () => ({ products: [sku('cody', 'BEDFRAME', { sell_price_sen: 179_000 })] });
+      type(cells('cody')[0]!, '2490');
+      await screen.findByRole('dialog');
+      chip('Keep the price there now');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await waitFor(() => expect(cells('cody')[0]).toHaveValue(1790));
+      expect(sent()).toHaveLength(1);
+    });
+
+    it('of a seat size does not take the one typed after it along', async () => {
+      seats = ['24', '30'];
+      let refuse: (error: Error) => void = () => {};
+      patch = () => new Promise((_, no) => { refuse = no; });
+      await show('annsa', 'Sofa', [annsa]);
+      chip('Edit Prices');
+      type(cells('annsa')[0]!, '2190');
+      type(cells('annsa')[1]!, '2590');
+      await waitFor(() => expect(sent()).toHaveLength(1));
+      patch = async () => ({ ok: true, changed: 1 });
+      await act(async () => refuse(new Error(`409 : ${JSON.stringify({ error: 'price_changed', reason, clashes: [{ field: 'seatHeightPrices', height: '24', tier: 'PRICE_2', part: 'sellingPriceSen', current: 179_000 }] })}`)));
+      await waitFor(() => expect(sent()).toHaveLength(2));
+      const slot = { height: '24', tier: 'PRICE_2', sellingPriceSen: 199_000, priceSen: 80_000 };
+      expect(sent()[1]![1]).toEqual({ seatHeightPrices: [slot, { height: '30', tier: 'PRICE_2', sellingPriceSen: 259_000 }], was: { seatHeightPrices: [slot] } });
+      expect(await screen.findByRole('dialog')).toHaveTextContent('Price 2 · seat 24″');
+    });
   });
 });
