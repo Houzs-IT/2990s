@@ -7,6 +7,7 @@
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { chunkIn } from '../lib/paginate-all';
 import {
   summarizeOverview, monthlyTrend, collapseToPurchases,
   foldProductUnits, buildProductsSection, classifySofaBuild, isFabricUpgrade, splitSofaCode,
@@ -45,7 +46,7 @@ salesAnalysis.get('/', async (c) => {
     .select('doc_no, cross_category_source_doc_no, so_date, total_revenue_centi, total_margin_centi, service_centi, is_test, customer_id, city, customer_state')
     .not('status', 'in', '("CANCELLED","ON_HOLD")');
   if (!includeTest) q = q.not('is_test', 'is', true);
-  const { data: orderRows, error: ordErr } = await q.limit(100000);
+  const { data: orderRows, error: ordErr } = await q;
   if (ordErr) return c.json({ error: 'load_failed', reason: ordErr.message }, 500);
 
   type Raw = {
@@ -74,12 +75,12 @@ salesAnalysis.get('/', async (c) => {
   const docNos = scoped.map((row) => row.docNo);
   const deliveryByDoc = new Map<string, number>();
   if (docNos.length) {
-    const { data: delRows, error: delErr } = await sb
+    const { data: delRows, error: delErr } = await chunkIn(docNos, (batch, from, to) => sb
       .from('mfg_sales_order_items')
       .select('doc_no, total_centi')
       .like('item_code', 'SVC-DELIVERY%')
       .eq('cancelled', false)
-      .in('doc_no', docNos);
+      .in('doc_no', batch).order('id').range(from, to));
     if (delErr) return c.json({ error: 'load_failed', reason: delErr.message }, 500);
     for (const r of (delRows ?? []) as Array<{ doc_no: string; total_centi: number | null }>) {
       deliveryByDoc.set(r.doc_no, (deliveryByDoc.get(r.doc_no) ?? 0) + (Number(r.total_centi) || 0));
@@ -104,10 +105,10 @@ salesAnalysis.get('/', async (c) => {
   let customers: SaCustomerRow[] = [];
   const custIds = [...ordersByCustomer.keys()];
   if (custIds.length) {
-    const { data: custRows, error: custErr } = await sb
+    const { data: custRows, error: custErr } = await chunkIn(custIds, (batch, from, to) => sb
       .from('customers')
       .select('id, name, state, race, birthday, gender')
-      .in('id', custIds);
+      .in('id', batch).order('id').range(from, to));
     if (custErr) return c.json({ error: 'load_failed', reason: custErr.message }, 500);
     type CustRow = { id: string; name: string | null; state: string | null; race: string | null; birthday: string | null; gender: string | null };
     const profile = new Map<string, CustRow>();
@@ -158,13 +159,13 @@ salesAnalysis.get('/', async (c) => {
   let products = buildProductsSection([]);
   if (docNos.length) {
     // Product lines for the scoped docs, excluding service (its own bucket).
-    const { data: lineRows, error: lineErr } = await sb
+    const { data: lineRows, error: lineErr } = await chunkIn(docNos, (batch, from, to) => sb
       .from('mfg_sales_order_items')
       .select('doc_no, item_code, item_group, qty, total_centi, line_cost_centi, variants')
       .neq('item_group', 'service')
       .not('item_code', 'like', 'SVC-%')
       .eq('cancelled', false)
-      .in('doc_no', docNos);
+      .in('doc_no', batch).order('id').range(from, to));
     if (lineErr) console.error('sales-analysis product-line load failed (products section empty):', lineErr.message ?? lineErr);
     const rawLines = (lineRows ?? []) as Array<{
       doc_no: string; item_code: string | null; item_group: string | null;
@@ -176,10 +177,10 @@ salesAnalysis.get('/', async (c) => {
     const codes = [...new Set(rawLines.map((r) => (r.item_code ?? '').trim()).filter(Boolean))];
     const productByCode = new Map<string, { category: string; modelId: string | null; sizeLabel: string | null; baseModel: string | null }>();
     if (codes.length) {
-      const { data: prodRows, error: prodErr } = await sb
+      const { data: prodRows, error: prodErr } = await chunkIn(codes, (batch, from, to) => sb
         .from('mfg_products')
         .select('code, category, model_id, size_code, size_label, base_model')
-        .in('code', codes);
+        .in('code', batch).order('code').range(from, to));
       if (prodErr) console.error('sales-analysis product-master load failed:', prodErr.message ?? prodErr);
       for (const p of (prodRows ?? []) as Array<{ code: string; category: string | null; model_id: string | null; size_code: string | null; size_label: string | null; base_model: string | null }>) {
         productByCode.set(p.code, {

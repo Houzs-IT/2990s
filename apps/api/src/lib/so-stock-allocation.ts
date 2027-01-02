@@ -32,6 +32,7 @@
 
 import { computeVariantKey, isServiceLine, type VariantAttrs } from '@2990s/shared';
 import { summariseReadiness } from './so-readiness';
+import { allRows, chunkIn } from './paginate-all';
 import { loadSofaBatchStock, findCoveringBatch, claimSofaBatch } from './sofa-set-coverage';
 
 export type AllocationResult = {
@@ -79,7 +80,7 @@ export async function recomputeSoStockAllocation(
     /* 1. All non-cancelled, non-completed SOs. Allocation priority:
             a) customer_delivery_date ASC NULLS LAST  — earlier delivery wins
             b) created_at ASC  — tiebreaker so order is deterministic */
-    const { data: orderRows } = await sb
+    const { data: orderRows } = allRows(await sb
       .from('mfg_sales_orders')
       .select('doc_no, status, created_at, customer_delivery_date')
       /* Leak guard (DRAFT) — a DRAFT SO commits nothing, so it must NOT claim a
@@ -87,7 +88,7 @@ export async function recomputeSoStockAllocation(
          real CONFIRMED order of stock and mis-flip its line readiness). */
       .not('status', 'in', '(CANCELLED,CLOSED,SHIPPED,DELIVERED,INVOICED,DRAFT)')
       .order('customer_delivery_date',  { ascending: true, nullsFirst: false })
-      .order('created_at',              { ascending: true });
+      .order('created_at',              { ascending: true }));
     const orders = (orderRows ?? []) as Array<{
       doc_no: string; status: string; created_at: string;
       customer_delivery_date: string | null;
@@ -98,11 +99,11 @@ export async function recomputeSoStockAllocation(
     // 2. Non-cancelled lines on those SOs. Pull qty + variant fields so we
     //    can compute variant_key and the bucket.
     const docNos = orders.map((o) => o.doc_no);
-    const { data: lineRows } = await sb
+    const { data: lineRows } = allRows(await chunkIn(docNos, (batch, from, to) => sb
       .from('mfg_sales_order_items')
       .select('id, doc_no, item_code, item_group, variants, qty, warehouse_id, stock_status, stock_qty_ready, cancelled')
-      .in('doc_no', docNos)
-      .eq('cancelled', false);
+      .in('doc_no', batch)
+      .eq('cancelled', false).order('id').range(from, to)));
     const lines = (lineRows ?? []) as Array<{
       id: string; doc_no: string; item_code: string; item_group: string | null;
       variants: VariantAttrs | null; qty: number; warehouse_id: string | null;
@@ -118,7 +119,7 @@ export async function recomputeSoStockAllocation(
        product catalog's category so the per-line walk below can skip them.
        BEDFRAME is by-SKU (Commander 2026-05-31) — it stays on plain per-line
        FIFO and is NOT batched. */
-    const { data: catRows } = await sb.from('mfg_products').select('code, category');
+    const { data: catRows } = allRows(await sb.from('mfg_products').select('code, category'));
     const batchedCodes = new Set<string>();
     /* P1 SO-SKU spec — SERVICE SKUs (delivery fee / dispose / lift) are not
        goods. Collect their codes here (same catalog pull) so the needs walk
@@ -139,10 +140,10 @@ export async function recomputeSoStockAllocation(
     const sofaLineIds = lines.filter((l) => isBatchedLine(l.item_code, l.item_group)).map((l) => l.id);
     if (sofaLineIds.length > 0) {
       try {
-        const { data: bRows, error: bErr } = await sb
+        const { data: bRows, error: bErr } = await chunkIn(sofaLineIds, (batch, from, to) => sb
           .from('mfg_sales_order_items')
           .select('id, allocated_batch_no')
-          .in('id', sofaLineIds);
+          .in('id', batch).order('id').range(from, to));
         if (!bErr) {
           for (const r of (bRows ?? []) as Array<{ id: string; allocated_batch_no: string | null }>) {
             curBatchByLine.set(r.id, r.allocated_batch_no ?? null);
@@ -155,16 +156,17 @@ export async function recomputeSoStockAllocation(
     //    non-cancelled DOs) + Σ returned (via non-cancelled DRs). Same formula
     //    as soDeliverableRemaining but inlined since we already have line ids.
     const lineIds = lines.map((l) => l.id);
-    const { data: doLines } = await sb
+    const { data: doLines } = allRows(await chunkIn(lineIds, (batch, from, to) => sb
       .from('delivery_order_items')
       .select('id, so_item_id, qty, delivery_order_id')
-      .in('so_item_id', lineIds);
+      .in('so_item_id', batch).order('id').range(from, to)));
     const doLineRows = (doLines ?? []) as Array<{ id: string; so_item_id: string | null; qty: number; delivery_order_id: string }>;
     const doIds = [...new Set(doLineRows.map((l) => l.delivery_order_id).filter(Boolean))];
     const activeDoIds = new Set<string>();
     const doLineToSoItem = new Map<string, string>();
     if (doIds.length > 0) {
-      const { data: dos } = await sb.from('delivery_orders').select('id, status').in('id', doIds);
+      const { data: dos } = allRows(await chunkIn(doIds, (batch, from, to) => sb
+        .from('delivery_orders').select('id, status').in('id', batch).order('id').range(from, to)));
       for (const d of (dos ?? []) as Array<{ id: string; status: string | null }>) {
         if ((d.status ?? '').toUpperCase() !== 'CANCELLED') activeDoIds.add(d.id);
       }
@@ -178,15 +180,16 @@ export async function recomputeSoStockAllocation(
     const returnedBySoItem = new Map<string, number>();
     const activeDoLineIds = [...doLineToSoItem.keys()];
     if (activeDoLineIds.length > 0) {
-      const { data: drLines } = await sb
+      const { data: drLines } = allRows(await chunkIn(activeDoLineIds, (batch, from, to) => sb
         .from('delivery_return_items')
         .select('do_item_id, qty_returned, delivery_return_id')
-        .in('do_item_id', activeDoLineIds);
+        .in('do_item_id', batch).order('id').range(from, to)));
       const drLineRows = (drLines ?? []) as Array<{ do_item_id: string | null; qty_returned: number; delivery_return_id: string }>;
       const drIds = [...new Set(drLineRows.map((l) => l.delivery_return_id).filter(Boolean))];
       const activeDrIds = new Set<string>();
       if (drIds.length > 0) {
-        const { data: drs } = await sb.from('delivery_returns').select('id, status').in('id', drIds);
+        const { data: drs } = allRows(await chunkIn(drIds, (batch, from, to) => sb
+          .from('delivery_returns').select('id, status').in('id', batch).order('id').range(from, to)));
         for (const d of (drs ?? []) as Array<{ id: string; status: string | null }>) {
           if ((d.status ?? '').toUpperCase() !== 'CANCELLED') activeDrIds.add(d.id);
         }
@@ -277,10 +280,11 @@ export async function recomputeSoStockAllocation(
       const parts = n.bucket.split('::');
       return parts[1] ?? '';
     }).filter(Boolean))];
-    const { data: balRows } = await sb
+    const { data: balRows } = allRows(await chunkIn(productCodes, (batch, from, to) => sb
       .from('inventory_balances')
       .select('warehouse_id, product_code, variant_key, qty')
-      .in('product_code', productCodes);
+      .in('product_code', batch)
+      .order('warehouse_id').order('product_code').order('variant_key').range(from, to)));
     const onHandByBucket = new Map<string, number>();
     for (const r of (balRows ?? []) as Array<{ warehouse_id: string; product_code: string; variant_key: string | null; qty: number }>) {
       const v = r.variant_key ?? '';

@@ -33,7 +33,8 @@
 // of it in the meantime.
 // ----------------------------------------------------------------------------
 import { Hono } from 'hono';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/complete-client';
 import { z } from 'zod';
 import type { Env, Variables } from '../env';
 

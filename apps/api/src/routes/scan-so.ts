@@ -42,7 +42,8 @@
 // ---------------------------------------------------------------------------
 
 import { Hono } from 'hono';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/complete-client';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
 
@@ -173,16 +174,14 @@ async function loadCatalog(sb: SupabaseClient): Promise<Catalog> {
       .select('code, name, category, base_model')
       .eq('status', 'ACTIVE')
       .order('category')
-      .order('code')
-      .limit(5000),
+      .order('code'),
     // Migration 0167 — ACTIVE fabrics only: a deactivated fabric must not
     // re-enter on NEW scanned orders (existing docs keep their stored code).
     sb
       .from('fabric_trackings')
       .select('fabric_code, fabric_description')
       .eq('is_active', true)
-      .order('fabric_code')
-      .limit(5000),
+      .order('fabric_code'),
     sb
       .from('maintenance_config_history')
       .select('config')
@@ -198,8 +197,7 @@ async function loadCatalog(sb: SupabaseClient): Promise<Catalog> {
       .eq('active', true)
       .order('category', { ascending: true })
       .order('sort_order', { ascending: true })
-      .order('label', { ascending: true })
-      .limit(2000),
+      .order('label', { ascending: true }),
   ]);
 
   const skus: CatalogSku[] = ((prodRes.data as Array<{
@@ -947,8 +945,7 @@ export async function distillAllSalespersonRules(
     .select('salesperson')
     .not('corrected', 'is', null)
     .not('salesperson', 'is', null)
-    .order('created_at', { ascending: false })
-    .limit(5000);
+    .order('created_at', { ascending: false });
   if (error) {
     console.error('[scan-so weekly distill] sample scan failed:', error.message);
     summary.errors += 1;

@@ -30,7 +30,7 @@ import {
 } from '@2990s/shared';
 import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
-import { paginateAll, chunkIn } from '../lib/paginate-all';
+import { paginateAll, chunkIn, allRows } from '../lib/paginate-all';
 import { recomputeSoStockAllocation } from '../lib/so-stock-allocation';
 import { reconcileLedger } from '../lib/reconcile-ledger';
 import type { Env, Variables } from '../env';
@@ -230,10 +230,10 @@ inventory.get('/products', async (c) => {
   if (codes.length > 0) {
     // chunkIn — codes can now exceed 1000 (un-truncated catalogue), so batch the
     // .in() lists and page each batch (PostgREST default cap is 1000 rows).
-    const { data: demand } = await chunkIn(codes, (batch, from, to) => sb
+    const { data: demand } = allRows(await chunkIn(codes, (batch, from, to) => sb
       .from('mfg_sales_order_items')
       .select('item_code, qty, line_delivery_date, cancelled, so:mfg_sales_orders!inner(status, customer_delivery_date)')
-      .in('item_code', batch).eq('cancelled', false).range(from, to));
+      .in('item_code', batch).eq('cancelled', false).range(from, to)));
     for (const r of (demand ?? []) as Array<{ item_code: string; qty: number; line_delivery_date: string | null; so: { status: string; customer_delivery_date: string | null } | Array<{ status: string; customer_delivery_date: string | null }> | null }>) {
       const so = Array.isArray(r.so) ? r.so[0] : r.so;
       const qty = Number(r.qty ?? 0);
@@ -247,10 +247,10 @@ inventory.get('/products', async (c) => {
       }
     }
 
-    const { data: poItems } = await chunkIn(codes, (batch, from, to) => sb
+    const { data: poItems } = allRows(await chunkIn(codes, (batch, from, to) => sb
       .from('purchase_order_items')
       .select('material_code, qty, received_qty, po:purchase_orders!inner(status)')
-      .in('material_code', batch).range(from, to));
+      .in('material_code', batch).range(from, to)));
     for (const r of (poItems ?? []) as Array<{ material_code: string; qty: number; received_qty: number | null; po: { status: string } | Array<{ status: string }> | null }>) {
       const po = Array.isArray(r.po) ? r.po[0] : r.po;
       if (!po || (po.status !== 'SUBMITTED' && po.status !== 'PARTIALLY_RECEIVED')) continue;
@@ -258,9 +258,9 @@ inventory.get('/products', async (c) => {
       if (left > 0) incoming.set(r.material_code, (incoming.get(r.material_code) ?? 0) + left);
     }
 
-    const { data: lots } = await chunkIn(codes, (batch, from, to) => sb
+    const { data: lots } = allRows(await chunkIn(codes, (batch, from, to) => sb
       .from('v_inventory_lots_open')
-      .select('product_code, received_at').in('product_code', batch).range(from, to));
+      .select('product_code, received_at').in('product_code', batch).range(from, to)));
     for (const r of (lots ?? []) as Array<{ product_code: string; received_at: string | null }>) {
       if (!r.received_at) continue;
       const cur = oldestLot.get(r.product_code);

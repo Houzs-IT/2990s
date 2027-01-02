@@ -25,7 +25,7 @@
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
-import { paginateAll } from '../lib/paginate-all';
+import { paginateAll, allRows } from '../lib/paginate-all';
 
 export const outstanding = new Hono<{ Bindings: Env; Variables: Variables }>();
 outstanding.use('*', supabaseAuth);
@@ -109,7 +109,7 @@ outstanding.get('/summary', async (c) => {
   for (const [slug, { view, dateCol }] of Object.entries(MODULES)) {
     // Page through — the count + totals reduce over EVERY row, so PostgREST's
     // 1000-row cap would understate both on a large outstanding set.
-    const { data } = await paginateAll((pFrom, pTo) => {
+    const { data } = allRows(await paginateAll((pFrom, pTo) => {
       let q = sb.from(view).select('*').eq('is_outstanding', true);
       // LEAK GUARD (DRAFT) — keep DRAFT SIs out of the AR outstanding totals.
       if (slug === 'si') q = q.neq('status', 'DRAFT');
@@ -120,7 +120,7 @@ outstanding.get('/summary', async (c) => {
       if (from) q = q.gte(dateCol, from);
       if (to)   q = q.lte(dateCol, to);
       return q.range(pFrom, pTo);
-    });
+    }));
     const rows = (data ?? []) as Array<Record<string, unknown>>;
     summary[slug] = {
       count: rows.length,

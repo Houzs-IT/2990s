@@ -16,7 +16,8 @@
 // ----------------------------------------------------------------------------
 
 import { Hono, type Context } from 'hono';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/complete-client';
 import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
 import { findSkuUsage, SkuUsageUndetermined } from '../lib/sku-usage';

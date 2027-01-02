@@ -1,5 +1,6 @@
 import { createMiddleware } from 'hono/factory';
-import { createClient, type User } from '@supabase/supabase-js';
+import type { User } from '@supabase/supabase-js';
+import { createClient } from '../lib/complete-client';
 import type { Env, Variables } from '../env';
 
 // Verifies the bearer token, looks up the auth.users row, and creates a

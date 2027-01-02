@@ -30,6 +30,7 @@ import { defaultWarehouseId, writeMovements, resolveWarehouseLotBatches, resolve
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import { computeVariantKey, type VariantAttrs } from '@2990s/shared';
 import { validateItemCodes, unknownItemCodeResponse } from '../lib/validate-item-codes';
+import { allRows, chunkIn } from '../lib/paginate-all';
 
 export const consignmentReturns = new Hono<{ Bindings: Env; Variables: Variables }>();
 consignmentReturns.use('*', supabaseAuth);
@@ -350,33 +351,32 @@ consignmentReturns.get('/returnable-note-lines', async (c) => {
   const { data: notes, error: nErr } = await sb
     .from('consignment_delivery_orders')
     .select('id, do_number, debtor_code, debtor_name')
-    .order('do_number', { ascending: false })
-    .limit(1000);
+    .order('do_number', { ascending: false });
   if (nErr) return c.json({ error: 'load_failed', reason: nErr.message }, 500);
   const noteList = (notes ?? []) as Array<{ id: string; do_number: string; debtor_code: string | null; debtor_name: string | null }>;
   if (noteList.length === 0) return c.json({ lines: [] });
   const noteById = new Map(noteList.map((n) => [n.id, n]));
   const noteIds = noteList.map((n) => n.id);
 
-  const { data: items, error: iErr } = await sb
+  const { data: items, error: iErr } = await chunkIn(noteIds, (batch, from, to) => sb
     .from('consignment_delivery_order_items')
     .select('id, consignment_delivery_order_id, item_code, item_group, description, description2, uom, qty, unit_price_centi, discount_centi, unit_cost_centi, variants')
-    .in('consignment_delivery_order_id', noteIds);
+    .in('consignment_delivery_order_id', batch).order('id').range(from, to));
   if (iErr) return c.json({ error: 'load_failed', reason: iErr.message }, 500);
   const itemList = (items ?? []) as Array<Record<string, unknown>>;
   if (itemList.length === 0) return c.json({ lines: [] });
   const itemIds = itemList.map((it) => it.id as string);
 
   // Already-returned per note line — only count non-cancelled returns.
-  const { data: relRows } = await sb
+  const { data: relRows } = allRows(await sb
     .from('consignment_delivery_returns')
     .select('id, status')
-    .neq('status', 'CANCELLED');
+    .neq('status', 'CANCELLED'));
   const liveReturnIds = new Set(((relRows ?? []) as Array<{ id: string }>).map((r) => r.id));
-  const { data: retItems } = await sb
+  const { data: retItems } = allRows(await chunkIn(itemIds, (batch, from, to) => sb
     .from('consignment_delivery_return_items')
     .select('consignment_delivery_return_id, consignment_do_item_id, qty_returned')
-    .in('consignment_do_item_id', itemIds);
+    .in('consignment_do_item_id', batch).order('id').range(from, to)));
   const returnedByItem = new Map<string, number>();
   for (const r of ((retItems ?? []) as Array<{ consignment_delivery_return_id: string; consignment_do_item_id: string | null; qty_returned: number }>)) {
     if (!r.consignment_do_item_id || !liveReturnIds.has(r.consignment_delivery_return_id)) continue;

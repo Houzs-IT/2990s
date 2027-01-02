@@ -108,7 +108,7 @@ auditLog.get('/', async (c) => {
   if (q.slipUploaded === 'true')  qb = qb.not('slip_key', 'is', null);
   if (q.slipUploaded === 'false') qb = qb.is('slip_key', null);
 
-  const { data, error } = await qb.order('created_at', { ascending: false }).limit(1000);
+  const { data, error } = await qb.order('created_at', { ascending: false });
   if (error) return c.json({ error: 'db_query_failed', detail: error.message }, 500);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

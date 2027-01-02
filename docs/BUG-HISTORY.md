@@ -6,6 +6,20 @@ Newest first. Each entry: what broke, root cause, fix (commit), how it was caugh
 
 ---
 
+## BUG-2027-01-02-002 — Any list or total past 1,000 rows lost the rest without a word
+
+**What broke:** the database's web interface answers a read with at most 1,000 rows and no error. 684 reads here asked for a list with no paging (21 of them with `.limit(2000)` / `.limit(5000)`, which does not lift it); about 394 of them can pass 1,000 as data grows. Found in code; no live case is claimed.
+
+**Root cause:** paging was left to each place that reads. The ones that did page mostly ignored a failed page, so "could not read" looked like "none": how much of a delivery was already invoiced or returned was one of them.
+
+**Fix (this PR):** the three clients (`apps/api/src/lib/complete-client.ts`, `apps/backend` and `apps/pos` `src/lib/supabase.ts`) read on to the last row by themselves (`packages/shared/src/complete-reads.ts`) or answer an error. 21 limits that meant "all of them" are gone. What is left to invoice or return stops with an error when it cannot be read. Long lists of order numbers are looked up in batches (stock ready per order, sales analysis, the order report, the planning screen's suppliers), because an address over 16 KB is refused; the stock-ready run now changes nothing when a read fails, where it took that as "nothing was delivered".
+
+**Caught by:** the sweep that followed the card report in Houzs ERP, 2 January 2027.
+
+**Prevention:** `scripts/check-reads-past-1000.mjs`, run with the API tests, refuses a client made around it, a new `.limit(1000)` or more, and a table with no key in `table-keys.ts` (run `node packages/db/scripts/gen-table-keys.mjs`).
+
+---
+
 ## BUG-2027-01-02-001 — The office dashboard said "Live from POS" while shop orders no longer reach it
 
 **What broke:** erp.2990shome.com opened on order figures labelled "Live from POS", with "The showroom placed N orders today". Shop sales were not in them and nothing on screen said so.

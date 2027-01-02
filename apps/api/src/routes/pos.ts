@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/complete-client';
 import { z } from 'zod';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';

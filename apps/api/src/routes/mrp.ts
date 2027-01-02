@@ -45,6 +45,7 @@ import { computeVariantKey, buildVariantSummary, isServiceLine, splitSofaCode, e
 import { supabaseAuth } from '../middleware/auth';
 import { soDeliverableRemaining } from './delivery-orders-mfg';
 import type { Env, Variables } from '../env';
+import { allRows, chunkIn } from '../lib/paginate-all';
 
 export const mrp = new Hono<{ Bindings: Env; Variables: Variables }>();
 mrp.use('*', supabaseAuth);
@@ -302,8 +303,7 @@ export async function computeMrp(
       id, doc_no, item_code, description, item_group, variants, qty, warehouse_id, line_delivery_date, line_no, created_at, cancelled,
       so:mfg_sales_orders!inner ( debtor_name, status, so_date, customer_delivery_date, internal_expected_dd, customer_state )
     `)
-    .eq('cancelled', false)
-    .limit(5000);
+    .eq('cancelled', false);
   if (demandErr) throw new Error(`mrp_load_failed: ${demandErr.message}`);
 
   const demandActive = ((demandRaw ?? []) as unknown as DemandRow[]).filter(
@@ -392,8 +392,7 @@ export async function computeMrp(
       supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4,
       warehouse_id, so_item_id,
       po:purchase_orders!inner ( po_number, status, expected_at, supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4, purchase_location_id, supplier_id )
-    `)
-    .limit(5000);
+    `);
   // Commander 2026-05-31 — carry the covering PO's supplier so a covered line
   // can display it read-only (a raised PO's supplier is fixed). Name resolved
   // from the suppliers map below.
@@ -453,12 +452,12 @@ export async function computeMrp(
   const mainByCode = new Map<string, { code: string; name: string }>();
   const suppliersByCode = new Map<string, SupplierOpt[]>();
   if (codes.length > 0) {
-    const { data: binds } = await sb
+    const { data: binds } = allRows(await chunkIn(codes, (batch, from, to) => sb
       .from('supplier_material_bindings')
       .select('material_code, is_main_supplier, supplier_id, supplier:suppliers(code, name)')
       .eq('material_kind', 'mfg_product')
-      .in('material_code', codes)
-      .order('is_main_supplier', { ascending: false });
+      .in('material_code', batch)
+      .order('is_main_supplier', { ascending: false }).order('id').range(from, to)));
     for (const b of (binds ?? []) as Array<{ material_code: string; is_main_supplier: boolean; supplier_id: string; supplier: { code: string; name: string } | Array<{ code: string; name: string }> | null }>) {
       const s = Array.isArray(b.supplier) ? b.supplier[0] : b.supplier;
       if (!s) continue; // orphaned binding (supplier deleted) — skip

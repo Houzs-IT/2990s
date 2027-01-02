@@ -48,7 +48,7 @@ import {
 } from '../lib/allowed-options-check';
 import { findIncompleteVariantLines } from '../lib/so-variant-check';
 import { validateItemCodes, unknownItemCodeResponse } from '../lib/validate-item-codes';
-import { chunkIn } from '../lib/paginate-all';
+import { chunkIn, allRows } from '../lib/paginate-all';
 import type { Env, Variables } from '../env';
 
 export const consignmentOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -229,14 +229,14 @@ consignmentOrders.get('/', async (c) => {
        earliest. */
     // chunkIn — lines across the listed docs can exceed PostgREST's 1000-row
     // cap; page so per-doc category/branding rollups aren't dropped.
-    const { data: itemRows } = await chunkIn<Record<string, unknown>>(docNos, (batch, from, to) => sb
+    const { data: itemRows } = allRows(await chunkIn<Record<string, unknown>>(docNos, (batch, from, to) => sb
       .from('consignment_sales_order_items')
       .select('doc_no, item_group, cancelled, branding, item_code, created_at')
       .in('doc_no', batch)
       .eq('cancelled', false)
       .order('doc_no')
       .order('created_at', { ascending: true })
-      .range(from, to));
+      .range(from, to)));
     const cats = new Map<string, Set<string>>();
     const firstCat = new Map<string, string>();
     const firstBranding = new Map<string, string | null>();

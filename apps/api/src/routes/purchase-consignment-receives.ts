@@ -32,6 +32,7 @@ import {
 } from '@2990s/shared/so-line-display';
 import { writeMovements, defaultWarehouseId, resolveWarehouseLotCosts } from '../lib/inventory-movements';
 import { nextMonthlyDocNo } from '../lib/doc-no';
+import { chunkIn } from '../lib/paginate-all';
 
 export const purchaseConsignmentReceives = new Hono<{ Bindings: Env; Variables: Variables }>();
 purchaseConsignmentReceives.use('*', supabaseAuth);
@@ -504,18 +505,17 @@ purchaseConsignmentReceives.get('/outstanding-order-lines', async (c) => {
     .from('purchase_consignment_orders')
     .select('id, pc_number, supplier_id, status, supplier:suppliers(id, code, name)')
     .neq('status', 'CANCELLED')
-    .order('pc_number', { ascending: false })
-    .limit(1000);
+    .order('pc_number', { ascending: false });
   if (oErr) return c.json({ error: 'load_failed', reason: oErr.message }, 500);
   const orderList = (orders ?? []) as Array<{ id: string; pc_number: string; supplier_id: string | null; supplier?: { name?: string | null } | null }>;
   if (orderList.length === 0) return c.json({ lines: [] });
   const orderById = new Map(orderList.map((o) => [o.id, o]));
   const orderIds = orderList.map((o) => o.id);
 
-  const { data: items, error: iErr } = await sb
+  const { data: items, error: iErr } = await chunkIn(orderIds, (batch, from, to) => sb
     .from('purchase_consignment_order_items')
     .select('id, purchase_consignment_order_id, material_kind, material_code, material_name, supplier_sku, item_group, description, uom, qty, received_qty, unit_price_centi, variants')
-    .in('purchase_consignment_order_id', orderIds);
+    .in('purchase_consignment_order_id', batch).order('id').range(from, to));
   if (iErr) return c.json({ error: 'load_failed', reason: iErr.message }, 500);
   const itemList = (items ?? []) as Array<Record<string, unknown>>;
 

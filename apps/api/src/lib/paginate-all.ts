@@ -25,8 +25,10 @@
 // ----------------------------------------------------------------------------
 
 const PAGE = 1000;
-// Absolute ceiling so a runaway view can't loop forever (50 pages = 50k rows).
-const MAX_PAGES = 50;
+// Absolute ceiling so a runaway view can't loop forever (200 pages = 200k rows). Reaching it is an error, never a short
+// answer: a list missing its last rows looks the same as a complete one.
+const MAX_PAGES = 200;
+const TOO_MANY_ROWS = { message: `more than ${MAX_PAGES * PAGE} rows to read at once` };
 
 type PageResult<T> = { data: T[] | null; error: { message: string; code?: string } | null };
 
@@ -40,9 +42,9 @@ export async function paginateAll<T = Record<string, unknown>>(
     if (error) return { data: null, error };
     const rows = data ?? [];
     all.push(...rows);
-    if (rows.length < PAGE) break; // short page → last page
+    if (rows.length < PAGE) return { data: all, error: null }; // short page → last page
   }
-  return { data: all, error: null };
+  return { data: null, error: TOO_MANY_ROWS };
 }
 
 // chunkIn — split a code list into ≤size batches so a `.in(col, codes)` filter
@@ -68,4 +70,11 @@ export async function chunkIn<T = Record<string, unknown>>(
     merged.push(...(data ?? []));
   }
   return { data: merged, error: null };
+}
+
+/** The rows of a paged read, or an error thrown: for a place that only takes `data`, where a failed page would read as
+ *  "there are none" (or, from chunkIn, as the rows read so far). */
+export function allRows<T>(read: { data: T[] | null; error: { message: string } | null }): { data: T[] } {
+  if (read.error) throw new Error(`Not every row could be read: ${read.error.message}`);
+  return { data: read.data ?? [] };
 }
