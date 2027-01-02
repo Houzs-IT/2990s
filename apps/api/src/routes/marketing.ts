@@ -48,7 +48,8 @@
 // ----------------------------------------------------------------------------
 
 import { Hono, type Context } from 'hono';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/complete-client';
 import { z } from 'zod';
 import { isMarketingMember, SALES_VIEW_ALL_CAP } from '@2990s/shared/marketing-access';
 import { callerOf, type HouzsCaller } from '../lib/houzs-identity';

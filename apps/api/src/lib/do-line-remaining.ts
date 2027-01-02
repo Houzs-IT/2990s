@@ -26,6 +26,8 @@
 // rows; there is no stored counter to drift.
 // ----------------------------------------------------------------------------
 
+import { allRows, chunkIn, paginateAll } from './paginate-all';
+
 export type DoRemainingLine = {
   doItemId: string;
   deliveryOrderId: string;
@@ -80,10 +82,11 @@ export async function doLineRemaining(
 
   // 1. Load the DO headers — we need debtor + do_number for the descriptors,
   //    and the status so we can drop cancelled DOs (they delivered nothing).
-  const { data: doHeaders } = await sb
+  //    Each read here decides how much may still be invoiced or returned, so one that fails stops the caller.
+  const { data: doHeaders } = allRows(await chunkIn(ids, (batch, from, to) => sb
     .from('delivery_orders')
     .select('id, do_number, status, debtor_code, debtor_name')
-    .in('id', ids);
+    .in('id', batch).order('id').range(from, to)));
   const headerById = new Map<
     string,
     { do_number: string; debtor_code: string | null; debtor_name: string | null }
@@ -105,7 +108,7 @@ export async function doLineRemaining(
   // 2. Load the DO lines of the active DOs — `delivered` = each line's qty —
   //    in each DO's own listing order (line_no per 0165, NULLS LAST so
   //    pre-0165 DOs fall back to created_at).
-  const { data: doLines } = await sb
+  const { data: doLines } = allRows(await chunkIn(activeDoIds, (batch, from, to) => sb
     .from('delivery_order_items')
     .select(
       'id, delivery_order_id, item_code, item_group, description, description2, uom, qty, ' +
@@ -113,9 +116,11 @@ export async function doLineRemaining(
       'gap_inches, divan_height_inches, divan_price_sen, leg_height_inches, leg_price_sen, ' +
       'custom_specials, line_suffix, special_order_price_sen',
     )
-    .in('delivery_order_id', activeDoIds)
+    .in('delivery_order_id', batch)
     .order('line_no', { ascending: true, nullsFirst: false })
-    .order('created_at');
+    .order('created_at')
+    .order('id')
+    .range(from, to)));
   const lines = (doLines ?? []) as Array<Record<string, unknown> & {
     id: string; delivery_order_id: string; qty: number;
   }>;
@@ -127,15 +132,16 @@ export async function doLineRemaining(
   //    those whose parent invoice is cancelled.
   const invoicedByDoItem = new Map<string, number>();
   {
-    const { data: siLines } = await sb
+    const { data: siLines } = allRows(await chunkIn(doItemIds, (batch, from, to) => sb
       .from('sales_invoice_items')
       .select('do_item_id, qty, sales_invoice_id')
-      .in('do_item_id', doItemIds);
+      .in('do_item_id', batch).order('id').range(from, to)));
     const siRows = (siLines ?? []) as Array<{ do_item_id: string | null; qty: number; sales_invoice_id: string }>;
     const siIds = [...new Set(siRows.map((l) => l.sales_invoice_id).filter(Boolean))];
     const activeSiIds = new Set<string>();
     if (siIds.length > 0) {
-      const { data: sis } = await sb.from('sales_invoices').select('id, status').in('id', siIds);
+      const { data: sis } = allRows(await chunkIn(siIds, (batch, from, to) =>
+        sb.from('sales_invoices').select('id, status').in('id', batch).order('id').range(from, to)));
       for (const s of (sis ?? []) as Array<{ id: string; status: string | null }>) {
         if ((s.status ?? '').toUpperCase() !== 'CANCELLED') activeSiIds.add(s.id);
       }
@@ -150,15 +156,16 @@ export async function doLineRemaining(
   //    return is NOT cancelled. Same two-step.
   const returnedByDoItem = new Map<string, number>();
   {
-    const { data: drLines } = await sb
+    const { data: drLines } = allRows(await chunkIn(doItemIds, (batch, from, to) => sb
       .from('delivery_return_items')
       .select('do_item_id, qty_returned, delivery_return_id')
-      .in('do_item_id', doItemIds);
+      .in('do_item_id', batch).order('id').range(from, to)));
     const drRows = (drLines ?? []) as Array<{ do_item_id: string | null; qty_returned: number; delivery_return_id: string }>;
     const drIds = [...new Set(drRows.map((l) => l.delivery_return_id).filter(Boolean))];
     const activeDrIds = new Set<string>();
     if (drIds.length > 0) {
-      const { data: drs } = await sb.from('delivery_returns').select('id, status').in('id', drIds);
+      const { data: drs } = allRows(await chunkIn(drIds, (batch, from, to) =>
+        sb.from('delivery_returns').select('id, status').in('id', batch).order('id').range(from, to)));
       for (const d of (drs ?? []) as Array<{ id: string; status: string | null }>) {
         if ((d.status ?? '').toUpperCase() !== 'CANCELLED') activeDrIds.add(d.id);
       }
@@ -229,7 +236,8 @@ export async function doRemainingByItemId(
   const ids = [...new Set(doItemIds.filter((x): x is string => !!x))];
   const out = new Map<string, number>();
   if (ids.length === 0) return out;
-  const { data } = await sb.from('delivery_order_items').select('delivery_order_id').in('id', ids);
+  const { data } = allRows(await chunkIn(ids, (batch, from, to) =>
+    sb.from('delivery_order_items').select('delivery_order_id').in('id', batch).order('id').range(from, to)));
   const doIds = [...new Set(((data ?? []) as Array<{ delivery_order_id: string | null }>).map((r) => r.delivery_order_id).filter((d): d is string => !!d))];
   const remainingMap = await doLineRemaining(sb, doIds);
   for (const id of ids) out.set(id, remainingMap.get(id)?.remaining ?? 0);
@@ -239,7 +247,7 @@ export async function doRemainingByItemId(
 /**
  * Resolve the set of candidate DO ids the picker should consider.
  * Explicit ?doIds=A,B wins; otherwise every shipped (non-cancelled, non-draft)
- * DO (capped) so the picker can show all of them. Returns [] when there are none.
+ * DO so the picker can show all of them. Returns [] when there are none.
  *
  * LEAK GUARD (DRAFT): a DRAFT DO has NOT shipped, so it must never surface in
  * the invoiceable-from-DO / returnable-from-DO picker. Even when an explicit
@@ -250,12 +258,13 @@ export async function resolveCandidateDoIds(sb: any, doIdsParam: string | undefi
   if (doIdsParam && doIdsParam.trim()) {
     return [...new Set(doIdsParam.split(',').map((d) => d.trim()).filter(Boolean))];
   }
-  const { data: dos } = await sb
+  const { data: dos } = allRows(await paginateAll((from, to) => sb
     .from('delivery_orders')
     .select('id, status')
     .not('status', 'in', '("CANCELLED","DRAFT")')
     .order('do_date', { ascending: false })
-    .limit(1000);
+    .order('id')
+    .range(from, to)));
   return ((dos ?? []) as Array<{ id: string }>).map((d) => d.id).filter(Boolean);
 }
 

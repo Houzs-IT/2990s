@@ -45,7 +45,7 @@ salesAnalysis.get('/', async (c) => {
     .select('doc_no, cross_category_source_doc_no, so_date, total_revenue_centi, total_margin_centi, service_centi, is_test, customer_id, city, customer_state')
     .not('status', 'in', '("CANCELLED","ON_HOLD")');
   if (!includeTest) q = q.not('is_test', 'is', true);
-  const { data: orderRows, error: ordErr } = await q.limit(100000);
+  const { data: orderRows, error: ordErr } = await q;
   if (ordErr) return c.json({ error: 'load_failed', reason: ordErr.message }, 500);
 
   type Raw = {

@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { completeReads } from '@2990s/shared/complete-reads';
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
@@ -20,6 +21,8 @@ if (!url || !publishableKey) {
 // deadlock waiting for a cross-tab lock that the other app never releases.
 // (Bug #4 fix)
 export const supabase = createClient(url, publishableKey, {
+  // Every read is whole or an error, never the first 1,000 rows.
+  global: { fetch: completeReads((input, init) => fetch(input, init)) },
   auth: {
     persistSession: true,
     autoRefreshToken: true,

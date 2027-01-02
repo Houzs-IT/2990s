@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './lib/complete-client';
 import type { ScheduledEvent, ExecutionContext } from '@cloudflare/workers-types';
 import type { Env, Variables } from './env';
 import { health } from './routes/health';

@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { completeReads } from '@2990s/shared/complete-reads';
 
 /* On the Houzs target nothing here asks Supabase: every caller looks at the target first. That
    build leaves the library out, which was a seventh of what the POS loads to start (2026-12-27). */
@@ -15,6 +16,8 @@ function connect(): SupabaseClient {
   // Same singleton pattern as Backend. PIN-layer for shared-device staff
   // switching lands in Phase 2 — for MVP, email+password sign-in only.
   return createClient(url, publishableKey, {
+    // Every read is whole or an error, never the first 1,000 rows.
+    global: { fetch: completeReads((input, init) => fetch(input, init)) },
     auth: {
       persistSession: true,
       autoRefreshToken: true,

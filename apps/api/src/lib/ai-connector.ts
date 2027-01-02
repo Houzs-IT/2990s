@@ -31,7 +31,8 @@
 // twice at once, or lose the first answer, and must not be signed out for it.
 // ----------------------------------------------------------------------------
 
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from './complete-client';
 import { POS_MARKETING_CAP, SALES_VIEW_ALL_CAP } from '@2990s/shared/marketing-access';
 import type { Env } from '../env';
 import { HR_MANAGE, HR_READ, SO_DATE_OFF, SO_FOR_OTHERS, resolveHouzsCaller, type HouzsCaller } from './houzs-identity';

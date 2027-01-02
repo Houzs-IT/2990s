@@ -786,11 +786,18 @@ deliveryReturns.post('/', async (c) => {
       .map((it) => (it.doItemId as string | undefined) ?? null)
       .filter((x): x is string => !!x))];
     if (drItemDoIds.length > 0) {
-      const { data: rowsForDo } = await sb.from('delivery_order_items')
+      // A check that cannot be made undoes the return too: nothing else has been written yet.
+      const undo = async (e: unknown): Promise<never> => {
+        await sb.from('delivery_return_items').delete().eq('delivery_return_id', h.id);
+        await sb.from('delivery_returns').delete().eq('id', h.id);
+        throw e;
+      };
+      const { data: rowsForDo, error: doErr } = await sb.from('delivery_order_items')
         .select('delivery_order_id').in('id', drItemDoIds);
+      if (doErr) return undo(new Error(`delivery orders not read: ${doErr.message}`));
       const doIds = [...new Set(((rowsForDo ?? []) as Array<{ delivery_order_id: string }>)
         .map((r) => r.delivery_order_id))];
-      const recheck = await doReturnableRemaining(sb, doIds);
+      const recheck = await doReturnableRemaining(sb, doIds).catch(undo);
       const overReturned = drItemDoIds
         .map((doItemId) => recheck.get(doItemId))
         .filter((l): l is DoRemainingLine => l !== undefined && l.remaining < 0);
@@ -1010,7 +1017,12 @@ const convertDoLinesToReturn = async (c: any) => {
      lines — now counting THIS DR — and ROLLBACK (delete the just-created DR) if any
      picked line went negative. No inventory was written yet → clean rollback. */
   {
-    const recheck = await doReturnableRemaining(sb, doIds);
+    // A check that cannot be made undoes the return too: nothing else has been written yet.
+    const recheck = await doReturnableRemaining(sb, doIds).catch(async (e: unknown): Promise<never> => {
+      await sb.from('delivery_return_items').delete().eq('delivery_return_id', h.id);
+      await sb.from('delivery_returns').delete().eq('id', h.id);
+      throw e;
+    });
     const overReturned = pickedIds
       .map((doItemId) => recheck.get(doItemId))
       .filter((l): l is DoRemainingLine => l !== undefined && l.remaining < 0);

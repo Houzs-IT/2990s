@@ -36,7 +36,8 @@
 // ----------------------------------------------------------------------------
 
 import { Hono, type Context } from 'hono';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/complete-client';
 import { forCustomers } from '@2990s/shared/pos/story-homes';
 import { ATELIER_FROM, WRITTEN_ELSEWHERE, priceOf, visibleHomes, type Series, type SpecLine } from '@2990s/shared/pos/story-model';
 import { z } from 'zod';

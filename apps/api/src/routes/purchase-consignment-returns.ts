@@ -37,6 +37,7 @@ import {
 import { writeMovements, defaultWarehouseId, resolveWarehouseLotBatches } from '../lib/inventory-movements';
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import { recomputePcoReceived } from './purchase-consignment-receives';
+import { chunkIn } from '../lib/paginate-all';
 
 export const purchaseConsignmentReturns = new Hono<{ Bindings: Env; Variables: Variables }>();
 purchaseConsignmentReturns.use('*', supabaseAuth);
@@ -285,18 +286,17 @@ purchaseConsignmentReturns.get('/returnable-receive-lines', async (c) => {
     .from('purchase_consignment_receives')
     .select('id, receive_number, supplier_id, status, supplier:suppliers(id, code, name)')
     .neq('status', 'CANCELLED')
-    .order('receive_number', { ascending: false })
-    .limit(1000);
+    .order('receive_number', { ascending: false });
   if (rErr) return c.json({ error: 'load_failed', reason: rErr.message }, 500);
   const recvList = (receives ?? []) as Array<{ id: string; receive_number: string; supplier_id: string | null; supplier?: { name?: string | null } | null }>;
   if (recvList.length === 0) return c.json({ lines: [] });
   const recvById = new Map(recvList.map((r) => [r.id, r]));
   const recvIds = recvList.map((r) => r.id);
 
-  const { data: items, error: iErr } = await sb
+  const { data: items, error: iErr } = await chunkIn(recvIds, (batch, from, to) => sb
     .from('purchase_consignment_receive_items')
     .select('id, pc_receive_id, material_kind, material_code, material_name, item_group, description, uom, qty_accepted, returned_qty, unit_price_centi, variants')
-    .in('pc_receive_id', recvIds);
+    .in('pc_receive_id', batch).order('id').range(from, to));
   if (iErr) return c.json({ error: 'load_failed', reason: iErr.message }, 500);
   const itemList = (items ?? []) as Array<Record<string, unknown>>;
 

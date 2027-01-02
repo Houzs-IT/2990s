@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../lib/complete-client';
 import { normalizePhone } from '@2990s/shared/phone';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';

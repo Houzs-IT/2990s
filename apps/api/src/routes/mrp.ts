@@ -302,8 +302,7 @@ export async function computeMrp(
       id, doc_no, item_code, description, item_group, variants, qty, warehouse_id, line_delivery_date, line_no, created_at, cancelled,
       so:mfg_sales_orders!inner ( debtor_name, status, so_date, customer_delivery_date, internal_expected_dd, customer_state )
     `)
-    .eq('cancelled', false)
-    .limit(5000);
+    .eq('cancelled', false);
   if (demandErr) throw new Error(`mrp_load_failed: ${demandErr.message}`);
 
   const demandActive = ((demandRaw ?? []) as unknown as DemandRow[]).filter(
@@ -392,8 +391,7 @@ export async function computeMrp(
       supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4,
       warehouse_id, so_item_id,
       po:purchase_orders!inner ( po_number, status, expected_at, supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4, purchase_location_id, supplier_id )
-    `)
-    .limit(5000);
+    `);
   // Commander 2026-05-31 — carry the covering PO's supplier so a covered line
   // can display it read-only (a raised PO's supplier is fixed). Name resolved
   // from the suppliers map below.

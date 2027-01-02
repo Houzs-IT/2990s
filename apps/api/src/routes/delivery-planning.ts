@@ -53,7 +53,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
-import { paginateAll } from '../lib/paginate-all';
+import { paginateAll, allRows } from '../lib/paginate-all';
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import { summariseReadiness, type ReadinessLine } from '../lib/so-readiness';
 import { soDeliverableRemaining } from './delivery-orders-mfg';
@@ -375,12 +375,12 @@ deliveryPlanning.get('/', async (c) => {
         balance_centi above stays as the fallback when the view row is absent. */
   const liveBalanceByDoc = new Map<string, number>();
   {
-    const { data: balRows } = await paginateAll<{ doc_no: string | null; balance_centi_live: number | null }>((from, to) =>
+    const { data: balRows } = allRows(await paginateAll<{ doc_no: string | null; balance_centi_live: number | null }>((from, to) =>
       sb.from('mfg_sales_orders_with_payment_totals')
         .select('doc_no, balance_centi_live')
         .in('doc_no', docNos)
         .range(from, to),
-    );
+    ));
     for (const b of (balRows ?? [])) {
       if (b.doc_no != null && b.balance_centi_live != null) {
         liveBalanceByDoc.set(String(b.doc_no), Number(b.balance_centi_live));
@@ -396,7 +396,7 @@ deliveryPlanning.get('/', async (c) => {
         item fetch (routes/mfg-sales-orders.ts) so the FIRST line we see per
         doc_no is its earliest-created one; that drives the SO-list-matching
         Branding derivation below. */
-  const { data: itemRowsRaw } = await paginateAll<{
+  const { data: itemRowsRaw } = allRows(await paginateAll<{
     doc_no: string; item_group: string | null; item_code: string | null;
     stock_status: string | null; cancelled: boolean | null; warehouse_id: string | null;
     branding: string | null; created_at: string | null;
@@ -409,7 +409,7 @@ deliveryPlanning.get('/', async (c) => {
       .order('line_no', { ascending: true, nullsFirst: false })
       .order('created_at', { ascending: true })
       .range(from, to),
-  );
+  ));
   const linesByDoc = new Map<string, ReadinessLine[]>();
   const warehousesByDoc = new Map<string, Set<string>>();
   /* Branding auto-derive — REPLICATES the SO list grid exactly (routes/
@@ -460,12 +460,12 @@ deliveryPlanning.get('/', async (c) => {
     for (let i = 0; i < codeList.length; i += 300) {
       const chunk = codeList.slice(i, i + 300);
       if (chunk.length === 0) continue;
-      const { data: prodRows } = await paginateAll<{ code: string; category: string | null; branding: string | null }>((from, to) =>
+      const { data: prodRows } = allRows(await paginateAll<{ code: string; category: string | null; branding: string | null }>((from, to) =>
         sb.from('mfg_products')
           .select('code, category, branding')
           .in('code', chunk)
           .range(from, to),
-      );
+      ));
       for (const p of (prodRows ?? [])) {
         if (p.category) productCategory.set(p.code, normCategory(p.category));
         if (p.branding && p.branding.trim()) productBranding.set(p.code, p.branding);
@@ -521,7 +521,7 @@ deliveryPlanning.get('/', async (c) => {
     // the planning grid "DO Date" column. From the SAME latest-DO lookup as crew.
     do_date: string | null;
   };
-  const { data: doRowsRaw } = await paginateAll<{
+  const { data: doRowsRaw } = allRows(await paginateAll<{
     id: string; do_number: string | null; so_doc_no: string | null; status: string | null;
     delivery_state: string | null; customer_delivery_date: string | null; do_date: string | null;
     time_range: string | null; time_confirmed: boolean | null;
@@ -541,7 +541,7 @@ deliveryPlanning.get('/', async (c) => {
       .select('id, do_number, so_doc_no, status, delivery_state, customer_delivery_date, do_date, time_range, time_confirmed, arrival_at, departure_at, shipout_date, customer_delivered_date, eta_arriving_port, delivery_substatus, arrives_em_warehouse_date')
       .in('so_doc_no', docNos)
       .range(from, to),
-  );
+  ));
   const doByDoc = new Map<string, Array<{ id: string; doNumber: string; status: string }>>();
   /* Latest non-DRAFT/CANCELLED DO's HC exec fields, keyed by SO doc_no — the
      same DO whose crew is shown (the last in doByDoc). null when no DO. */
@@ -584,7 +584,7 @@ deliveryPlanning.get('/', async (c) => {
   };
   const crewByDo = new Map<string, CrewOut>();
   if (doIds.length > 0) {
-    const { data: crewRows } = await paginateAll<{
+    const { data: crewRows } = allRows(await paginateAll<{
       do_id: string;
       driver_1_name: string | null; driver_1_ic: string | null; driver_1_contact: string | null;
       driver_2_name: string | null;
@@ -594,7 +594,7 @@ deliveryPlanning.get('/', async (c) => {
         .select('do_id, driver_1_name, driver_1_ic, driver_1_contact, driver_2_name, helper_1_name, helper_2_name, lorry_plate')
         .in('do_id', doIds)
         .range(from, to),
-    );
+    ));
     for (const cr of (crewRows ?? [])) {
       crewByDo.set(cr.do_id, {
         driver: [cr.driver_1_name, cr.driver_2_name].filter(Boolean).join(' / ') || null,
@@ -614,7 +614,7 @@ deliveryPlanning.get('/', async (c) => {
   /* 6. Legs for these SOs — let one order surface in TWO region tabs/dates. */
   const legsByDoc = new Map<string, LegOut[]>();
   {
-    const { data: legRows } = await paginateAll<{
+    const { data: legRows } = allRows(await paginateAll<{
       id: string; source_type: string; source_id: string; leg_no: number;
       warehouse_id: string | null; trip_id: string | null; leg_date: string | null;
       leg_kind: string; notes: string | null;
@@ -625,7 +625,7 @@ deliveryPlanning.get('/', async (c) => {
         .in('source_id', docNos)
         .order('leg_no', { ascending: true })
         .range(from, to),
-    );
+    ));
     for (const lg of (legRows ?? [])) {
       const dn = lg.source_id;
       const arr = legsByDoc.get(dn) ?? [];

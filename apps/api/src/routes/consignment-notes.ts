@@ -32,7 +32,7 @@ import { defaultWarehouseId, writeMovements, resolveWarehouseLotBatches } from '
 import { nextMonthlyDocNo } from '../lib/doc-no';
 import { computeVariantKey, type VariantAttrs } from '@2990s/shared';
 import { validateItemCodes, unknownItemCodeResponse } from '../lib/validate-item-codes';
-import { paginateAll, chunkIn } from '../lib/paginate-all';
+import { paginateAll, chunkIn, allRows } from '../lib/paginate-all';
 
 export const consignmentNotes = new Hono<{ Bindings: Env; Variables: Variables }>();
 consignmentNotes.use('*', supabaseAuth);
@@ -342,8 +342,8 @@ consignmentNotes.get('/', async (c) => {
     // chunkIn — child reads across the list docs can exceed PostgREST's 1000-row
     // cap; truncation would mis-stamp has_children (Edit/Cancel would wrongly
     // stay enabled on downstream-locked notes).
-    const { data: crRes } = await chunkIn<{ consignment_do_id: string | null }>(ids, (batch, from, to) => sb.from('consignment_delivery_returns')
-      .select('consignment_do_id').in('consignment_do_id', batch).neq('status', 'CANCELLED').range(from, to));
+    const { data: crRes } = allRows(await chunkIn<{ consignment_do_id: string | null }>(ids, (batch, from, to) => sb.from('consignment_delivery_returns')
+      .select('consignment_do_id').in('consignment_do_id', batch).neq('status', 'CANCELLED').range(from, to)));
     for (const r of ((crRes ?? []) as Array<{ consignment_do_id: string | null }>)) {
       if (r.consignment_do_id) childIds.add(r.consignment_do_id);
     }
@@ -381,16 +381,16 @@ consignmentNotes.get('/deliverable-order-lines', async (c) => {
   const itemIds = itemList.map((it) => it.id as string);
 
   // Already-delivered per CO line — only count non-cancelled notes.
-  const { data: noteRows } = await sb
+  const { data: noteRows } = allRows(await sb
     .from('consignment_delivery_orders')
     .select('id, status')
-    .neq('status', 'CANCELLED');
+    .neq('status', 'CANCELLED'));
   const liveNoteIds = new Set(((noteRows ?? []) as Array<{ id: string }>).map((r) => r.id));
-  const { data: noteItems } = await chunkIn<{ consignment_delivery_order_id: string; consignment_so_item_id: string | null; qty: number }>(itemIds, (batch, from, to) => sb
+  const { data: noteItems } = allRows(await chunkIn<{ consignment_delivery_order_id: string; consignment_so_item_id: string | null; qty: number }>(itemIds, (batch, from, to) => sb
     .from('consignment_delivery_order_items')
     .select('consignment_delivery_order_id, consignment_so_item_id, qty')
     .in('consignment_so_item_id', batch)
-    .range(from, to));
+    .range(from, to)));
   const deliveredByItem = new Map<string, number>();
   for (const r of ((noteItems ?? []) as Array<{ consignment_delivery_order_id: string; consignment_so_item_id: string | null; qty: number }>)) {
     if (!r.consignment_so_item_id || !liveNoteIds.has(r.consignment_delivery_order_id)) continue;
