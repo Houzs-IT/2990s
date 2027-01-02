@@ -6,6 +6,20 @@ Newest first. Each entry: what broke, root cause, fix (commit), how it was caugh
 
 ---
 
+## BUG-2027-01-02-001 — The office dashboard said "Live from POS" while shop orders no longer reach it
+
+**What broke:** erp.2990shome.com opened on order figures labelled "Live from POS", with "The showroom placed N orders today". Shop sales were not in them and nothing on screen said so.
+
+**Root cause:** since 21 Jul 2026 the deployed POS saves orders in Houzs ERP (`VITE_BACKEND_TARGET: houzs` in `deploy.yml`). All the dashboard figures come from one read of this system's own database (`/mfg-sales-orders?summary=1`), and `Dashboard.tsx` kept the old wording.
+
+**Fix (this PR):** the two claims are reworded and a notice with a link to Houzs ERP sits at the top of the dashboard. Figures, access and read-only mode are unchanged. Other pages carry no notice.
+
+**Caught by:** review of 2 Jan 2027, from code. The figures on the live screen were not looked at.
+
+**Prevention:** when a system's input moves elsewhere, change the screens that describe that input in the same release.
+
+---
+
 ## BUG-2027-01-01-002 — The health report counted orders in the old database, so it read 0 on a day with real sales
 
 **What broke:** the "Work written in 24 h" figure this system sends the IT Hub was 0 and marked fine while the POS was selling.
