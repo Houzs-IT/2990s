@@ -21,10 +21,12 @@ export const BASELINE = [];
 
 /** What is wrong in one file, as `rule what` lines. `tables` is every table and view with a known key. */
 export function findingsIn(source, tables) {
-  const s = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+  // 'image/*' is not the start of a comment.
+  const s = source.replace(/(^|[\s;,(){}[\]])\/\*[\s\S]*?\*\//g, '$1').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
   const out = [];
   const lib = /import\s*(?!type\b)\{([^}]*)\}\s*from\s*['"]@supabase\/supabase-js['"]/g;
   for (const m of s.matchAll(lib)) if (m[1].split(',').some((n) => /^createClient\b/.test(n.trim()))) out.push('client createClient');
+  if (/import\(\s*['"]@supabase\/supabase-js['"]/.test(s)) out.push('client import()');
   const named = new Map([...s.matchAll(/\bconst\s+(\w+)\s*=\s*(\d[\d_]*)\s*;/g)].map((m) => [m[1], m[2]]));
   for (const m of s.matchAll(/\.limit\(\s*(\w+)\s*[),]/g)) {
     const n = named.get(m[1]) ?? m[1];

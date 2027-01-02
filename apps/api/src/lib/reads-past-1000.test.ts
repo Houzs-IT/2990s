@@ -75,9 +75,11 @@ describe('the check that keeps it so (scripts/check-reads-past-1000.mjs)', () =>
     const tables = new Set(['orders']);
     expect(findingsIn("import { createClient, type SupabaseClient } from '@supabase/supabase-js';", tables)).toEqual(['client createClient']);
     expect(findingsIn("import { createClient as make } from \"@supabase/supabase-js\";", tables)).toEqual(['client createClient']);
+    expect(findingsIn("const { createClient } = await import('@supabase/supabase-js');", tables)).toEqual(['client import()']);
     expect(findingsIn("import type { SupabaseClient } from '@supabase/supabase-js';", tables)).toEqual([]);
     expect(findingsIn("const ALL = 5_000;\nsb.from('orders').select('id').limit(ALL); q.limit(1000); q.limit(999);", tables)).toEqual(['limit ALL', 'limit 1000']);
     expect(findingsIn("sb.from('orders'); sb\n  .from('new_thing').select('id'); sb.storage.from('photos'); // .from('said')", tables)).toEqual(['table new_thing']);
+    expect(findingsIn("accept('image/*'); q.limit(2000); /* q.limit(3000) */", tables)).toEqual(['limit 2000']);
     expect(compare(['a', 'a', 'b'], ['a', 'c'])).toEqual({ fresh: ['a', 'b'], gone: ['c'] });
   });
 });
