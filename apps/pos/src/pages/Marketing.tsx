@@ -10,7 +10,7 @@
 // The shell follows the design's recipe: Topbar → ← Catalog + title +
 // per-tab subtitle → per-tab controls on the right → tab bar.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ArrowLeft, MoreHorizontal, Plus, SlidersHorizontal } from 'lucide-react';
 import { Topbar } from '../components/Topbar';
@@ -24,6 +24,7 @@ import { ProductLaunchTab } from '../components/marketing/ProductLaunchTab';
 import { SalesAnalysisTab } from '../components/marketing/SalesAnalysisTab';
 import { MaintenanceTab } from '../components/marketing/MaintenanceTab';
 import { DateRangePicker } from '../components/marketing/DateRangePicker';
+import { rangeIn, type SalesDataset } from '../components/marketing/sales-model';
 import { Toast, useToast } from '../components/marketing/Toast';
 import s from '../components/marketing/marketing.module.css';
 
@@ -73,10 +74,14 @@ export const Marketing = () => {
   const lines = useSalesLines(includeTest, tab === 'sales');
   const dataset = lines.data ?? null;
   const [range, setRange] = useState<{ d0: number; d1: number } | null>(null);
-  // A new dataset (first load, or Include test orders toggled) opens on All time.
+  const shown = useRef<{ dataset: SalesDataset; includeTest: boolean } | null>(null);
+  // First load, or Include test orders toggled, opens on All time. The same sales read again keep what was picked.
   useEffect(() => {
-    if (dataset) setRange({ d0: dataset.d0, d1: dataset.d1 });
-  }, [dataset]);
+    if (!dataset) return;
+    const was = shown.current;
+    shown.current = { dataset, includeTest };
+    setRange((r) => (r && was && was.includeTest === includeTest ? rangeIn(dataset, was.dataset, r) : { d0: dataset.d0, d1: dataset.d1 }));
+  }, [dataset, includeTest]);
 
   return (
     <>

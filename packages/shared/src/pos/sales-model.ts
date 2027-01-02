@@ -194,6 +194,14 @@ export function presets(ds: SalesDataset): Array<[string, number, number]> {
   ];
 }
 
+/** The picked range once the sales are read again, on a later day perhaps: a preset
+ *  ("This month", "All time") stays that preset, any other range stays as picked. */
+export function rangeIn(now: SalesDataset, was: SalesDataset, range: { d0: number; d1: number }): { d0: number; d1: number } {
+  const i = presets(was).findIndex((p) => p[1] === range.d0 && p[2] === range.d1);
+  const same = presets(now)[i];
+  return same ? { d0: same[1], d1: same[2] } : range;
+}
+
 export const rangeLabel = (d0: number, d1: number): string => (d0 === d1 ? dfmt(d0) : `${dfmt(d0)} – ${dfmt(d1)}`);
 
 /* ── the views ───────────────────────────────────────────────────────────── */
