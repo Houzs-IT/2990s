@@ -1,6 +1,6 @@
 // A showroom tablet left on over the end of the year (owner 2027-01-02: "next month"
 // could not be pressed to reach today).
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,7 +26,7 @@ vi.mock('../lib/apiClient', async (original) => {
 });
 
 import { DAY_CHECK_MS } from '../hooks/useToday';
-import { resetSimulation } from '../simulation/api';
+import { getSimulationSnapshot, resetSimulation } from '../simulation/api';
 import { OrderStatus } from './OrderStatus';
 
 const LAST_MINUTE_OF_2026 = new Date('2026-12-31T15:59:30Z');
@@ -71,5 +71,17 @@ describe('My orders left on over New Year', () => {
     fireEvent.click(next());
     expect(month()).toHaveTextContent('January 2027');
     expect(next()).toBeDisabled();
+  });
+
+  it('keeps an order that was left open up to date, though it is not in the new month', async () => {
+    const no = String(getSimulationSnapshot().orders[0]!.salesOrder.doc_no);
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(no) }));
+    const drawer = await screen.findByRole('dialog', { name: `Order ${no}` });
+    await midnight();
+    await waitFor(() => expect(screen.queryByRole('button', { name: new RegExp(no) })).not.toBeInTheDocument());
+    // The whole balance is paid: once the order is read again there is nothing left to collect.
+    fireEvent.click(await within(drawer).findByRole('button', { name: 'Record payment' }));
+    await waitFor(() => expect(within(drawer).queryByRole('button', { name: 'Record payment' })).not.toBeInTheDocument());
+    expect(within(drawer).getByText('100% collected')).toBeInTheDocument();
   });
 });

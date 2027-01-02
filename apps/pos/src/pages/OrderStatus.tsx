@@ -1055,11 +1055,12 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
     else if ((window.history.state?.idx ?? 0) > 0) navigate(-1);
     else navigate('/my-orders', { replace: true });
   }, [navigate, orderInAddress]);
-  /* Back from its PDF, or after a reload, the board is on this month again: an order of
-     another month is then looked up by its number. */
-  const lookedUp = useMyOrders(period, orderInAddress ?? '', effectiveSalesperson, null,
-    !!orderInAddress && orders.isSuccess && !list.some((o) => o.id === orderInAddress),
-  ).data?.find((o) => o.id === orderInAddress);
+  /* Back from its PDF, after a reload, or once a new month began behind an open order, the
+     board is on this month: an order of another month is then looked up by its number. */
+  const openId = orderInAddress ?? active?.id;
+  const lookedUp = useMyOrders(period, openId ?? '', effectiveSalesperson, null,
+    !!openId && orders.isSuccess && !list.some((o) => o.id === openId),
+  ).data?.find((o) => o.id === openId);
 
   // Who is VIEWING the board. Always the logged-in user.
   const viewerName = staff.data?.name ?? 'Sales';
@@ -1097,10 +1098,9 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
 
   // Keep the active drawer order in sync with refetches, and open the one in the address.
   useEffect(() => {
-    const id = orderInAddress ?? active?.id;
-    const fresh = list.find((o) => o.id === id) ?? lookedUp;
+    const fresh = list.find((o) => o.id === openId) ?? lookedUp;
     if (fresh && fresh !== active) setActive(fresh);
-  }, [list, active, orderInAddress, lookedUp]);
+  }, [list, active, openId, lookedUp]);
   // Back, or another order's address: the open one closes. After the one above, which may just have refreshed it.
   useEffect(() => { setActive((now) => (now?.id === orderInAddress ? now : null)); }, [orderInAddress]);
 
