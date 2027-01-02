@@ -21,6 +21,7 @@
 // ----------------------------------------------------------------------------
 
 import { useQuery } from '@tanstack/react-query';
+import { useToday } from '../hooks/useToday';
 import { datasetFromWire, type WireLine } from '@2990s/shared/pos/sales-lines';
 import { authedFetchRaw } from './apiClient';
 import type { SalesDataset } from '../components/marketing/sales-model';
@@ -46,8 +47,12 @@ export async function fetchSalesLines(includeTest: boolean): Promise<SalesDatase
 }
 
 export function useSalesLines(includeTest: boolean, enabled: boolean) {
+  /* The day is in the key because the dataset ends on it: on a screen left on
+     overnight the picker could not reach the new day. */
+  const today = useToday();
   return useQuery<SalesDataset>({
-    queryKey: ['marketing', 'sales-lines', includeTest],
+    queryKey: ['marketing', 'sales-lines', includeTest, today],
+    placeholderData: (was, query) => (query?.queryKey[2] === includeTest ? was : undefined),
     enabled,
     staleTime: 60_000,
     retry: false,

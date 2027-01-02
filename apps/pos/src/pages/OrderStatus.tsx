@@ -73,6 +73,7 @@ import { SO_REMOVE_PROCESSING_DATE, useCanViewAllSales, useHasPerm } from '../li
 import { salespersonPicker, type SalespersonOption } from '../lib/salesperson-picker';
 import { useInactiveSellers } from '../lib/inactive-sellers';
 import { useMediaQuery } from '../hooks/useMediaQuery';
+import { useToday } from '../hooks/useToday';
 import { launchHouzsSso, canLaunchHouzs } from '../lib/houzs-sso';
 import { lockScopeOf, loginFailureMessage, tooManyMessage } from '../lib/houzs-login';
 import { saveProblemMessages } from '../lib/so-problems';
@@ -201,11 +202,9 @@ type Period =
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
-/** Current MY calendar month (live on today's date, Asia/Kuala_Lumpur ≈ UTC+8). */
-const currentMonthPeriod = (): Period => {
-  const nowMy = new Date(Date.now() + 8 * 60 * 60 * 1000);
-  return { mode: 'month', year: nowMy.getUTCFullYear(), month0: nowMy.getUTCMonth() };
-};
+/** The calendar month a Malaysian day (`YYYY-MM-DD`) is in. */
+const monthPeriodOf = (today: string): Period =>
+  ({ mode: 'month', year: Number(today.slice(0, 4)), month0: Number(today.slice(5, 7)) - 1 });
 
 /** Period → MY-local YYYY-MM-DD window (`to` inclusive) the API expects. */
 const periodToWindow = (p: Period): { from: string | null; to: string | null } => {
@@ -838,6 +837,7 @@ const PlacePicker = ({
 
 const OrderToolbar = ({
   search,
+  thisMonth,
   period,
   setPeriod,
   picker,
@@ -848,6 +848,7 @@ const OrderToolbar = ({
   setPlace,
 }: {
   search?: ReactNode;
+  thisMonth: Period;
   period: Period;
   setPeriod: (p: Period) => void;
   picker: ReturnType<typeof salespersonPicker>;
@@ -858,14 +859,8 @@ const OrderToolbar = ({
   place: SalesPlacePick | null;
   setPlace: (p: SalesPlacePick | null) => void;
 }) => {
-  // Live MY month — can't browse into the future, so clamp the stepper here.
-  const nowMy = new Date(Date.now() + 8 * 60 * 60 * 1000);
-  const curYear = nowMy.getUTCFullYear();
-  const curMonth0 = nowMy.getUTCMonth();
-  const atCurrentMonth =
-    period.mode === 'month' &&
-    period.year === curYear &&
-    period.month0 === curMonth0;
+  // Can't browse into the future, so clamp the stepper here.
+  const atCurrentMonth = periodKey(period) === periodKey(thisMonth);
   const isDefault = atCurrentMonth;
 
   const stepMonth = (delta: number) => {
@@ -875,7 +870,7 @@ const OrderToolbar = ({
   };
 
   const toMonth = () =>
-    setPeriod(period.mode === 'month' ? period : currentMonthPeriod());
+    setPeriod(period.mode === 'month' ? period : thisMonth);
   const toRange = () => {
     if (period.mode === 'range') return;
     const w = periodToWindow(period);
@@ -974,7 +969,7 @@ const OrderToolbar = ({
           <button
             type="button"
             className={styles.resetLink}
-            onClick={() => setPeriod(currentMonthPeriod())}
+            onClick={() => setPeriod(thisMonth)}
           >
             This month
           </button>
@@ -988,7 +983,13 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
   const isPhone = useMediaQuery('(max-width: 767px)');
   const [selectedLane, setSelectedLane] = useState<LaneDef['id']>('place');
   const statusTabRefs = useRef<Partial<Record<LaneDef['id'], HTMLButtonElement | null>>>({});
-  const [period, setPeriod] = useState<Period>(currentMonthPeriod);
+  /* Null = this month, and it stays this month: a tablet left on over the end of
+     the month moves on with it. Any other period stays until it is changed. */
+  const today = useToday();
+  const thisMonth = monthPeriodOf(today);
+  const [picked, setPicked] = useState<Period | null>(null);
+  const period = picked ?? thisMonth;
+  const setPeriod = (p: Period) => setPicked(periodKey(p) === periodKey(thisMonth) ? null : p);
   const [query, setQuery] = useState('');
   // Debounce the search box so we don't refetch on every keystroke.
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -1022,7 +1023,7 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
   const pickPlace = useCallback((next: SalesPlacePick | null) => {
     setPlace(next);
     // An event is shown whole — its own days, not the part inside one month.
-    if (next?.range) setPeriod({ mode: 'range', from: next.range.from, to: next.range.to });
+    if (next?.range) setPicked({ mode: 'range', from: next.range.from, to: next.range.to });
   }, []);
 
   const orders = useMyOrders(period, debouncedQuery, effectiveSalesperson, place?.value ?? null);
@@ -1054,11 +1055,12 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
     else if ((window.history.state?.idx ?? 0) > 0) navigate(-1);
     else navigate('/my-orders', { replace: true });
   }, [navigate, orderInAddress]);
-  /* Back from its PDF, or after a reload, the board is on this month again: an order of
-     another month is then looked up by its number. */
-  const lookedUp = useMyOrders(period, orderInAddress ?? '', effectiveSalesperson, null,
-    !!orderInAddress && orders.isSuccess && !list.some((o) => o.id === orderInAddress),
-  ).data?.find((o) => o.id === orderInAddress);
+  /* Back from its PDF, after a reload, or once a new month began behind an open order, the
+     board is on this month: an order of another month is then looked up by its number. */
+  const openId = orderInAddress ?? active?.id;
+  const lookedUp = useMyOrders(period, openId ?? '', effectiveSalesperson, null,
+    !!openId && orders.isSuccess && !list.some((o) => o.id === openId),
+  ).data?.find((o) => o.id === openId);
 
   // Who is VIEWING the board. Always the logged-in user.
   const viewerName = staff.data?.name ?? 'Sales';
@@ -1096,10 +1098,9 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
 
   // Keep the active drawer order in sync with refetches, and open the one in the address.
   useEffect(() => {
-    const id = orderInAddress ?? active?.id;
-    const fresh = list.find((o) => o.id === id) ?? lookedUp;
+    const fresh = list.find((o) => o.id === openId) ?? lookedUp;
     if (fresh && fresh !== active) setActive(fresh);
-  }, [list, active, orderInAddress, lookedUp]);
+  }, [list, active, openId, lookedUp]);
   // Back, or another order's address: the open one closes. After the one above, which may just have refreshed it.
   useEffect(() => { setActive((now) => (now?.id === orderInAddress ? now : null)); }, [orderInAddress]);
 
@@ -1159,6 +1160,7 @@ const OrderBoard = ({ sessionKey }: { sessionKey: string | null }) => {
 
       <OrderToolbar
         search={isPhone ? undefined : <OrderSearch query={query} setQuery={setQuery} />}
+        thisMonth={thisMonth}
         period={period}
         setPeriod={setPeriod}
         picker={picker}
@@ -1705,9 +1707,7 @@ const OrderDetail = ({ order, isPhone, onClose }: {
 
   // Processing Date floor = today (Malaysia, UTC+8) — mirrors the API's
   // processing_date_past guard, which rejects a NEW past Processing Date.
-  const todayMY = useMemo(() => {
-    return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
-  }, []);
+  const todayMY = useToday();
 
   /* Un-proceed gate (Loo 2026-06-13) — a proceeded SO can be pulled back to the
      editable "Order placed" lane so its details can be fixed, then re-proceeded.
