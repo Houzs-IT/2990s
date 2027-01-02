@@ -23,6 +23,7 @@
 
 import { useMemo, useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router';
+import { todayMyt } from '../lib/dates';
 import { fmtCenti, fmtDate } from '@2990s/shared';
 import {
   useLorryCapacity,
@@ -44,9 +45,9 @@ function isoUTC(y: number, mZeroBased: number, d: number): string {
   return new Date(Date.UTC(y, mZeroBased, d)).toISOString().slice(0, 10);
 }
 function monthRange(offset: number): { from: string; to: string } {
-  const now = new Date();
-  const y = now.getUTCFullYear();
-  const m = now.getUTCMonth() + offset;
+  const today = todayMyt();
+  const y = Number(today.slice(0, 4));
+  const m = Number(today.slice(5, 7)) - 1 + offset;
   return { from: isoUTC(y, m, 1), to: isoUTC(y, m + 1, 0) };  // day 0 of next month = last day of this
 }
 function rangeForPreset(preset: RangePreset, custom: { from: string; to: string }): { from: string; to: string } {

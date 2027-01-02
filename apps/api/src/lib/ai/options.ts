@@ -302,7 +302,11 @@ const photoShape = { product: words(200, 'The product whose photo it is').option
 interface Photo { called: string; path: string; now: boolean; drawn: boolean; later: (imageKey?: string) => ListSave[] }
 async function photoOf(k: Kit, asked: { product?: string; compartment?: string }): Promise<Photo> {
   if (!!asked.product === !!asked.compartment) throw new Refusal('Say whose photo it is: a product or a sofa compartment.');
-  if (asked.product) { const m = pickModel(await cardsOf(k), asked.product); return { called: m.name, path: `/product-models/${encodeURIComponent(m.id)}/photo`, now: !!m.photo_url, drawn: false, later: () => [] }; }
+  if (asked.product) {
+    const m = pickModel(await cardsOf(k), asked.product);
+    if (m.photo_in_marketing) throw new Refusal(`The photo of ${m.name} is changed in Marketing View (the Venture Portal), under Product. It comes to the POS by itself, within two minutes.`);
+    return { called: m.name, path: `/product-models/${encodeURIComponent(m.id)}/photo`, now: !!m.photo_url, drawn: false, later: () => [] };
+  }
   const all = await versionsNow(k);
   const code = valueOf(pickEntry(entriesOf(all.now, 'Sofa compartments'), 'Sofa compartments', asked.compartment!));
   const { imageKey: had, ...rest } = all.now.sofaCompartmentMeta?.[code] ?? {};
@@ -583,8 +587,8 @@ export const OPTION_TOOLS: Tool[] = [
   }),
 
   change({
-    name: 'set_product_photo', title: 'Put a photo on a product', area: 'Product options', who: MAINTAIN, may: opensMaintain,
-    about: 'Puts a photo on a product\'s card in the Catalog, or on a sofa compartment, in place of the one there.',
+    name: 'set_product_photo', title: 'Put a photo on a sofa compartment', area: 'Product options', who: MAINTAIN, may: opensMaintain,
+    about: 'Puts a photo on a sofa compartment, in place of the one there. A product\'s own photo is put up in Marketing View (the Venture Portal), under Product.',
     hint: 'First upload_link, for the photo.',
     args: { ...photoShape, photo_file: name('The file_id upload_link gave for the photo', 60) },
     plan: async (k, q) => {
@@ -603,8 +607,8 @@ export const OPTION_TOOLS: Tool[] = [
     },
   }),
   change({
-    name: 'delete_product_photo', title: 'Take a photo off a product', area: 'Product options', who: MAINTAIN, may: opensMaintain, removes: true,
-    about: 'Takes the photo off a product, or off a sofa compartment, which shows its drawing again.',
+    name: 'delete_product_photo', title: 'Take a photo off a sofa compartment', area: 'Product options', who: MAINTAIN, may: opensMaintain, removes: true,
+    about: 'Takes the photo off a sofa compartment, which shows its drawing again. A product\'s own photo is changed in Marketing View (the Venture Portal), under Product.',
     args: photoShape,
     plan: async (k, q) => {
       const p = await photoOf(k, q);
