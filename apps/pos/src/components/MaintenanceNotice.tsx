@@ -8,6 +8,7 @@ import { useHouzsClosed } from '../lib/houzs-closed';
 import { pressRefused } from '../lib/houzs-refused';
 import { getHouzsToken } from '../lib/houzsSession';
 import { lineSeen, maintenanceLine } from '../lib/maintenance-line';
+import { LOGO } from '../lib/maintenance-logo';
 import { cancelledOn, clockTime, minutesLeft, plannedOn, WORDS } from '../lib/maintenance-words';
 import styles from './MaintenanceNotice.module.css';
 
@@ -35,14 +36,16 @@ function Cover({ note, endsAt, now, signedIn }: { note: string; endsAt: number |
     };
   }, []);
   const back = endsAt !== null && endsAt > now ? clockTime(endsAt, now) : null;
+  // The day on its own line, so that the time stays large and never breaks.
+  const [clock, day] = (back ?? '').split(', ').reverse();
   return (
     <dialog ref={ref} className={styles.cover} aria-labelledby="maintenance-title">
-      <div className={styles.name}>{WORDS.name}</div>
+      <div className={styles.name}><img src={LOGO} alt="" />{WORDS.name}</div>
       <div className={styles.main}>
         <h1 id="maintenance-title" tabIndex={-1}>{WORDS.title}</h1>
         {endsAt !== null && (
-          <div className={styles.back} data-long={back?.includes(',') || undefined}>
-            {back ? <><div>{WORDS.back}</div><strong>{back}</strong></> : WORDS.late}
+          <div className={styles.back}>
+            {back ? <><div>{WORDS.back}</div>{day && <b>{day}</b>}<strong>{clock}</strong></> : WORDS.late}
           </div>
         )}
         {note && <p className={styles.note}>{note}</p>}
