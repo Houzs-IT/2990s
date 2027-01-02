@@ -48,6 +48,20 @@ Newest first. Each entry: what broke, root cause, fix (commit), how it was caugh
 
 ---
 
+## BUG-2027-01-01-003 — A payment recorded from midnight to 8 am was dated the day before
+
+**What broke:** "Record payment" on an existing order, used between 00:00 and 07:59 Malaysia time, sent yesterday as the payment date. On the first of a month that is the wrong month.
+
+**Root cause:** `OrderStatus.tsx` took the date from `new Date().toISOString()`, which is UTC, eight hours behind Malaysia. Houzs ERP stores the date it is sent: a date up to 14 days back is allowed, so nothing corrected it.
+
+**Fix (this PR):** the date is `todayMY()` from `@2990s/shared`, the same rule the server uses for its own "today". Payments already saved are not touched.
+
+**Caught by:** review of 1 Jan 2027, from the code. That review found no saved payment with the wrong day.
+
+**Prevention:** never take a business date from `toISOString()`. Use `todayMY()`.
+
+---
+
 ## BUG-2026-06-24-001 — Excel export: every JSX-rendered column (doc-no, Total, Status) exported BLANK
 
 **What broke:** Exporting any doc list to Excel produced a sheet where the key columns were empty — the owner's `Purchase Orders 2026-06-23.xlsx` had **PO No. and Total blank on every row**, plus a junk leading empty-header column.

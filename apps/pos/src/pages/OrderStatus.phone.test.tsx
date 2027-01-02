@@ -179,6 +179,28 @@ describe('an order on a phone', () => {
   });
 });
 
+describe('the date on a payment that is recorded', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([
+    ['02:00 on the first of a month', '2025-12-31T18:00:00Z', '2026-01-01'],
+    ['07:59', '2026-03-09T23:59:00Z', '2026-03-10'],
+    ['08:00', '2026-03-10T00:00:00Z', '2026-03-10'],
+    ['23:59', '2026-03-10T15:59:00Z', '2026-03-10'],
+  ])('is the day in Malaysia at %s', async (_time, now, day) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(now) });
+    resetSimulation();
+    const paid = () => getSimulationSnapshot().orders[0]!.payments as { paid_at: string }[];
+    const before = paid().length;
+    board(`/my-orders?order=${NO}`);
+    const drawer = await opened();
+    fireEvent.click(tab('Payment'));
+    fireEvent.click(await within(drawer).findByRole('button', { name: 'Record payment' }));
+    await waitFor(() => expect(paid()).toHaveLength(before + 1));
+    expect(paid().at(-1)!.paid_at).toBe(day);
+  });
+});
+
 it('stays a window over the board on the tablet: no address, no tabs, the whole checklist', async () => {
   phone = false;
   const router = board();
