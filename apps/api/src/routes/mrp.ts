@@ -45,6 +45,7 @@ import { computeVariantKey, buildVariantSummary, isServiceLine, splitSofaCode, e
 import { supabaseAuth } from '../middleware/auth';
 import { soDeliverableRemaining } from './delivery-orders-mfg';
 import type { Env, Variables } from '../env';
+import { allRows, chunkIn } from '../lib/paginate-all';
 
 export const mrp = new Hono<{ Bindings: Env; Variables: Variables }>();
 mrp.use('*', supabaseAuth);
@@ -451,12 +452,12 @@ export async function computeMrp(
   const mainByCode = new Map<string, { code: string; name: string }>();
   const suppliersByCode = new Map<string, SupplierOpt[]>();
   if (codes.length > 0) {
-    const { data: binds } = await sb
+    const { data: binds } = allRows(await chunkIn(codes, (batch, from, to) => sb
       .from('supplier_material_bindings')
       .select('material_code, is_main_supplier, supplier_id, supplier:suppliers(code, name)')
       .eq('material_kind', 'mfg_product')
-      .in('material_code', codes)
-      .order('is_main_supplier', { ascending: false });
+      .in('material_code', batch)
+      .order('is_main_supplier', { ascending: false }).order('id').range(from, to)));
     for (const b of (binds ?? []) as Array<{ material_code: string; is_main_supplier: boolean; supplier_id: string; supplier: { code: string; name: string } | Array<{ code: string; name: string }> | null }>) {
       const s = Array.isArray(b.supplier) ? b.supplier[0] : b.supplier;
       if (!s) continue; // orphaned binding (supplier deleted) — skip

@@ -12,7 +12,7 @@ Newest first. Each entry: what broke, root cause, fix (commit), how it was caugh
 
 **Root cause:** paging was left to each place that reads. The ones that did page mostly ignored a failed page, so "could not read" looked like "none": how much of a delivery was already invoiced or returned was one of them.
 
-**Fix (this PR):** the three clients (`apps/api/src/lib/complete-client.ts`, `apps/backend` and `apps/pos` `src/lib/supabase.ts`) read on to the last row by themselves (`packages/shared/src/complete-reads.ts`) or answer an error. 21 limits that meant "all of them" are gone. What is left to invoice or return stops with an error when it cannot be read.
+**Fix (this PR):** the three clients (`apps/api/src/lib/complete-client.ts`, `apps/backend` and `apps/pos` `src/lib/supabase.ts`) read on to the last row by themselves (`packages/shared/src/complete-reads.ts`) or answer an error. 21 limits that meant "all of them" are gone. What is left to invoice or return stops with an error when it cannot be read. Long lists of order numbers are looked up in batches (stock ready per order, sales analysis, the order report, the planning screen's suppliers), because an address over 16 KB is refused; the stock-ready run now changes nothing when a read fails, where it took that as "nothing was delivered".
 
 **Caught by:** the sweep that followed the card report in Houzs ERP, 2 January 2027.
 

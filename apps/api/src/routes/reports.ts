@@ -24,6 +24,7 @@
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { chunkIn } from '../lib/paginate-all';
 
 export const reports = new Hono<{ Bindings: Env; Variables: Variables }>();
 reports.use('*', supabaseAuth);
@@ -131,10 +132,10 @@ reports.get('/sales-order-detail-listing', async (c) => {
      ledger code (Loo paid twice and saw only the most-recent one). */
   const approvalCodesByDoc = new Map<string, Array<{ paidAt: string | null; code: string }>>();
   if (docNos.length > 0) {
-    const { data: paymentTotals, error: payErr } = await sb
+    const { data: paymentTotals, error: payErr } = await chunkIn(docNos, (batch, from, to) => sb
       .from('mfg_sales_order_payments')
       .select('so_doc_no, amount_centi, paid_at, account_sheet, approval_code, collected_by')
-      .in('so_doc_no', docNos);
+      .in('so_doc_no', batch).order('id').range(from, to));
     if (payErr) return c.json({ error: 'load_failed', reason: payErr.message }, 500);
     for (const p of paymentTotals ?? []) {
       const row = p as {
