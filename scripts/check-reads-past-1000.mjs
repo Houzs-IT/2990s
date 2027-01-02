@@ -57,7 +57,11 @@ export function check() {
   if (all.length < 50) throw new Error(`only ${all.length} files found: nothing was checked`);
   const found = all.flatMap((p) => {
     const name = path.relative(ROOT, p).split(path.sep).join('/');
-    return findingsIn(readFileSync(p, 'utf8'), tables).filter((f) => !(CLIENTS.includes(name) && f.startsWith('client'))).map((f) => `${name}: ${f}`);
+    const source = readFileSync(p, 'utf8');
+    const made = CLIENTS.includes(name);
+    // The one line everything rests on: a client that is allowed here hands its reads to the complete reader.
+    const bare = made && !/^(?!\s*\/\/).*\bcompleteReads\(/m.test(source) ? ['client without completeReads'] : [];
+    return [...bare, ...findingsIn(source, tables).filter((f) => !(made && f.startsWith('client')))].map((f) => `${name}: ${f}`);
   });
   return { files: all.length, found, ...compare(found, BASELINE) };
 }
