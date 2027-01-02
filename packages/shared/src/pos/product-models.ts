@@ -16,6 +16,8 @@ export type ProductModelRow = {
   category: string;
   description: string | null;
   photo_url: string | null;
+  /** Marketing puts it up, in Marketing View: Houzs takes it over from there and refuses any other. */
+  photo_in_marketing?: boolean;
   allowed_options: AllowedOptions;
   active: boolean;
   created_at: string;

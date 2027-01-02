@@ -713,6 +713,12 @@ from a link (`/story/:token`, no sign-in). Tables `product_stories`, `product_st
 - **The screens that wrote them here are gone** (Marketing › Product story and its editor, owner
   2027-01-02). The way back, `docs/pos-sync/contract.md` in Venture-Portal, gives the POS its own
   stories again; to write them here too, take back the pull request that removed those screens.
+- 🔑 **A product's photo in the Catalog is put up in Marketing View too** (owner 2027-01-02), on the same
+  page, and nowhere else. It takes another road than the story: Houzs asks the portal every minute, puts the
+  photo into its own storage, and `product_models.photo_url` is read here as ever. Houzs says so on every
+  product (`photo_in_marketing`) and refuses its own and our way to change one; the connector's two tools then
+  say where it is changed. A sofa compartment's photo is still changed here. The portal's
+  `docs/erp-sync/contract.md`, section 17.
 - 🔑 **Which answer it has put in, the POS says in the address (`?have=`), never in a header alone.**
   Vercel answers 304 at its own door and the portal's program does not see `If-None-Match`. By that
   the switch turned here and not there, and nothing told of it: look at both sides

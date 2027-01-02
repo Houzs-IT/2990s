@@ -408,4 +408,16 @@ describe('photos', () => {
     expect(await drawn.yes()).toMatch(/^Done/);
     expect(await boss.refused('set_product_photo', { product: 'BOOQIT', photo_file: await boss.file('application/pdf', 'a.pdf') })).toMatch(/not a photo/);
   });
+
+  it('leaves the photo of a product to Marketing View once Houzs says it comes from there, and a compartment as it was', async () => {
+    const boss = await app('boss');
+    const photo_file = await boss.file('image/jpeg', 'sofa.jpg');
+    const all = await screen('GET', '/product-models');
+    instead['GET /product-models'] = () => ({ ...all, models: all.models.map((m: any) => ({ ...m, photo_url: 'x', photo_in_marketing: true })) });
+    const there = 'The photo of BOOQIT is changed in Marketing View (the Venture Portal), under Product. It comes to the POS by itself, within two minutes.';
+    expect(await boss.refused('set_product_photo', { product: 'BOOQIT', photo_file })).toBe(there);
+    expect(await boss.refused('delete_product_photo', { product: 'BOOQIT' })).toBe(there);
+    expect(writes()).toEqual([]);
+    expect((await boss.propose('set_product_photo', { compartment: '1A(LHF)', photo_file })).shown).toContain('"sofa.jpg"');
+  });
 });
