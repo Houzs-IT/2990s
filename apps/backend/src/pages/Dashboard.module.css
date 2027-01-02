@@ -6,6 +6,24 @@
   margin: 0 auto;
 }
 
+/* ─── Old-system notice ─── */
+.notice {
+  background: #fff;
+  border: 2px solid var(--c-burnt);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  font-family: var(--font-sans);
+  font-size: var(--fs-15);
+  line-height: 1.5;
+  color: var(--fg);
+}
+.notice a {
+  font-weight: var(--w-bold);
+  color: var(--c-burnt);
+  text-decoration: underline;
+  white-space: nowrap;
+}
+
 /* ─── Hero + KPI grid ─── */
 .hero {
   display: grid;
@@ -145,7 +163,6 @@
   color: var(--fg-muted);
   margin-top: var(--space-1);
 }
-.kpiUp { color: var(--c-secondary-a); }
 .kpiFlag { color: var(--c-burnt); }
 
 /* ─── Section title ─── */

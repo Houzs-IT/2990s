@@ -2,7 +2,6 @@ import { useMemo } from 'react';
 import {
   Sparkles,
   Banknote,
-  TrendingUp,
   CircleDot,
   Inbox,
   ArrowRightCircle,
@@ -95,6 +94,11 @@ export const Dashboard = () => {
 
   return (
     <div className={styles.page}>
+      <div className={styles.notice} role="note">
+        Shop orders since 21 July 2026 are in Houzs ERP and are not counted here.{' '}
+        <a href="https://erp.houzscentury.com">Open Houzs ERP</a>
+      </div>
+
       <section className={styles.hero}>
         <div className={styles.heroCard}>
           <div className={styles.heroEyebrow}>{fmtDateLong(new Date())}</div>
@@ -104,8 +108,8 @@ export const Dashboard = () => {
             {needsAttention === 1 ? 'order needs' : 'orders need'} a careful look today.
           </h1>
           <p className={styles.heroSub}>
-            Same price. Every piece. Always. The showroom placed {newToday}{' '}
-            {newToday === 1 ? 'order' : 'orders'} today — confirm details first, then move to proceed.
+            Same price. Every piece. Always. {newToday}{' '}
+            {newToday === 1 ? 'order was' : 'orders were'} added in this office app today — confirm details first, then move to proceed.
           </p>
           <div className={styles.heroChips}>
             <span className={styles.heroChip}><Inbox size={14} strokeWidth={1.75} />{counts.placed} order placed</span>
@@ -118,8 +122,8 @@ export const Dashboard = () => {
           <div className={styles.kpi}>
             <div className={styles.kpiHead}><Sparkles size={16} strokeWidth={1.75} />New today</div>
             <div className={styles.kpiNum}>{newToday}</div>
-            <div className={`${styles.kpiDelta} ${styles.kpiUp}`}>
-              <TrendingUp size={12} strokeWidth={1.75} />Live from POS
+            <div className={styles.kpiDelta}>
+              <CircleDot size={12} strokeWidth={1.75} />This office app only
             </div>
           </div>
           <div className={styles.kpi}>
